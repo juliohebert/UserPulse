@@ -8,10 +8,10 @@
 - `docs/integracoes/`: contrato do widget e referência QuarkClinic.
 - `docs/operacao/`: ambiente local, testes e deploy.
 - `docs/auditoria/`: riscos, dívidas, histórico de problemas e lacunas.
-- `docs/produto/`: maturidade SaaS, oportunidades e backlog (propostas, não decisões do PO).
+- `docs/produto/`: maturidade SaaS, oportunidades, auditorias da jornada/ativação/primeira campanha, proposta de onboarding, trial/conversão, billing, retenção e backlog (propostas, não decisões do PO; MCP com Dots é planejamento independente).
 - Guias anteriores permanecem preservados; o código da revisão-base prevalece quando houver divergência. Consulte `docs/auditoria/lacunas-documentacao.md`.
 
-Base histórica DOC-001–DOC-005: `3b70a18541bdc4e83f9bc140de77708425f8a774`. DOC-006 consolida a documentação em branch separada baseada em `origin/main` `9dcc9f8cbd1c77c0728a4a0423ae65ded14d27cb` (PR #203 integra `7aa650d`). Ao trabalhar em outra revisão, revalidar SHA; não confundir commits revisados via `git show` com conteúdo da worktree.
+Base histórica DOC-001–DOC-005: `3b70a18541bdc4e83f9bc140de77708425f8a774`. DOC-006 consolidou a documentação na base `9dcc9f8` (PR #203); PR #204 integrou os documentos. A auditoria SAAS-001 usa branch isolada baseada em `origin/main` `f00247afdd5862fa4a3fb08726476ed4911da3f1`. Ao trabalhar em outra revisão, revalidar SHA; distinguir commits inspecionados via `git show` do conteúdo da worktree.
 
 ## Projeto
 
