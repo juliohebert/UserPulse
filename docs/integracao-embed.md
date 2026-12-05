@@ -1,5 +1,10 @@
 # Integração do embed UserPulse
 
+> Guia introdutório histórico preservado. Para o contrato atual do widget em
+> `origin/main` consulte [`docs/integracoes/contratos-widget.md`](integracoes/contratos-widget.md).
+> Os snippets diretos de `/widget.js` abaixo não usam `?v=`; prefira
+> `/widget-loader.js` para versionamento/cache-busting.
+
 Este documento descreve como sistemas externos devem integrar o UserPulse para exibir campanhas de comunicação aos seus usuários.
 
 ---

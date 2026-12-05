@@ -1,5 +1,11 @@
 # Integração UserPulse — QuarkClinic
 
+> Guia histórico com exemplos ilustrativos, não comprova o snippet/código
+> implantado no QuarkClinic. O contrato técnico está em
+> [`integracoes/quarkclinic.md`](integracoes/quarkclinic.md). Os exemplos
+> antigos não incluem `public_key` e usam `/widget.js` direto; o contrato atual
+> requer uma chave pública válida e recomenda o loader versionado.
+
 Este documento descreve como o QuarkClinic deve integrar o widget UserPulse em suas telas.
 
 ---
@@ -212,8 +218,7 @@ useEffect(() => {
    O widget falha silenciosamente, mas erros de CORS ou de rede aparecem no console como `Failed to fetch`.
 
 4. **Verifique CORS:**  
-   Se o domínio do QuarkClinic não estiver em `CORS_ORIGINS` no UserPulse, a requisição `/api/widget/campanha` será bloqueada.  
-   `/api/widget/*` é sempre aberto — qualquer origem pode chamar. Se o bloqueio persistir, é um problema de configuração de proxy.
+   O código separa `corsAdmin` de `corsWidget`: `/api/widget/*` usa CORS aberto. `CORS_ORIGINS` configura rotas administrativas. Se houver bloqueio, verificar proxy, CSP e configuração do host.
 
 5. **Campanha com `mostrar_uma_vez: true` já foi exibida:**  
    O widget grava `userpulse:shown:<id>` no `localStorage`. Limpe o `localStorage` do navegador para redefinir.

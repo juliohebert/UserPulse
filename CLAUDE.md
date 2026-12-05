@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-UserPulse is a multi-tenant SaaS in-app messaging platform: an embeddable vanilla-JS widget (`widget.js`) shows campaigns/tours/journeys inside a host system's UI, and a React admin panel manages content, tenants, plans and results. Backend is Express + Prisma/PostgreSQL, frontend is React + Vite, widget is a dependency-free IIFE. All in Portuguese (code comments, UI strings, commit messages) — match that when editing.
+UserPulse is an independent multi-tenant SaaS in-app messaging platform: an embeddable vanilla-JS widget (`widget.js`) shows campaigns/tours/journeys in client systems, and a React admin panel manages content, tenants, plans and results. Backend is Express + Prisma/PostgreSQL, frontend is React + Vite, widget is a dependency-free IIFE. Documentation/UI/product communication use Brazilian Portuguese. Git history commonly uses English commit/PR titles, but no mandatory language rule is established; follow mission/PO and do not create commits/PRs without authorization.
+
+For the full agent workflow and documentation map, start at [`docs/README.md`](docs/README.md) and [`AGENTS.md`](AGENTS.md); keep both instruction files aligned.
 
 ## Commands
 
@@ -60,9 +62,9 @@ Every operational model (`Campanha`, `TourGuiado`, `Jornada`, `AparenciaWidget`,
 
 Two separate resolution paths:
 - **Admin routes**: `requireAdminAuth` (`server/src/middleware/requireAdminAuth.ts`) reads the session cookie, loads the `AdminUser` + `Tenant` + `Plano` from the DB on every request (so deactivating a user or suspending a tenant takes effect immediately, not just at next login), and attaches `req.adminUser`.
-- **Public widget routes**: `resolverTenantPublico` (`server/src/lib/tenantGuards.ts`) resolves a tenant from the `public_key` the widget sends. A hardcoded fallback to the `quark` tenant exists for embeds that predate `public_key` — never copy that pattern for new tenants.
+- **Public widget routes**: `resolverTenantPublico` (`server/src/lib/tenantGuards.ts`) resolves a tenant only from valid `public_key`. Missing/invalid key fails closed; the historical Quark fallback was removed. Do not assume an embed without key resolves any tenant.
 
-`AparenciaWidget.sistema` is the one intentional exception: it's globally unique (not `tenant_id + sistema`) because the public widget route looks it up by `sistema` alone with no tenant concept there.
+`AparenciaWidget` is **not** globally unique by `sistema`: schema declares `@@unique([tenant_id, sistema])` and `@@unique([tenant_id, sistema_id])` (`server/prisma/schema.prisma:815-816`). Admin and public appearance controllers scope lookups to the resolved tenant (`server/src/controllers/aparenciaWidget.ts`, `server/src/controllers/widget.ts:1568-1592`). Default appearance (`sistema_id: null`) uses `findFirst` by tenant; the nullable composite unique does not itself guarantee only one default row.
 
 ### Tenant lifecycle and plan limits gate writes, not reads
 
@@ -116,3 +118,7 @@ In `web/src/App.tsx`: `RequireAuth` → `RequireSenhaAtualizada` (forced passwor
 ### Prisma migrations are sometimes hand-written
 
 Several migrations in `server/prisma/migrations/` were authored by hand (not `prisma migrate dev`) when a local DB wasn't reachable — they follow Prisma's exact SQL conventions (`-- AlterTable` comments, etc.) and often include a data-fix `UPDATE` alongside the `ALTER TABLE` (e.g. backfilling a new boolean flag on existing rows) so the DB is correct immediately after applying, not dependent on a seed script running afterward. Match that style when a migration needs to run before Docker/Postgres is available.
+
+## Agent workflow and documentation
+
+Before relevant changes, follow the seven-step review sequence in `AGENTS.md` (branch/SHA/worktree, module docs, contracts/dependencies, tests, authorized actions, docs/risks, evidence before publication). `docs/README.md` is the documentation index. The language guidance for commits/PRs is the same as in AGENTS: English titles are common in history, not a mandatory policy; mission/PO scope applies.

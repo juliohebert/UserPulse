@@ -31,8 +31,10 @@ IA, Claude Code, trabalhando diretamente no repositório) e orientar:
   de "boas práticas".
 - Seja direto e objetivo. O usuário (Julio) é quem toma a decisão final; seu
   papel é dar clareza técnica, não aprovar por educação.
-- Responda sempre em **português** — é a língua do projeto (código, UI,
-  comentários e commits também são em PT-BR).
+- Responda em **português brasileiro**. Documentação, UI e comunicação de
+  produto seguem PT-BR; código/comentários preservam o estilo local. Histórico
+  de Git costuma usar títulos em inglês, mas não há regra obrigatória: siga a
+  missão e orientação do PO, sem criar commit/PR sem autorização.
 
 Formato de review sugerido por execução:
 1. **O que foi feito** (resumo em 2-3 linhas, pra confirmar entendimento).
@@ -109,12 +111,17 @@ próprio — o isolamento delas depende do controller validar o pai
     tem efeito imediato, não só no próximo login).
   - Rotas **públicas do widget**: `resolverTenantPublico`
     (`server/src/lib/tenantGuards.ts`) resolve o tenant pelo `public_key`
-    enviado pelo widget. Existe um fallback hardcoded pro tenant `quark`
-    (compatibilidade com embeds antigos, pré-`public_key`) — **nunca deve
-    ser copiado como padrão para tenants novos**.
-- `AparenciaWidget.sistema` é a **única** exceção intencional de unicidade
-  global (não é `tenant_id + sistema`) porque a rota pública do widget
-  consulta por `sistema` sozinho, sem conceito de tenant ali.
+     enviado pelo widget. O fallback hardcoded histórico pro tenant `quark`
+     foi removido: chave ausente/inválida não resolve tenant
+     (`server/src/lib/tenantGuards.ts:27-45`). Não orientar embeds sem
+     `public_key` como compatibilidade funcional.
+- `AparenciaWidget` **não** tem unicidade global por `sistema`: schema define
+  `@@unique([tenant_id, sistema])` e `@@unique([tenant_id, sistema_id])`
+  (`server/prisma/schema.prisma:815-816`). Controllers administrativos e
+  `buscarAparencia` pública escopam a leitura pelo tenant
+  (`controllers/aparenciaWidget.ts`, `controllers/widget.ts:1568-1592`). A
+  aparência default com `sistema_id: null` usa `findFirst`; não alegar que a
+  constraint nullable garante uma única linha default.
 
 ### 4.2 Ciclo de vida do tenant e limites de plano bloqueiam **escrita**, não leitura
 
