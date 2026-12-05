@@ -2,7 +2,7 @@
 
 ## Base e escopo
 
-Índice para humanos e agentes. Consolidação baseada no GitHub `origin/main` SHA `9dcc9f8cbd1c77c0728a4a0423ae65ded14d27cb`. A PR #203/commit `7aa650d` está integrada no GitHub main; isso não confirma deploy. Documentação oriunda da worktree DOC-001 foi reconciliada sem transportar aplicação.
+Índice para humanos e agentes. Consolidação baseada no GitHub `origin/main` SHA `f00247afdd5862fa4a3fb08726476ed4911da3f1`. A PR #203/commit `7aa650d` integra a correção de segmentação; PR #204 integrou a documentação consolidada. Esses merges não confirmam deploy/homologação.
 
 ## Comece por aqui
 
@@ -11,6 +11,8 @@
 - [`arquitetura/visao-geral.md`](arquitetura/visao-geral.md): componentes e fronteiras.
 - [`funcionalidades/inventario.md`](funcionalidades/inventario.md): módulos implementados.
 - [`produto/maturidade-saas.md`](produto/maturidade-saas.md): maturidade por dez dimensões SaaS.
+- [`produto/saas/jornada-cliente.md`](produto/saas/jornada-cliente.md): mapa da jornada cliente do cadastro à retenção.
+- Auditorias SaaS: [`onboarding`](produto/saas/auditoria-onboarding.md), [`ativação`](produto/saas/auditoria-ativacao.md), [`primeira campanha`](produto/saas/auditoria-primeira-campanha.md), [`proposta de onboarding`](produto/saas/proposta-onboarding.md), [`trial/conversão`](produto/saas/auditoria-trial-conversao.md), [`billing`](produto/saas/auditoria-billing.md), [`retenção`](produto/saas/auditoria-retencao.md) e [`backlog`](produto/saas/backlog-saas.md).
 - [`auditoria/lacunas-documentacao.md`](auditoria/lacunas-documentacao.md): estado dos documentos antigos.
 
 ## Arquitetura
