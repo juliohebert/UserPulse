@@ -11,6 +11,7 @@
 | `identidade.ts` | **Portas** `VinculoIdentidadeStore` e `RevogacaoStore` (sem implementação real) | — |
 | `rateLimiter.ts`, `limitadorConcorrencia.ts` | Limites por processo (taxa e concorrência) | — |
 | `tools.ts` | As 3 tools read-only, schemas estritos, timeout | SDK MCP, `zod`, fachada |
+| `validacaoLimites.ts` | Limites numéricos: inteiros seguros e positivos (recusa `NaN`, `Infinity`, 0, negativos, frações) | — |
 | `metadataRecurso.ts` | OAuth Protected Resource Metadata (RFC 9728): caminhos e documento | — |
 | `httpHandler.ts` | Borda HTTP: Host/Origin, Bearer, scope, revogação, vínculo, limites; compõe tudo | demais módulos + fachada |
 
@@ -32,3 +33,9 @@ Dados e regras de negócio ficam na fachada `services/mcpReadFacade.ts` (tenant,
 - **`scope` só como string separada por espaço** (RFC 9068). `scp`/arrays **não** são aceitos até haver contrato de provedor aprovado; token assim recebe 403 `insufficient_scope`.
 - **Limitador de concorrência é obrigatório** (sem modo ilimitado); a vaga só é devolvida quando a consulta termina, mesmo após timeout.
 - **Erros:** falha esperada de autenticação = 401/403; indisponibilidade de JWKS/stores = 503; erro inesperado = 500 genérico (`internal_error`), registrado só com o nome da classe. Cada requisição gera um único evento de log com o status efetivo.
+
+## Robustez (MCP-022)
+- **Classificação de erros do validador:** só erro da biblioteca JOSE significa "token inválido" (401). Falha do provedor de chaves (timeout, rede, DNS, HTTP != 200, JSON/JWKS/JWK malformado) vira `ChavesIndisponiveisError` (503) com categoria `timeout|rede|resposta_invalida`; fonte de chaves inválida falha **na criação**; erro não-JOSE inesperado com JWKS propaga e o handler responde 500 genérico.
+- **Limites numéricos** (rate limit, concorrência, `timeoutToolMs`, `maxBodyBytes`): inteiros positivos e finitos ou o objeto não é criado.
+- **Recurso × rota:** `MCP_OAUTH_AUDIENCE`/`recursoUrl` deve ser exatamente `<origem>/mcp` (sem query nem fragmento), o único caminho atendido; configuração incompatível falha na criação.
+- **Observabilidade:** `onErroInterno` recebe `etapa` (`validacao_token|chaves|revogacao|vinculo|transporte`), o NOME da classe do erro e, para JWKS, a categoria da causa; nunca mensagem, token, subject ou dados pessoais. Correlação por `x-correlation-id`, igual no evento da requisição e no interno.

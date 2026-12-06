@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { validarRecursoMcp } from './metadataRecurso'
 
 /**
  * Configuração do MCP remoto. Falha fechada: sem MCP_REMOTE_ENABLED=true o
@@ -47,6 +48,7 @@ export function carregarConfigMcpRemoto(env: NodeJS.ProcessEnv = process.env): R
   const permitirHttpLoopback = env.NODE_ENV !== 'production'
   const issuer = urlOuErro(env.MCP_OAUTH_ISSUER, 'MCP_OAUTH_ISSUER', permitirHttpLoopback)
   const audience = urlOuErro(env.MCP_OAUTH_AUDIENCE, 'MCP_OAUTH_AUDIENCE', permitirHttpLoopback)
+  validarRecursoMcp(audience, 'MCP_OAUTH_AUDIENCE')
   const jwks = urlOuErro(env.MCP_OAUTH_JWKS_URI, 'MCP_OAUTH_JWKS_URI', permitirHttpLoopback)
   const cursorHex = env.MCP_CURSOR_SECRET ?? ''
   if (!/^[0-9a-fA-F]{64,}$/.test(cursorHex)) {

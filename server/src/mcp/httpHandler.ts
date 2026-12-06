@@ -8,7 +8,8 @@ import { ChavesIndisponiveisError, TokenInvalidoError, type ValidadorToken } fro
 import type { LimitadorConcorrencia } from './limitadorConcorrencia'
 import type { RevogacaoStore, VinculoIdentidadeStore } from './identidade'
 import type { RateLimiter } from './rateLimiter'
-import { caminhosMetadata, documentoMetadata, urlMetadata } from './metadataRecurso'
+import { CAMINHO_MCP, caminhosMetadata, documentoMetadata, urlMetadata, validarRecursoMcp } from './metadataRecurso'
+import { exigirInteiroPositivo } from './validacaoLimites'
 
 export interface EventoRequisicaoLog {
   correlationId: string
@@ -43,11 +44,16 @@ export interface OpcoesHandlerMcp {
   onRequisicao?: (e: EventoRequisicaoLog) => void
   onTool?: (e: EventoToolLog & { correlationId: string }) => void
   /** Erro interno inesperado: só categoria e nome da classe do erro. */
-  onErroInterno?: (e: { correlationId: string; etapa: 'validacao_token' | 'transporte'; tipo: string }) => void
+  onErroInterno?: (e: {
+    correlationId: string
+    etapa: 'validacao_token' | 'chaves' | 'revogacao' | 'vinculo' | 'transporte'
+    /** Só o NOME da classe do erro; nunca mensagem, token, subject ou dados pessoais. */
+    tipo: string
+    causa?: 'timeout' | 'rede' | 'resposta_invalida'
+  }) => void
   maxBodyBytes?: number
 }
 
-const CAMINHO_MCP = '/mcp'
 
 // Contexto validado viaja por referência (Symbol não sobrevive a clone):
 // chave = o próprio objeto AuthInfo entregue ao SDK.
@@ -77,6 +83,9 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
   if (!(opcoes.segredoPseudonimo instanceof Uint8Array) || opcoes.segredoPseudonimo.byteLength < 32) {
     throw new Error('segredoPseudonimo deve ter pelo menos 32 bytes.')
   }
+  validarRecursoMcp(opcoes.recursoUrl, 'recursoUrl') // coerência recurso × caminho atendido (falha na criação)
+  if (opcoes.timeoutToolMs !== undefined) exigirInteiroPositivo(opcoes.timeoutToolMs, 'timeoutToolMs')
+  if (opcoes.maxBodyBytes !== undefined) exigirInteiroPositivo(opcoes.maxBodyBytes, 'maxBodyBytes')
   const metadataUrl = urlMetadata(opcoes.recursoUrl)
   const caminhosDeMetadata = new Set(caminhosMetadata(opcoes.recursoUrl))
   const escopoMinimo = opcoes.escopoMinimo ?? 'userpulse:connection:read'
@@ -141,7 +150,10 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
     if (!m) return falha(401, 'nao_autenticado', 'unauthorized', { 'www-authenticate': desafio() })
     let token
     try { token = await opcoes.validarToken(m[1]) } catch (error) {
-      if (error instanceof ChavesIndisponiveisError) return falha(503, 'identidade_indisponivel', 'service_unavailable', { 'retry-after': '5' })
+      if (error instanceof ChavesIndisponiveisError) {
+        opcoes.onErroInterno?.({ correlationId, etapa: 'chaves', tipo: error.name, causa: error.causa })
+        return falha(503, 'identidade_indisponivel', 'service_unavailable', { 'retry-after': '5' })
+      }
       // Falha esperada de autenticação = 401. Qualquer outra coisa é defeito interno: 500 genérico,
       // registrado só pelo NOME da classe (nunca a mensagem, que pode conter dados sensíveis).
       if (!(error instanceof TokenInvalidoError)) {
@@ -167,9 +179,15 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
       if (await opcoes.revogacoes.estaRevogado({ issuer: token.issuer, subject: token.subject, jti: token.jti, clientId: token.clientId })) {
         return falha(401, 'revogado', 'unauthorized', { 'www-authenticate': desafio('invalid_token') }, principal)
       }
+    } catch (error) { // store de revogação indisponível: falha fechada, causa registrada só pelo nome da classe
+      opcoes.onErroInterno?.({ correlationId, etapa: 'revogacao', tipo: error instanceof Error ? error.name : 'desconhecido' })
+      return falha(503, 'identidade_indisponivel', 'service_unavailable', {}, principal)
+    }
+    try {
       adminUserId = await opcoes.vinculos.resolver(token.issuer, token.subject)
-    } catch {
-      return falha(503, 'identidade_indisponivel', 'service_unavailable', {}, principal) // store indisponível: falha fechada
+    } catch (error) {
+      opcoes.onErroInterno?.({ correlationId, etapa: 'vinculo', tipo: error instanceof Error ? error.name : 'desconhecido' })
+      return falha(503, 'identidade_indisponivel', 'service_unavailable', {}, principal)
     }
     if (!adminUserId) return falha(403, 'vinculo_ausente', 'forbidden', {}, principal)
 

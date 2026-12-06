@@ -112,6 +112,15 @@ async function emitir(sub: string, opcoes: {
   return jwt.sign(opcoes.chave ?? privada)
 }
 
+/** Sincronização determinística: reavalia a condição até valer (ou estourar o teto), sem dormir tempo fixo. */
+async function esperarAte(condicao: () => boolean | Promise<boolean>, tetoMs = 3000): Promise<void> {
+  const limite = Date.now() + tetoMs
+  while (!(await condicao())) {
+    if (Date.now() > limite) throw new Error('condição não satisfeita no tempo limite')
+    await new Promise((r) => setTimeout(r, 2))
+  }
+}
+
 const HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
 async function rpc(token: string | null, body: unknown, extra: Record<string, string> = {}) {
   const res = await fetch(`${base}/mcp`, {
@@ -373,9 +382,15 @@ describe('9. Paginação e parâmetros inválidos', () => {
     const p1 = (await chamar(await emitir('ext-adm-A'), 'listar_campanhas', { page_size: 1 })).json.result.structuredContent
     const outro = (await chamar(await emitir('ext-edt-A'), 'listar_campanhas', { page_size: 1, cursor: p1.next_cursor })).json.result
     assert.match(outro.content[0].text, /^INVALID_CURSOR:/)
-    const adulterado = p1.next_cursor.replace(/.$/, (c: string) => (c === 'A' ? 'B' : 'A'))
-    const r = (await chamar(await emitir('ext-adm-A'), 'listar_campanhas', { page_size: 1, cursor: adulterado })).json
-    assert.ok(r.error || /INVALID_CURSOR/.test(r.result?.content?.[0]?.text ?? ''))
+    // Altera o PRIMEIRO caractere da assinatura (6 bits significativos) e um caractere do corpo:
+    // nunca o último, cujos bits finais de preenchimento não alteram os bytes decodificados.
+    const [corpoC, assinaturaC] = (p1.next_cursor as string).split('.')
+    const troca = (txt: string, i: number) => txt.slice(0, i) + (txt[i] === 'A' ? 'B' : 'A') + txt.slice(i + 1)
+    assert.equal(Buffer.from(assinaturaC, 'base64url').equals(Buffer.from(troca(assinaturaC, 0), 'base64url')), false)
+    for (const adulterado of [`${corpoC}.${troca(assinaturaC, 0)}`, `${troca(corpoC, 3)}.${assinaturaC}`]) {
+      const r = (await chamar(await emitir('ext-adm-A'), 'listar_campanhas', { page_size: 1, cursor: adulterado })).json
+      assert.match(r.result?.content?.[0]?.text ?? '', /^INVALID_CURSOR:/)
+    }
   })
   test('parâmetros inválidos são recusados sem vazar detalhes internos', async () => {
     const t = await emitir('ext-adm-A')
@@ -636,7 +651,8 @@ describe('MCP-010 A-01: JWKS remoto (preparação técnica, servidor JWKS local 
     const v = validador()
     await assert.rejects(v(await emitir('ext-adm-A', { kid: 'k2', chave: kid2 })), TokenInvalidoError)
     chaves = [...chaves, { ...(await exportJWK(kid2Pub)), kid: 'k2', alg: 'RS256', use: 'sig' }]
-    await new Promise((r) => setTimeout(r, 20))
+    // O cooldown do JWKS decorre sozinho: reavalia até a chave nova ser descoberta.
+    await esperarAte(async () => v(await emitir('ext-adm-A', { kid: 'k2', chave: kid2 })).then(() => true, () => false))
     assert.equal((await v(await emitir('ext-adm-A', { kid: 'k2', chave: kid2 }))).subject, 'ext-adm-A')
     chaves = chaves.slice(0, 1)
   })
@@ -696,7 +712,7 @@ describe('MCP-010 A-05: timeout e contenção de recursos', () => {
       assert.match(c.result.content[0].text, /^CONCURRENCY_LIMIT:/)
       assert.equal(chamadas, 2, 'a terceira nem chegou ao repositório')
       liberar()
-      await new Promise((r) => setTimeout(r, 30))
+      await esperarAte(() => limitador.emVoo() === 0)
       assert.equal(limitador.emVoo(), 0)
       assert.equal((await chamarUrl(4)).result.isError, false)
     } finally { s.close() }
@@ -716,15 +732,17 @@ describe('MCP-010 A-05: timeout e contenção de recursos', () => {
   test('cliente que desconecta no meio da chamada não derruba nem trava o servidor', async () => {
     let liberar!: () => void
     const portao = new Promise<void>((ok) => { liberar = ok })
-    const lento: McpReadRepository = { ...repo, async listarCampanhasTenant(a) { await portao; return repo.listarCampanhasTenant(a) } }
+    let chegou = false
+    const lento: McpReadRepository = { ...repo, async listarCampanhasTenant(a) { chegou = true; await portao; return repo.listarCampanhasTenant(a) } }
     const limitador = criarLimitadorConcorrencia({ global: 4, porChave: 4 })
     const s = createServer((q, r) => { void handlerBase({ limitadorConcorrencia: limitador }, lento)(q, r) })
     const url = await iniciar(s)
     try {
       const ac = new AbortController()
       const p = fetch(`${url}/mcp`, { method: 'POST', signal: ac.signal, headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(1, 'listar_campanhas') }).catch(() => 'abortado')
-      await new Promise((r) => setTimeout(r, 30)); ac.abort(); assert.equal(await p, 'abortado')
-      liberar(); await new Promise((r) => setTimeout(r, 50))
+      await esperarAte(() => chegou) // a consulta já está em andamento no servidor
+      ac.abort(); assert.equal(await p, 'abortado')
+      liberar(); await esperarAte(() => limitador.emVoo() === 0)
       assert.equal(limitador.emVoo(), 0)
       const ok = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(2, 'consultar_conexao') })
       assert.equal(ok.status, 200)
@@ -864,7 +882,7 @@ const ENV_OK = {
 
 describe('MCP-020 D1: issuer e audience preservados sem normalização', () => {
   test('configuração devolve exatamente o texto informado (com e sem barra final)', () => {
-    for (const [iss, aud] of [['https://idp.exemplo', 'https://mcp.exemplo'], ['https://idp.exemplo/', 'https://mcp.exemplo/'], ['https://idp.exemplo/realms/x', 'https://mcp.exemplo/mcp']]) {
+    for (const [iss, aud] of [['https://idp.exemplo', 'https://mcp.exemplo/mcp'], ['https://idp.exemplo/', 'https://mcp.exemplo/mcp'], ['https://idp.exemplo/realms/x', 'https://mcp.exemplo/mcp']]) {
       const c = carregarConfigMcpRemoto({ ...ENV_OK, MCP_OAUTH_ISSUER: iss, MCP_OAUTH_AUDIENCE: aud })
       assert.ok(c.habilitado)
       if (c.habilitado) { assert.equal(c.issuer, iss); assert.equal(c.audience, aud); assert.deepEqual(c.authorizationServers, [iss]) }
@@ -1008,7 +1026,7 @@ describe('MCP-020 D4/D5: registro do resultado efetivo e erros inesperados', () 
     try {
       const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(1, 'consultar_conexao') }).catch(() => null)
       if (res) await res.text().catch(() => undefined)
-      await new Promise((r) => setTimeout(r, 30))
+      await esperarAte(() => eventos.length >= 1)
       assert.ok(eventos.length >= 1)
       assert.ok(eventos.every((e) => e.categoria !== 'ok'), 'nenhum sucesso registrado')
       assert.ok(internos.length >= 1 && internos[0].tipo === 'RangeError')
@@ -1038,7 +1056,7 @@ describe('MCP-020: limitador de concorrência obrigatório e saturação', () =>
       const bloqueada = await chamarCom('ext-adm-B', 2)
       assert.match(bloqueada.result.content[0].text, /^CONCURRENCY_LIMIT:/)
       assert.doesNotMatch(JSON.stringify(bloqueada), new RegExp(CAMP_B1))
-      liberar(); await new Promise((r) => setTimeout(r, 30))
+      liberar(); await esperarAte(() => limitador.emVoo() === 0)
       assert.equal((await chamarCom('ext-adm-B', 3)).result.isError, false)
     } finally { s.close() }
   })
@@ -1106,5 +1124,207 @@ describe('MCP-020: não montagem e compatibilidade (regressão)', () => {
     const { readFileSync } = await import('node:fs')
     assert.doesNotMatch(readFileSync(`${__dirname}/../index.ts`, 'utf8'), /mcp/i)
     assert.doesNotMatch(readFileSync(`${__dirname}/metadataRecurso.ts`, 'utf8'), /createServer|\.listen\(|express/)
+  })
+})
+
+// ───────────────────────── MCP-022: R1–R5 ─────────────────────────
+import { createServer as criarHttpServer } from 'node:http'
+import { createRemoteJWKSet, createLocalJWKSet } from 'jose'
+import { validarRecursoMcp } from './metadataRecurso'
+
+describe('MCP-022 R1: erro de validação de token × erro interno × indisponibilidade de JWKS', () => {
+  const tokenValido = () => emitir('ext-adm-A', { kid: 'k' })
+  const opcoes = (chaves: any) => ({ issuer: ISSUER, audience: AUDIENCE, chaves })
+
+  test('fonte de chaves inválida falha na CRIAÇÃO (configuração), nunca por requisição', () => {
+    for (const ruim of ['nao-e-chave', new Uint8Array(32), null, undefined, 123, {}, { kty: 'oct', k: 'AAAA' }]) {
+      assert.throws(() => criarValidadorToken(opcoes(ruim)), /Fonte de chaves inválida/, String(ruim))
+    }
+  })
+  test('chave privada não é aceita como fonte de verificação', () => {
+    assert.throws(() => criarValidadorToken(opcoes(privada)), /Fonte de chaves inválida/)
+  })
+  test('incompatibilidade alg×chave dirigida pelo token (chave estática) continua token inválido (401), não 500', async () => {
+    const { privateKey: ec } = await generateKeyPair('ES256')
+    const agora = Math.floor(Date.now() / 1000)
+    const t = await new SignJWT({ scope: SCOPES_TODOS, client_id: 'c' }).setProtectedHeader({ alg: 'ES256', typ: 'at+jwt' })
+      .setIssuer(ISSUER).setAudience(AUDIENCE).setSubject('x').setIssuedAt(agora).setExpirationTime(agora + 300).sign(ec)
+    await assert.rejects(criarValidadorToken(opcoes(publica))(t), TokenInvalidoError)
+  })
+  test('token malformado, assinatura inválida e alg proibido → TokenInvalidoError', async () => {
+    const v = criarValidadorToken(opcoes(publica))
+    await assert.rejects(v('a.b'), TokenInvalidoError)
+    await assert.rejects(v(await emitir('ext-adm-A', { chave: chaveForjada })), TokenInvalidoError)
+  })
+  test('erro inesperado com JWKS (não-JOSE fora do provedor de chaves) NÃO vira token inválido', async () => {
+    // getKey devolve algo que faz o jose lançar TypeError interno ao verificar: erro inesperado, não de token.
+    const estranho = (async () => ({ nao: 'e uma chave' })) as any
+    const v = criarValidadorToken(opcoes(estranho))
+    const erro = await v(await tokenValido()).then(() => null, (e) => e)
+    assert.ok(erro, 'deve falhar')
+    assert.ok(!(erro instanceof TokenInvalidoError), `não deve ser TokenInvalidoError: ${erro?.constructor?.name}`)
+  })
+
+  describe('indisponibilidade do JWKS nunca vira token inválido', () => {
+    const srv = (corpo: string, status = 200) => new Promise<{ url: string; close: () => void }>((ok) => {
+      const s = criarHttpServer((_, r) => { r.writeHead(status, { 'content-type': 'application/json' }); r.end(corpo) })
+      s.listen(0, '127.0.0.1', () => ok({ url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/j`, close: () => s.close() }))
+    })
+    const cenarios: Array<[string, () => Promise<{ url: string; close: () => void }>, string]> = [
+      ['conexão recusada', async () => ({ url: 'http://127.0.0.1:1/j', close: () => undefined }), 'rede'],
+      ['HTTP 500', () => srv('erro', 500), 'resposta_invalida'],
+      ['corpo não-JSON', () => srv('não é json'), 'resposta_invalida'],
+      ['JWKS malformado', () => srv('{"keys":"x"}'), 'resposta_invalida'],
+      ['JWK inválida (sem parâmetros)', () => srv('{"keys":[{"kty":"RSA","kid":"k"}]}'), 'resposta_invalida'],
+    ]
+    for (const [nome, montar, causa] of cenarios) {
+      test(`${nome} → ChavesIndisponiveisError(${causa}); handler responde 503 e registra só a categoria`, async () => {
+        const f = await montar()
+        const internos: any[] = []
+        try {
+          const v = criarValidadorToken(opcoes(criarFonteChavesRemota(f.url, { timeoutMs: 400, cooldownMs: 1 })))
+          const erro = await v(await tokenValido()).then(() => null, (e) => e)
+          assert.ok(erro instanceof ChavesIndisponiveisError, `${nome}: ${erro?.constructor?.name}`)
+          assert.equal(erro.causa, causa)
+          const h = handlerBase({ validarToken: v, onErroInterno: (e) => internos.push(e) })
+          const s = createServer((q, r) => { void h(q, r) }); const url = await iniciar(s)
+          try {
+            const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await tokenValido()}` }, body: tools(1, 'consultar_conexao') })
+            assert.equal(res.status, 503)
+            assert.deepEqual(JSON.parse(await res.text()), { error: 'service_unavailable' })
+          } finally { s.close() }
+          assert.deepEqual(internos.map((e) => [e.etapa, e.tipo, e.causa]), [['chaves', 'ChavesIndisponiveisError', causa]])
+        } finally { f.close() }
+      })
+    }
+    test('JWKS vazio ou sem a chave (kid) → token inválido (401), pois o provedor respondeu', async () => {
+      const f = await srv('{"keys":[]}')
+      try {
+        const v = criarValidadorToken(opcoes(criarFonteChavesRemota(f.url, { timeoutMs: 400, cooldownMs: 1 })))
+        await assert.rejects(v(await tokenValido()), TokenInvalidoError)
+      } finally { f.close() }
+    })
+  })
+})
+
+describe('MCP-022 R2: limites numéricos inteiros, positivos e finitos', () => {
+  const invalidos: unknown[] = [NaN, Infinity, -Infinity, 0, -1, 1.5, '3', null, undefined, Number.MAX_SAFE_INTEGER + 2]
+  test('limitador de concorrência recusa valores inválidos (global e por chave)', () => {
+    for (const v of invalidos) {
+      assert.throws(() => criarLimitadorConcorrencia({ global: v as number, porChave: 1 }), /inteiro positivo/, `global=${String(v)}`)
+      assert.throws(() => criarLimitadorConcorrencia({ global: 1, porChave: v as number }), /inteiro positivo/, `porChave=${String(v)}`)
+    }
+    assert.throws(() => criarLimitadorConcorrencia(undefined as never))
+  })
+  test('rate limiter recusa limite, janela e maxChaves inválidos', () => {
+    for (const v of invalidos) {
+      assert.throws(() => criarRateLimiter({ limite: v as number, janelaMs: 1000 }), /inteiro positivo/, `limite=${String(v)}`)
+      assert.throws(() => criarRateLimiter({ limite: 1, janelaMs: v as number }), /inteiro positivo/, `janela=${String(v)}`)
+    }
+    for (const v of [NaN, Infinity, 0, -3, 2.5]) assert.throws(() => criarRateLimiter({ limite: 1, janelaMs: 1000, maxChaves: v }), /inteiro positivo/)
+  })
+  test('valores válidos continuam funcionando e limitando de fato', () => {
+    const l = criarLimitadorConcorrencia({ global: 2, porChave: 1 })
+    assert.ok(l.tentar('a')); assert.equal(l.tentar('a'), null); assert.ok(l.tentar('b')); assert.equal(l.tentar('c'), null)
+    const r = criarRateLimiter({ limite: 2, janelaMs: 1000 })
+    assert.deepEqual([r.consumir('k'), r.consumir('k')], [null, null]); assert.ok(r.consumir('k') !== null)
+  })
+  test('o handler recusa timeout e tamanho de corpo inválidos (falha fechada na criação)', () => {
+    for (const v of [NaN, Infinity, 0, -5, 1.5]) {
+      assert.throws(() => handlerBase({ timeoutToolMs: v }), /timeoutToolMs/)
+      assert.throws(() => handlerBase({ maxBodyBytes: v }), /maxBodyBytes/)
+    }
+  })
+})
+
+describe('MCP-022 R3: recurso (audience) coerente com o caminho atendido', () => {
+  test('somente /mcp, sem query nem fragmento', () => {
+    assert.doesNotThrow(() => validarRecursoMcp('https://mcp.exemplo/mcp'))
+    for (const ruim of ['https://mcp.exemplo', 'https://mcp.exemplo/', 'https://mcp.exemplo/api/mcp', 'https://mcp.exemplo/mcp/', 'https://mcp.exemplo/mcp?x=1', 'https://mcp.exemplo/mcp?', 'https://mcp.exemplo/mcp#f', 'não-url']) {
+      assert.throws(() => validarRecursoMcp(ruim), /mcp|URL/i, ruim)
+    }
+  })
+  test('configuração com audience incompatível é recusada (não silenciosamente aceita)', () => {
+    for (const aud of ['https://mcp.exemplo', 'https://mcp.exemplo/api/mcp', 'https://mcp.exemplo/mcp/']) {
+      assert.throws(() => carregarConfigMcpRemoto({ ...ENV_OK, MCP_OAUTH_AUDIENCE: aud }), /MCP_OAUTH_AUDIENCE|caminho/, aud)
+    }
+    assert.ok(carregarConfigMcpRemoto(ENV_OK).habilitado)
+  })
+  test('o handler recusa recursoUrl incompatível na criação', () => {
+    assert.throws(() => handlerBase({ recursoUrl: 'http://127.0.0.1:9/api/mcp' }), /recursoUrl/)
+    assert.throws(() => handlerBase({ recursoUrl: 'http://127.0.0.1:9' }), /recursoUrl/)
+  })
+  test('descoberta OAuth correta para a configuração válida: o desafio aponta para metadata que existe e devolve o mesmo resource', async () => {
+    const { res } = await rpc(null, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+    const desafio = res.headers.get('www-authenticate') ?? ''
+    const url = new URL(/resource_metadata="([^"]+)"/.exec(desafio)![1])
+    assert.equal(url.pathname, '/.well-known/oauth-protected-resource/mcp')
+    const doc: any = await (await fetch(`${base}${url.pathname}`)).json()
+    assert.equal(new URL(doc.resource).pathname, '/mcp')
+  })
+})
+
+describe('MCP-022 R4: observabilidade de falhas de vínculo e revogação', () => {
+  async function comStoreQuebrado(quebrar: 'revogacao' | 'vinculo') {
+    const internos: any[] = []; const eventos: EventoRequisicaoLog[] = []
+    const h = handlerBase({
+      revogacoes: { async estaRevogado() { if (quebrar === 'revogacao') throw new RangeError('SUBJECT-ext-adm-A tabela privada falhou'); return false } },
+      vinculos: { async resolver() { if (quebrar === 'vinculo') throw new SyntaxError('postgres://u:SENHA@db'); return 'adm-A' } },
+      onErroInterno: (e) => internos.push(e), onRequisicao: (e) => eventos.push(e),
+    })
+    const s = createServer((q, r) => { void h(q, r) }); const url = await iniciar(s)
+    try {
+      const t = await emitir('ext-adm-A')
+      const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${t}` }, body: tools(1, 'consultar_conexao') })
+      const txt = await res.text()
+      return { status: res.status, txt, internos, eventos, t, correlacao: res.headers.get('x-correlation-id') }
+    } finally { s.close() }
+  }
+  for (const quem of ['revogacao', 'vinculo'] as const) {
+    test(`falha do store de ${quem}: 503 genérico, causa por NOME de classe, correlação preservada, sem dados sensíveis`, async () => {
+      const r = await comStoreQuebrado(quem)
+      assert.equal(r.status, 503)
+      assert.deepEqual(JSON.parse(r.txt), { error: 'service_unavailable' })
+      assert.equal(r.internos.length, 1)
+      assert.equal(r.internos[0].etapa, quem)
+      assert.equal(r.internos[0].tipo, quem === 'revogacao' ? 'RangeError' : 'SyntaxError')
+      assert.equal(r.eventos.length, 1)
+      assert.deepEqual([r.eventos[0].status, r.eventos[0].categoria], [503, 'identidade_indisponivel'])
+      assert.match(r.eventos[0].principal ?? '', /^p_[0-9a-f]{24}$/)
+      // correlação: mesmo id no header, no evento da requisição e no evento interno
+      assert.equal(r.eventos[0].correlationId, r.correlacao)
+      assert.equal(r.internos[0].correlationId, r.correlacao)
+      assert.doesNotMatch(r.txt + JSON.stringify([r.internos, r.eventos]), new RegExp(`SUBJECT|SENHA|postgres|ext-adm|${r.t.slice(0, 25)}|Bearer`))
+    })
+  }
+  test('falha esperada de vínculo ausente (403) e revogado (401) não aciona o canal de erro interno', async () => {
+    const internos: any[] = []
+    const h = handlerBase({ vinculos: { async resolver() { return null } }, onErroInterno: (e) => internos.push(e) })
+    const s = createServer((q, r) => { void h(q, r) }); const url = await iniciar(s)
+    try {
+      const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(1, 'consultar_conexao') })
+      assert.equal(res.status, 403); await res.text(); assert.equal(internos.length, 0)
+    } finally { s.close() }
+  })
+})
+
+describe('MCP-022 R5: estabilidade (repetição determinística)', () => {
+  test('adulteração do cursor é sempre detectada, para qualquer valor do último caractere', async () => {
+    const t = await emitir('ext-adm-A')
+    for (let i = 0; i < 12; i++) {
+      const p1 = (await chamar(t, 'listar_campanhas', { page_size: 1 })).json.result.structuredContent
+      const [corpoC, assC] = (p1.next_cursor as string).split('.')
+      for (const i0 of [0, 1, 10, 20]) {
+        const cur = `${corpoC}.${assC.slice(0, i0)}${assC[i0] === 'A' ? 'B' : 'A'}${assC.slice(i0 + 1)}`
+        const r = (await chamar(t, 'listar_campanhas', { page_size: 1, cursor: cur })).json
+        assert.match(r.result?.content?.[0]?.text ?? '', /^INVALID_CURSOR:/)
+      }
+    }
+  })
+  test('esperarAte sincroniza por condição e estoura o teto quando ela nunca vale', async () => {
+    let n = 0
+    await esperarAte(() => ++n >= 3)
+    assert.equal(n, 3)
+    await assert.rejects(esperarAte(() => false, 30), /tempo limite/)
   })
 })

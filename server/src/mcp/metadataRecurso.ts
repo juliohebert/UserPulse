@@ -6,6 +6,21 @@
  */
 const BASE = '/.well-known/oauth-protected-resource'
 
+/** Único caminho atendido pelo handler MCP. */
+export const CAMINHO_MCP = '/mcp'
+
+/**
+ * O recurso (audience) precisa apontar para o caminho que o handler realmente atende,
+ * sem query nem fragmento; senão a descoberta OAuth anunciaria um recurso inexistente.
+ */
+export function validarRecursoMcp(recursoUrl: string, nome = 'recurso MCP'): void {
+  let url: URL
+  try { url = new URL(recursoUrl) } catch { throw new Error(`${nome} não é uma URL válida.`) }
+  if (url.pathname !== CAMINHO_MCP || url.search || url.hash || recursoUrl.endsWith('?')) {
+    throw new Error(`${nome} deve apontar para o caminho ${CAMINHO_MCP} (sem query nem fragmento), o único atendido pelo handler.`)
+  }
+}
+
 function caminhoDoRecurso(recursoUrl: string): string {
   const p = new URL(recursoUrl).pathname.replace(/\/+$/, '')
   return p === '' ? '' : p

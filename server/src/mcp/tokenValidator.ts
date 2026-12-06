@@ -13,7 +13,11 @@ export class TokenInvalidoError extends Error {
 
 /** Falha de infraestrutura ao obter chaves (JWKS fora do ar/timeout): falha fechada, mas distinguível de token ruim (503, não 401). */
 export class ChavesIndisponiveisError extends Error {
-  constructor() { super('Chaves de verificação indisponíveis.'); this.name = 'ChavesIndisponiveisError' }
+  /** Categoria da falha (sem detalhes do provedor): serve só a diagnóstico/alertas. */
+  readonly causa: 'timeout' | 'rede' | 'resposta_invalida'
+  constructor(causa: ChavesIndisponiveisError['causa'] = 'resposta_invalida') {
+    super('Chaves de verificação indisponíveis.'); this.name = 'ChavesIndisponiveisError'; this.causa = causa
+  }
 }
 
 export interface TokenValidado {
@@ -37,28 +41,84 @@ export interface OpcoesValidadorToken {
   agora?: () => number
 }
 
+function ehJwk(v: unknown): v is JWK {
+  return typeof v === 'object' && v !== null && typeof (v as JWK).kty === 'string'
+}
+
+/**
+ * Erros de CONFIGURAÇÃO da fonte de chaves aparecem na criação (no boot), não por requisição.
+ * Aceita: função de resolução (JWKS remoto/local), chave pública (CryptoKey/KeyObject) ou JWK pública.
+ * Recusa: string, segredo simétrico (HMAC nunca é permitido) e chave privada.
+ */
+function prepararFonteChaves(chaves: FonteChaves): { fonte: FonteChaves; estatica: boolean } {
+  if (typeof chaves === 'function') {
+    // Qualquer falha NÃO-JOSE dentro do provedor de chaves (rede, DNS, JWK malformada) é
+    // indisponibilidade do provedor — nunca "token inválido".
+    const resolver = chaves as JWTVerifyGetKey
+    const envolvida: JWTVerifyGetKey = async (header, token) => {
+      try { return await resolver(header, token) } catch (error) {
+        if (error instanceof errors.JWKSTimeout) throw new ChavesIndisponiveisError('timeout')
+        if (error instanceof errors.JWKSNoMatchingKey || error instanceof errors.JWKSMultipleMatchingKeys) throw error
+        if (error instanceof errors.JWKSInvalid) throw new ChavesIndisponiveisError('resposta_invalida')
+        if (error instanceof errors.JOSEError) {
+          throw error.code === 'ERR_JOSE_GENERIC' ? new ChavesIndisponiveisError('resposta_invalida') : error
+        }
+        throw new ChavesIndisponiveisError(error instanceof TypeError ? 'rede' : 'resposta_invalida')
+      }
+    }
+    return { fonte: envolvida, estatica: false }
+  }
+  const tipo = (chaves as { type?: string } | null)?.type
+  const publicaOk = typeof chaves === 'object' && chaves !== null && !(chaves instanceof Uint8Array)
+    && (tipo === 'public' || (ehJwk(chaves) && !('d' in chaves) && !('k' in chaves)))
+  if (!publicaOk) throw new Error('Fonte de chaves inválida: use JWKS, chave pública ou JWK pública (sem segredo simétrico/privada).')
+  return { fonte: chaves, estatica: true }
+}
+
+/**
+ * Só erros da biblioteca JOSE descrevem token ruim. Com chave estática validada na criação, um
+ * TypeError residual é incompatibilidade alg×chave dirigida pelo token (401). Com JWKS, erro não-JOSE
+ * é inesperado: propaga sem alteração (o handler responde 500 genérico), nunca vira 401.
+ */
+function classificarErroVerificacao(error: unknown, chaveEstatica: boolean): Error {
+  if (error instanceof TokenInvalidoError || error instanceof ChavesIndisponiveisError) return error
+  if (error instanceof errors.JWTExpired) return new TokenInvalidoError('expirado')
+  if (error instanceof errors.JWTClaimValidationFailed) {
+    return new TokenInvalidoError(error.claim === 'aud' ? 'audience' : error.claim === 'iss' ? 'issuer' : 'invalido')
+  }
+  if (error instanceof errors.JOSEError) return new TokenInvalidoError('invalido')
+  if (chaveEstatica && error instanceof TypeError) return new TokenInvalidoError('invalido')
+  return error instanceof Error ? error : new Error('erro desconhecido')
+}
+
 /**
  * Valida um access token JWT (RFC 9068) assinado com algoritmo assimétrico.
  * Nunca aceita HMAC nem "none"; exige typ at+jwt, iss, aud, exp, iat, sub.
  * Não decide autorização: só devolve claims já verificadas.
  */
 export function criarValidadorToken(opcoes: OpcoesValidadorToken) {
+  const chaves = prepararFonteChaves(opcoes.chaves)
   const vidaMax = opcoes.vidaMaximaSegundos ?? 3600
   const tolerancia = opcoes.toleranciaRelogioSegundos ?? 5
   return async function validar(token: string): Promise<TokenValidado> {
     if (typeof token !== 'string' || token.length === 0 || token.length > 8192) throw new TokenInvalidoError('invalido')
+    let payload: Record<string, unknown>
     try {
       const verificar = jwtVerify as unknown as (
         t: string, k: FonteChaves, o: Record<string, unknown>,
       ) => Promise<{ payload: Record<string, unknown> }>
-      const { payload } = await verificar(token, opcoes.chaves, {
+      ;({ payload } = await verificar(token, chaves.fonte, {
         issuer: opcoes.issuer,
         audience: opcoes.audience,
         algorithms: ['RS256', 'PS256', 'ES256', 'EdDSA'],
         typ: 'at+jwt',
         requiredClaims: ['sub', 'exp', 'iat', 'iss', 'aud', 'client_id'],
         clockTolerance: tolerancia,
-      })
+      }))
+    } catch (error) {
+      throw classificarErroVerificacao(error, chaves.estatica)
+    }
+    {
       const sub = payload.sub
       const exp = payload.exp
       const iat = payload.iat
@@ -82,17 +142,6 @@ export function criarValidadorToken(opcoes: OpcoesValidadorToken) {
         expiraEm: exp,
         emitidoEm: iat,
       }
-    } catch (error) {
-      if (error instanceof TokenInvalidoError) throw error
-      if (error instanceof errors.JWKSTimeout) throw new ChavesIndisponiveisError()
-      if (error instanceof errors.JWKSNoMatchingKey || error instanceof errors.JWKSMultipleMatchingKeys) throw new TokenInvalidoError('invalido')
-      // Demais JOSEError genéricos de getKey (HTTP != 200, JWKS malformado) = problema do provedor de chaves.
-      if (error instanceof errors.JOSEError && error.code === 'ERR_JOSE_GENERIC') throw new ChavesIndisponiveisError()
-      if (error instanceof errors.JWTExpired) throw new TokenInvalidoError('expirado')
-      if (error instanceof errors.JWTClaimValidationFailed) {
-        throw new TokenInvalidoError(error.claim === 'aud' ? 'audience' : error.claim === 'iss' ? 'issuer' : 'invalido')
-      }
-      throw new TokenInvalidoError('invalido')
     }
   }
 }
