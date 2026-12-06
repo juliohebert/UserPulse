@@ -20,6 +20,7 @@ import {
 const DIA_MS = 86_400_000
 const AGORA = new Date('2026-07-10T12:00:00Z')
 const FONTE_WIDGET = readFileSync(new URL('./widget.ts', import.meta.url), 'utf8')
+const FONTE_JORNADA_CONCLUSAO = readFileSync(new URL('../lib/jornadaConclusao.ts', import.meta.url), 'utf8') // REF-003
 const FONTE_WIDGET_JS = readFileSync(new URL('../../../web/public/widget.js', import.meta.url), 'utf8')
 const FONTE_SEED = readFileSync(new URL('../../prisma/seed.ts', import.meta.url), 'utf8')
 
@@ -65,9 +66,8 @@ describe('Campanha como etapa de Jornada e preview', () => {
   })
 
   test('contexto inválido não pode concluir etapa de outra Jornada ou Campanha', () => {
-    const inicio = FONTE_WIDGET.indexOf('async function concluirEtapaCampanhaEmTransacao')
-    const fim = FONTE_WIDGET.indexOf('export function ocultarTenantId')
-    const helper = FONTE_WIDGET.slice(inicio, fim)
+    const inicio = FONTE_JORNADA_CONCLUSAO.indexOf('async function concluirEtapaCampanhaEmTransacao')
+    const helper = FONTE_JORNADA_CONCLUSAO.slice(inicio)
     assert.match(helper, /bloco_id: jornada\.bloco_id/)
     assert.match(helper, /campanha_id: campanhaId/)
     assert.match(helper, /bloco: \{ jornada_id: jornada\.jornada_id, jornada: \{ tenant_id: tenantId, ativo: true \}/)
@@ -121,9 +121,9 @@ describe('idempotência contextual de Jornada', () => {
   })
 
   test('backend recalcula e faz upsert dos agregados', () => {
-    const inicio = FONTE_WIDGET.indexOf('async function sincronizarConclusoesJornadaEmTransacao')
-    const fim = FONTE_WIDGET.indexOf('function extrairContextoCampanhaJornada')
-    const helper = FONTE_WIDGET.slice(inicio, fim)
+    const inicio = FONTE_JORNADA_CONCLUSAO.indexOf('async function sincronizarConclusoesJornadaEmTransacao')
+    const fim = FONTE_JORNADA_CONCLUSAO.indexOf('function extrairContextoCampanhaJornada')
+    const helper = FONTE_JORNADA_CONCLUSAO.slice(inicio, fim)
     assert.match(helper, /tipo_evento: 'etapa_concluida'/)
     assert.match(helper, /tipo_evento: 'bloco_concluido'/)
     assert.match(helper, /tipo_evento: 'jornada_concluida'/)
