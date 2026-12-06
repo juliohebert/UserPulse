@@ -105,6 +105,8 @@ describe('RBAC — leitura de Campanhas/Tours/Jornadas exige VISUALIZAR (Fase 1)
   const casos: { nome: string; router: Router; method: string; path: string; modulo: ModuloPainel }[] = [
     { nome: 'GET /campanhas', router: campanhasRouter, method: 'get', path: '/', modulo: 'CAMPANHAS' },
     { nome: 'GET /campanhas/:id', router: campanhasRouter, method: 'get', path: '/:id', modulo: 'CAMPANHAS' },
+    // SAAS-005/A1: o dashboard devolve PII de respondentes — mesmo nível do CSV de respostas.
+    { nome: 'GET /dashboard/campanhas/:id', router: dashboardRouter, method: 'get', path: '/campanhas/:id', modulo: 'CAMPANHAS' },
     { nome: 'GET /tours', router: toursRouter, method: 'get', path: '/', modulo: 'TOURS' },
     { nome: 'GET /tours/:id', router: toursRouter, method: 'get', path: '/:id', modulo: 'TOURS' },
     { nome: 'GET /jornadas', router: jornadasRouter, method: 'get', path: '/', modulo: 'JORNADAS' },
@@ -144,11 +146,7 @@ describe('RBAC — leitura de Campanhas/Tours/Jornadas exige VISUALIZAR (Fase 1)
     })
   }
 
-  // Dashboard e widget público não fazem parte dos 4 módulos personalizáveis
-  // desta fase (regra fechada da tarefa) — continuam exatamente como antes.
-  test('GET /dashboard/campanhas/:id continua sem guard nenhum (fora do escopo da Fase 1)', () => {
-    assert.equal(guardsDaRota(dashboardRouter, 'get', '/campanhas/:id').length, 0)
-  })
+  // O dashboard entrou na matriz acima (SAAS-005/A1). O widget público não depende de adminUser/role.
   test('GET /widget/campanha (rota pública do widget) continua sem depender de adminUser/role', () => {
     assert.equal(guardsDaRota(widgetRouter, 'get', '/campanha').length, 0)
   })
