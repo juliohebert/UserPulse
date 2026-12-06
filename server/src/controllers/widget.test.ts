@@ -21,6 +21,7 @@ const DIA_MS = 86_400_000
 const AGORA = new Date('2026-07-10T12:00:00Z')
 const FONTE_WIDGET = readFileSync(new URL('./widget.ts', import.meta.url), 'utf8')
 const FONTE_JORNADA_CONCLUSAO = readFileSync(new URL('../lib/jornadaConclusao.ts', import.meta.url), 'utf8') // REF-003
+const FONTE_TOURS = readFileSync(new URL('./widget/tours.ts', import.meta.url), 'utf8') // REF-004
 const FONTE_WIDGET_JS = readFileSync(new URL('../../../web/public/widget.js', import.meta.url), 'utf8')
 const FONTE_SEED = readFileSync(new URL('../../prisma/seed.ts', import.meta.url), 'utf8')
 
@@ -132,9 +133,9 @@ describe('idempotência contextual de Jornada', () => {
   })
 
   test('candidatas de Tour não são filtradas pelas colunas legadas', () => {
-    const inicio = FONTE_WIDGET.indexOf('export async function buscarTourCandidatos')
-    const fim = FONTE_WIDGET.indexOf('export async function registrarEventoTour')
-    const controller = FONTE_WIDGET.slice(inicio, fim)
+    const inicio = FONTE_TOURS.indexOf('export async function buscarTourCandidatos')
+    const fim = FONTE_TOURS.indexOf('export async function registrarEventoTour')
+    const controller = FONTE_TOURS.slice(inicio, fim)
     assert.match(controller, /permite_autonomo: true/)
     assert.doesNotMatch(controller, /modo_identificacao:/)
   })
