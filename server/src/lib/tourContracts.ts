@@ -164,3 +164,24 @@ export function validarContextoExecucaoTour(input: {
   }
   return 'origem inválida.'
 }
+
+// ─── Idempotência de eventos de Tour (movido de controllers/widget.ts na REF-004; corpo idêntico) ───
+export function chaveEventoTour(input: { execucao_id: string; tipo_evento: string; passo_ordem?: number | null }): string {
+  return `${input.execucao_id}:${input.tipo_evento}:${input.passo_ordem ?? ''}`
+}
+
+export function contextoEventoTourCorresponde(
+  evento: { tour_id: string; tipo_evento: string; passo_ordem: number | null; usuario_id: string | null; execucao_id: string | null; origem: string | null; gatilho: string | null; jornada_id: string | null; bloco_id: string | null; etapa_id: string | null },
+  input: { tour_id: string; tipo_evento: string; passo_ordem?: number | null; usuario_id?: string | null; execucao_id: string; origem: string; gatilho?: string | null; jornada_id?: string | null; bloco_id?: string | null; etapa_id?: string | null },
+): boolean {
+  return evento.tour_id === input.tour_id
+    && evento.tipo_evento === input.tipo_evento
+    && evento.passo_ordem === (input.passo_ordem ?? null)
+    && evento.usuario_id === (input.usuario_id || null)
+    && evento.execucao_id === input.execucao_id
+    && evento.origem === input.origem
+    && evento.gatilho === (input.gatilho || null)
+    && evento.jornada_id === (input.jornada_id || null)
+    && evento.bloco_id === (input.bloco_id || null)
+    && evento.etapa_id === (input.etapa_id || null)
+}
