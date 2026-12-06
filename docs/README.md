@@ -2,7 +2,7 @@
 
 ## Base e escopo
 
-Índice para humanos e agentes. Consolidação baseada no GitHub `origin/main` SHA `f00247afdd5862fa4a3fb08726476ed4911da3f1`. A PR #203/commit `7aa650d` integra a correção de segmentação; PR #204 integrou a documentação consolidada. Esses merges não confirmam deploy/homologação.
+Índice para humanos e agentes. Base histórica da consolidação: `origin/main` SHA `6af8c70f8fffb0146e2c2ecef8847294e0472585` (PR #205 publica a documentação SAAS-001/002); a PR #203/commit `7aa650d` integra a correção de segmentação e a PR #204 integrou a documentação consolidada. Esses merges não confirmam deploy/homologação.
 
 ## Comece por aqui
 
@@ -35,6 +35,14 @@
 - [`integracoes/contratos-widget.md`](integracoes/contratos-widget.md): API, init/contexto, aliases, frequência e cache.
 - [`integracoes/quarkclinic.md`](integracoes/quarkclinic.md): QuarkClinic como integrador; separa dados do PO do que foi verificado no código UserPulse.
 - [`integracao-embed.md`](integracao-embed.md) e [`integracao-quarkclinic.md`](integracao-quarkclinic.md): guias preexistentes, preservados como exemplos/histórico.
+
+### MCP (discovery e preparação; nada implantado)
+
+Estado: discovery/especificação, protótipo local experimental, fachada de leitura validada com PostgreSQL sintético e base de MCP remoto com validação OAuth existem **fora da `main`**; o endpoint não está montado e não há Authorization Server nem Dots conectado. Ver o panorama em cada documento.
+
+- Discovery e segurança: [`visao-geral`](integracoes/mcp/visao-geral.md), [`arquitetura`](integracoes/mcp/arquitetura.md), [`segurança`](integracoes/mcp/seguranca.md), [`especificação MVP`](integracoes/mcp/especificacao-mvp.md), [`matriz de autorização`](integracoes/mcp/matriz-autorizacao.md), [`catálogo futuro`](integracoes/mcp/catalogo-ferramentas.md), [`plano de implementação`](integracoes/mcp/plano-implementacao.md) e [`plano de testes`](integracoes/mcp/plano-testes.md).
+- Protótipo e integração real: [`revisão do protótipo`](integracoes/mcp/revisao-prototipo.md) e [`plano de integração real`](integracoes/mcp/plano-integracao-real.md).
+- Base remota e auditoria: [`base OAuth/MCP remoto`](integracoes/mcp/base-oauth-mcp-remoto.md), [`auditoria MCP-008`](integracoes/mcp/auditoria-mcp-008.md), [`riscos`](integracoes/mcp/riscos-integracao-remota.md) e [`decisões OAuth pendentes`](integracoes/mcp/decisoes-oauth.md).
 
 ## Operação
 
