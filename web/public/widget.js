@@ -35,6 +35,9 @@
     scrollY: 0,
     bodyOverflow: '',
     feedbackId: null,
+    // Token de curta duração emitido pelo servidor junto com o feedback; autoriza
+    // SOMENTE o envio do telefone daquele feedback (ver lib/feedbackTelefoneToken).
+    telefoneToken: null,
     telefone: '',
     phoneSubmitting: false,
     phoneDone: false,
@@ -3830,6 +3833,7 @@
       .then(function (data) {
         state.submitted = true;
         state.feedbackId = (data && data.id) ? data.id : null;
+        state.telefoneToken = (data && data.telefone_token) ? data.telefone_token : null;
         if (data && data.etapa_concluida) concluirCampanhaJornadaAtual(data);
       })
       .catch(function (error) {
@@ -3942,7 +3946,7 @@
     fetch(apiUrl('/api/widget/feedback/' + state.feedbackId + '/telefone'), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ telefone_contato: telefone }),
+      body: JSON.stringify({ telefone_contato: telefone, telefone_token: state.telefoneToken }),
     })
       .then(function (response) {
         if (!response.ok) {
@@ -4083,7 +4087,7 @@
     state.submitted = false;
     state.error = '';
     state.visualizacaoRegistrada = false;
-    state.feedbackId = null;
+    state.feedbackId = null; state.telefoneToken = null;
     state.telefone = '';
     state.phoneSubmitting = false;
     state.phoneDone = false;
@@ -4380,7 +4384,7 @@
                state.submitted = false;
                state.error = '';
                state.visualizacaoRegistrada = false;
-               state.feedbackId = null;
+               state.feedbackId = null; state.telefoneToken = null;
                state.telefone = '';
                state.phoneSubmitting = false;
                state.phoneDone = false;
@@ -4459,7 +4463,7 @@
           state.submitted = false;
           state.error = '';
           state.visualizacaoRegistrada = false;
-          state.feedbackId = null;
+          state.feedbackId = null; state.telefoneToken = null;
           state.telefone = '';
           state.phoneSubmitting = false;
           state.phoneDone = false;
@@ -4553,7 +4557,7 @@
           state.submitted = false;
           state.error = '';
           state.visualizacaoRegistrada = false;
-          state.feedbackId = null;
+          state.feedbackId = null; state.telefoneToken = null;
           state.telefone = '';
           state.phoneSubmitting = false;
           state.phoneDone = false;
@@ -11954,7 +11958,7 @@
           state.submitted = false;
           state.error = '';
           state.visualizacaoRegistrada = false;
-          state.feedbackId = null;
+          state.feedbackId = null; state.telefoneToken = null;
           ensureStyles();
           resetRoot();
           state.open = true;

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
+import { emitirTokenTelefone, verificarTokenTelefone } from '../lib/feedbackTelefoneToken'
 import prisma from '../lib/prisma'
 import { resolverTenantPublico } from '../lib/tenantGuards'
 import { filtroRegrasCandidatas, chaveRegraExibicao } from '../lib/regrasExibicao'
@@ -1302,7 +1303,14 @@ export async function registrarFeedback(req: Request, res: Response) {
       return { feedback, conclusao: conclusao.aplicada, progresso: conclusao.progresso }
     })
 
-    res.status(201).json({ ...resultado.feedback, etapa_concluida: resultado.conclusao, ...(resultado.progresso ?? {}) })
+    // Token de curta duração que autoriza SOMENTE o PATCH de telefone deste feedback
+    // (SAAS-006). Sem segredo configurado, nenhum token é emitido (falha fechada).
+    const tokenTelefone = emitirTokenTelefone({ feedbackId: resultado.feedback.id, tenantId: resolucao.tenantId })
+    res.status(201).json({
+      ...resultado.feedback,
+      ...(tokenTelefone ? { telefone_token: tokenTelefone.token, telefone_token_expira_em: tokenTelefone.expira_em } : {}),
+      etapa_concluida: resultado.conclusao, ...(resultado.progresso ?? {}),
+    })
   } catch (err) {
     if (err instanceof Error && err.message.startsWith('Contexto de Jornada')) return res.status(400).json({ erro: err.message })
     console.error(err)
@@ -2077,10 +2085,20 @@ export async function registrarEventoJornada(req: Request, res: Response) {
   }
 }
 
+// PATCH /api/widget/feedback/:id/telefone — exige o token emitido por
+// registrarFeedback (lib/feedbackTelefoneToken). O UUID sozinho NÃO autoriza.
+// Toda recusa de autorização responde o mesmo 403 genérico (sem revelar se o
+// feedback existe, de qual tenant é, ou se o token expirou/foi adulterado).
+// Só telefone_contato é gravado; uso único via UPDATE condicional (atômico).
+const ERRO_NAO_AUTORIZADO = { erro: 'Não autorizado a alterar este feedback.' }
+
 export async function atualizarTelefone(req: Request, res: Response) {
   try {
     const id = String(req.params.id)
-    const { telefone_contato } = req.body
+    const { telefone_contato, telefone_token } = req.body ?? {}
+
+    const verificacao = verificarTokenTelefone(telefone_token, id)
+    if (!verificacao.ok) return res.status(403).json(ERRO_NAO_AUTORIZADO)
 
     const telefone = String(telefone_contato ?? '').trim()
     if (telefone.length > 20) {
@@ -2090,13 +2108,21 @@ export async function atualizarTelefone(req: Request, res: Response) {
       return res.status(400).json({ erro: 'telefone_contato é obrigatório.' })
     }
 
-    const feedback = await prisma.feedback.findUnique({ where: { id } })
-    if (!feedback) return res.status(404).json({ erro: 'Feedback não encontrado.' })
-
-    await prisma.feedback.update({
+    // O tenant do token precisa ser o dono real do feedback (via campanha).
+    const feedback = await prisma.feedback.findUnique({
       where: { id },
+      select: { id: true, campanha: { select: { tenant_id: true } } },
+    })
+    if (!feedback || feedback.campanha.tenant_id !== verificacao.tenantId) {
+      return res.status(403).json(ERRO_NAO_AUTORIZADO)
+    }
+
+    // Uso único e seguro contra concorrência: só grava se ainda não há telefone.
+    const { count } = await prisma.feedback.updateMany({
+      where: { id, telefone_contato: null },
       data: { telefone_contato: telefone },
     })
+    if (count === 0) return res.status(409).json({ erro: 'Telefone já informado para este feedback.' })
 
     res.json({ ok: true })
   } catch (err) {
