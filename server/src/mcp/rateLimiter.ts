@@ -1,5 +1,10 @@
+import { exigirInteiroPositivo } from './validacaoLimites'
+
 /** Janela fixa em memória (por processo). Suficiente para a base; produção multi-instância exige store compartilhado. */
 export function criarRateLimiter(opcoes: { limite: number; janelaMs: number; maxChaves?: number; agora?: () => number }) {
+  exigirInteiroPositivo(opcoes?.limite, 'limite de requisições')
+  exigirInteiroPositivo(opcoes?.janelaMs, 'janela do rate limit (ms)')
+  if (opcoes.maxChaves !== undefined) exigirInteiroPositivo(opcoes.maxChaves, 'máximo de chaves do rate limit')
   const agora = opcoes.agora ?? Date.now
   const maxChaves = opcoes.maxChaves ?? 10_000
   const janelas = new Map<string, { inicio: number; n: number }>()

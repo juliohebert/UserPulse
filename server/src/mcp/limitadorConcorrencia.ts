@@ -1,9 +1,13 @@
+import { exigirInteiroPositivo } from './validacaoLimites'
+
 /**
  * Limita execuções simultâneas (global e por chave). O slot só é liberado quando a
  * operação subjacente TERMINA, não quando o timeout responde ao cliente: assim
  * consultas lentas que continuam no banco não se acumulam sem limite.
  */
 export function criarLimitadorConcorrencia(opcoes: { global: number; porChave: number }) {
+  exigirInteiroPositivo(opcoes?.global, 'limite global de concorrência')
+  exigirInteiroPositivo(opcoes?.porChave, 'limite de concorrência por chave')
   let emVoo = 0
   const porChave = new Map<string, number>()
   return {
