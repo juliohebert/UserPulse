@@ -1,0 +1,848 @@
+/**
+ * MCP-008 — testes do MCP remoto com identidades/tokens 100% sintéticos.
+ * Sem banco, sem rede externa: servidor HTTP em 127.0.0.1:porta efêmera,
+ * JWKS local gerado em memória, repositório fake (a fachada é a real).
+ * Cliente independente: @modelcontextprotocol/client (pacote separado do server).
+ */
+import assert from 'node:assert/strict'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import { SignJWT, generateKeyPair, type CryptoKey } from 'jose'
+import {
+  criarMcpReadFacade,
+  type AdminMcpAtual,
+  type McpReadRepository,
+} from '../services/mcpReadFacade'
+import { carregarConfigMcpRemoto } from './config'
+import { criarHandlerMcpHttp, type EventoRequisicaoLog } from './httpHandler'
+import { criarRateLimiter } from './rateLimiter'
+import { criarValidadorToken } from './tokenValidator'
+
+const ISSUER = 'http://127.0.0.1:9/issuer-sintetico'
+const AUDIENCE = 'http://127.0.0.1:9/mcp'
+const SCOPES_TODOS = 'userpulse:connection:read userpulse:campaigns:read userpulse:campaigns:metrics:read'
+const CURSOR_SECRET = Uint8Array.from(Buffer.alloc(32, 7))
+const SEGREDO_LOG = Uint8Array.from(Buffer.alloc(32, 9))
+
+const TENANT_A = 'aaaaaaaa-0000-4000-8000-00000000000a'
+const TENANT_B = 'bbbbbbbb-0000-4000-8000-00000000000b'
+const CAMP_A1 = '11111111-1111-4111-8111-111111111111'
+const CAMP_A2 = '11111111-1111-4111-8111-111111111112'
+const CAMP_A3 = '11111111-1111-4111-8111-111111111113'
+const CAMP_B1 = '22222222-2222-4222-8222-222222222221'
+const AGORA = () => new Date()
+
+function admin(id: string, tenantId: string, role: AdminMcpAtual['role'], extra: Partial<AdminMcpAtual> = {}): AdminMcpAtual {
+  return { id, ativo: true, role, tenantId, permissoesPersonalizadas: false, permissoes: [], acessoOperacional: true, ...extra }
+}
+const ADMINS: Record<string, AdminMcpAtual> = {
+  'adm-A': admin('adm-A', TENANT_A, 'ADMIN'),
+  'edt-A': admin('edt-A', TENANT_A, 'EDITOR'),
+  'vwr-A': admin('vwr-A', TENANT_A, 'VIEWER'),
+  'sem-perm-A': admin('sem-perm-A', TENANT_A, 'ADMIN', { permissoesPersonalizadas: true, permissoes: [{ modulo: 'CAMPANHAS', nivel: 'NENHUM' }] }),
+  'inativo-A': admin('inativo-A', TENANT_A, 'ADMIN', { ativo: false }),
+  'bloqueado-A': admin('bloqueado-A', TENANT_A, 'ADMIN', { acessoOperacional: false }),
+  'adm-B': admin('adm-B', TENANT_B, 'ADMIN'),
+}
+
+const linhas = (tenant: string, ids: string[]) => ids.map((id, i) => ({
+  id, tenant, status: 'ATIVA' as const, data_inicio: null, data_fim: null, feedback_habilitado: true,
+  criado_em: new Date(Date.UTC(2026, 10, 1 + i)),
+}))
+const CAMPANHAS = [...linhas(TENANT_A, [CAMP_A1, CAMP_A2, CAMP_A3]), ...linhas(TENANT_B, [CAMP_B1])]
+const consultasPrincipaisPorTenant: string[] = []
+
+const repo: McpReadRepository = {
+  async buscarAdminAtual(id) { return ADMINS[id] ?? null },
+  async listarCampanhasTenant({ tenantId, status, take, depoisDe }) {
+    consultasPrincipaisPorTenant.push(tenantId)
+    return CAMPANHAS
+      .filter((c) => c.tenant === tenantId && (!status || c.status === status))
+      .sort((a, b) => b.criado_em.getTime() - a.criado_em.getTime() || (a.id < b.id ? 1 : -1))
+      .filter((c) => !depoisDe || c.criado_em < depoisDe.criadoEm || (c.criado_em.getTime() === depoisDe.criadoEm.getTime() && c.id < depoisDe.id))
+      .slice(0, take)
+      .map(({ tenant: _t, ...c }) => c)
+  },
+  async buscarCampanhaTenant(id, tenantId) {
+    const c = CAMPANHAS.find((x) => x.id === id && x.tenant === tenantId)
+    return c ? { id: c.id, feedback_habilitado: true, tipo_avaliacao_feedback: 'nps' } : null
+  },
+  async agregarIndicadoresCampanha() {
+    return { visualizacoes: 100, cliquesCta: 25, confirmacoesLeitura: 10, respostasNpsPorNota: { 10: 3, 9: 1, 6: 1 } }
+  },
+}
+
+// Vínculos e revogações sintéticos (as implementações reais dependem de decisão do PO).
+const vinculos = new Map<string, string>([
+  [`${ISSUER}|ext-adm-A`, 'adm-A'], [`${ISSUER}|ext-edt-A`, 'edt-A'], [`${ISSUER}|ext-vwr-A`, 'vwr-A'],
+  [`${ISSUER}|ext-sem-perm-A`, 'sem-perm-A'], [`${ISSUER}|ext-inativo-A`, 'inativo-A'],
+  [`${ISSUER}|ext-bloqueado-A`, 'bloqueado-A'], [`${ISSUER}|ext-adm-B`, 'adm-B'],
+  // 'ext-sem-vinculo' deliberadamente ausente
+])
+const revogados = new Set<string>()
+
+let privada: CryptoKey
+let publica: CryptoKey
+let chaveForjada: CryptoKey
+let servidor: Server
+let base: string
+const logs: EventoRequisicaoLog[] = []
+const logsTool: unknown[] = []
+
+async function emitir(sub: string, opcoes: {
+  scope?: string; semClientId?: boolean; clientId?: string; aud?: string; iss?: string; expSeg?: number; iatSeg?: number; chave?: CryptoKey; typ?: string; jti?: string
+} = {}): Promise<string> {
+  const agora = Math.floor(Date.now() / 1000)
+  return new SignJWT({ scope: opcoes.scope ?? SCOPES_TODOS, ...(opcoes.semClientId ? {} : { client_id: opcoes.clientId ?? 'cliente-sintetico' }) })
+    .setProtectedHeader({ alg: 'RS256', typ: opcoes.typ ?? 'at+jwt', ...(opcoes.kid ? { kid: opcoes.kid } : {}) })
+    .setIssuer(opcoes.iss ?? ISSUER)
+    .setAudience(opcoes.aud ?? AUDIENCE)
+    .setSubject(sub)
+    .setJti(opcoes.jti ?? `jti-${Math.random().toString(36).slice(2)}`)
+    .setIssuedAt(opcoes.iatSeg ?? agora)
+    .setExpirationTime(opcoes.expSeg ?? agora + 300)
+    .sign(opcoes.chave ?? privada)
+}
+
+const HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }
+async function rpc(token: string | null, body: unknown, extra: Record<string, string> = {}) {
+  const res = await fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { ...HEADERS, ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra },
+    body: JSON.stringify(body),
+  })
+  const texto = await res.text()
+  // Tráfego legado (2025) responde em SSE; extrai o JSON da linha `data:`.
+  const bruto = res.headers.get('content-type')?.includes('text/event-stream')
+    ? (texto.split('\n').find((l) => l.startsWith('data:'))?.slice(5).trim() ?? '')
+    : texto
+  let json: any = null
+  try { json = JSON.parse(bruto) } catch { /* corpo não JSON */ }
+  return { res, texto, json }
+}
+const chamar = (token: string, name: string, args: unknown = {}, id = 1) =>
+  rpc(token, { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })
+
+async function cliente(token: string) {
+  const c = new Client({ name: 'cliente-independente-teste', version: '1.0.0' })
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { authProvider: { token: async () => token } }))
+  return c
+}
+
+function montarServidor(opcoes: { limite?: number } = {}) {
+  const validarToken = criarValidadorToken({ issuer: ISSUER, audience: AUDIENCE, chaves: publica })
+  const handler = criarHandlerMcpHttp({
+    facade: criarMcpReadFacade(repo, { cursorSecret: CURSOR_SECRET, now: AGORA }),
+    validarToken,
+    vinculos: { async resolver(iss, sub) { return vinculos.get(`${iss}|${sub}`) ?? null } },
+    revogacoes: { async estaRevogado({ jti, subject }) { return (jti !== null && revogados.has(jti)) || revogados.has(`sub:${subject}`) } },
+    recursoUrl: AUDIENCE, segredoPseudonimo: SEGREDO_LOG,
+    authorizationServers: [ISSUER],
+    scopesSuportados: SCOPES_TODOS.split(' '),
+    hostsPermitidos: ['127.0.0.1', 'localhost'],
+    originsPermitidas: [],
+    limitePorPrincipal: criarRateLimiter({ limite: opcoes.limite ?? 1000, janelaMs: 60_000 }),
+    limitePorOrigemRede: criarRateLimiter({ limite: 100_000, janelaMs: 60_000 }),
+    onRequisicao: (e) => logs.push(e),
+    onTool: (e) => logsTool.push(e),
+  })
+  return createServer((req, res) => { void handler(req, res) })
+}
+
+async function iniciar(s: Server): Promise<string> {
+  await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok))
+  return `http://127.0.0.1:${(s.address() as AddressInfo).port}`
+}
+
+before(async () => {
+  ;({ privateKey: privada, publicKey: publica } = await generateKeyPair('RS256'))
+  ;({ privateKey: chaveForjada } = await generateKeyPair('RS256'))
+  servidor = montarServidor()
+  base = await iniciar(servidor)
+})
+after(() => { servidor.close() })
+
+const PII = /@|\bnome\b|\bemail\b|\btelefone\b|observacao|contexto|comentario|tenant_id|tenantId|aaaaaaaa-0000|bbbbbbbb-0000|adm-A|adm-B|ext-/i
+
+describe('1. Negociação do protocolo MCP', () => {
+  test('cliente MCP independente conecta, lista 3 tools somente leitura e executa', async () => {
+    const c = await cliente(await emitir('ext-adm-A'))
+    try {
+      const { tools } = await c.listTools()
+      assert.deepEqual(tools.map((t) => t.name).sort(), ['consultar_conexao', 'consultar_indicadores_campanha', 'listar_campanhas'])
+      for (const t of tools) assert.equal(t.annotations?.readOnlyHint, true)
+      const r = await c.callTool({ name: 'consultar_conexao', arguments: {} })
+      assert.equal(r.isError, false)
+      assert.deepEqual((r.structuredContent as any).ferramentas_disponiveis.sort(),
+        ['consultar_conexao', 'consultar_indicadores_campanha', 'listar_campanhas'])
+    } finally { await c.close() }
+  })
+
+  test('initialize legado (2025-06-18) é negociado sem sessão persistente', async () => {
+    const { res, json } = await rpc(await emitir('ext-adm-A'), {
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'raw', version: '1' } },
+    })
+    assert.equal(res.status, 200)
+    assert.equal(json.result.serverInfo.name, 'userpulse-mcp')
+    assert.equal(res.headers.get('mcp-session-id'), null)
+  })
+
+  test('GET/DELETE em /mcp são recusados (sem sessão/stream)', async () => {
+    for (const method of ['GET', 'DELETE']) {
+      const res = await fetch(`${base}/mcp`, { method, headers: { authorization: `Bearer ${await emitir('ext-adm-A')}` } })
+      assert.equal(res.status, 405)
+    }
+  })
+
+  test('metadata de recurso protegido (RFC 9728) é público e sem segredo', async () => {
+    const res = await fetch(`${base}/.well-known/oauth-protected-resource`)
+    assert.equal(res.status, 200)
+    const j: any = await res.json()
+    assert.equal(j.resource, AUDIENCE)
+    assert.deepEqual(j.authorization_servers, [ISSUER])
+    assert.deepEqual(j.bearer_methods_supported, ['header'])
+  })
+})
+
+describe('2/3. Autenticação, token expirado/inválido/audience', () => {
+  const corpo = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }
+  const semAuth = async (r: Promise<{ res: Response; json: any }>) => {
+    const { res, json } = await r
+    assert.equal(res.status, 401)
+    assert.match(res.headers.get('www-authenticate') ?? '', /^Bearer resource_metadata="/)
+    assert.deepEqual(json, { error: 'unauthorized' }) // sem detalhe do motivo
+  }
+
+  test('sem Authorization → 401 com desafio', async () => semAuth(rpc(null, corpo)))
+  test('esquema não-Bearer / cookie admin não é credencial', async () => {
+    await semAuth(rpc(null, corpo, { authorization: 'Basic abc' }))
+    await semAuth(rpc(null, corpo, { cookie: 'up_admin_session=qualquer' }))
+  })
+  test('token em query string é ignorado', async () => {
+    const t = await emitir('ext-adm-A')
+    const res = await fetch(`${base}/mcp?access_token=${t}`, { method: 'POST', headers: HEADERS, body: JSON.stringify(corpo) })
+    assert.equal(res.status, 401)
+  })
+  test('token malformado → 401', async () => semAuth(rpc('nao.e.jwt', corpo)))
+  test('assinatura forjada (outra chave) → 401', async () => semAuth(rpc(await emitir('ext-adm-A', { chave: chaveForjada }), corpo)))
+  test('alg none → 401', async () => {
+    const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const agora = Math.floor(Date.now() / 1000)
+    const t = `${b({ alg: 'none', typ: 'at+jwt' })}.${b({ iss: ISSUER, aud: AUDIENCE, sub: 'ext-adm-A', iat: agora, exp: agora + 300, scope: SCOPES_TODOS })}.`
+    await semAuth(rpc(t, corpo))
+  })
+  test('HS256 assinado com a chave pública como segredo (confusão de algoritmo) → 401', async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    const t = await new SignJWT({ scope: SCOPES_TODOS }).setProtectedHeader({ alg: 'HS256', typ: 'at+jwt' })
+      .setIssuer(ISSUER).setAudience(AUDIENCE).setSubject('ext-adm-A').setIssuedAt(agora).setExpirationTime(agora + 300)
+      .sign(new TextEncoder().encode('segredo-sintetico-de-32-bytes-ou-mais!!'))
+    await semAuth(rpc(t, corpo))
+  })
+  test('token expirado → 401', async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    await semAuth(rpc(await emitir('ext-adm-A', { iatSeg: agora - 600, expSeg: agora - 300 }), corpo))
+  })
+  test('audience incorreta → 401', async () => semAuth(rpc(await emitir('ext-adm-A', { aud: 'http://127.0.0.1:9/outro-recurso' }), corpo)))
+  test('issuer incorreto → 401', async () => semAuth(rpc(await emitir('ext-adm-A', { iss: 'http://127.0.0.1:9/outro-issuer' }), corpo)))
+  test('typ diferente de at+jwt (ex.: id_token) → 401', async () => semAuth(rpc(await emitir('ext-adm-A', { typ: 'JWT' }), corpo)))
+  test('token com vida acima do teto (24h) → 401', async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    await semAuth(rpc(await emitir('ext-adm-A', { expSeg: agora + 86_400 }), corpo))
+  })
+  test('client_id ausente/vazio → 401 (perfil de token)', async () => {
+    await semAuth(rpc(await emitir('ext-adm-A', { semClientId: true }), corpo))
+    await semAuth(rpc(await emitir('ext-adm-A', { clientId: '  ' }), corpo))
+  })
+  test('iat no futuro (além da tolerância) → 401; exp <= iat → 401', async () => {
+    const agora = Math.floor(Date.now() / 1000)
+    await semAuth(rpc(await emitir('ext-adm-A', { iatSeg: agora + 600, expSeg: agora + 900 }), corpo))
+    await semAuth(rpc(await emitir('ext-adm-A', { iatSeg: agora, expSeg: agora }), corpo))
+  })
+  test('claims do cliente nos argumentos não viram identidade: tenant_id é rejeitado', async () => {
+    const { json } = await chamar(await emitir('ext-adm-A'), 'listar_campanhas', { tenant_id: TENANT_B })
+    assert.ok(json.error || json.result?.isError, 'argumento extra deve ser recusado')
+  })
+})
+
+describe('4. Scope insuficiente', () => {
+  test('sem scope mínimo (connection:read) → 403 insufficient_scope', async () => {
+    const { res } = await rpc(await emitir('ext-adm-A', { scope: 'userpulse:campaigns:read' }), { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+    assert.equal(res.status, 403)
+    assert.match(res.headers.get('www-authenticate') ?? '', /error="insufficient_scope"/)
+  })
+  test('scope de campanhas ausente → INSUFFICIENT_SCOPE na tool (RBAC não substitui scope)', async () => {
+    const t = await emitir('ext-adm-A', { scope: 'userpulse:connection:read' })
+    const { json } = await chamar(t, 'listar_campanhas')
+    assert.equal(json.result.isError, true)
+    assert.match(json.result.content[0].text, /^INSUFFICIENT_SCOPE:/)
+    const r2 = await chamar(t, 'consultar_indicadores_campanha', { campaign_id: CAMP_A1 })
+    assert.match(r2.json.result.content[0].text, /^INSUFFICIENT_SCOPE:/)
+  })
+  test('consultar_conexao só anuncia as tools que o scope permite', async () => {
+    const { json } = await chamar(await emitir('ext-adm-A', { scope: 'userpulse:connection:read userpulse:campaigns:read' }), 'consultar_conexao')
+    assert.deepEqual(json.result.structuredContent.ferramentas_disponiveis, ['consultar_conexao', 'listar_campanhas'])
+  })
+})
+
+describe('5. AdminUser inexistente/inativo e vínculo de identidade', () => {
+  test('identidade externa sem vínculo aprovado → 403 (nunca por e-mail)', async () => {
+    const { res } = await rpc(await emitir('ext-sem-vinculo'), { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} })
+    assert.equal(res.status, 403)
+  })
+  test('vínculo aponta para AdminUser inexistente → UNAUTHENTICATED', async () => {
+    vinculos.set(`${ISSUER}|ext-fantasma`, 'nao-existe')
+    const { json } = await chamar(await emitir('ext-fantasma'), 'listar_campanhas')
+    assert.match(json.result.content[0].text, /^UNAUTHENTICATED:/)
+  })
+  test('AdminUser inativo → UNAUTHENTICATED em todas as tools', async () => {
+    const t = await emitir('ext-inativo-A')
+    for (const [tool, args] of [['consultar_conexao', {}], ['listar_campanhas', {}], ['consultar_indicadores_campanha', { campaign_id: CAMP_A1 }]] as const) {
+      const { json } = await chamar(t, tool, args)
+      assert.match(json.result.content[0].text, /^UNAUTHENTICATED:/, tool)
+    }
+  })
+  test('tenant sem acesso operacional → OPERATIONAL_ACCESS_BLOCKED', async () => {
+    const { json } = await chamar(await emitir('ext-bloqueado-A'), 'listar_campanhas')
+    assert.match(json.result.content[0].text, /^OPERATIONAL_ACCESS_BLOCKED:/)
+  })
+})
+
+describe('6/7/8. Isolamento entre tenants e RBAC', () => {
+  test('cada identidade só vê o próprio tenant', async () => {
+    const a = (await chamar(await emitir('ext-adm-A'), 'listar_campanhas')).json.result.structuredContent
+    const b = (await chamar(await emitir('ext-adm-B'), 'listar_campanhas')).json.result.structuredContent
+    assert.deepEqual(a.items.map((i: any) => i.campaign_id).sort(), [CAMP_A1, CAMP_A2, CAMP_A3])
+    assert.deepEqual(b.items.map((i: any) => i.campaign_id), [CAMP_B1])
+  })
+  test('campanha de outro tenant → RESOURCE_NOT_FOUND (indistinguível de inexistente)', async () => {
+    const t = await emitir('ext-adm-A')
+    const estranha = (await chamar(t, 'consultar_indicadores_campanha', { campaign_id: CAMP_B1 })).json.result
+    const inexistente = (await chamar(t, 'consultar_indicadores_campanha', { campaign_id: '33333333-3333-4333-8333-333333333333' })).json.result
+    assert.equal(estranha.isError, true)
+    assert.deepEqual(estranha.content, inexistente.content)
+    assert.match(estranha.content[0].text, /^RESOURCE_NOT_FOUND:/)
+  })
+  test('ADMIN, EDITOR e VIEWER (permissões padrão) leem; só leitura para todos', async () => {
+    for (const sub of ['ext-adm-A', 'ext-edt-A', 'ext-vwr-A']) {
+      const r = (await chamar(await emitir(sub), 'consultar_indicadores_campanha', { campaign_id: CAMP_A1 })).json.result
+      assert.equal(r.isError, false, sub)
+      assert.equal(r.structuredContent.visualizacoes_registradas, 100)
+    }
+  })
+  test('ADMIN com permissão personalizada CAMPANHAS=NENHUM é negado (CAMPANHAS:VISUALIZAR obrigatório)', async () => {
+    const t = await emitir('ext-sem-perm-A')
+    for (const [tool, args] of [['listar_campanhas', {}], ['consultar_indicadores_campanha', { campaign_id: CAMP_A1 }]] as const) {
+      const { json } = await chamar(t, tool, args)
+      assert.match(json.result.content[0].text, /^FORBIDDEN:/, tool)
+    }
+  })
+  test('a consulta de dados usa o tenant do AdminUser, nunca outro valor', () => {
+    assert.ok(consultasPrincipaisPorTenant.length > 0)
+    for (const t of consultasPrincipaisPorTenant) assert.ok([TENANT_A, TENANT_B].includes(t))
+  })
+  test('mudança de RBAC/desativação vale na próxima chamada com o mesmo token', async () => {
+    vinculos.set(`${ISSUER}|ext-dinamico`, 'dinamico')
+    ADMINS.dinamico = admin('dinamico', TENANT_A, 'ADMIN')
+    const t = await emitir('ext-dinamico')
+    assert.equal((await chamar(t, 'listar_campanhas')).json.result.isError, false)
+    ADMINS.dinamico = { ...ADMINS.dinamico, ativo: false }
+    assert.match((await chamar(t, 'listar_campanhas')).json.result.content[0].text, /^UNAUTHENTICATED:/)
+  })
+})
+
+describe('9. Paginação e parâmetros inválidos', () => {
+  test('paginação por cursor assinado percorre todas as campanhas sem repetir', async () => {
+    const t = await emitir('ext-adm-A')
+    const p1 = (await chamar(t, 'listar_campanhas', { page_size: 2 })).json.result.structuredContent
+    assert.equal(p1.items.length, 2); assert.equal(p1.has_more, true); assert.ok(p1.next_cursor)
+    const p2 = (await chamar(t, 'listar_campanhas', { page_size: 2, cursor: p1.next_cursor })).json.result.structuredContent
+    assert.equal(p2.items.length, 1); assert.equal(p2.has_more, false)
+    const ids = [...p1.items, ...p2.items].map((i: any) => i.campaign_id)
+    assert.equal(new Set(ids).size, 3)
+  })
+  test('cursor de outro usuário/tenant e cursor adulterado → INVALID_CURSOR', async () => {
+    const p1 = (await chamar(await emitir('ext-adm-A'), 'listar_campanhas', { page_size: 1 })).json.result.structuredContent
+    const outro = (await chamar(await emitir('ext-edt-A'), 'listar_campanhas', { page_size: 1, cursor: p1.next_cursor })).json.result
+    assert.match(outro.content[0].text, /^INVALID_CURSOR:/)
+    const adulterado = p1.next_cursor.replace(/.$/, (c: string) => (c === 'A' ? 'B' : 'A'))
+    const r = (await chamar(await emitir('ext-adm-A'), 'listar_campanhas', { page_size: 1, cursor: adulterado })).json
+    assert.ok(r.error || /INVALID_CURSOR/.test(r.result?.content?.[0]?.text ?? ''))
+  })
+  test('parâmetros inválidos são recusados sem vazar detalhes internos', async () => {
+    const t = await emitir('ext-adm-A')
+    const invalidos: Array<[string, unknown]> = [
+      ['listar_campanhas', { page_size: 0 }], ['listar_campanhas', { page_size: 51 }], ['listar_campanhas', { page_size: 1.5 }],
+      ['listar_campanhas', { status: 'EXCLUIDA' }], ['listar_campanhas', { cursor: '' }], ['listar_campanhas', { extra: 1 }],
+      ['consultar_indicadores_campanha', {}], ['consultar_indicadores_campanha', { campaign_id: 'nao-uuid' }],
+      ['consultar_indicadores_campanha', { campaign_id: CAMP_A1, inicio: '2026-01-01' }],
+      ['consultar_indicadores_campanha', { campaign_id: CAMP_A1, inicio: '2024-01-01T00:00:00Z', fim: '2026-01-01T00:00:00Z' }],
+      ['consultar_indicadores_campanha', { campaign_id: CAMP_A1, fim: '2999-01-01T00:00:00Z' }],
+      ['consultar_indicadores_campanha', { campaign_id: CAMP_A1, inicio: '2026-02-01T00:00:00Z', fim: '2026-01-01T00:00:00Z' }],
+      ['consultar_indicadores_campanha', { campaign_id: CAMP_A1, incluir_super_usuario: true }],
+    ]
+    for (const [tool, args] of invalidos) {
+      const { json, res } = await chamar(t, tool, args)
+      assert.equal(res.status, 200)
+      assert.ok(json.error || json.result?.isError, `${tool} ${JSON.stringify(args)} deveria falhar`)
+      assert.doesNotMatch(JSON.stringify(json), /prisma|stack|at \w+ \(|node_modules/i)
+    }
+  })
+  test('tool inexistente e método inexistente → erro JSON-RPC', async () => {
+    const t = await emitir('ext-adm-A')
+    assert.ok((await chamar(t, 'apagar_campanha', { campaign_id: CAMP_A1 })).json.error)
+    assert.ok((await rpc(t, { jsonrpc: '2.0', id: 1, method: 'resources/read', params: { uri: 'file:///etc/passwd' } })).json.error)
+  })
+  test('corpo acima do limite → 413; JSON inválido → erro sem stack', async () => {
+    const t = await emitir('ext-adm-A')
+    const grande = await fetch(`${base}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${t}` }, body: 'x'.repeat(200_000) })
+    assert.equal(grande.status, 413)
+    const ruim = await fetch(`${base}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${t}` }, body: '{nao-json' })
+    assert.ok(ruim.status >= 400 && ruim.status < 500)
+    assert.doesNotMatch(await ruim.text(), /at \w+ \(|node_modules/)
+  })
+})
+
+describe('10. Respostas sem informações pessoais', () => {
+  test('nenhuma resposta de tool contém PII, tenant_id, IDs de AdminUser ou subjects externos', async () => {
+    const t = await emitir('ext-adm-A')
+    const textos = [
+      (await chamar(t, 'consultar_conexao')).texto,
+      (await chamar(t, 'listar_campanhas')).texto,
+      (await chamar(t, 'consultar_indicadores_campanha', { campaign_id: CAMP_A1 })).texto,
+      (await chamar(t, 'consultar_indicadores_campanha', { campaign_id: CAMP_B1 })).texto,
+    ]
+    for (const txt of textos) assert.doesNotMatch(txt, PII, txt)
+  })
+  test('indicadores têm somente os campos agregados do contrato', async () => {
+    const r = (await chamar(await emitir('ext-adm-A'), 'consultar_indicadores_campanha', { campaign_id: CAMP_A1 })).json.result.structuredContent
+    assert.deepEqual(Object.keys(r).sort(), ['campaign_id', 'cliques_cta', 'confirmacoes_leitura', 'feedback_nps', 'periodo', 'taxa_clique_pct', 'visualizacoes_registradas'])
+    assert.equal(r.taxa_clique_pct, 25)
+    assert.equal(r.feedback_nps.respostas, 5)
+  })
+  test('logs não contêm token, subject nem IDs reais', async () => {
+    const t = await emitir('ext-adm-A')
+    await chamar(t, 'listar_campanhas')
+    const dump = JSON.stringify([logs, logsTool])
+    assert.doesNotMatch(dump, new RegExp(t.slice(0, 20)))
+    assert.doesNotMatch(dump, /ext-adm|adm-A|Bearer|aaaaaaaa-0000/)
+    assert.ok(logs.some((l) => l.principal?.startsWith('p_')))
+  })
+  test('erro interno inesperado vira INTERNAL_ERROR genérico', async () => {
+    const quebrado = montarServidorComRepoQuebrado()
+    const url = await iniciar(quebrado)
+    try {
+      const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'listar_campanhas', arguments: {} } }) })
+      const txt = await res.text()
+      assert.match(txt, /INTERNAL_ERROR/)
+      assert.doesNotMatch(txt, /senha-do-banco|postgres:\/\//)
+    } finally { quebrado.close() }
+  })
+})
+
+function montarServidorComRepoQuebrado() {
+  const quebrado: McpReadRepository = { ...repo, async listarCampanhasTenant() { throw new Error('conexão postgres://u:senha-do-banco@host falhou') } }
+  const handler = criarHandlerMcpHttp({
+    facade: criarMcpReadFacade(quebrado, { cursorSecret: CURSOR_SECRET }),
+    validarToken: criarValidadorToken({ issuer: ISSUER, audience: AUDIENCE, chaves: publica }),
+    vinculos: { async resolver(iss, sub) { return vinculos.get(`${iss}|${sub}`) ?? null } },
+    revogacoes: { async estaRevogado() { return false } },
+    recursoUrl: AUDIENCE, segredoPseudonimo: SEGREDO_LOG, authorizationServers: [ISSUER], scopesSuportados: [],
+    hostsPermitidos: ['127.0.0.1'], originsPermitidas: [],
+    limitePorPrincipal: criarRateLimiter({ limite: 100, janelaMs: 60_000 }),
+    limitePorOrigemRede: criarRateLimiter({ limite: 100, janelaMs: 60_000 }),
+  })
+  return createServer((req, res) => { void handler(req, res) })
+}
+
+describe('11. Revogação simulada', () => {
+  test('revogar o jti bloqueia o token imediatamente; outros tokens do usuário seguem válidos', async () => {
+    const t = await emitir('ext-adm-A', { jti: 'jti-revogavel' })
+    assert.equal((await chamar(t, 'consultar_conexao')).res.status, 200)
+    revogados.add('jti-revogavel')
+    const { res } = await chamar(t, 'consultar_conexao')
+    assert.equal(res.status, 401)
+    assert.equal((await chamar(await emitir('ext-adm-A'), 'consultar_conexao')).res.status, 200)
+  })
+  test('revogar o grant do subject bloqueia todos os tokens dele', async () => {
+    const t = await emitir('ext-edt-A')
+    revogados.add('sub:ext-edt-A')
+    assert.equal((await chamar(t, 'consultar_conexao')).res.status, 401)
+    revogados.delete('sub:ext-edt-A')
+  })
+  test('falha no store de revogação/vínculo falha fechada (503, sem dados)', async () => {
+    const h = criarHandlerMcpHttp({
+      facade: criarMcpReadFacade(repo, { cursorSecret: CURSOR_SECRET }),
+      validarToken: criarValidadorToken({ issuer: ISSUER, audience: AUDIENCE, chaves: publica }),
+      vinculos: { async resolver() { throw new Error('store indisponível') } },
+      revogacoes: { async estaRevogado() { return false } },
+      recursoUrl: AUDIENCE, segredoPseudonimo: SEGREDO_LOG, authorizationServers: [ISSUER], scopesSuportados: [],
+      hostsPermitidos: ['127.0.0.1'], originsPermitidas: [],
+      limitePorPrincipal: criarRateLimiter({ limite: 100, janelaMs: 60_000 }),
+      limitePorOrigemRede: criarRateLimiter({ limite: 100, janelaMs: 60_000 }),
+    })
+    const s = createServer((req, res) => { void h(req, res) })
+    const url = await iniciar(s)
+    try {
+      const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })
+      assert.equal(res.status, 503)
+    } finally { s.close() }
+  })
+})
+
+describe('Limites e proteção de borda', () => {
+  test('rate limit por principal → 429 com Retry-After', async () => {
+    const s = montarServidor({ limite: 3 })
+    const url = await iniciar(s)
+    try {
+      const t = await emitir('ext-adm-A')
+      const codigos: number[] = []
+      let retry: string | null = null
+      for (let i = 0; i < 5; i++) {
+        const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${t}` },
+          body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/list', params: {} }) })
+        codigos.push(res.status); if (res.status === 429) retry = res.headers.get('retry-after')
+        await res.text()
+      }
+      assert.deepEqual(codigos, [200, 200, 200, 429, 429])
+      assert.ok(Number(retry) >= 1)
+      // outro principal não é afetado
+      const outro = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-B')}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) })
+      assert.equal(outro.status, 200)
+    } finally { s.close() }
+  })
+  test('Host não permitido (DNS rebinding) → 403', async () => {
+    const res = await fetch(`${base}/mcp`, { method: 'POST', headers: { ...HEADERS, host: 'evil.example' }, body: '{}' }).catch(() => null)
+    // fetch (undici) proíbe sobrescrever Host; valida via http cru
+    if (res) assert.ok([403, 401].includes(res.status))
+    const http = await import('node:http')
+    const status = await new Promise<number>((ok, ko) => {
+      const r = http.request({ host: '127.0.0.1', port: new URL(base).port, path: '/mcp', method: 'POST', headers: { host: 'evil.example', 'content-type': 'application/json' } },
+        (resp) => { resp.resume(); ok(resp.statusCode ?? 0) })
+      r.on('error', ko); r.end('{}')
+    })
+    assert.equal(status, 403)
+  })
+  test('Origin de navegador não listada → 403', async () => {
+    const res = await fetch(`${base}/mcp`, { method: 'POST', headers: { ...HEADERS, origin: 'https://evil.example' }, body: '{}' })
+    assert.equal(res.status, 403)
+  })
+  test('rotas fora de /mcp → 404', async () => {
+    assert.equal((await fetch(`${base}/api/campanhas`, { method: 'POST' })).status, 404)
+  })
+})
+
+describe('12. Falha fechada sem configuração segura', () => {
+  const ok = {
+    MCP_REMOTE_ENABLED: 'true', NODE_ENV: 'test',
+    MCP_OAUTH_ISSUER: 'https://idp.exemplo/', MCP_OAUTH_AUDIENCE: 'https://mcp.exemplo/mcp',
+    MCP_OAUTH_JWKS_URI: 'https://idp.exemplo/.well-known/jwks.json', MCP_CURSOR_SECRET: 'ab'.repeat(32),
+  } as NodeJS.ProcessEnv
+  test('sem MCP_REMOTE_ENABLED → desligado (nunca sobe sem opt-in)', () => {
+    assert.deepEqual(carregarConfigMcpRemoto({} as NodeJS.ProcessEnv), { habilitado: false })
+    assert.deepEqual(carregarConfigMcpRemoto({ ...ok, MCP_REMOTE_ENABLED: '1' }), { habilitado: false })
+  })
+  test('habilitado com configuração completa funciona', () => {
+    const c = carregarConfigMcpRemoto(ok)
+    assert.equal(c.habilitado, true)
+  })
+  for (const chave of ['MCP_OAUTH_ISSUER', 'MCP_OAUTH_AUDIENCE', 'MCP_OAUTH_JWKS_URI', 'MCP_CURSOR_SECRET']) {
+    test(`habilitado sem ${chave} → lança erro`, () => {
+      const env = { ...ok }; delete env[chave]
+      assert.throws(() => carregarConfigMcpRemoto(env))
+    })
+  }
+  test('http fora de loopback, http em produção, segredo curto e curingas → recusados', () => {
+    assert.throws(() => carregarConfigMcpRemoto({ ...ok, MCP_OAUTH_ISSUER: 'http://idp.exemplo' }))
+    assert.throws(() => carregarConfigMcpRemoto({ ...ok, NODE_ENV: 'production', MCP_OAUTH_ISSUER: 'http://127.0.0.1:9' }))
+    assert.throws(() => carregarConfigMcpRemoto({ ...ok, MCP_CURSOR_SECRET: 'abcd' }))
+    assert.throws(() => carregarConfigMcpRemoto({ ...ok, MCP_ALLOWED_HOSTS: '*' }))
+    assert.throws(() => carregarConfigMcpRemoto({ ...ok, MCP_ALLOWED_ORIGINS: '*' }))
+  })
+  test('o MCP remoto não está montado em index.ts nem em rotas existentes', async () => {
+    const { readFileSync } = await import('node:fs')
+    const idx = readFileSync(new URL('../index.ts', `file://${__filename}`), 'utf8')
+    assert.doesNotMatch(idx, /mcp/i)
+  })
+  test('o adapter MCP não importa Prisma/DB (somente a fachada via porta)', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const f of ['config.ts', 'httpHandler.ts', 'tools.ts', 'tokenValidator.ts', 'identidade.ts', 'rateLimiter.ts']) {
+      assert.doesNotMatch(readFileSync(new URL(f, `file://${__dirname}/`), 'utf8'), /@prisma|lib\/prisma|mcpReadPrismaRepository/, f)
+    }
+  })
+})
+
+// ───────────────────────── MCP-010: correções pós-auditoria MCP-009 ─────────────────────────
+import { createServer as criarHttp } from 'node:http'
+import { exportJWK } from 'jose'
+import { criarFonteChavesRemota } from './chavesRemotas'
+import { criarLimitadorConcorrencia } from './limitadorConcorrencia'
+import { ChavesIndisponiveisError, TokenInvalidoError } from './tokenValidator'
+
+function handlerBase(over: Partial<Parameters<typeof criarHandlerMcpHttp>[0]> = {}, repoUsado: McpReadRepository = repo) {
+  return criarHandlerMcpHttp({
+    facade: criarMcpReadFacade(repoUsado, { cursorSecret: CURSOR_SECRET }),
+    validarToken: criarValidadorToken({ issuer: ISSUER, audience: AUDIENCE, chaves: publica }),
+    vinculos: { async resolver(iss, sub) { return vinculos.get(`${iss}|${sub}`) ?? null } },
+    revogacoes: { async estaRevogado() { return false } },
+    recursoUrl: AUDIENCE, segredoPseudonimo: SEGREDO_LOG, authorizationServers: [ISSUER], scopesSuportados: [],
+    hostsPermitidos: ['127.0.0.1'], originsPermitidas: [],
+    limitePorPrincipal: criarRateLimiter({ limite: 1000, janelaMs: 60_000 }),
+    limitePorOrigemRede: criarRateLimiter({ limite: 100_000, janelaMs: 60_000 }),
+    ...over,
+  })
+}
+const tools = (id: number, name: string, args: unknown = {}) =>
+  JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })
+
+describe('MCP-010 A-01: JWKS remoto (preparação técnica, servidor JWKS local sintético)', () => {
+  let jwks: Server; let urlJwks: string
+  let chaves: JsonWebKey[] = []
+  let ligado = true
+  let acessos = 0
+  let kid2: CryptoKey; let kid2Pub: CryptoKey
+  before(async () => {
+    ;({ privateKey: kid2, publicKey: kid2Pub } = await generateKeyPair('RS256'))
+    const j1 = { ...(await exportJWK(publica)), kid: 'k1', alg: 'RS256', use: 'sig' }
+    chaves = [j1]
+    jwks = criarHttp((req, res) => {
+      acessos++
+      if (!ligado) { res.writeHead(500); return res.end('erro') }
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ keys: chaves }))
+    })
+    urlJwks = `${await iniciar(jwks)}/jwks.json`
+  })
+  after(() => { jwks.close() })
+
+  const validador = () => criarValidadorToken({ issuer: ISSUER, audience: AUDIENCE, chaves: criarFonteChavesRemota(urlJwks, { cooldownMs: 1, timeoutMs: 500 }) })
+
+  test('token com kid conhecido valida; kid desconhecido → inválido (não 503)', async () => {
+    const v = validador()
+    assert.equal((await v(await emitir('ext-adm-A', { kid: 'k1' }))).subject, 'ext-adm-A')
+    await assert.rejects(v(await emitir('ext-adm-A', { kid: 'k2', chave: kid2 })), TokenInvalidoError)
+  })
+  test('rotação: chave nova publicada passa a valer sem reiniciar', async () => {
+    const v = validador()
+    await assert.rejects(v(await emitir('ext-adm-A', { kid: 'k2', chave: kid2 })), TokenInvalidoError)
+    chaves = [...chaves, { ...(await exportJWK(kid2Pub)), kid: 'k2', alg: 'RS256', use: 'sig' }]
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal((await v(await emitir('ext-adm-A', { kid: 'k2', chave: kid2 }))).subject, 'ext-adm-A')
+    chaves = chaves.slice(0, 1)
+  })
+  test('chave assinada por quem não está no JWKS (mesmo kid) → inválido', async () => {
+    await assert.rejects(validador()(await emitir('ext-adm-A', { kid: 'k1', chave: chaveForjada })), TokenInvalidoError)
+  })
+  test('JWKS fora do ar → ChavesIndisponiveisError, e o handler responde 503 (falha fechada, sem dados)', async () => {
+    ligado = false
+    try {
+      const v = validador()
+      await assert.rejects(v(await emitir('ext-adm-A', { kid: 'k1' })), ChavesIndisponiveisError)
+      const s = createServer((q, r) => { void handlerBase({ validarToken: v })(q, r) })
+      const url = await iniciar(s)
+      try {
+        const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A', { kid: 'k1' })}` }, body: tools(1, 'consultar_conexao') })
+        assert.equal(res.status, 503)
+        assert.deepEqual(JSON.parse(await res.text()), { error: 'service_unavailable' })
+      } finally { s.close() }
+    } finally { ligado = true }
+  })
+  test('JWKS lento (timeout) → indisponível; jku/x5u do token nunca é consultado', async () => {
+    const lento = criarHttp(() => { /* nunca responde */ })
+    const url = `${await iniciar(lento)}/jwks.json`
+    try {
+      const v = criarValidadorToken({ issuer: ISSUER, audience: AUDIENCE, chaves: criarFonteChavesRemota(url, { timeoutMs: 100 }) })
+      await assert.rejects(v(await emitir('ext-adm-A', { kid: 'k1' })), ChavesIndisponiveisError)
+    } finally { lento.close(); lento.closeAllConnections?.() }
+    const antes = acessos
+    const t = await new SignJWT({ scope: SCOPES_TODOS, client_id: 'c' }).setProtectedHeader({ alg: 'RS256', typ: 'at+jwt', kid: 'k1', jku: 'http://127.0.0.1:1/evil.json' } as never)
+      .setIssuer(ISSUER).setAudience(AUDIENCE).setSubject('x').setIssuedAt().setExpirationTime('5m').sign(privada)
+    await validador()(t).catch(() => undefined)
+    assert.ok(acessos - antes <= 1) // só a URL configurada
+  })
+})
+
+describe('MCP-010 A-05: timeout e contenção de recursos', () => {
+  test('timeout devolve TIMEOUT; slots só são liberados quando a consulta termina; depois recupera', async () => {
+    let liberar!: () => void
+    const portao = new Promise<void>((ok) => { liberar = ok })
+    let chamadas = 0
+    const lento: McpReadRepository = { ...repo, async listarCampanhasTenant(a) { chamadas++; await portao; return repo.listarCampanhasTenant(a) } }
+    const limitador = criarLimitadorConcorrencia({ global: 10, porChave: 2 })
+    const h = handlerBase({ timeoutToolMs: 50, limitadorConcorrencia: limitador }, lento)
+    const s = createServer((q, r) => { void h(q, r) })
+    const url = await iniciar(s)
+    const chamarUrl = async (id: number) => {
+      const res = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(id, 'listar_campanhas') })
+      const txt = await res.text()
+      return JSON.parse(txt.startsWith('{') ? txt : (txt.split('\n').find((l) => l.startsWith('data:')) ?? 'data:{}').slice(5))
+    }
+    try {
+      const [a, b] = await Promise.all([chamarUrl(1), chamarUrl(2)])
+      assert.match(a.result.content[0].text, /^TIMEOUT:/)
+      assert.match(b.result.content[0].text, /^TIMEOUT:/)
+      assert.equal(limitador.emVoo(), 2, 'consultas lentas seguem ocupando slots')
+      const c = await chamarUrl(3)
+      assert.match(c.result.content[0].text, /^CONCURRENCY_LIMIT:/)
+      assert.equal(chamadas, 2, 'a terceira nem chegou ao repositório')
+      liberar()
+      await new Promise((r) => setTimeout(r, 30))
+      assert.equal(limitador.emVoo(), 0)
+      assert.equal((await chamarUrl(4)).result.isError, false)
+    } finally { s.close() }
+  })
+  test('limite de concorrência é por principal: outro usuário não é afetado', () => {
+    const l = criarLimitadorConcorrencia({ global: 10, porChave: 1 })
+    const a = l.tentar('p1'); assert.ok(a)
+    assert.equal(l.tentar('p1'), null)
+    assert.ok(l.tentar('p2'))
+    a!(); a!() // liberação idempotente
+    assert.ok(l.tentar('p1'))
+  })
+  test('limite global de concorrência é respeitado', () => {
+    const l = criarLimitadorConcorrencia({ global: 2, porChave: 5 })
+    assert.ok(l.tentar('a')); assert.ok(l.tentar('b')); assert.equal(l.tentar('c'), null)
+  })
+  test('cliente que desconecta no meio da chamada não derruba nem trava o servidor', async () => {
+    let liberar!: () => void
+    const portao = new Promise<void>((ok) => { liberar = ok })
+    const lento: McpReadRepository = { ...repo, async listarCampanhasTenant(a) { await portao; return repo.listarCampanhasTenant(a) } }
+    const limitador = criarLimitadorConcorrencia({ global: 4, porChave: 4 })
+    const s = createServer((q, r) => { void handlerBase({ limitadorConcorrencia: limitador }, lento)(q, r) })
+    const url = await iniciar(s)
+    try {
+      const ac = new AbortController()
+      const p = fetch(`${url}/mcp`, { method: 'POST', signal: ac.signal, headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(1, 'listar_campanhas') }).catch(() => 'abortado')
+      await new Promise((r) => setTimeout(r, 30)); ac.abort(); assert.equal(await p, 'abortado')
+      liberar(); await new Promise((r) => setTimeout(r, 50))
+      assert.equal(limitador.emVoo(), 0)
+      const ok = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(2, 'consultar_conexao') })
+      assert.equal(ok.status, 200)
+    } finally { s.close() }
+  })
+})
+
+describe('MCP-010: isolamento entre requisições concorrentes e ordem dos limites', () => {
+  test('requisições simultâneas de A e B nunca se misturam', async () => {
+    const pedidos = Array.from({ length: 20 }, async (_, i) => {
+      const quem = i % 2 === 0 ? 'ext-adm-A' : 'ext-adm-B'
+      const { json } = await chamar(await emitir(quem), 'listar_campanhas', {}, i + 1)
+      return { quem, ids: json.result.structuredContent.items.map((x: any) => x.campaign_id) as string[] }
+    })
+    for (const r of await Promise.all(pedidos)) {
+      if (r.quem === 'ext-adm-A') assert.deepEqual(r.ids.sort(), [CAMP_A1, CAMP_A2, CAMP_A3])
+      else assert.deepEqual(r.ids, [CAMP_B1])
+    }
+  })
+  test('rate limit por principal é aplicado antes de consultar vínculo/revogação', async () => {
+    let consultas = 0
+    const h = handlerBase({
+      limitePorPrincipal: criarRateLimiter({ limite: 2, janelaMs: 60_000 }),
+      vinculos: { async resolver() { consultas++; return 'adm-A' } },
+    })
+    const s = createServer((q, r) => { void h(q, r) })
+    const url = await iniciar(s)
+    try {
+      const t = await emitir('ext-adm-A')
+      for (let i = 0; i < 6; i++) await (await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${t}` }, body: tools(i, 'consultar_conexao') })).text()
+      assert.equal(consultas, 2)
+    } finally { s.close() }
+  })
+})
+
+describe('MCP-010 A-06: pseudônimo de log e proteção de credenciais', () => {
+  test('pseudônimo é HMAC (24 hex), muda com o segredo e não é o hash DJB2 antigo', async () => {
+    const coletar = async (segredo: Uint8Array) => {
+      const eventos: EventoRequisicaoLog[] = []
+      const h = handlerBase({ segredoPseudonimo: segredo, onRequisicao: (e) => eventos.push(e) })
+      const s = createServer((q, r) => { void h(q, r) })
+      const url = await iniciar(s)
+      try { await (await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${await emitir('ext-adm-A')}` }, body: tools(1, 'consultar_conexao') })).text() } finally { s.close() }
+      return eventos.find((e) => e.principal)!.principal!
+    }
+    const p1 = await coletar(Uint8Array.from(Buffer.alloc(32, 1)))
+    const p1b = await coletar(Uint8Array.from(Buffer.alloc(32, 1)))
+    const p2 = await coletar(Uint8Array.from(Buffer.alloc(32, 2)))
+    assert.match(p1, /^p_[0-9a-f]{24}$/)
+    assert.equal(p1, p1b)
+    assert.notEqual(p1, p2)
+  })
+  test('handler recusa ser criado sem segredo de pseudônimo adequado', () => {
+    assert.throws(() => handlerBase({ segredoPseudonimo: new Uint8Array(8) }))
+    assert.throws(() => handlerBase({ segredoPseudonimo: undefined as never }))
+  })
+  test('config deriva segredo de pseudônimo distinto do segredo de cursor', () => {
+    const c = carregarConfigMcpRemoto({
+      MCP_REMOTE_ENABLED: 'true', NODE_ENV: 'test', MCP_OAUTH_ISSUER: 'https://idp.exemplo/', MCP_OAUTH_AUDIENCE: 'https://mcp.exemplo/mcp',
+      MCP_OAUTH_JWKS_URI: 'https://idp.exemplo/jwks.json', MCP_CURSOR_SECRET: 'cd'.repeat(32),
+    } as NodeJS.ProcessEnv)
+    assert.ok(c.habilitado)
+    if (c.habilitado) {
+      assert.equal(c.segredoPseudonimo.byteLength, 32)
+      assert.notDeepEqual(Buffer.from(c.segredoPseudonimo), Buffer.from(c.cursorSecret))
+    }
+  })
+  test('erros de infraestrutura não vazam segredo/URL nem para o log de tool', async () => {
+    const eventos: unknown[] = []
+    const quebrado: McpReadRepository = { ...repo, async listarCampanhasTenant() { throw new Error('postgres://u:SENHA@db falhou') } }
+    const h = handlerBase({ onTool: (e) => eventos.push(e), onRequisicao: (e) => eventos.push(e) }, quebrado)
+    const s = createServer((q, r) => { void h(q, r) })
+    const url = await iniciar(s)
+    try {
+      const t = await emitir('ext-adm-A')
+      const txt = await (await fetch(`${url}/mcp`, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${t}` }, body: tools(1, 'listar_campanhas') })).text()
+      assert.doesNotMatch(txt + JSON.stringify(eventos), /SENHA|postgres:|ext-adm|Bearer/)
+    } finally { s.close() }
+  })
+})
+
+describe('MCP-017: inatividade e ausência de acesso sem stores reais', () => {
+  const sem = (campo: string) => () => {
+    const o: any = {
+      facade: criarMcpReadFacade(repo, { cursorSecret: CURSOR_SECRET }),
+      validarToken: criarValidadorToken({ issuer: ISSUER, audience: AUDIENCE, chaves: publica }),
+      vinculos: { async resolver() { return 'adm-A' } }, revogacoes: { async estaRevogado() { return false } },
+      recursoUrl: AUDIENCE, segredoPseudonimo: SEGREDO_LOG, authorizationServers: [], scopesSuportados: [],
+      hostsPermitidos: ['127.0.0.1'], originsPermitidas: [],
+      limitePorPrincipal: criarRateLimiter({ limite: 1, janelaMs: 1000 }), limitePorOrigemRede: criarRateLimiter({ limite: 1, janelaMs: 1000 }),
+    }
+    delete o[campo]
+    criarHandlerMcpHttp(o)
+  }
+  for (const campo of ['facade', 'validarToken', 'vinculos', 'revogacoes']) {
+    test(`handler não é criado sem ${campo}`, () => assert.throws(sem(campo), /exige/))
+  }
+  test('nenhum arquivo fora de src/mcp importa o módulo MCP remoto (inativo)', async () => {
+    const { readdirSync, readFileSync, statSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const raiz = join(__dirname, '..')
+    const achados: string[] = []
+    const varrer = (dir: string) => {
+      for (const nome of readdirSync(dir)) {
+        const caminho = join(dir, nome)
+        if (statSync(caminho).isDirectory()) { if (caminho !== __dirname) varrer(caminho); continue }
+        if (!/\.(ts|js|mjs)$/.test(nome)) continue
+        if (/from ['"](\.\.?\/)+mcp(\/|['"])|require\(['"](\.\.?\/)+mcp/.test(readFileSync(caminho, 'utf8'))) achados.push(caminho)
+      }
+    }
+    varrer(raiz)
+    assert.deepEqual(achados, [])
+  })
+  test('código de produção não contém autenticação simulada, fixture nem "bypass"', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs')
+    for (const f of readdirSync(__dirname).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) {
+      const src = readFileSync(join_(f), 'utf8')
+      assert.doesNotMatch(src, /fixture|bypass|skipAuth|NODE_ENV\s*===?\s*['"]test['"]|new Map<string, string>\(\[/i, f)
+      assert.doesNotMatch(src, /express|app\.(get|post|use)\(|\.listen\(|createServer\(/, `${f} não pode abrir servidor/rota`)
+    }
+    function join_(f: string) { return `${__dirname}/${f}` }
+  })
+  test('o recurso só liga com opt-in explícito: padrão é desligado mesmo com variáveis presentes', () => {
+    const env = { MCP_OAUTH_ISSUER: 'https://i/', MCP_OAUTH_AUDIENCE: 'https://m/mcp', MCP_OAUTH_JWKS_URI: 'https://i/j', MCP_CURSOR_SECRET: 'ab'.repeat(32) } as NodeJS.ProcessEnv
+    assert.deepEqual(carregarConfigMcpRemoto(env), { habilitado: false })
+  })
+})
