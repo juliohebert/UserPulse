@@ -1,27 +1,75 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { contextoMcpDeClaimsOAuthValidadas, criarMcpReadFacade, McpReadError } from './mcpReadFacade'
 
-// Este teste tem gate próprio: só aceita o container Docker MCP-007 sintético
-// verificado numa rede interna. Nunca lê DATABASE_URL herdada.
-function urlBancoSintetico(): string {
-  const raw = process.env.MCP_READ_TEST_DATABASE_URL
-  if (process.env.MCP_READ_TEST_CONFIRM !== 'SYNTHETIC_LOCAL_ONLY' || !raw) {
-    throw new Error('Teste Prisma exige MCP_READ_TEST_CONFIRM=SYNTHETIC_LOCAL_ONLY e MCP_READ_TEST_DATABASE_URL local.')
+// Este teste NÃO aceita banco indicado pelo operador. Ele mesmo cria um
+// PostgreSQL descartável (contêiner Docker próprio, loopback, dados em tmpfs,
+// rótulo com nonce), comprova por inspeção que o destino é esse contêiner e que
+// o banco está vazio, e só então aplica as migrations existentes — exclusivamente
+// nele. Não lê DATABASE_URL nem MCP_READ_TEST_DATABASE_URL; qualquer URL externa
+// é recusada. O contêiner é removido ao final (inclusive se o setup falhar).
+const IMAGEM = 'postgres:16-alpine'
+const DB_USER = 'mcp_fixture'
+const DB_NAME = 'mcp_fixture_mcp007'
+const NONCE = randomBytes(12).toString('hex')
+const NOME_CONTAINER = `userpulse-mcp-read-it-${NONCE}`
+let containerCriado = false
+
+function docker(args: string[]): string {
+  return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 }).trim()
+}
+
+async function criarBancoDescartavel(): Promise<string> {
+  if (process.env.MCP_READ_TEST_CONFIRM !== 'SYNTHETIC_LOCAL_ONLY') {
+    throw new Error('Teste Prisma exige MCP_READ_TEST_CONFIRM=SYNTHETIC_LOCAL_ONLY (opt-in explícito).')
   }
-  let url: URL
-  try { url = new URL(raw) } catch { throw new Error('URL de teste inválida; conexão não iniciada.') }
-  const dbName = decodeURIComponent(url.pathname.replace(/^\//, ''))
-  const hostPermitido = (url.hostname === '127.0.0.1' && !!url.port && url.port !== '5432')
-    || (url.hostname === '192.168.64.2' && url.port === '5432')
-  if (!['postgresql:', 'postgres:'].includes(url.protocol)
-    || !hostPermitido
-    || url.username !== 'mcp_fixture'
-    || url.password !== ''
-    || dbName !== 'mcp_fixture_mcp007') {
-    throw new Error('URL recusada: somente Postgres MCP-007 sintético, sem senha, em loopback dinâmico ou Docker internal verificado.')
+  if (process.env.MCP_READ_TEST_DATABASE_URL) {
+    throw new Error('MCP_READ_TEST_DATABASE_URL não é mais aceita: o teste cria seu próprio banco descartável.')
   }
-  return url.toString()
+  // Sem pull (nada de rede) e sem senha: o banco só é alcançável via loopback e vive em tmpfs.
+  docker(['run', '-d', '--rm', '--pull=never', '--name', NOME_CONTAINER, '--label', `userpulse.mcp-read-it=${NONCE}`,
+    '--tmpfs', '/var/lib/postgresql/data', '-p', '127.0.0.1::5432',
+    '-e', `POSTGRES_USER=${DB_USER}`, '-e', `POSTGRES_DB=${DB_NAME}`, '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', IMAGEM])
+  containerCriado = true
+
+  // Prova de que o destino é o contêiner recém-criado e isolado.
+  const info = JSON.parse(docker(['inspect', NOME_CONTAINER]))[0]
+  const bindings = info.HostConfig?.PortBindings?.['5432/tcp'] as Array<{ HostIp: string }> | undefined
+  if (info.Config?.Labels?.['userpulse.mcp-read-it'] !== NONCE) throw new Error('Rótulo do contêiner não confere; abortado.')
+  if (info.HostConfig?.Tmpfs?.['/var/lib/postgresql/data'] === undefined) {
+    throw new Error('Contêiner sem tmpfs de dados; abortado.')
+  }
+  if (!bindings || bindings.length !== 1 || bindings[0].HostIp !== '127.0.0.1') throw new Error('Porta não está presa ao loopback; abortado.')
+  if (info.Config?.Image !== IMAGEM) throw new Error('Imagem inesperada; abortado.')
+  const porta = docker(['port', NOME_CONTAINER, '5432/tcp']).split('\n')[0].match(/^127\.0\.0\.1:(\d+)$/)?.[1]
+  if (!porta) throw new Error('Não foi possível comprovar a porta em loopback; abortado.')
+
+  for (let i = 0; i < 60; i++) {
+    try { docker(['exec', NOME_CONTAINER, 'pg_isready', '-U', DB_USER, '-d', DB_NAME]); break } catch {
+      if (i === 59) throw new Error('Banco descartável não ficou pronto.')
+      await new Promise((r) => setTimeout(r, 1000))
+    }
+  }
+  // Banco precisa estar virgem: nenhuma tabela antes das migrations.
+  const tabelas = docker(['exec', NOME_CONTAINER, 'psql', '-U', DB_USER, '-d', DB_NAME, '-tAc',
+    "select count(*) from information_schema.tables where table_schema not in ('pg_catalog','information_schema')"])
+  if (tabelas !== '0') throw new Error('Banco não está vazio; migrations NÃO foram aplicadas.')
+
+  const url = `postgresql://${DB_USER}@127.0.0.1:${porta}/${DB_NAME}?schema=public`
+  const prismaBin = join(__dirname, '..', '..', 'node_modules', '.bin', 'prisma')
+  execFileSync(prismaBin, ['migrate', 'deploy'], {
+    cwd: join(__dirname, '..', '..'), stdio: 'ignore', timeout: 180_000,
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', DATABASE_URL: url }, // só o destino comprovado
+  })
+  return url
+}
+
+function removerBancoDescartavel() {
+  if (!containerCriado) return
+  try { docker(['rm', '-f', NOME_CONTAINER]) } catch { /* já removido (--rm) */ }
 }
 
 type PrismaLike = any
@@ -115,7 +163,7 @@ async function criarCampanha(tenantId: string, slug: string, status: 'ATIVA' | '
 before(async () => {
   // Fail closed antes de importar/construir PrismaClient. DATABASE_URL pré-
   // existente nunca é consultada nem usada como fallback.
-  process.env.DATABASE_URL = urlBancoSintetico()
+  process.env.DATABASE_URL = await criarBancoDescartavel()
   const [{ default: prismaClient }, { McpReadPrismaRepository }] = await Promise.all([
     import('../lib/prisma'),
     import('./mcpReadPrismaRepository'),
@@ -180,7 +228,7 @@ before(async () => {
 })
 
 after(async () => {
-  if (!prisma) return
+  if (!prisma) { removerBancoDescartavel(); return }
   try {
     if (fixture.campaigns.length) {
       const where = { campanha_id: { in: fixture.campaigns } }
@@ -196,6 +244,7 @@ after(async () => {
     if (fixture.tenants.length) await prisma.tenant.deleteMany({ where: { id: { in: fixture.tenants } } })
   } finally {
     await prisma.$disconnect()
+    removerBancoDescartavel()
   }
 })
 
