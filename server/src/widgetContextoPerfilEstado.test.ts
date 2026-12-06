@@ -180,7 +180,7 @@ describe('caminho completo: widget -> parâmetros -> passaSegmentacao', () => {
 })
 
 describe('12 isolamento entre tenants (estático — sem banco)', () => {
-  const fonte = fs.readFileSync(path.resolve(__dirname, 'controllers/widget.ts'), 'utf8')
+  const fonte = fs.readFileSync(path.resolve(__dirname, 'controllers/widget/campanhas.ts'), 'utf8')
   test('buscarCandidatas filtra por tenant_id resolvido a partir da public_key', () => {
     const trecho = fonte.slice(fonte.indexOf('export async function buscarCandidatas'))
     const ate = trecho.slice(0, trecho.indexOf('passaSegmentacao(c, ctx)'))
