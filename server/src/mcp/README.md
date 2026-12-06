@@ -11,6 +11,7 @@
 | `identidade.ts` | **Portas** `VinculoIdentidadeStore` e `RevogacaoStore` (sem implementação real) | — |
 | `rateLimiter.ts`, `limitadorConcorrencia.ts` | Limites por processo (taxa e concorrência) | — |
 | `tools.ts` | As 3 tools read-only, schemas estritos, timeout | SDK MCP, `zod`, fachada |
+| `metadataRecurso.ts` | OAuth Protected Resource Metadata (RFC 9728): caminhos e documento | — |
 | `httpHandler.ts` | Borda HTTP: Host/Origin, Bearer, scope, revogação, vínculo, limites; compõe tudo | demais módulos + fachada |
 
 Dados e regras de negócio ficam na fachada `services/mcpReadFacade.ts` (tenant, RBAC, `CAMPANHAS:VISUALIZAR`, acesso operacional, agregação sem PII). Nada neste diretório importa Prisma.
@@ -22,3 +23,12 @@ Dados e regras de negócio ficam na fachada `services/mcpReadFacade.ts` (tenant,
 
 ## Testes
 `npm run test:mcp` — usa só tokens/JWKS gerados em memória, repositório fake e cliente MCP independente (`@modelcontextprotocol/client`) em `127.0.0.1`.
+
+## Decisões que afetam a integração com ChatGPT/Dots (MCP-020)
+- **Issuer e audience são comparados por igualdade exata** com o texto configurado (`https://idp.exemplo` ≠ `https://idp.exemplo/`). Configure exatamente o valor que o provedor coloca em `iss`/`aud`; nada é normalizado.
+- **Metadata do recurso:** servido em `/.well-known/oauth-protected-resource/mcp` (canônico, anunciado no `WWW-Authenticate`) e também em `/.well-known/oauth-protected-resource` (raiz, compatibilidade). O `resource` é a audience configurada.
+- **Esquema `Bearer` sem diferenciar maiúsculas** (RFC 7235); o token continua validado com o mesmo rigor. Só header `Authorization`.
+- **`aud` em array** é aceito apenas se contiver exatamente o recurso configurado. **`nbf`** futuro é recusado. **`jti` é opcional** (sem ele só dá para revogar por subject/cliente/vínculo; exigir `jti` é decisão do provedor).
+- **`scope` só como string separada por espaço** (RFC 9068). `scp`/arrays **não** são aceitos até haver contrato de provedor aprovado; token assim recebe 403 `insufficient_scope`.
+- **Limitador de concorrência é obrigatório** (sem modo ilimitado); a vaga só é devolvida quando a consulta termina, mesmo após timeout.
+- **Erros:** falha esperada de autenticação = 401/403; indisponibilidade de JWKS/stores = 503; erro inesperado = 500 genérico (`internal_error`), registrado só com o nome da classe. Cada requisição gera um único evento de log com o status efetivo.

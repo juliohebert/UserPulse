@@ -8,12 +8,14 @@ import { ChavesIndisponiveisError, TokenInvalidoError, type ValidadorToken } fro
 import type { LimitadorConcorrencia } from './limitadorConcorrencia'
 import type { RevogacaoStore, VinculoIdentidadeStore } from './identidade'
 import type { RateLimiter } from './rateLimiter'
+import { caminhosMetadata, documentoMetadata, urlMetadata } from './metadataRecurso'
 
 export interface EventoRequisicaoLog {
   correlationId: string
   status: number
   categoria: 'ok' | 'nao_autenticado' | 'escopo_insuficiente' | 'host_invalido' | 'origem_invalida'
-    | 'metodo_invalido' | 'limite_excedido' | 'vinculo_ausente' | 'revogado' | 'identidade_indisponivel'
+    | 'metodo_invalido' | 'limite_excedido' | 'vinculo_ausente' | 'revogado' | 'identidade_indisponivel' | 'erro_interno'
+    | 'erro_requisicao'
   /** Pseudônimo estável; nunca token, e-mail ou ID real. */
   principal?: string
 }
@@ -31,8 +33,8 @@ export interface OpcoesHandlerMcp {
   originsPermitidas: string[]
   limitePorPrincipal: RateLimiter
   limitePorOrigemRede: RateLimiter
-  /** Limite de execuções simultâneas por principal/global (contenção de consultas lentas). */
-  limitadorConcorrencia?: LimitadorConcorrencia
+  /** Limite de execuções simultâneas por principal/global (contenção de consultas lentas). OBRIGATÓRIO: não existe modo ilimitado. */
+  limitadorConcorrencia: LimitadorConcorrencia
   timeoutToolMs?: number
   /** Segredo (≥32 bytes) para pseudonimizar principal em logs/limites. Obrigatório: sem ele o handler não é criado. */
   segredoPseudonimo: Uint8Array
@@ -40,11 +42,12 @@ export interface OpcoesHandlerMcp {
   escopoMinimo?: string
   onRequisicao?: (e: EventoRequisicaoLog) => void
   onTool?: (e: EventoToolLog & { correlationId: string }) => void
+  /** Erro interno inesperado: só categoria e nome da classe do erro. */
+  onErroInterno?: (e: { correlationId: string; etapa: 'validacao_token' | 'transporte'; tipo: string }) => void
   maxBodyBytes?: number
 }
 
 const CAMINHO_MCP = '/mcp'
-const CAMINHO_METADATA = '/.well-known/oauth-protected-resource'
 
 // Contexto validado viaja por referência (Symbol não sobrevive a clone):
 // chave = o próprio objeto AuthInfo entregue ao SDK.
@@ -67,13 +70,15 @@ function hostnameDe(valor: string | undefined): string | null {
 export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
   // Falha fechada: sem stores reais de vínculo/revogação, validador e fachada, o handler não existe.
   if (!opcoes?.facade || typeof opcoes.validarToken !== 'function'
-    || typeof opcoes.vinculos?.resolver !== 'function' || typeof opcoes.revogacoes?.estaRevogado !== 'function') {
-    throw new Error('Handler MCP exige fachada, validador de token e stores de vínculo e revogação.')
+    || typeof opcoes.vinculos?.resolver !== 'function' || typeof opcoes.revogacoes?.estaRevogado !== 'function'
+    || typeof opcoes.limitadorConcorrencia?.tentar !== 'function') {
+    throw new Error('Handler MCP exige fachada, validador de token, stores de vínculo e revogação e limitador de concorrência.')
   }
   if (!(opcoes.segredoPseudonimo instanceof Uint8Array) || opcoes.segredoPseudonimo.byteLength < 32) {
     throw new Error('segredoPseudonimo deve ter pelo menos 32 bytes.')
   }
-  const metadataUrl = new URL(CAMINHO_METADATA, opcoes.recursoUrl).toString()
+  const metadataUrl = urlMetadata(opcoes.recursoUrl)
+  const caminhosDeMetadata = new Set(caminhosMetadata(opcoes.recursoUrl))
   const escopoMinimo = opcoes.escopoMinimo ?? 'userpulse:connection:read'
   const hosts = new Set(opcoes.hostsPermitidos.map((h) => h.toLowerCase()))
   const origins = new Set(opcoes.originsPermitidas.map((o) => o.toLowerCase()))
@@ -119,14 +124,9 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
     }
 
     const caminho = (req.url ?? '').split('?')[0]
-    if (caminho === CAMINHO_METADATA && req.method === 'GET') {
+    if (caminhosDeMetadata.has(caminho) && req.method === 'GET') {
       log(200, 'ok')
-      return responder(res, 200, {
-        resource: opcoes.recursoUrl,
-        authorization_servers: opcoes.authorizationServers,
-        scopes_supported: opcoes.scopesSuportados,
-        bearer_methods_supported: ['header'],
-      })
+      return responder(res, 200, documentoMetadata(opcoes))
     }
     if (caminho !== CAMINHO_MCP) return falha(404, 'metodo_invalido', 'not_found')
     if (req.method !== 'POST') return falha(405, 'metodo_invalido', 'method_not_allowed', { allow: 'POST' })
@@ -137,12 +137,17 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
 
     // 3) Token: somente Authorization: Bearer. Nunca cookie, query ou corpo.
     const auth = req.headers.authorization
-    const m = typeof auth === 'string' ? /^Bearer ([A-Za-z0-9._~+/=-]+)$/.exec(auth) : null
+    const m = typeof auth === 'string' ? /^Bearer ([A-Za-z0-9._~+/=-]+)$/i.exec(auth) : null
     if (!m) return falha(401, 'nao_autenticado', 'unauthorized', { 'www-authenticate': desafio() })
     let token
     try { token = await opcoes.validarToken(m[1]) } catch (error) {
       if (error instanceof ChavesIndisponiveisError) return falha(503, 'identidade_indisponivel', 'service_unavailable', { 'retry-after': '5' })
-      if (!(error instanceof TokenInvalidoError)) return falha(401, 'nao_autenticado', 'unauthorized', { 'www-authenticate': desafio('invalid_token') })
+      // Falha esperada de autenticação = 401. Qualquer outra coisa é defeito interno: 500 genérico,
+      // registrado só pelo NOME da classe (nunca a mensagem, que pode conter dados sensíveis).
+      if (!(error instanceof TokenInvalidoError)) {
+        opcoes.onErroInterno?.({ correlationId, etapa: 'validacao_token', tipo: error instanceof Error ? error.name : 'desconhecido' })
+        return falha(500, 'erro_interno', 'internal_error')
+      }
       return falha(401, 'nao_autenticado', 'unauthorized', { 'www-authenticate': desafio('invalid_token') })
     }
     const principal = pseudonimo(opcoes.segredoPseudonimo, token.issuer, token.subject)
@@ -157,13 +162,19 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
     if (retry !== null) return falha(429, 'limite_excedido', 'rate_limited', { 'retry-after': String(retry) }, principal)
 
     // 5) Revogação e vínculo de identidade (identidade externa → AdminUser).
+    let adminUserId: string | null
     try {
       if (await opcoes.revogacoes.estaRevogado({ issuer: token.issuer, subject: token.subject, jti: token.jti, clientId: token.clientId })) {
         return falha(401, 'revogado', 'unauthorized', { 'www-authenticate': desafio('invalid_token') }, principal)
       }
-      const adminUserId = await opcoes.vinculos.resolver(token.issuer, token.subject)
-      if (!adminUserId) return falha(403, 'vinculo_ausente', 'forbidden', {}, principal)
+      adminUserId = await opcoes.vinculos.resolver(token.issuer, token.subject)
+    } catch {
+      return falha(503, 'identidade_indisponivel', 'service_unavailable', {}, principal) // store indisponível: falha fechada
+    }
+    if (!adminUserId) return falha(403, 'vinculo_ausente', 'forbidden', {}, principal)
 
+    // 6) Transporte MCP. O resultado é registrado UMA vez, depois, com o status efetivo.
+    try {
       const contexto = contextoMcpDeClaimsOAuthValidadas({ sub: adminUserId, scopes: token.scopes })
       const authInfo: AuthInfo = {
         token: 'redacted', // o bearer nunca é repassado adiante
@@ -173,14 +184,15 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
         resource: new URL(opcoes.recursoUrl),
       }
       contextoPorAuth.set(authInfo, { contexto, correlationId, principal })
-      log(200, 'ok', principal)
       res.setHeader('x-correlation-id', correlationId)
       res.setHeader('cache-control', 'no-store')
       ;(req as IncomingMessage & { auth?: AuthInfo }).auth = authInfo
       await node(req as never, res as never)
-    } catch {
-      if (!res.headersSent) falha(503, 'identidade_indisponivel', 'service_unavailable', {}, principal)
-      else res.end()
+      log(res.statusCode, res.statusCode < 400 ? 'ok' : 'erro_requisicao', principal)
+    } catch (error) {
+      opcoes.onErroInterno?.({ correlationId, etapa: 'transporte', tipo: error instanceof Error ? error.name : 'desconhecido' })
+      if (!res.headersSent) falha(500, 'erro_interno', 'internal_error', {}, principal)
+      else { log(res.statusCode, 'erro_interno', principal); res.end() }
     }
   }
 }
