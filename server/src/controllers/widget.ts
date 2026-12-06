@@ -1,21 +1,19 @@
 import { Request, Response } from 'express'
-import { Prisma } from '@prisma/client'
 import { emitirTokenTelefone, verificarTokenTelefone } from '../lib/feedbackTelefoneToken'
 import prisma from '../lib/prisma'
 import { resolverTenantPublico } from '../lib/tenantGuards'
-import { verificarTokenPreviewJornada } from '../lib/jornadaPreviewToken'
 import { passaSegmentacao, lerCampoContexto, SegCtx } from '../lib/segmentacao'
-import { ocultarTenantId } from '../lib/respostaPublica'
 import { isAlwaysShowUser } from '../lib/usuarioValidacao'
 import { buscarCampanha, buscarCandidatas, construirFiltroCandidatas, destaquesRespondidos } from './widget/campanhas'
 import { buscarTour, buscarTourCandidatos, registrarEventoTour } from './widget/tours'
+import { buscarJornadas, buscarPreviewJornada, registrarEventoJornada } from './widget/jornadas'
 import {
   TIPO_EVENTO_FECHAMENTO_MANUAL,
 } from '../lib/reexibicao'
 import { verificarHistorico } from '../lib/reexibicaoHistorico'
 import {
   calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde, extrairContextoCampanhaJornada,
-  sincronizarConclusoesJornadaEmTransacao, concluirEtapaCampanhaEmTransacao,
+  concluirEtapaCampanhaEmTransacao,
 } from '../lib/jornadaConclusao'
 
 // Compatibilidade: a política de reexibição e a comparação de listas foram extraídas para
@@ -36,21 +34,9 @@ export { calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCor
 export { buscarCampanha, buscarCandidatas, construirFiltroCandidatas, destaquesRespondidos }
 // Tours públicos (REF-004): handlers em ./widget/tours e helpers em lib/tourContracts; re-exportados para a rota e testes legados.
 export { buscarTour, buscarTourCandidatos, registrarEventoTour }
+// Jornadas públicas (REF-005): handlers em ./widget/jornadas; re-exportados para a rota e testes legados.
+export { buscarJornadas, buscarPreviewJornada, registrarEventoJornada }
 export { chaveEventoTour, contextoEventoTourCorresponde } from '../lib/tourContracts'
-
-function campanhaPublicaExecutavel(campanha: {
-  feedback_habilitado: boolean
-  exige_confirmacao_leitura: boolean
-  url_botao: string | null
-  conteudos: Array<{ url_botao: string | null }>
-  destaques: Array<{ url_botao: string | null }>
-}): boolean {
-  return campanha.feedback_habilitado || campanha.exige_confirmacao_leitura || Boolean(
-    campanha.url_botao?.trim()
-    || campanha.conteudos.some(item => item.url_botao?.trim())
-    || campanha.destaques.some(item => item.url_botao?.trim())
-  )
-}
 
 // Tipos de evento aceitos por /api/widget/evento. Os 2 primeiros já
 // existiam (modal_automatica); os 2 últimos são específicos de
@@ -679,278 +665,6 @@ export async function buscarAparencia(req: Request, res: Response) {
     })
   } catch {
     res.json({ cor_principal: null, logo_url: null })
-  }
-}
-
-// ─── Jornadas (Onboarding Guiado) ───────────────────────────────────────────
-// Diferente de campanhas/tours, Jornada não tem sistema/tela/gatilho — é uma
-// central/checklist que o usuário abre manualmente (window.UserPulse.abrirJornadas()),
-// nunca disparada automaticamente. Elegibilidade é só ativo + segmentação.
-// Estrutura: Jornada -> BlocoJornada ("Pacote" na UI/widget) -> EtapaJornada.
-
-const TIPOS_EVENTO_JORNADA = [
-  'jornada_aberta', 'jornada_iniciada',
-  'bloco_aberto', 'bloco_iniciado', 'bloco_concluido',
-  'etapa_aberta', 'etapa_concluida', 'etapa_pulada',
-  'jornada_concluida',
-]
-
-export async function buscarJornadas(req: Request, res: Response) {
-  try {
-    const { public_key, usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio } = req.query
-
-    // Antes da Fase 2, esta rota devolvia TODAS as jornadas ativas de TODOS os
-    // tenants (Jornada não tem campo "sistema" — nunca teve filtro nenhum de
-    // isolamento aqui). tenant_id via public_key fecha esse vazamento.
-    const resolucao = await resolverTenantPublico(public_key)
-    if (!resolucao.ok) return res.json([])
-
-    const jornadas = await prisma.jornada.findMany({
-      where: { tenant_id: resolucao.tenantId, ativo: true },
-      orderBy: { criado_em: 'desc' },
-      include: {
-        blocos: {
-          orderBy: { ordem: 'asc' },
-          include: {
-            etapas: {
-              where: { ativo: true },
-              orderBy: { ordem: 'asc' },
-              include: {
-                tour: { where: { permite_jornada: true }, include: { passos: { orderBy: { ordem: 'asc' } } } },
-                campanha: {
-                  where: { status: 'ATIVA', ativo: true },
-                  include: {
-                    regras: { orderBy: { ordem: 'asc' } },
-                    destaques: { where: { ativo: true }, orderBy: { ordem: 'asc' } },
-                    conteudos: { orderBy: { ordem: 'asc' } },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    })
-
-    const ctx: SegCtx = {
-      cliente_id: cliente_id ? String(cliente_id) : undefined,
-      unidade_id: unidade_id ? String(unidade_id) : undefined,
-      perfil: perfil ? String(perfil) : undefined,
-      usuario_tipo: usuario_tipo ? String(usuario_tipo) : undefined,
-      estado: estado ? String(estado) : undefined,
-      dominio: dominio ? String(dominio) : undefined,
-    }
-
-    const publicaveis = jornadas.map(j => ({
-      ...j,
-      blocos: j.blocos.filter(b => b.ativo).map(b => ({
-        ...b,
-        etapas: b.etapas.filter(e => {
-          if (e.tipo === 'tour') return Boolean(e.tour && e.tour.passos.length > 0 && e.tour.passos.every(p => p.seletor.trim()))
-          if (e.tipo === 'campanha') return Boolean(e.campanha && campanhaPublicaExecutavel(e.campanha))
-          return e.tipo === 'link' && Boolean(e.url?.trim())
-        }),
-      })).filter(b => b.etapas.length > 0),
-    })).filter(j => j.blocos.length > 0)
-    const elegiveis = publicaveis.filter(j => passaSegmentacao(j, ctx))
-
-    // Sem usuario_id não há como calcular progresso — tudo volta pendente (o
-    // widget não registra eventos de progresso sem usuario_id).
-    if (!usuario_id || elegiveis.length === 0) {
-      return res.json(ocultarTenantId(elegiveis.map(j => ({
-        ...j,
-        blocos: j.blocos.map(b => ({
-          ...b,
-          etapas: b.etapas.map(e => ({ ...e, status: 'pendente' as const })),
-           progresso: { concluido: false, etapas_concluidas: 0, etapas_total: b.ativo ? b.etapas.length : 0 },
-        })),
-         progresso: { concluida: false, blocos_concluidos: 0, blocos_total: j.blocos.filter(b => b.ativo).length },
-      }))))
-    }
-
-    const uidStr = String(usuario_id)
-    const jornadaIds = elegiveis.map(j => j.id)
-
-    const eventos = await prisma.eventoJornada.findMany({
-      where: {
-        usuario_id: uidStr,
-        jornada_id: { in: jornadaIds },
-        tipo_evento: { in: ['etapa_concluida', 'etapa_pulada'] },
-      },
-    })
-
-    const statusPorEtapa = new Map<string, 'concluida' | 'pulada'>()
-    for (const ev of eventos) {
-      if (!ev.etapa_id) continue
-      // "concluida" tem prioridade sobre "pulada", independente da ordem dos
-      // eventos — uma vez concluída, não regride para pulada.
-      const atual = statusPorEtapa.get(ev.etapa_id)
-      if (atual !== 'concluida') {
-        statusPorEtapa.set(ev.etapa_id, ev.tipo_evento === 'etapa_concluida' ? 'concluida' : 'pulada')
-      }
-    }
-
-    const resultado = elegiveis.map(j => {
-      const blocosComStatus = j.blocos.map(b => {
-        const etapasComStatus = b.etapas.map(e => ({
-          ...e,
-          status: statusPorEtapa.get(e.id) ?? 'pendente' as const,
-        }))
-        const concluidas = etapasComStatus.filter(e => e.status === 'concluida').length
-        const obrigatoriasPendentes = etapasComStatus.filter(e => e.obrigatoria && e.status !== 'concluida')
-        const blocoConcluido = obrigatoriasPendentes.length === 0
-        return {
-          ...b,
-          etapas: etapasComStatus,
-          progresso: { concluido: blocoConcluido, etapas_concluidas: concluidas, etapas_total: etapasComStatus.length },
-        }
-      })
-
-       const blocosObrigatoriosPendentes = blocosComStatus.filter(b => b.ativo && b.obrigatorio && !b.progresso.concluido)
-      const jornadaConcluida = blocosObrigatoriosPendentes.length === 0
-
-      return {
-        ...j,
-        blocos: blocosComStatus,
-        progresso: {
-          concluida: jornadaConcluida,
-          blocos_concluidos: blocosComStatus.filter(b => b.progresso.concluido).length,
-          blocos_total: blocosComStatus.length,
-        },
-      }
-    })
-
-    res.json(ocultarTenantId(resultado))
-  } catch (err) {
-    console.error(err)
-    res.status(500).json({ erro: 'Erro ao buscar jornadas.' })
-  }
-}
-
-export async function buscarPreviewJornada(req: Request, res: Response) {
-  try {
-    const token = typeof req.query.token === 'string' ? req.query.token : ''
-    const payload = verificarTokenPreviewJornada(token)
-    if (!payload) return res.status(404).json({ erro: 'Preview de Jornada inválido ou expirado.' })
-    const jornada = await prisma.jornada.findFirst({
-    where: { id: payload.jornada_id, tenant_id: payload.tenant_id },
-    include: {
-      blocos: {
-        orderBy: { ordem: 'asc' },
-        include: {
-          etapas: {
-            orderBy: { ordem: 'asc' },
-            include: {
-              tour: { include: { passos: { orderBy: { ordem: 'asc' } } } },
-              campanha: { include: { regras: { orderBy: { ordem: 'asc' } }, destaques: { where: { ativo: true }, orderBy: { ordem: 'asc' } }, conteudos: { orderBy: { ordem: 'asc' } } } },
-            },
-          },
-        },
-      },
-    },
-    })
-    if (!jornada) return res.status(404).json({ erro: 'Preview de Jornada não encontrado.' })
-    res.json({ modo_teste: true, jornada: ocultarTenantId(jornada), expira_em: payload.exp ? new Date(payload.exp * 1000).toISOString() : null })
-  } catch (err) {
-    console.error(err)
-    res.status(500).json({ erro: 'Erro ao buscar preview da Jornada.' })
-  }
-}
-
-export async function registrarEventoJornada(req: Request, res: Response) {
-  try {
-    const { public_key, jornada_id, bloco_id, etapa_id, tipo_evento, usuario_id, sistema, tela, navegador, dispositivo, contexto, execucao_jornada_id, chave_idempotencia } = req.body
-
-    if (!jornada_id) return res.status(400).json({ erro: 'jornada_id é obrigatório.' })
-    if (!tipo_evento) return res.status(400).json({ erro: 'tipo_evento é obrigatório.' })
-    if (!TIPOS_EVENTO_JORNADA.includes(tipo_evento)) {
-      return res.status(400).json({ erro: `tipo_evento inválido. Use: ${TIPOS_EVENTO_JORNADA.join(', ')}.` })
-    }
-
-    const resolucao = await resolverTenantPublico(public_key)
-    if (!resolucao.ok) return res.status(404).json({ erro: 'Jornada não encontrada.' })
-
-    const jornada = await prisma.jornada.findUnique({ where: { id: jornada_id } })
-    if (!jornada || jornada.tenant_id !== resolucao.tenantId || !jornada.ativo) {
-      return res.status(404).json({ erro: 'Jornada não encontrada.' })
-    }
-
-    const bloco = bloco_id ? await prisma.blocoJornada.findFirst({ where: { id: String(bloco_id), jornada_id, ativo: true } }) : null
-    const etapa = etapa_id ? await prisma.etapaJornada.findFirst({ where: { id: String(etapa_id), ativo: true, bloco: { jornada_id, ativo: true } } }) : null
-    const nivelJornada = ['jornada_aberta', 'jornada_iniciada', 'jornada_concluida'].includes(String(tipo_evento))
-    const nivelBloco = ['bloco_aberto', 'bloco_iniciado', 'bloco_concluido'].includes(String(tipo_evento))
-    const nivelEtapa = ['etapa_aberta', 'etapa_concluida', 'etapa_pulada'].includes(String(tipo_evento))
-    if ((nivelJornada && (bloco_id || etapa_id)) || (nivelBloco && (!bloco_id || etapa_id)) || (nivelEtapa && (!bloco_id || !etapa_id)) || (!nivelJornada && !nivelBloco && !nivelEtapa)) {
-      return res.status(400).json({ erro: 'IDs não correspondem ao nível do evento.' })
-    }
-    if (bloco_id && !bloco) return res.status(404).json({ erro: 'Pacote não encontrado.' })
-    if (etapa_id && (!etapa || etapa.bloco_id !== bloco_id)) return res.status(404).json({ erro: 'Etapa não encontrada.' })
-    if (tipo_evento === 'etapa_concluida' && etapa && (etapa.tipo === 'tour' || etapa.tipo === 'campanha')) {
-      return res.status(400).json({ erro: 'A conclusão desta etapa deve ser registrada pelo endpoint do conteúdo.' })
-    }
-
-    const execucaoId = typeof execucao_jornada_id === 'string' && execucao_jornada_id.trim() ? execucao_jornada_id.trim() : null
-    const chave = typeof chave_idempotencia === 'string' && chave_idempotencia.trim() ? chave_idempotencia.trim() : null
-    if (!execucaoId || !chave) {
-      return res.status(400).json({ erro: 'execucao_jornada_id e chave_idempotencia são obrigatórios.' })
-    }
-    if (!usuario_id) return res.status(400).json({ erro: 'usuario_id é obrigatório para eventos de Jornada.' })
-    if (chave && (!execucaoId || chave !== chaveEventoJornada({ execucao_jornada_id: execucaoId, jornada_id: String(jornada_id), bloco_id, etapa_id, tipo_evento: String(tipo_evento) }))) {
-      return res.status(400).json({ erro: 'chave_idempotencia não corresponde ao contexto do evento.' })
-    }
-
-    if (tipo_evento === 'bloco_concluido' || tipo_evento === 'jornada_concluida') {
-      const blocoReferencia = tipo_evento === 'bloco_concluido'
-        ? String(bloco_id)
-        : (await prisma.blocoJornada.findFirst({ where: { jornada_id, ativo: true }, select: { id: true } }))?.id
-      if (!blocoReferencia) return res.status(409).json({ erro: 'Jornada não possui progresso obrigatório concluível.' })
-      const progresso = await prisma.$transaction(tx => sincronizarConclusoesJornadaEmTransacao(
-        tx, String(jornada_id), blocoReferencia, String(usuario_id), execucaoId,
-      ))
-      const confirmado = tipo_evento === 'bloco_concluido' ? progresso.bloco_concluido : progresso.jornada_concluida
-      if (!confirmado) return res.status(409).json({ erro: 'Progresso obrigatório ainda não foi concluído.', ...progresso })
-      return res.status(200).json({ ok: true, deduplicado: true, execucao_jornada_id: execucaoId, ...progresso })
-    }
-    const dadosEvento = {
-        jornada_id,
-        bloco_id: bloco_id || null,
-        etapa_id: etapa_id || null,
-        tipo_evento,
-        usuario_id: usuario_id || null,
-        sistema: sistema || null,
-        tela: tela || null,
-        navegador: navegador || null,
-        dispositivo: dispositivo || null,
-        contexto: contexto ?? null,
-        execucao_jornada_id: execucaoId,
-        chave_idempotencia: chave,
-    }
-    try {
-      const progresso = await prisma.$transaction(async tx => {
-        await tx.eventoJornada.create({ data: dadosEvento })
-        if (tipo_evento !== 'etapa_concluida') return null
-        return sincronizarConclusoesJornadaEmTransacao(tx, String(jornada_id), String(bloco_id), String(usuario_id), execucaoId)
-      })
-      return res.status(201).json({ ok: true, execucao_jornada_id: execucaoId, etapa_concluida: tipo_evento === 'etapa_concluida', ...(progresso ?? {}) })
-    } catch (err) {
-      if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002' || !chave) throw err
-      const existente = await prisma.eventoJornada.findUnique({
-        where: { jornada_id_chave_idempotencia: { jornada_id: String(jornada_id), chave_idempotencia: chave } },
-      })
-      if (!existente || !contextoEventoJornadaCorresponde(existente, dadosEvento)) {
-        return res.status(409).json({ erro: 'Chave de idempotência já utilizada em outro contexto.' })
-      }
-      const progresso = tipo_evento === 'etapa_concluida'
-        ? await prisma.$transaction(tx => sincronizarConclusoesJornadaEmTransacao(
-            tx, String(jornada_id), String(bloco_id), String(usuario_id), execucaoId,
-          ))
-        : null
-      return res.status(200).json({ ok: true, deduplicado: true, execucao_jornada_id: execucaoId, etapa_concluida: tipo_evento === 'etapa_concluida', ...(progresso ?? {}) })
-    }
-
-  } catch (err) {
-    console.error(err)
-    res.status(500).json({ erro: 'Erro ao registrar evento da jornada.' })
   }
 }
 

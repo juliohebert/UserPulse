@@ -2,6 +2,7 @@ import { Router } from 'express'
 import * as widget from '../controllers/widget'
 import { buscarCampanha, buscarCandidatas } from '../controllers/widget/campanhas'
 import { buscarTour, buscarTourCandidatos, registrarEventoTour } from '../controllers/widget/tours'
+import { buscarJornadas, buscarPreviewJornada, registrarEventoJornada } from '../controllers/widget/jornadas'
 
 const router = Router()
 
@@ -18,8 +19,8 @@ router.get('/tour', buscarTour)
 router.get('/aparencia', widget.buscarAparencia)
 router.get('/tour/candidatas', buscarTourCandidatos)
 router.post('/tour/evento', registrarEventoTour)
-router.get('/jornadas', widget.buscarJornadas)
-router.get('/jornadas/preview', widget.buscarPreviewJornada)
-router.post('/jornada/evento', widget.registrarEventoJornada)
+router.get('/jornadas', buscarJornadas)
+router.get('/jornadas/preview', buscarPreviewJornada)
+router.post('/jornada/evento', registrarEventoJornada)
 
 export default router

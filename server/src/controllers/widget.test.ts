@@ -22,6 +22,7 @@ const AGORA = new Date('2026-07-10T12:00:00Z')
 const FONTE_WIDGET = readFileSync(new URL('./widget.ts', import.meta.url), 'utf8')
 const FONTE_JORNADA_CONCLUSAO = readFileSync(new URL('../lib/jornadaConclusao.ts', import.meta.url), 'utf8') // REF-003
 const FONTE_TOURS = readFileSync(new URL('./widget/tours.ts', import.meta.url), 'utf8') // REF-004
+const FONTE_JORNADAS = readFileSync(new URL('./widget/jornadas.ts', import.meta.url), 'utf8') // REF-005
 const FONTE_WIDGET_JS = readFileSync(new URL('../../../web/public/widget.js', import.meta.url), 'utf8')
 const FONTE_SEED = readFileSync(new URL('../../prisma/seed.ts', import.meta.url), 'utf8')
 
@@ -97,8 +98,8 @@ describe('idempotência contextual de Jornada', () => {
   })
 
   test('endpoint genérico rejeita conclusão direta de Tour ou Campanha', () => {
-    const inicio = FONTE_WIDGET.indexOf('export async function registrarEventoJornada')
-    const controller = FONTE_WIDGET.slice(inicio)
+    const inicio = FONTE_JORNADAS.indexOf('export async function registrarEventoJornada')
+    const controller = FONTE_JORNADAS.slice(inicio)
     assert.match(controller, /tipo_evento === 'etapa_concluida'/)
     assert.match(controller, /etapa\.tipo === 'tour' \|\| etapa\.tipo === 'campanha'/)
     assert.match(controller, /endpoint do conteúdo/)
@@ -129,7 +130,7 @@ describe('idempotência contextual de Jornada', () => {
     assert.match(helper, /tipo_evento: 'bloco_concluido'/)
     assert.match(helper, /tipo_evento: 'jornada_concluida'/)
     assert.match(helper, /\.upsert\(/)
-    assert.match(FONTE_WIDGET, /Progresso obrigatório ainda não foi concluído/)
+    assert.match(FONTE_JORNADAS, /Progresso obrigatório ainda não foi concluído/)
   })
 
   test('candidatas de Tour não são filtradas pelas colunas legadas', () => {
