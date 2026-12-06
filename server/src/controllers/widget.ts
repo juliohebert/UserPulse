@@ -3,9 +3,26 @@ import { Prisma } from '@prisma/client'
 import { emitirTokenTelefone, verificarTokenTelefone } from '../lib/feedbackTelefoneToken'
 import prisma from '../lib/prisma'
 import { resolverTenantPublico } from '../lib/tenantGuards'
-import { filtroRegrasCandidatas, chaveRegraExibicao } from '../lib/regrasExibicao'
+import { filtroRegrasCandidatas } from '../lib/regrasExibicao'
 import { FREQUENCIAS_TOUR, validarContextoExecucaoTour } from '../lib/tourContracts'
 import { verificarTokenPreviewJornada } from '../lib/jornadaPreviewToken'
+import { listaContemInsensitive } from '../lib/segmentacao'
+import {
+  algumaRegraAberta, TIPO_EVENTO_FECHAMENTO_MANUAL,
+} from '../lib/reexibicao'
+import { verificarHistorico, verificarHistoricoPorRegra } from '../lib/reexibicaoHistorico'
+
+// Compatibilidade: a política de reexibição e a comparação de listas foram extraídas para
+// lib/ (REF-001). Estes re-exports preservam a API que testes e consumidores legados
+// importam de './widget'; novos consumidores devem importar direto de lib/.
+export {
+  avaliarPoliticaReexibicao, avaliarReexibicaoA24h, avaliarReexibicaoPorDias, fonteReferenciaReexibicao,
+  dataMaisRecentePorRegra, chaveRegraDoContexto, filtroFeedbackGeralReexibicao,
+  POLITICA_REEXIBIR_A_CADA_24H, INTERVALO_REEXIBICAO_24H_MS, TIPO_EVENTO_FECHAMENTO_MANUAL,
+} from '../lib/reexibicao'
+export type { FonteReferenciaReexibicao } from '../lib/reexibicao'
+export { buscarHistoricoReexibicao24h } from '../lib/reexibicaoHistorico'
+export { listaContemInsensitive } from '../lib/segmentacao'
 
 // tenant_id/codigo são identificadores internos/comerciais (fundação SaaS
 // multi-tenant, ver schema.prisma) — nenhum dos dois deve aparecer numa
@@ -240,18 +257,6 @@ interface SegCampanha {
   segmentar_dominios?: string[]
 }
 
-// Comparação de perfil/tipo/estado: trim + caixa-insensível nos dois lados.
-// O valor salvo pode ter vindo de colagem ("a, b" com espaços) e o host pode
-// mandar "Profissional_Saude"/"profissional_saude" — o conjunto é comparado
-// item a item (nunca a lista inteira como um único valor). Underscore é
-// preservado. Cliente/unidade (IDs) seguem exatos.
-export function listaContemInsensitive(lista: string[], valor?: string | null): boolean {
-  if (!valor) return false
-  const alvo = valor.trim().toLowerCase()
-  if (!alvo) return false
-  return lista.some(item => item.trim().toLowerCase() === alvo)
-}
-
 // Lê perfil/estado de um objeto `contexto` aceitando as duas grafias (o widget
 // normaliza para Perfil/Estado; clientes antigos/hosts diretos podem mandar
 // minúscula). Maiúscula (canônica) vence se ambas vierem; trim aplicado.
@@ -340,345 +345,6 @@ function isAlwaysShowUser(usuarioId?: string): boolean {
   const raw = process.env.USERPULSE_ALWAYS_SHOW_USER_IDS || ''
   if (!raw.trim()) return false
   return raw.split(',').map(s => s.trim()).filter(Boolean).includes(usuarioId)
-}
-
-type HistoricoResult =
-  | { bloqueado: false }
-  | { bloqueado: true; motivo: string }
-
-interface CampanhaReexibicao {
-  politica_reexibicao: string
-  reexibir_apos_dias: number | null
-  intervalo_reexibicao_dias: number | null
-  exige_confirmacao_leitura: boolean
-  feedback_habilitado: boolean
-}
-
-interface HistoricoReexibicao {
-  ultimaVisualizacao: Date | null
-  ultimoFeedback: Date | null
-  ultimaConfirmacao: Date | null
-  // Só usado por 'reexibir_a_cada_24h' (fechamento manual da modal). Opcional
-  // de propósito: as demais políticas nunca leem nem buscam este campo.
-  ultimoFechamento?: Date | null
-}
-
-// "A cada 24 horas" — política EXPLÍCITA, distinta de reexibir_apos_dias=1
-// (que muda de âncora conforme o tipo da campanha e conta em dias inteiros).
-// Reaproveita as colunas existentes: politica_reexibicao é String (não enum
-// de banco), reexibir_apos_dias fica null. Sem migration.
-export const POLITICA_REEXIBIR_A_CADA_24H = 'reexibir_a_cada_24h'
-export const INTERVALO_REEXIBICAO_24H_MS = 24 * 60 * 60 * 1000
-// Evento próprio (e não 'dispensa') para o fechamento manual da modal:
-// 'dispensa' já alimenta os KPIs/listagens de destaque_elemento no dashboard,
-// e gravar fechamentos de modal nele alteraria essas métricas.
-export const TIPO_EVENTO_FECHAMENTO_MANUAL = 'fechamento_manual'
-
-// Fonte única do filtro usado pelo gating de "campanha respondida"
-// (reexibição) — só o feedback GERAL (nps/csat, resolvido por
-// Campanha.tipo_avaliacao_feedback) conta; utilidade_destaque nunca
-// participa aqui, nem bloqueia nem é bloqueado por nps/csat (regra de
-// produto: são independentes). Reaproveitada por verificarHistorico
-// (widget.ts, gating real do widget público) e pelo diagnóstico/simulação
-// de elegibilidade em campanhas.ts, pra nunca divergir entre os dois.
-// Função pura, testável sem Prisma real.
-export function filtroFeedbackGeralReexibicao(
-  campanhaId: string,
-  usuarioId: string,
-  tipoAvaliacaoFeedback: string
-): { campanha_id: string; usuario_id: string; tipo_avaliacao: string } {
-  return { campanha_id: campanhaId, usuario_id: usuarioId, tipo_avaliacao: tipoAvaliacaoFeedback }
-}
-
-// Qual evento serve de referência para a contagem de "reexibir após X dias".
-// A contagem deve reiniciar apenas com uma resposta (feedback/NPS ou confirmação de leitura) —
-// visualizar, fechar sem responder, clicar no CTA ou disparar um evento genérico não contam.
-export type FonteReferenciaReexibicao = 'confirmacao' | 'feedback' | 'visualizacao'
-
-export function fonteReferenciaReexibicao(campanha: {
-  exige_confirmacao_leitura: boolean
-  feedback_habilitado: boolean
-}): FonteReferenciaReexibicao {
-  if (campanha.exige_confirmacao_leitura) return 'confirmacao'
-  if (campanha.feedback_habilitado) return 'feedback'
-  // Campanha sem resposta/confirmação (ex.: comunicado informativo) — usa a última visualização.
-  return 'visualizacao'
-}
-
-const MOTIVO_BASE_REEXIBICAO: Record<FonteReferenciaReexibicao, string> = {
-  confirmacao: 'Campanha já confirmada.',
-  feedback: 'Campanha já respondida.',
-  visualizacao: 'Campanha já exibida.',
-}
-
-// Função pura: decide se a política "reexibir_apos_dias" bloqueia a exibição,
-// dado a referência (data já resolvida pelo caller) e a data atual.
-export function avaliarReexibicaoPorDias(
-  dias: number | null,
-  referencia: Date | null,
-  agora: Date,
-  fonte: FonteReferenciaReexibicao
-): HistoricoResult {
-  if (!dias || dias <= 0) return { bloqueado: false }
-  if (!referencia) return { bloqueado: false }
-
-  const diasDesde = Math.floor((agora.getTime() - referencia.getTime()) / 86400000)
-  if (diasDesde < dias) {
-    return {
-      bloqueado: true,
-      motivo: MOTIVO_BASE_REEXIBICAO[fonte] + ' Disponível novamente em ' + (dias - diasDesde) + ' dia(s).',
-    }
-  }
-  return { bloqueado: false }
-}
-
-// Função pura: "A cada 24 horas". A referência é o instante MAIS RECENTE entre
-// fechamento manual, visualização, resposta e confirmação — assim:
-//  - fechou manualmente -> 24h contadas do fechamento (visualização anterior
-//    é sempre mais antiga, nunca prevalece);
-//  - fechou sem responder/confirmar -> pode voltar em 24h (feedback e
-//    confirmação nunca são exigidos por esta política);
-//  - foi interrompida por navegação sem fechar -> a própria visualização
-//    protege contra reabertura imediata (24h da exibição).
-// Intervalo em milissegundos exatos (nunca virada de calendário): bloqueia
-// com delta < 24h, libera com delta >= 24h.
-export function avaliarReexibicaoA24h(historico: HistoricoReexibicao, agora: Date): HistoricoResult {
-  const datas = [
-    historico.ultimoFechamento,
-    historico.ultimaVisualizacao,
-    historico.ultimoFeedback,
-    historico.ultimaConfirmacao,
-  ].filter((d): d is Date => !!d)
-  if (datas.length === 0) return { bloqueado: false }
-
-  const referencia = Math.max(...datas.map(d => d.getTime()))
-  const restanteMs = INTERVALO_REEXIBICAO_24H_MS - (agora.getTime() - referencia)
-  if (restanteMs <= 0) return { bloqueado: false }
-
-  const horas = Math.ceil(restanteMs / 3600000)
-  return {
-    bloqueado: true,
-    motivo: 'Campanha exibida recentemente. Disponível novamente em até ' + horas + ' hora(s).',
-  }
-}
-
-// Decisão autoritativa e pura das políticas de reexibição. O campo
-// intervalo_reexibicao_dias antecede reexibir_apos_dias; continua valendo
-// como fallback para campanhas legadas que já o tinham preenchido.
-export function avaliarPoliticaReexibicao(
-  campanha: CampanhaReexibicao,
-  historico: HistoricoReexibicao,
-  agora: Date
-): HistoricoResult {
-  const policy = campanha.politica_reexibicao || 'uma_vez_apos_visualizacao'
-
-  if (policy === POLITICA_REEXIBIR_A_CADA_24H) return avaliarReexibicaoA24h(historico, agora)
-
-  if (policy === 'uma_vez_apos_visualizacao') {
-    if (historico.ultimaVisualizacao) return { bloqueado: true, motivo: 'Campanha já exibida para este usuário.' }
-    if (campanha.exige_confirmacao_leitura && historico.ultimaConfirmacao) {
-      return { bloqueado: true, motivo: 'Campanha já confirmada por este usuário.' }
-    }
-    if (!campanha.exige_confirmacao_leitura && historico.ultimoFeedback) {
-      return { bloqueado: true, motivo: 'Campanha já respondida por este usuário.' }
-    }
-  }
-
-  if (policy === 'ate_responder_ou_confirmar') {
-    if (campanha.exige_confirmacao_leitura && historico.ultimaConfirmacao) {
-      return { bloqueado: true, motivo: 'Campanha já confirmada por este usuário.' }
-    }
-    if (!campanha.exige_confirmacao_leitura && historico.ultimoFeedback) {
-      return { bloqueado: true, motivo: 'Campanha já respondida por este usuário.' }
-    }
-  }
-
-  if (policy === 'reexibir_apos_dias') {
-    const dias = campanha.reexibir_apos_dias ?? campanha.intervalo_reexibicao_dias
-    const fonte = fonteReferenciaReexibicao(campanha)
-    const referencia = fonte === 'confirmacao'
-      ? historico.ultimaConfirmacao
-      : fonte === 'feedback'
-        ? historico.ultimoFeedback
-        : historico.ultimaVisualizacao
-    return avaliarReexibicaoPorDias(dias, referencia, agora, fonte)
-  }
-
-  return { bloqueado: false }
-}
-
-async function verificarHistorico(
-  campanha: {
-    id: string
-    politica_reexibicao: string
-    reexibir_apos_dias: number | null
-    intervalo_reexibicao_dias: number | null
-    exige_confirmacao_leitura: boolean
-    feedback_habilitado: boolean
-    tipo_avaliacao_feedback: string
-  },
-  uidStr: string,
-  agora: Date,
-  opcoes: { ignorarVisualizacao?: boolean } = {}
-): Promise<HistoricoResult> {
-  // Gating de reexibição é só sobre o feedback GERAL da campanha (nps/csat,
-  // resolvido por Campanha.tipo_avaliacao_feedback) — utilidade_destaque é
-  // independente por definição (avaliar "essa melhoria foi útil?" num
-  // destaque nunca conta como "respondeu a campanha", e nunca é bloqueado
-  // por já ter respondido NPS/CSAT nem vice-versa). Ver validarAvaliacaoFeedback.
-  const filtroFeedbackGeral = filtroFeedbackGeralReexibicao(campanha.id, uidStr, campanha.tipo_avaliacao_feedback)
-
-  const [ultimaViz, ultimoFb, ultimaConf, ultimoFech] = await Promise.all([
-    prisma.eventoCampanha.findFirst({
-      where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: 'visualizacao' },
-      orderBy: { criado_em: 'desc' },
-    }),
-    prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
-    prisma.confirmacaoLeitura.findFirst({
-      where: { campanha_id: campanha.id, usuario_id: uidStr },
-      orderBy: { criado_em: 'desc' },
-    }),
-    // Só a política "A cada 24 horas" lê o fechamento — as demais não pagam
-    // a query extra. Com ignorarVisualizacao (validação de uma RESPOSTA, ver
-    // registrarFeedback) o fechamento também é ignorado: fechar a campanha
-    // em outra aba não pode barrar o envio de uma resposta já iniciada. O
-    // fechamento continua valendo normalmente na elegibilidade de EXIBIÇÃO
-    // (buscarCandidatas/buscarCampanha, que não passam essa opção).
-    campanha.politica_reexibicao === POLITICA_REEXIBIR_A_CADA_24H && !opcoes.ignorarVisualizacao
-      ? prisma.eventoCampanha.findFirst({
-          where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: TIPO_EVENTO_FECHAMENTO_MANUAL },
-          orderBy: { criado_em: 'desc' },
-        })
-      : Promise.resolve(null),
-  ])
-
-  return avaliarPoliticaReexibicao(campanha, {
-    ultimaVisualizacao: opcoes.ignorarVisualizacao ? null : (ultimaViz?.criado_em ?? null),
-    ultimoFeedback: ultimoFb?.criado_em ?? null,
-    ultimaConfirmacao: ultimaConf?.criado_em ?? null,
-    ultimoFechamento: opcoes.ignorarVisualizacao ? null : (ultimoFech?.criado_em ?? null),
-  }, agora)
-}
-
-// Histórico completo (sem escopo por regra) para o simulador de
-// elegibilidade em campanhas.ts — mesma origem de dados do gating real de
-// 'reexibir_a_cada_24h', pra o diagnóstico nunca divergir do widget.
-export async function buscarHistoricoReexibicao24h(
-  campanha: { id: string; tipo_avaliacao_feedback: string },
-  uidStr: string,
-): Promise<HistoricoReexibicao> {
-  const filtroFeedbackGeral = filtroFeedbackGeralReexibicao(campanha.id, uidStr, campanha.tipo_avaliacao_feedback)
-  const [viz, fb, conf, fech] = await Promise.all([
-    prisma.eventoCampanha.findFirst({ where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: 'visualizacao' }, orderBy: { criado_em: 'desc' } }),
-    prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
-    prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: campanha.id, usuario_id: uidStr }, orderBy: { criado_em: 'desc' } }),
-    prisma.eventoCampanha.findFirst({ where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: TIPO_EVENTO_FECHAMENTO_MANUAL }, orderBy: { criado_em: 'desc' } }),
-  ])
-  return {
-    ultimaVisualizacao: viz?.criado_em ?? null,
-    ultimoFeedback: fb?.criado_em ?? null,
-    ultimaConfirmacao: conf?.criado_em ?? null,
-    ultimoFechamento: fech?.criado_em ?? null,
-  }
-}
-
-// ─── Escopo de reexibição POR REGRA (destino) ─────────────────────────────
-// A política de "mostrar uma vez" / reexibição é aplicada por CAMPANHA +
-// REGRA de exibição, não pela campanha inteira: ver/dispensar/responder em
-// /app/home não pode suprimir a campanha em /app/profissional-saude. O
-// widget carimba `contexto.__up_regra` (chaveRegraExibicao) em
-// visualização/feedback/confirmação SÓ quando a campanha tem 2+ regras.
-// Linhas SEM essa chave (legado, ou campanha de 1 regra) contam para TODAS
-// as regras — nunca "reabrem" o que já estava bloqueado.
-
-// Lê a chave de regra carimbada no contexto de um evento/feedback/confirmação.
-export function chaveRegraDoContexto(ctx: unknown): string | null {
-  if (ctx && typeof ctx === 'object' && !Array.isArray(ctx)) {
-    const v = (ctx as Record<string, unknown>).__up_regra
-    return typeof v === 'string' && v ? v : null
-  }
-  return null
-}
-
-// Data mais recente, dentre `linhas` já ordenadas desc por criado_em, de uma
-// linha cujo `__up_regra` é EXATAMENTE `chave` OU está ausente (conta pra
-// qualquer regra). Função pura, testável sem Prisma.
-export function dataMaisRecentePorRegra(
-  linhas: Array<{ criado_em: Date; contexto: unknown }>,
-  chave: string,
-): Date | null {
-  for (const l of linhas) {
-    const k = chaveRegraDoContexto(l.contexto)
-    if (k === null || k === chave) return l.criado_em
-  }
-  return null
-}
-
-// Avalia a política de reexibição para CADA regra e devolve as chaves das
-// que estão bloqueadas agora. Campanha de 1 regra -> devolve [chave] ou []
-// (idêntico a verificarHistorico). Regras sem chave (valor vazio) são
-// ignoradas aqui (o gating cai no client / localStorage anônimo).
-async function verificarHistoricoPorRegra(
-  campanha: {
-    id: string
-    politica_reexibicao: string
-    reexibir_apos_dias: number | null
-    intervalo_reexibicao_dias: number | null
-    exige_confirmacao_leitura: boolean
-    feedback_habilitado: boolean
-    tipo_avaliacao_feedback: string
-  },
-  regras: Array<{ modo_identificacao: string; tela: string | null; url_contem: string | null; data_cy: string | null }>,
-  uidStr: string,
-  agora: Date,
-): Promise<string[]> {
-  const filtroFeedbackGeral = filtroFeedbackGeralReexibicao(campanha.id, uidStr, campanha.tipo_avaliacao_feedback)
-  const [vizs, fbs, confs, fechs] = await Promise.all([
-    prisma.eventoCampanha.findMany({
-      where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: 'visualizacao' },
-      orderBy: { criado_em: 'desc' },
-      select: { criado_em: true, contexto: true },
-    }),
-    prisma.feedback.findMany({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' }, select: { criado_em: true, contexto: true } }),
-    prisma.confirmacaoLeitura.findMany({
-      where: { campanha_id: campanha.id, usuario_id: uidStr },
-      orderBy: { criado_em: 'desc' },
-      select: { criado_em: true, contexto: true },
-    }),
-    // Só 'reexibir_a_cada_24h' lê fechamentos — demais políticas não pagam a query.
-    campanha.politica_reexibicao === POLITICA_REEXIBIR_A_CADA_24H
-      ? prisma.eventoCampanha.findMany({
-          where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: TIPO_EVENTO_FECHAMENTO_MANUAL },
-          orderBy: { criado_em: 'desc' },
-          select: { criado_em: true, contexto: true },
-        })
-      : Promise.resolve([] as Array<{ criado_em: Date; contexto: unknown }>),
-  ])
-  const bloqueadas: string[] = []
-  for (const regra of regras) {
-    const chave = chaveRegraExibicao(regra)
-    if (!chave) continue
-    const resultado = avaliarPoliticaReexibicao(campanha, {
-      ultimaVisualizacao: dataMaisRecentePorRegra(vizs, chave),
-      ultimoFeedback: dataMaisRecentePorRegra(fbs, chave),
-      ultimaConfirmacao: dataMaisRecentePorRegra(confs, chave),
-      ultimoFechamento: dataMaisRecentePorRegra(fechs, chave),
-    }, agora)
-    if (resultado.bloqueado) bloqueadas.push(chave)
-  }
-  return bloqueadas
-}
-
-// A campanha continua elegível se ALGUMA regra estiver "aberta": chave nula
-// (não escopável -> gating fica no client) OU não presente em `bloqueadas`.
-function algumaRegraAberta(
-  regras: Array<{ modo_identificacao: string; tela: string | null; url_contem: string | null; data_cy: string | null }>,
-  bloqueadas: string[],
-): boolean {
-  return regras.some(r => {
-    const k = chaveRegraExibicao(r)
-    return k === null || !bloqueadas.includes(k)
-  })
 }
 
 // ─── "Destaque em elemento" (Fase 2, N itens): consumo POR ITEM ──────────

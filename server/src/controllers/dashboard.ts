@@ -2,7 +2,7 @@ import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { FORMATO_DESTAQUE_ELEMENTO } from './campanhas'
-import { TIPO_EVENTO_FECHAMENTO_MANUAL } from './widget'
+import { TIPO_EVENTO_FECHAMENTO_MANUAL } from '../lib/reexibicao'
 import { montarEvolucaoNps, normalizarAnoEvolucaoNps, normalizarGranularidadeEvolucaoNps } from '../lib/evolucaoNps'
 
 // ─── Desempenho por destaque (Fase 3 — múltiplos destaques) ────────────────

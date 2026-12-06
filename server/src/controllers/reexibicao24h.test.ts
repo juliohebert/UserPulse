@@ -208,9 +208,12 @@ describe('contrato do evento de fechamento e métricas de dispensa', () => {
   })
 
   test('gating só consulta fechamento_manual quando a política é reexibir_a_cada_24h', () => {
-    const fonte = readFileSync(new URL('./widget.ts', import.meta.url), 'utf8')
+    // REF-001: o histórico foi extraído de controllers/widget.ts para lib/reexibicaoHistorico.ts.
+    const fonte = readFileSync(new URL('../lib/reexibicaoHistorico.ts', import.meta.url), 'utf8')
     const ocorrencias = fonte.match(/campanha\.politica_reexibicao === POLITICA_REEXIBIR_A_CADA_24H/g) ?? []
     assert.equal(ocorrencias.length, 2, 'verificarHistorico e verificarHistoricoPorRegra')
+    const widget = readFileSync(new URL('./widget.ts', import.meta.url), 'utf8')
+    assert.equal((widget.match(/politica_reexibicao === POLITICA_REEXIBIR_A_CADA_24H/g) ?? []).length, 0, 'o controller não consulta histórico por conta própria')
   })
 })
 
