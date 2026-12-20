@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import prisma from '../lib/prisma'
 import {
-  criar, atualizar,
+  criar, atualizar, duplicar,
   validarDestaques, validarOwnershipDestaques, sincronizarDestaques, paraCriacaoDestaqueItem, paraAtualizacaoDestaqueItem,
   validarModoNavegacao, validarConteudos, validarOwnershipConteudos, sincronizarConteudos, paraCriacaoConteudoItem, paraAtualizacaoConteudoItem,
   normalizarDataCy, dataCyValido,
@@ -201,6 +201,21 @@ def('atualizar: conteúdos', atualizar, [
   S('erro do banco → 500', [A({ params: P(), body: { conteudos: [CONT({ id: 'k1' })] } }), baseAdm(CAMP({ conteudos: EXC }), { 'campanha.update': () => new Error('falha') })]),
 ])
 
+const ORIG_D = [{ id: 'd1', tenant_id: 'tenantA', campanha_id: 'c1', ordem: 1, data_cy: 'btn-a', texto_badge: 'Novo', titulo: 'A', descricao: 'd', texto_botao: 'Ver', url_botao: 'https://x.invalid', ativo: true },
+  { id: 'd2', tenant_id: 'tenantA', campanha_id: 'c1', ordem: 2, data_cy: 'btn-b', texto_badge: null, titulo: 'B', descricao: null, texto_botao: null, url_botao: null, ativo: true }]
+const ORIG_C = [{ id: 'k1', tenant_id: 'tenantA', campanha_id: 'c1', ordem: 1, titulo: 'K1', descricao: 'd1', descricao_rich: RICH_OK, imagem_url: 'https://img.invalid/a.png', video_url: null, texto_botao: 'Ir', url_botao: 'https://x.invalid' },
+  { id: 'k2', tenant_id: 'tenantA', campanha_id: 'c1', ordem: 2, titulo: 'K2', descricao: 'd2', descricao_rich: null, imagem_url: null, video_url: 'https://v.invalid/1', texto_botao: null, url_botao: null }]
+const dup = (nome: string, extra: Record<string, unknown> | null, ov: Record<string, Override> = {}) => sc(nome, A({ params: P() }), baseAdm(extra && CAMP(extra), ov))
+
+def('duplicar: itens', duplicar, [
+  dup('copia destaques e conteúdos com o tenant autenticado, sem ids de origem', { destaques: ORIG_D, conteudos: ORIG_C }),
+  dup('só destaques', { destaques: ORIG_D }),
+  dup('só conteúdos', { conteudos: ORIG_C }),
+  dup('listas vazias: sem nested write de itens', {}),
+  dup('campanha de outro tenant → 404', null),
+  dup('erro do banco → 500', { destaques: ORIG_D, conteudos: ORIG_C }, { 'campanha.create': () => new Error('falha') }),
+])
+
 async function executar(nome: string) {
   const { fn, lista } = cenarios[nome]
   const saida: Array<{ cenario: string; code: number; body: unknown; chamadas: Chamada[]; req: unknown }> = []
@@ -277,7 +292,16 @@ describe('validação e ownership de itens de campanha: status, corpo, nested wr
     assert.deepEqual(por(ac, 'id de outra campanha/tenant → 400').body, { erro: 'Conteúdo 1: item não pertence a esta campanha.' })
     const cc = await executar('criar: conteúdos')
     assert.equal(wr(por(cc, 'url_botao sem texto assume "Saiba mais"')).data.conteudos.create[0].texto_botao, 'Saiba mais')
-    for (const l of [cd, cc, ad, ac]) for (const x of l) assert.ok(x.code !== 500 || x.cenario.includes('erro'), `${x.cenario} → ${x.code}`)
+    const du = await executar('duplicar: itens')
+    const copia = wr(por(du, 'copia destaques e conteúdos com o tenant autenticado, sem ids de origem')).data
+    for (const item of [...copia.destaques.create, ...copia.conteudos.create]) {
+      assert.equal(item.tenant_id, 'tenantA')
+      assert.ok(!('id' in item) && !('campanha_id' in item))
+    }
+    const busca = du[0].chamadas.find((c: any) => c.modelo === 'campanha' && c.metodo === 'findFirst')!.args as any
+    assert.deepEqual(busca.where, { id: 'c1', tenant_id: 'tenantA' })
+    assert.deepEqual(busca.include.destaques.where, { ativo: true })
+    for (const l of [cd, cc, ad, ac, du]) for (const x of l) assert.ok(x.code !== 500 || x.cenario.includes('erro'), `${x.cenario} → ${x.code}`)
   })
 })
 
@@ -286,5 +310,6 @@ const GOLDEN: Record<string, string> = {
   'atualizar: destaques': '6da82eac78985b05d5f5c5b1480ae8872291e77cc1e56a3227f023f917efd9fa',
   'criar: conteúdos': 'c89903b4bc7a5bf908604511567616ead7ba0e88c1928257a53f2d26b922552c',
   'criar: destaques': 'e907eabe06480cfe41fcd47b6ea8d6a0f53aa55f4c61b73b53180dbbc1ff25e6',
+  'duplicar: itens': '5181a1b91845778982935e5316918c982a2240ecc4fc0a59a692bf5365f46045',
 }
 const GOLDEN_PURAS = '71de4ea613fca9cc46578b9d7c5f3ce912e8e3d0891eaa2d596a8080efdb6a76'
