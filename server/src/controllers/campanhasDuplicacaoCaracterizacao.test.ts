@@ -10,13 +10,15 @@ import { duplicar } from './campanhas'
 // fluxo de controllers/campanhas.ts. Fixa status, corpo e todas as operações Prisma na ORDEM, com os
 // argumentos exatos (inclusive DbNull x JsonNull). Sem banco; atomicidade em campanhasDuplicacao.pgitest.ts.
 // Regerar SÓ se a regra mudar: CARACTERIZACAO_GERAR=1 npx tsx --test <este arquivo>
+// BUG-001: o golden foi regerado UMA vez, só porque a duplicação passou a rodar numa transação com advisory lock;
+// a sequência de consultas e argumentos, o status e o corpo são os mesmos (prova no PR).
 
 const AGORA = new Date('2026-07-10T12:00:00.000Z')
 const p = prisma as any
 const salvos: Record<string, unknown> = {}
 const errOriginal = console.error
-beforeEach(() => { mock.timers.enable({ apis: ['Date'], now: AGORA }); salvos.campanha = p.campanha; console.error = () => undefined })
-afterEach(() => { mock.timers.reset(); console.error = errOriginal; Object.defineProperty(p, 'campanha', { value: salvos.campanha, configurable: true, writable: true }) })
+beforeEach(() => { mock.timers.enable({ apis: ['Date'], now: AGORA }); salvos.campanha = p.campanha; salvos.$transaction = p.$transaction; salvos.$executeRaw = p.$executeRaw; console.error = () => undefined })
+afterEach(() => { mock.timers.reset(); console.error = errOriginal; for (const m of ['campanha', '$transaction', '$executeRaw']) Object.defineProperty(p, m, { value: salvos[m], configurable: true, writable: true }) })
 
 const serial = (v: unknown) => JSON.stringify(v, function (this: any, k, x) {
   const bruto = this[k]
@@ -89,6 +91,12 @@ async function executar(c: Cenario) {
     count: async (args: unknown) => { chamadas.push(['count', args]); if (c.falha === 'contagem') throw new Error('falha'); return c.total ?? 0 },
     create: async (args: any) => { chamadas.push(['create', args]); if (c.falha === 'create') throw new Error('falha'); return { id: 'copia', slug: args.data.slug } },
   }
+  // BUG-001: a duplicação roda numa transação com advisory lock por tenant; ambos entram na sequência registrada.
+  p.$executeRaw = async (...args: unknown[]) => { chamadas.push(['$executeRaw', args]); return 0 }
+  p.$transaction = async (fn: any) => {
+    chamadas.push(['$tx', 'begin'])
+    try { const r = await fn(p); chamadas.push(['$tx', 'commit']); return r } catch (e) { chamadas.push(['$tx', 'rollback']); throw e }
+  }
   const out: { code: number; body: any } = { code: 200, body: undefined }
   const res: any = { status(s: number) { out.code = s; return res }, json(b: unknown) { out.body = b; return res } }
   const tenant = { id: 'tenantA', status: 'ACTIVE', licenca_fim: null, trial_fim: null, plano: null, plano_downgrade: null, plano_downgrade_id: null, downgrade_efetivar_em: null, downgrade_valor_origem: null, downgrade_valor_destino: null, ...c.tenant }
@@ -107,7 +115,7 @@ describe('duplicar: status, corpo e operações Prisma idênticos', () => {
 
   test('todo campo do modelo é copiado, reiniciado ou deliberadamente deixado de fora', async () => {
     const r = await executar({ nome: 'x' })
-    const data = (r.chamadas.at(-1)![1] as any).data
+    const data = (r.chamadas.find(x => x[0] === 'create')![1] as any).data
     const campos = (m: string) => Prisma.dmmf.datamodel.models.find(x => x.name === m)!.fields.filter(f => f.kind !== 'object').map(f => f.name)
     const fora = (m: string, obj: object) => campos(m).filter(f => !(f in obj))
     // categoria e tipo_avaliacao_feedback NÃO são copiados hoje (nenhuma tela grava esses campos); a cópia
@@ -133,4 +141,4 @@ describe('duplicar: status, corpo e operações Prisma idênticos', () => {
   })
 })
 
-const GOLDEN = '3b5636421d15ed5c53a41b0a662c8b0c1addafc6a21a01b0134c2b4c40843459'
+const GOLDEN = 'f1240361f43fa96cb83af8bf10715d85663e8c139325acf62b613251ab8206ff'

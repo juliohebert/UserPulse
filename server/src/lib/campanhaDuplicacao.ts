@@ -120,6 +120,26 @@ export type ResultadoDuplicacao =
   | { resultado: 'limite_atingido'; motivo: string }
   | { resultado: 'duplicada'; copia: unknown }
 
+// BUG-001 — duplicações simultâneas escolhiam o mesmo slug (leitura e insert separados) e a segunda caía na
+// restrição única (tenant_id, slug) como 500; o limite do trial também era conferido sem exclusão mútua. Agora
+// limite, slug e create rodam numa transação que primeiro toma um advisory lock POR TENANT
+// (pg_advisory_xact_lock): duplicações do mesmo tenant ficam em fila, outros tenants não são tocados, e o lock
+// cai no commit/rollback. A única fonte de colisão que sobra é uma criação/edição de campanha fora da duplicação
+// (não travada) pegando o mesmo slug entre a escolha e o insert: nesse caso, e só nele, há UMA nova tentativa.
+// maxWait/timeout cobrem a fila do tenant (padrões do Prisma, 2s/5s, são curtos para isso); estourou: 500, sem retry.
+const OPCOES_TRANSACAO = {
+  isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+  maxWait: 10_000,
+  timeout: 15_000,
+}
+const TENTATIVAS_SLUG = 2
+
+function conflitoDeSlug(err: unknown): boolean {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') return false
+  const alvo = (err.meta as { target?: unknown } | undefined)?.target
+  return Array.isArray(alvo) ? alvo.includes('slug') : typeof alvo === 'string' && alvo.includes('slug')
+}
+
 export async function duplicarCampanha(id: string, tenantId: string, tenant: TenantComPlano): Promise<ResultadoDuplicacao> {
   // Só os destaques ATIVOS — a cópia reflete o que está configurado hoje,
   // nunca itens já removidos (ativo:false) que só existem pra preservar
@@ -134,30 +154,43 @@ export async function duplicarCampanha(id: string, tenantId: string, tenant: Ten
   })
   if (!original) return { resultado: 'nao_encontrada' }
 
-  // Fase 6D — a cópia nasce sempre em RASCUNHO (ver `status`/`ativo` abaixo),
-  // mas em trial o limite conta TOTAL cadastrado: sem esta checagem,
-  // duplicar seria um jeito de contornar o limite (nunca dispara o bloqueio
-  // de "ativação", já que a cópia nunca nasce ATIVA). Planos pagos
-  // continuam podendo duplicar livremente (deveChecarLimiteCadastro(false, plano)).
-  if (deveChecarLimiteCadastro(false, tenant.plano)) {
-    const limite = await checarLimiteCampanhasAtivas(tenantId, planoEfetivoParaLimite(tenant))
-    if (limite) return { resultado: 'limite_atingido', motivo: limite }
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'campanha_duplicar:' + tenantId}, 0))`
+
+        // Fase 6D — a cópia nasce sempre em RASCUNHO (ver `status`/`ativo` em montarDadosCopia),
+        // mas em trial o limite conta TOTAL cadastrado: sem esta checagem,
+        // duplicar seria um jeito de contornar o limite (nunca dispara o bloqueio
+        // de "ativação", já que a cópia nunca nasce ATIVA). Planos pagos
+        // continuam podendo duplicar livremente (deveChecarLimiteCadastro(false, plano)).
+        // Dentro do lock: a contagem enxerga tudo o que as duplicações anteriores do tenant confirmaram. Conta pela
+        // própria transação (tx): pedir outra conexão ao pool enquanto os que esperam o lock seguram as suas
+        // poderia travar o pool inteiro.
+        if (deveChecarLimiteCadastro(false, tenant.plano)) {
+          const limite = await checarLimiteCampanhasAtivas(tenantId, planoEfetivoParaLimite(tenant), undefined, tx)
+          if (limite) return { resultado: 'limite_atingido', motivo: limite } as const
+        }
+
+        const nomeInternoCopia = `Cópia de ${original.nome_interno}`
+        const slug = await slugUnico(tenantId, gerarSlugBase(nomeInternoCopia), undefined, tx)
+
+        // A cópia nasce em RASCUNHO para não publicar automaticamente e não herda
+        // feedbacks, eventos, confirmações nem etapas de jornada da campanha original.
+        const copia = await tx.campanha.create({
+          data: montarDadosCopia(original, tenantId, nomeInternoCopia, slug),
+          include: {
+            _count: { select: { feedbacks: true } },
+            destaques: { orderBy: { ordem: 'asc' } },
+            conteudos: { orderBy: { ordem: 'asc' } },
+            regras: { orderBy: { ordem: 'asc' } },
+          },
+        })
+        return { resultado: 'duplicada', copia } as const
+      }, OPCOES_TRANSACAO)
+    } catch (err) {
+      if (tentativa < TENTATIVAS_SLUG && conflitoDeSlug(err)) continue
+      throw err
+    }
   }
-
-  const nomeInternoCopia = `Cópia de ${original.nome_interno}`
-  const slug = await slugUnico(tenantId, gerarSlugBase(nomeInternoCopia))
-
-  // A cópia nasce em RASCUNHO para não publicar automaticamente e não herda
-  // feedbacks, eventos, confirmações nem etapas de jornada da campanha original.
-  const copia = await prisma.campanha.create({
-    data: montarDadosCopia(original, tenantId, nomeInternoCopia, slug),
-    include: {
-      _count: { select: { feedbacks: true } },
-      destaques: { orderBy: { ordem: 'asc' } },
-      conteudos: { orderBy: { ordem: 'asc' } },
-      regras: { orderBy: { ordem: 'asc' } },
-    },
-  })
-
-  return { resultado: 'duplicada', copia }
 }
