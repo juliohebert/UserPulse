@@ -51,7 +51,7 @@ function instalar(ov: Record<string, Override>) {
     })
   }
   p.$queryRaw = async () => []
-  // BUG-001: duplicar toma um advisory lock por tenant dentro da transação; registrado como operação própria.
+  // BUG-001/BUG-002: criar e duplicar tomam um advisory lock por tenant dentro da transação; registrado como operação própria.
   p.$executeRaw = async (...args: unknown[]) => { chamadas.push({ modelo: '$executeRaw', metodo: 'advisoryLock', args }); return 0 }
   p.$transaction = async (fn: any) => {
     const inicio = chamadas.length
@@ -317,7 +317,7 @@ describe('administração de campanhas (status, vigência, elegibilidade): statu
 
 const GOLDEN: Record<string, string> = {
   atualizar: '9c5f72e78deec055e717d72273d8501adf83378e202f869d46c0ea4aa03e9e45',
-  criar: 'a54a10487f24927b3196095adbc3ec6c0f165368425fe9d86f769f33c890e0e3',
+  criar: '09245d500339025c606a422b6463b28934d4beccd54d9a7e9ac69c2b376e533b',
   duplicar: 'bcb96aa555867605b20e4d0d76da45a67e2a1f15f94e78ab3b801e4edd4db654',
   encerrar: '178d102952fca0570544c8aa9cef87c345ae0f44895d7a4147d4134d4a6866e0',
   remover: '8a8d104caa26e9ac5b7f50a090cbcc7eabebe4ceab845ac240cb359b2c67c6a4',

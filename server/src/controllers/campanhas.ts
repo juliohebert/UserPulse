@@ -28,6 +28,7 @@ import {
   CampanhaGrupoInput, RegraGrupoInput,
 } from '../lib/campanhaReordenacao'
 import { gerarSlugBase, slugUnico } from '../lib/campanhaSlug'
+import { cadastrarCampanhaNoLimite } from '../lib/campanhaCadastro'
 import { duplicarCampanha } from '../lib/campanhaDuplicacao'
 import { avaliarElegibilidadeCampanha } from '../lib/campanhaElegibilidade'
 
@@ -413,17 +414,11 @@ export async function criar(req: Request, res: Response) {
     // duplicar() logo abaixo, que também força RASCUNHO). Por isso nunca
     // precisa checar motivoBloqueioAtivacao aqui: nada está sendo ativado.
     const statusInicial: CampanhaStatus = STATUS_INICIAL_CAMPANHA
-    // Fase 6D — em trial, o limite conta TOTAL cadastrado, então precisa
-    // checar mesmo criando em RASCUNHO (ver deveChecarLimiteCadastro).
-    if (deveChecarLimiteCadastro(false, tenant.plano)) {
-      const limite = await checarLimiteCampanhasAtivas(tenantId, planoEfetivoParaLimite(tenant))
-      if (limite) return res.status(403).json({ erro: limite })
-    }
-
     const nomeInterno = nome_interno.trim()
-    const slug = await slugUnico(tenantId, gerarSlugBase(nomeInterno))
 
-    const campanha = await prisma.campanha.create({
+    // BUG-002 — limite do plano (em trial conta TOTAL cadastrado, mesmo criando em RASCUNHO), slug único e insert
+    // na mesma transação, com o lock por tenant compartilhado com duplicar (ver lib/campanhaCadastro).
+    const cadastro = await cadastrarCampanhaNoLimite(tenantId, tenant, nomeInterno, (tx, slug) => tx.campanha.create({
       data: {
         tenant_id: tenantId,
         slug,
@@ -496,9 +491,10 @@ export async function criar(req: Request, res: Response) {
         conteudos: { orderBy: { ordem: 'asc' } },
         regras: { orderBy: { ordem: 'asc' } },
       },
-    })
+    }))
+    if (cadastro.resultado === 'limite_atingido') return res.status(403).json({ erro: cadastro.motivo })
 
-    res.status(201).json(campanha)
+    res.status(201).json(cadastro.campanha)
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao criar campanha.' })
