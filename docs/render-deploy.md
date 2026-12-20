@@ -37,7 +37,7 @@ O que cada etapa faz:
 | 3 | `npm run build` | `tsc` (server → dist/) + `tsc + vite` (web → dist/) + gera `.widget-version` na raiz (hash SHA-256/12 de `web/dist/widget.js`, via `web/scripts/gerar-widget-version.mjs`) |
 | 4 | `npm run db:migrate` | `prisma migrate deploy` — aplica migrations pendentes |
 
-> `prisma generate` é executado automaticamente como parte do `npm install --prefix server` (postinstall do `@prisma/client`).
+> `prisma generate` é executado pelo próprio `npm run install:all`. Desde o Prisma 6 o postinstall do `@prisma/client` não encontra o schema quando a instalação é feita a partir da raiz (`npm install --prefix server`).
 
 ### Cache-busting do widget (`?v=`)
 

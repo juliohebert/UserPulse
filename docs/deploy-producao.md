@@ -90,8 +90,7 @@ npm run db:generate --prefix server
 # npx prisma generate
 ```
 
-> Normalmente não é necessário em produção se o `dist/` foi gerado com o client correto.  
-> É necessário apenas se o `node_modules/@prisma/client` estiver desatualizado.
+> É obrigatório depois de `npm install --prefix server` rodado a partir da raiz: desde o Prisma 6 o client não é gerado automaticamente nesse caso (`npm run install:all` já o gera).
 
 ### 5. Bootstrap do admin inicial (obrigatório num ambiente zerado)
 

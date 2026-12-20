@@ -126,9 +126,8 @@ const OPCOES_TRANSACAO = {
   timeout: 15_000,
 }
 
-// Observado no Prisma 5.22: erro no COMMIT de transação interativa NÃO é propagado ($transaction resolve e
-// nada é gravado).
-// Por isso o desfecho é conferido no próprio banco pelo id da transação (teste: falha só no COMMIT).
+// O Prisma 5.22 não propagava certos erros de COMMIT em transação interativa; o 6.19.3 propaga
+// (prismaCommit.pgitest.ts). A conferência do desfecho pelo id da transação fica como segunda barreira.
 async function exigirCommit(xid: string): Promise<void> {
   const [{ status }] = await prisma.$queryRaw<Array<{ status: string | null }>>`SELECT txid_status(${xid}::bigint) AS status`
   if (status !== 'committed') throw new Error(`Reordenação não confirmada pelo banco (transação ${status}).`)
