@@ -1,9 +1,10 @@
 import prisma from './prisma'
 import { avaliarPoliticaReexibicao, filtroFeedbackGeralReexibicao, POLITICA_REEXIBIR_A_CADA_24H } from './reexibicao'
 import { buscarHistoricoReexibicao24h } from './reexibicaoHistorico'
-import { listaContemInsensitive } from './segmentacao'
 import { normalizarDominio } from './dominio'
 import { isAlwaysShowUser } from './usuarioValidacao'
+import { encontrarCampanhaConcorrente, type CampanhaConcorrente } from './campanhaConcorrencia'
+import { eventoConclusaoCompativel, matchesUrlContem, ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
 
 // Simulação de elegibilidade de campanha (REF-011, ARQ-002/M7). Só leitura. HTTP e autorização ficam no
 // controller. Distinta da elegibilidade pública do widget (controllers/widget): não unificar sem decidir
@@ -22,28 +23,7 @@ export interface ResultadoElegibilidade {
   exibiria: boolean
   motivo: string
   criterios: Criterio[]
-  campanha_concorrente: {
-    id: string
-    nome_interno: string
-    titulo: string
-    prioridade: number
-    motivo: string
-  } | null
-}
-
-// Mirrors the url_contem matching logic in widget.js checkMode()
-function matchesUrlContem(urlContem: string, testedUrl: string): boolean {
-  let normalized = urlContem.trim()
-  try { normalized = new URL(normalized).pathname } catch { /* keep as-is */ }
-
-  if (!normalized.startsWith('/')) {
-    return testedUrl.includes(normalized)
-  }
-
-  let testPathname: string
-  try { testPathname = new URL(testedUrl).pathname } catch { testPathname = testedUrl }
-
-  return testPathname === normalized || testPathname.startsWith(normalized + '/')
+  campanha_concorrente: CampanhaConcorrente | null
 }
 
 // `entrada` é o corpo do pedido de simulação, sem validação de tipos (cada campo é normalizado abaixo).
@@ -269,12 +249,11 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
           prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
           prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid }, orderBy: { criado_em: 'desc' } }),
         ])
-        const datas = [ultimaViz?.criado_em, ultimoFb?.criado_em, ultimaConf?.criado_em].filter((d): d is Date => !!d)
-        if (datas.length === 0) {
+        const ultima = ultimaInteracaoEmDias([ultimaViz?.criado_em, ultimoFb?.criado_em, ultimaConf?.criado_em], agora)
+        if (!ultima) {
           ok('Política de reexibição', `Usuário "${uid}" nunca interagiu com esta campanha. Política: ${labelPolitica}.`)
         } else {
-          const maisRecente = new Date(Math.max(...datas.map(d => d.getTime())))
-          const diasDesde = Math.floor((agora.getTime() - maisRecente.getTime()) / 86400000)
+          const { maisRecente, diasDesde } = ultima
           const reabrir = new Date(maisRecente.getTime() + dias * 86400000)
           if (diasDesde < dias) {
             block(
@@ -301,13 +280,7 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
       })
       let conclusaoEm: Date | null = null
       for (const ev of evList) {
-        const compat = (
-          (campanha.segmentar_cliente_ids.length === 0 || (ev.cliente_id !== null && campanha.segmentar_cliente_ids.includes(ev.cliente_id))) &&
-          (campanha.segmentar_unidade_ids.length === 0 || (ev.unidade_id !== null && campanha.segmentar_unidade_ids.includes(ev.unidade_id))) &&
-          (campanha.segmentar_perfis.length === 0 || (ev.perfil !== null && listaContemInsensitive(campanha.segmentar_perfis, ev.perfil))) &&
-          (campanha.segmentar_usuario_tipos.length === 0 || (ev.usuario_tipo !== null && listaContemInsensitive(campanha.segmentar_usuario_tipos, ev.usuario_tipo))) &&
-          (campanha.segmentar_estados.length === 0 || (ev.estado !== null && listaContemInsensitive(campanha.segmentar_estados, ev.estado)))
-        )
+        const compat = eventoConclusaoCompativel(campanha, ev)
         if (compat) { conclusaoEm = ev.criado_em; break }
       }
       if (conclusaoEm) {
@@ -320,136 +293,10 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
   }
 
   // 8. Prioridade (apenas se elegível até aqui)
-  let campanhaConcorrente: ResultadoElegibilidade['campanha_concorrente'] = null
+  let campanhaConcorrente: CampanhaConcorrente | null = null
 
   if (elegivel) {
-    const filtroData = {
-      AND: [
-        { OR: [{ data_inicio: null as Date | null }, { data_inicio: { lte: agora } }] },
-        { OR: [{ data_fim: null as Date | null }, { data_fim: { gte: agora } }] },
-      ],
-    }
-
-    const gatilhoFilter = gatilho === 'apos_evento' && campanha.evento
-      ? { gatilho: 'apos_evento', evento: campanha.evento }
-      : { gatilho: 'ao_abrir_tela' }
-
-    const modoFiltros: object[] = []
-    const telaStr = tela ? String(tela).trim() : campanha.tela
-    if (telaStr) modoFiltros.push({ modo_identificacao: 'sistema_tela', tela: telaStr })
-    modoFiltros.push({ modo_identificacao: 'data_cy' })
-    modoFiltros.push({ modo_identificacao: 'url_contem' })
-
-    const candidatos = await prisma.campanha.findMany({
-      where: {
-        tenant_id: campanha.tenant_id,
-        ativo: true,
-        sistema: campanha.sistema,
-        id: { not: id },
-        // Múltiplas telas/URLs: concorre quem tiver QUALQUER regra compatível.
-        regras: { some: { OR: modoFiltros } },
-        ...gatilhoFilter,
-        ...filtroData,
-      },
-      orderBy: [{ prioridade: 'desc' }, { criado_em: 'desc' }],
-      include: { regras: true },
-    })
-
-    // Filter by mode match (same OR-entre-regras logic as widget.js checkMode)
-    const urlInf2 = url ? String(url).trim() : ''
-    const competidores = candidatos.filter(c => {
-      const regrasC = c.regras.length > 0
-        ? c.regras
-        : [{ modo_identificacao: c.modo_identificacao || 'sistema_tela', tela: c.tela, url_contem: c.url_contem, data_cy: c.data_cy }]
-      return regrasC.some(r => {
-        const modoC = r.modo_identificacao || 'sistema_tela'
-        if (modoC === 'sistema_tela') return r.tela === telaStr
-        if (modoC === 'url_contem') return !!r.url_contem && !!urlInf2 && matchesUrlContem(r.url_contem, urlInf2)
-        return false // data_cy: can't verify remotely
-      })
-    })
-
-    // Find first competitor that ranks before ours AND is eligible for the user
-    for (const c of competidores) {
-      const ranksFirst = c.prioridade > campanha.prioridade
-        || (c.prioridade === campanha.prioridade && c.criado_em > campanha.criado_em)
-      if (!ranksFirst) continue
-
-      // Quick user eligibility check for this competitor using the same policy logic
-      let competitorBlocked = false
-
-      // Conclusao check — applies even to always-show users
-      if (uid && c.encerrar_apos_evento && c.evento_conclusao) {
-        const evConc = await prisma.eventoUsuario.findMany({
-          where: { sistema: c.sistema, usuario_id: uid, evento: c.evento_conclusao },
-          orderBy: { criado_em: 'desc' },
-        })
-        const concluido = evConc.some(ev =>
-          (c.segmentar_cliente_ids.length === 0 || (ev.cliente_id !== null && c.segmentar_cliente_ids.includes(ev.cliente_id))) &&
-          (c.segmentar_unidade_ids.length === 0 || (ev.unidade_id !== null && c.segmentar_unidade_ids.includes(ev.unidade_id))) &&
-          (c.segmentar_perfis.length === 0 || (ev.perfil !== null && listaContemInsensitive(c.segmentar_perfis, ev.perfil))) &&
-          (c.segmentar_usuario_tipos.length === 0 || (ev.usuario_tipo !== null && listaContemInsensitive(c.segmentar_usuario_tipos, ev.usuario_tipo))) &&
-          (c.segmentar_estados.length === 0 || (ev.estado !== null && listaContemInsensitive(c.segmentar_estados, ev.estado)))
-        )
-        if (concluido) competitorBlocked = true
-      }
-
-      if (uid && !alwaysShow && !competitorBlocked) {
-        const cPolicy = c.politica_reexibicao || 'uma_vez_apos_visualizacao'
-        // Mesmo raciocínio de filtroFeedbackGeral acima — só o feedback
-        // GERAL da campanha concorrente conta pro gating dela.
-        const filtroFeedbackGeralC = filtroFeedbackGeralReexibicao(c.id, uid, c.tipo_avaliacao_feedback)
-        if (cPolicy === 'uma_vez_apos_visualizacao') {
-          const jaViu = await prisma.eventoCampanha.findFirst({ where: { campanha_id: c.id, usuario_id: uid, tipo_evento: 'visualizacao' } })
-          if (jaViu) competitorBlocked = true
-          if (!competitorBlocked) {
-            if (c.exige_confirmacao_leitura) {
-              const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: c.id, usuario_id: uid } })
-              if (jaConf) competitorBlocked = true
-            } else {
-              const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeralC, orderBy: { criado_em: 'desc' } })
-              if (uf) competitorBlocked = true
-            }
-          }
-        } else if (cPolicy === 'ate_responder_ou_confirmar') {
-          if (c.exige_confirmacao_leitura) {
-            const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: c.id, usuario_id: uid } })
-            if (jaConf) competitorBlocked = true
-          } else {
-            const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeralC, orderBy: { criado_em: 'desc' } })
-            if (uf) competitorBlocked = true
-          }
-        } else if (cPolicy === POLITICA_REEXIBIR_A_CADA_24H) {
-          if (avaliarPoliticaReexibicao(c, await buscarHistoricoReexibicao24h(c, uid), agora).bloqueado) competitorBlocked = true
-        } else if (cPolicy === 'reexibir_apos_dias') {
-          const dias = c.reexibir_apos_dias
-          if (dias && dias > 0) {
-            const [v, f, cf] = await Promise.all([
-              prisma.eventoCampanha.findFirst({ where: { campanha_id: c.id, usuario_id: uid, tipo_evento: 'visualizacao' }, orderBy: { criado_em: 'desc' } }),
-              prisma.feedback.findFirst({ where: filtroFeedbackGeralC, orderBy: { criado_em: 'desc' } }),
-              prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: c.id, usuario_id: uid }, orderBy: { criado_em: 'desc' } }),
-            ])
-            const datas = [v?.criado_em, f?.criado_em, cf?.criado_em].filter((d): d is Date => !!d)
-            if (datas.length > 0) {
-              const maisRecente = new Date(Math.max(...datas.map(d => d.getTime())))
-              const diasDesde = Math.floor((agora.getTime() - maisRecente.getTime()) / 86400000)
-              if (diasDesde < dias) competitorBlocked = true
-            }
-          }
-        }
-      }
-
-      if (!competitorBlocked) {
-        campanhaConcorrente = {
-          id: c.id,
-          nome_interno: c.nome_interno,
-          titulo: c.titulo,
-          prioridade: c.prioridade,
-          motivo: `Prioridade ${c.prioridade} > ${campanha.prioridade}`,
-        }
-        break
-      }
-    }
+    campanhaConcorrente = await encontrarCampanhaConcorrente(id, { campanha, gatilho, tela, url, uid, alwaysShow, agora })
 
     if (campanhaConcorrente) {
       warn('Prioridade', `A campanha "${campanhaConcorrente.nome_interno}" (prioridade ${campanhaConcorrente.prioridade}) será exibida primeiro. Esta campanha não seria a primeira exibida nesta visita.`)
