@@ -46,7 +46,7 @@ describe('reordenar contra PostgreSQL real', { skip: !url && 'REF009_PG_URL não
     const { default: router } = await import('../routes/campanhas')
     const { signSessionToken, ADMIN_SESSION_COOKIE } = await import('../lib/auth')
 
-    await sql('DELETE FROM campanhas'); await sql('DELETE FROM admin_users'); await sql('DELETE FROM tenants')
+    await prisma.eventoCampanha.deleteMany(); await prisma.campanha.deleteMany(); await sql('DELETE FROM admin_users'); await sql('DELETE FROM tenants')
     for (const [id, status] of [['tA', 'ACTIVE'], ['tB', 'ACTIVE'], ['tS', 'SUSPENDED']]) await prisma.tenant.create({ data: { id, nome: id, slug: id, status } })
     for (const [id, tenant_id, role] of [['adminA', 'tA', 'ADMIN'], ['editorA', 'tA', 'EDITOR'], ['viewerA', 'tA', 'VIEWER'], ['adminB', 'tB', 'ADMIN'], ['adminS', 'tS', 'ADMIN']]) {
       const email = `${id}@teste.invalid`
@@ -125,8 +125,8 @@ describe('reordenar contra PostgreSQL real', { skip: !url && 'REF009_PG_URL não
     assert.deepEqual(r.depois, INICIAL)
   })
 
-  // Concorrência: o resultado é sempre UMA das ordens completas, nunca uma mistura. Ordens opostas
-  // podem entrar em deadlock no PostgreSQL (uma recebe 500) — comportamento anterior, preservado.
+  // Concorrência: o resultado é sempre UMA das ordens completas, nunca uma mistura, e desde a SEC-002
+  // ordens opostas não entram mais em deadlock. Cenários detalhados em ...Concorrencia.pgitest.ts.
   test('duas reordenações simultâneas nunca misturam as ordens', async () => {
     await sql(`CREATE OR REPLACE FUNCTION falhar() RETURNS trigger AS $f$ BEGIN PERFORM pg_sleep(0.1); RETURN NEW; END $f$ LANGUAGE plpgsql`)
     await sql('CREATE TRIGGER falha BEFORE UPDATE ON campanhas FOR EACH ROW EXECUTE FUNCTION falhar()')
@@ -139,7 +139,7 @@ describe('reordenar contra PostgreSQL real', { skip: !url && 'REF009_PG_URL não
         const d = await prioridades()
         assert.ok(['3,2,1', '1,2,3'].includes(`${d.a1},${d.a2},${d.a3}`), JSON.stringify(d))
         assert.deepEqual([d.aFora, d.b1, d.b2], [7, 2, 1])
-        assert.ok(r.some(x => x.code === 200) && r.every(x => x.code === 200 || x.code === 500))
+        assert.ok(r.every(x => x.code === 200))
       }
     } finally { console.error = original }
     console.log('CONCORRENCIA', JSON.stringify(codigos))

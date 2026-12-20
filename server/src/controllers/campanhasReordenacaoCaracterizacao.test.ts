@@ -8,23 +8,25 @@ import { reordenar } from './campanhas'
 // REF-009 — CARACTERIZAÇÃO de POST /api/campanhas/reordenar (ARQ-002/M7d), escrita ANTES de extrair o
 // fluxo de controllers/campanhas.ts. Fixa status, corpo e todas as operações Prisma na ORDEM, inclusive
 // o que entra na $transaction. Sem banco: rollback real é provado em campanhasReordenacao.pgitest.ts.
+// SEC-002 regerou GOLDEN (lock, transação interativa, confirmação do commit); CONTRATO não mudou.
 // Regerar SÓ se a regra mudar: CARACTERIZACAO_GERAR=1 npx tsx --test <este arquivo>
 
 const p = prisma as any
-let salvos: { campanha: unknown; tx: unknown }
+let salvos: { campanha: unknown; tx: unknown; raw: unknown }
 const errOriginal = console.error
-beforeEach(() => { salvos = { campanha: p.campanha, tx: p.$transaction }; console.error = () => undefined })
+beforeEach(() => { salvos = { campanha: p.campanha, tx: p.$transaction, raw: p.$queryRaw }; console.error = () => undefined })
 afterEach(() => {
   console.error = errOriginal
   Object.defineProperty(p, 'campanha', { value: salvos.campanha, configurable: true, writable: true })
   Object.defineProperty(p, '$transaction', { value: salvos.tx, configurable: true, writable: true })
+  Object.defineProperty(p, '$queryRaw', { value: salvos.raw, configurable: true, writable: true })
 })
 
 const C = (id: string, extra: Record<string, unknown> = {}) => ({
   id, sistema: 'erp', tela: 'home', modo_identificacao: 'sistema_tela', url_contem: null, data_cy: null, gatilho: 'ao_abrir_tela', evento: null, regras: [], ...extra,
 })
 const URL_ = (url: string, extra: Record<string, unknown> = {}) => ({ modo_identificacao: 'url_contem', tela: null, url_contem: url, data_cy: null, ...extra })
-interface Cenario { nome: string; ids?: unknown; status?: string; solicitadas?: any[]; grupo?: any[]; falha?: 'busca' | 'grupo' | 'update' | 'tx' }
+interface Cenario { nome: string; ids?: unknown; status?: string; solicitadas?: any[]; grupo?: any[]; falha?: 'busca' | 'grupo' | 'update' | 'tx'; statusCommit?: string | null }
 
 const G = [C('a'), C('b'), C('c')]
 const CENARIOS: Cenario[] = [
@@ -68,9 +70,16 @@ async function executar(c: Cenario) {
       return r
     },
   }
-  p.$transaction = async (ops: Promise<unknown>[], ...resto: unknown[]) => {
-    chamadas.push(['$transaction', Array.isArray(ops), ops.length, resto])
-    const r = await Promise.all(ops)
+  p.$queryRaw = async (partes: TemplateStringsArray, ...valores: any[]) => {
+    const texto = partes.join('?').replace(/\s+/g, ' ').trim()
+    chamadas.push(['sql', texto, valores.map(v => v?.values ?? v)])
+    if (texto.includes('txid_status')) return [{ status: c.statusCommit === undefined ? 'committed' : c.statusCommit }]
+    return texto.includes('txid_current') ? [{ xid: '1' }] : []
+  }
+  p.$transaction = async (arg: any, ...resto: unknown[]) => {
+    const interativa = typeof arg === 'function'
+    chamadas.push(['$transaction', interativa ? 'interativa' : 'lote', resto.length ? resto : interativa ? [] : resto])
+    const r = interativa ? await arg(p) : await Promise.all(arg)
     if (c.falha === 'tx') throw new Error('falha')
     return r
   }
@@ -89,6 +98,28 @@ describe('reordenar: status, corpo e operações Prisma idênticos', () => {
     assert.equal(h, GOLDEN)
   })
 
+  // Status, corpo, leituras e escritas, sem a moldura transacional: capturado no código anterior à
+  // SEC-002 e inalterado por ela. O cenário de falha no 2º update fica de fora das escritas: em lote os
+  // três eram montados de antemão; na transação interativa o terceiro nem chega a ser pedido.
+  test('contrato HTTP, filtros e escritas iguais aos anteriores à SEC-002', async () => {
+    const saida = []
+    for (const c of CENARIOS) {
+      const r = await executar(c)
+      const ops = r.chamadas.filter((x: any) => x[0] === 'findMany' || (x[0] === 'update' && c.falha !== 'update'))
+      saida.push([c.nome, r.code, r.body, ops])
+    }
+    const h = createHash('sha256').update(JSON.stringify(saida)).digest('hex')
+    if (process.env.CARACTERIZACAO_GERAR) console.log(`CONTRATO ${h}`)
+    assert.equal(h, CONTRATO)
+  })
+
+  test('commit não confirmado pelo banco vira 500, mesmo com a $transaction resolvida', async () => {
+    for (const statusCommit of ['aborted', 'in progress', null]) {
+      const r = await executar({ nome: 'x', ids: ['c', 'b', 'a'], solicitadas: G, grupo: G, statusCommit })
+      assert.deepEqual([r.code, r.body], [500, { erro: 'Erro ao reordenar campanhas.' }], String(statusCommit))
+    }
+  })
+
   test('RBAC: a rota exige escrita de conteúdo antes do handler', () => {
     const camada = (router as any).stack.find((l: any) => l.route?.path === '/reordenar')
     const [guard, handler] = camada.route.stack.map((s: any) => s.handle)
@@ -101,4 +132,5 @@ describe('reordenar: status, corpo e operações Prisma idênticos', () => {
   })
 })
 
-const GOLDEN = 'a1928a8d6735bff593fd909d69c567759a6edf48c1be8916ca0b761605361c6e'
+const CONTRATO = '2ca4051c607b2624e97de83fd85106e4975b2358bf7a9d5c1a977d4f25e56f31'
+const GOLDEN = '03af5f622bc16b02f2ea268c69aa56857376d5d688d620e145ed62fb0856c3b7'

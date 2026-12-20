@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import prisma from './prisma'
 
 // ─── Reordenação visual de prioridade ──────────────────────────────────────
@@ -102,51 +103,91 @@ const SELECT_GRUPO_CONCORRENTE = {
   regras: { select: { modo_identificacao: true, tela: true, url_contem: true, data_cy: true } },
 } as const
 
+// SEC-002 — a reordenação é serializada por linha: trava, em ordem de id, as campanhas do tenant nos
+// sistemas dos ids pedidos. Ordem única de aquisição = sem deadlock entre reordenações; outros tenants e
+// sistemas não são tocados. NO KEY UPDATE é o mesmo lock que o UPDATE já tomava e não bloqueia a
+// inserção de eventos/feedbacks (FK) pelo widget. Campanha criada ou movida para o grupo depois da
+// leitura não é travada: fica como se tivesse sido criada após a reordenação.
+function travarCampanhas(tx: Prisma.TransactionClient, tenantId: string, ids: string[]) {
+  return tx.$queryRaw`
+    SELECT id FROM campanhas
+    WHERE tenant_id = ${tenantId}
+      AND sistema IN (SELECT sistema FROM campanhas WHERE tenant_id = ${tenantId} AND id IN (${Prisma.join(ids)}))
+    ORDER BY id
+    FOR NO KEY UPDATE`
+}
+
+// ReadCommitted explícito: cada leitura feita depois do lock precisa ver o que foi confirmado enquanto
+// se esperava por ele. maxWait/timeout cobrem a fila de reordenações do mesmo grupo (os padrões do Prisma,
+// 2s/5s, são curtos para isso). Estourou: erro, rollback e 500 — sem nova tentativa.
+const OPCOES_TRANSACAO = {
+  isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+  maxWait: 10_000,
+  timeout: 15_000,
+}
+
+// Observado no Prisma 5.22: erro no COMMIT de transação interativa NÃO é propagado ($transaction resolve e
+// nada é gravado).
+// Por isso o desfecho é conferido no próprio banco pelo id da transação (teste: falha só no COMMIT).
+async function exigirCommit(xid: string): Promise<void> {
+  const [{ status }] = await prisma.$queryRaw<Array<{ status: string | null }>>`SELECT txid_status(${xid}::bigint) AS status`
+  if (status !== 'committed') throw new Error(`Reordenação não confirmada pelo banco (transação ${status}).`)
+}
+
 // Fluxo transacional da reordenação (REF-009, ARQ-002/M7d): carrega as campanhas do tenant, confere que
-// os ids formam exatamente um grupo de prioridade e grava tudo numa única $transaction. Devolve a
+// os ids formam exatamente um grupo de prioridade e grava — leitura, validação e escrita na mesma transação. Devolve a
 // mensagem de rejeição (nada é gravado) ou null no sucesso; erros do banco sobem para o chamador.
 // Autorização, estado do tenant e forma do corpo HTTP são responsabilidade do controller.
 export async function reordenarPrioridadesDoGrupo(tenantId: string, idsSolicitados: string[]): Promise<string | null> {
-  const campanhasSolicitadas = await prisma.campanha.findMany({
-    where: { id: { in: idsSolicitados }, tenant_id: tenantId },
-    select: SELECT_GRUPO_CONCORRENTE,
-  })
-  if (campanhasSolicitadas.length !== idsSolicitados.length) {
-    return 'Lista de campanhas inválida.'
-  }
+  const resultado = await prisma.$transaction(async tx => {
+    await travarCampanhas(tx, tenantId, idsSolicitados)
 
-  // Múltiplas telas/URLs: as campanhas submetidas precisam compartilhar
-  // PELO MENOS uma chave de grupo (uma regra de exibição equivalente no
-  // mesmo sistema/gatilho). Antes exigia UMA chave única e igual pra todas.
-  const conjuntos = campanhasSolicitadas.map(c => new Set(chavesGrupoConcorrente(c)))
-  const chavesComuns = [...conjuntos[0]].filter(k => conjuntos.every(s => s.has(k))).sort()
-  if (chavesComuns.length === 0) {
-    return 'As campanhas informadas não formam um grupo de prioridade válido.'
-  }
+    const campanhasSolicitadas = await tx.campanha.findMany({
+      where: { id: { in: idsSolicitados }, tenant_id: tenantId },
+      select: SELECT_GRUPO_CONCORRENTE,
+    })
+    if (campanhasSolicitadas.length !== idsSolicitados.length) {
+      return 'Lista de campanhas inválida.'
+    }
 
-  const candidatosDoGrupo = await prisma.campanha.findMany({
-    where: { tenant_id: tenantId, sistema: campanhasSolicitadas[0].sistema },
-    select: SELECT_GRUPO_CONCORRENTE,
-  })
+    // Múltiplas telas/URLs: as campanhas submetidas precisam compartilhar
+    // PELO MENOS uma chave de grupo (uma regra de exibição equivalente no
+    // mesmo sistema/gatilho). Antes exigia UMA chave única e igual pra todas.
+    const conjuntos = campanhasSolicitadas.map(c => new Set(chavesGrupoConcorrente(c)))
+    const chavesComuns = [...conjuntos[0]].filter(k => conjuntos.every(s => s.has(k))).sort()
+    if (chavesComuns.length === 0) {
+      return 'As campanhas informadas não formam um grupo de prioridade válido.'
+    }
 
-  // A lista submetida tem que ser EXATAMENTE o grupo definido por alguma
-  // das chaves comuns (o front sempre envia um grupo inteiro de
-  // agruparCampanhasConcorrentes). Testa cada chave comum; a primeira cujo
-  // grupo bate exatamente vale.
-  let ids: string[] | null = null
-  for (const chave of chavesComuns) {
-    const idsDoGrupo = candidatosDoGrupo.filter(c => chavesGrupoConcorrente(c).includes(chave)).map(c => c.id)
-    const r = validarIdsReordenacao(idsSolicitados, idsDoGrupo)
-    if (!r.erro) { ids = r.ids; break }
-  }
-  if (!ids) {
-    return 'A lista precisa conter exatamente todas as campanhas do grupo de prioridade selecionado.'
-  }
+    const candidatosDoGrupo = await tx.campanha.findMany({
+      where: { tenant_id: tenantId, sistema: campanhasSolicitadas[0].sistema },
+      select: SELECT_GRUPO_CONCORRENTE,
+    })
 
-  const prioridades = calcularPrioridadesReordenadas(ids)
-  await prisma.$transaction(
-    prioridades.map(({ id, prioridade }) => prisma.campanha.update({ where: { id }, data: { prioridade } }))
-  )
+    // A lista submetida tem que ser EXATAMENTE o grupo definido por alguma
+    // das chaves comuns (o front sempre envia um grupo inteiro de
+    // agruparCampanhasConcorrentes). Testa cada chave comum; a primeira cujo
+    // grupo bate exatamente vale.
+    let ids: string[] | null = null
+    for (const chave of chavesComuns) {
+      const idsDoGrupo = candidatosDoGrupo.filter(c => chavesGrupoConcorrente(c).includes(chave)).map(c => c.id)
+      const r = validarIdsReordenacao(idsSolicitados, idsDoGrupo)
+      if (!r.erro) { ids = r.ids; break }
+    }
+    if (!ids) {
+      return 'A lista precisa conter exatamente todas as campanhas do grupo de prioridade selecionado.'
+    }
 
+    const prioridades = calcularPrioridadesReordenadas(ids)
+    for (const { id, prioridade } of prioridades) {
+      await tx.campanha.update({ where: { id }, data: { prioridade } })
+    }
+
+    const [{ xid }] = await tx.$queryRaw<Array<{ xid: string }>>`SELECT txid_current()::text AS xid`
+    return { xid }
+  }, OPCOES_TRANSACAO)
+
+  if (typeof resultado === 'string') return resultado
+  await exigirCommit(resultado.xid)
   return null
 }
