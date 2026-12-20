@@ -1,6 +1,6 @@
 import prisma from './prisma'
-import { avaliarPoliticaReexibicao, filtroFeedbackGeralReexibicao, POLITICA_REEXIBIR_A_CADA_24H } from './reexibicao'
-import { buscarHistoricoReexibicao24h } from './reexibicaoHistorico'
+import { POLITICA_REEXIBIR_A_CADA_24H } from './reexibicao'
+import { decidirReexibicao } from './campanhaReexibicaoDecisao'
 import { normalizarDominio } from './dominio'
 import { isAlwaysShowUser } from './usuarioValidacao'
 import { encontrarCampanhaConcorrente, type CampanhaConcorrente } from './campanhaConcorrencia'
@@ -176,96 +176,37 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
     [POLITICA_REEXIBIR_A_CADA_24H]: 'A cada 24 horas',
   }[policy] ?? policy
 
-  // Espelha verificarHistorico (widget.ts) — só o feedback GERAL da
-  // campanha (nps/csat, fonte da verdade é Campanha.tipo_avaliacao_feedback)
-  // conta pra "já respondida"; utilidade_destaque é independente e nunca
-  // deve aparecer aqui, senão este diagnóstico mentiria sobre o
-  // comportamento real do widget.
-  const filtroFeedbackGeral = filtroFeedbackGeralReexibicao(id, uid, campanha.tipo_avaliacao_feedback)
-
+  const NOME_POLITICA = 'Política de reexibição'
   if (!uid) {
-    ok('Política de reexibição', `Política: ${labelPolitica}. Nenhum usuário informado — verificação de histórico ignorada.`)
+    ok(NOME_POLITICA, `Política: ${labelPolitica}. Nenhum usuário informado — verificação de histórico ignorada.`)
   } else if (alwaysShow) {
-    ok('Política de reexibição', `Usuário "${uid}" está na lista always-show — bloqueios de histórico ignorados.`)
+    ok(NOME_POLITICA, `Usuário "${uid}" está na lista always-show — bloqueios de histórico ignorados.`)
   } else {
-    if (policy === 'uma_vez_apos_visualizacao') {
-      const jaViu = await prisma.eventoCampanha.findFirst({
-        where: { campanha_id: id, usuario_id: uid, tipo_evento: 'visualizacao' },
-      })
-      if (jaViu) {
-        block('Política de reexibição', `Usuário "${uid}" já visualizou esta campanha.`, `Política: ${labelPolitica}`)
-      } else if (campanha.exige_confirmacao_leitura) {
-        const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid } })
-        if (jaConf) {
-          block('Política de reexibição', `Usuário "${uid}" já confirmou leitura desta campanha.`, `Política: ${labelPolitica}`)
-        } else {
-          ok('Política de reexibição', `Usuário "${uid}" ainda não visualizou nem confirmou. Política: ${labelPolitica}.`)
-        }
-      } else {
-        const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } })
-        if (uf) {
-          block('Política de reexibição', `Usuário "${uid}" já respondeu esta campanha.`, `Política: ${labelPolitica}`)
-        } else {
-          ok('Política de reexibição', `Usuário "${uid}" ainda não visualizou nem respondeu. Política: ${labelPolitica}.`)
-        }
+    // A decisão (e as consultas) vêm de campanhaReexibicaoDecisao; aqui só as mensagens de cada motivo.
+    const d = await decidirReexibicao(campanha, uid, agora)
+    const pol = `Política: ${labelPolitica}`
+    if (d) switch (d.motivo) {
+      case 'ja_visualizou': block(NOME_POLITICA, `Usuário "${uid}" já visualizou esta campanha.`, pol); break
+      case 'ja_confirmou': block(NOME_POLITICA, `Usuário "${uid}" já confirmou leitura desta campanha.`, pol); break
+      case 'ja_respondeu': block(NOME_POLITICA, `Usuário "${uid}" já respondeu esta campanha.`, pol); break
+      case 'janela_24h': block(NOME_POLITICA, `Usuário "${uid}": ${d.motivo24h}`, pol); break
+      case 'intervalo_em_curso': {
+        const { dias, diasDesde, maisRecente } = d.intervalo
+        block(
+          NOME_POLITICA,
+          `Usuário só poderá visualizar novamente após ${fmtDate(new Date(maisRecente.getTime() + dias * 86400000))}.`,
+          `Última interação há ${diasDesde} dia(s). Faltam ${dias - diasDesde} dia(s). ${pol}.`
+        )
+        break
       }
-    }
-
-    if (policy === 'ate_responder_ou_confirmar') {
-      if (campanha.exige_confirmacao_leitura) {
-        const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid } })
-        if (jaConf) {
-          block('Política de reexibição', `Usuário "${uid}" já confirmou leitura desta campanha.`, `Política: ${labelPolitica}`)
-        } else {
-          ok('Política de reexibição', `Usuário "${uid}" ainda não confirmou leitura. A campanha pode reaparecer. Política: ${labelPolitica}.`)
-        }
-      } else {
-        const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } })
-        if (uf) {
-          block('Política de reexibição', `Usuário "${uid}" já respondeu esta campanha.`, `Política: ${labelPolitica}`)
-        } else {
-          ok('Política de reexibição', `Usuário "${uid}" ainda não respondeu. A campanha pode reaparecer. Política: ${labelPolitica}.`)
-        }
-      }
-    }
-
-    if (policy === POLITICA_REEXIBIR_A_CADA_24H) {
-      // Mesma decisão pura e mesmas fontes do gating real (widget.ts).
-      const resultado = avaliarPoliticaReexibicao(campanha, await buscarHistoricoReexibicao24h(campanha, uid), agora)
-      if (resultado.bloqueado) {
-        block('Política de reexibição', `Usuário "${uid}": ${resultado.motivo}`, `Política: ${labelPolitica}`)
-      } else {
-        ok('Política de reexibição', `Usuário "${uid}" pode ver a campanha (24h desde o último fechamento/exibição já transcorridas ou sem histórico). Política: ${labelPolitica}.`)
-      }
-    }
-
-    if (policy === 'reexibir_apos_dias') {
-      const dias = campanha.reexibir_apos_dias
-      if (!dias || dias <= 0) {
-        warn('Política de reexibição', `Política "${labelPolitica}" configurada mas sem número de dias definido.`)
-      } else {
-        const [ultimaViz, ultimoFb, ultimaConf] = await Promise.all([
-          prisma.eventoCampanha.findFirst({ where: { campanha_id: id, usuario_id: uid, tipo_evento: 'visualizacao' }, orderBy: { criado_em: 'desc' } }),
-          prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
-          prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid }, orderBy: { criado_em: 'desc' } }),
-        ])
-        const ultima = ultimaInteracaoEmDias([ultimaViz?.criado_em, ultimoFb?.criado_em, ultimaConf?.criado_em], agora)
-        if (!ultima) {
-          ok('Política de reexibição', `Usuário "${uid}" nunca interagiu com esta campanha. Política: ${labelPolitica}.`)
-        } else {
-          const { maisRecente, diasDesde } = ultima
-          const reabrir = new Date(maisRecente.getTime() + dias * 86400000)
-          if (diasDesde < dias) {
-            block(
-              'Política de reexibição',
-              `Usuário só poderá visualizar novamente após ${fmtDate(reabrir)}.`,
-              `Última interação há ${diasDesde} dia(s). Faltam ${dias - diasDesde} dia(s). Política: ${labelPolitica}.`
-            )
-          } else {
-            ok('Política de reexibição', `Última interação há ${diasDesde} dia(s). Intervalo de ${dias} dias já transcorreu. Política: ${labelPolitica}.`)
-          }
-        }
-      }
+      case 'nao_viu_nem_confirmou': ok(NOME_POLITICA, `Usuário "${uid}" ainda não visualizou nem confirmou. ${pol}.`); break
+      case 'nao_viu_nem_respondeu': ok(NOME_POLITICA, `Usuário "${uid}" ainda não visualizou nem respondeu. ${pol}.`); break
+      case 'nao_confirmou': ok(NOME_POLITICA, `Usuário "${uid}" ainda não confirmou leitura. A campanha pode reaparecer. ${pol}.`); break
+      case 'nao_respondeu': ok(NOME_POLITICA, `Usuário "${uid}" ainda não respondeu. A campanha pode reaparecer. ${pol}.`); break
+      case 'janela_24h_transcorrida': ok(NOME_POLITICA, `Usuário "${uid}" pode ver a campanha (24h desde o último fechamento/exibição já transcorridas ou sem histórico). ${pol}.`); break
+      case 'sem_interacao': ok(NOME_POLITICA, `Usuário "${uid}" nunca interagiu com esta campanha. ${pol}.`); break
+      case 'intervalo_transcorrido': ok(NOME_POLITICA, `Última interação há ${d.intervalo!.diasDesde} dia(s). Intervalo de ${d.intervalo!.dias} dias já transcorreu. ${pol}.`); break
+      case 'dias_nao_definido': warn(NOME_POLITICA, `Política "${labelPolitica}" configurada mas sem número de dias definido.`); break
     }
   }
 
