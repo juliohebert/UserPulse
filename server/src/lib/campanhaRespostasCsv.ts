@@ -30,11 +30,30 @@ function ctxStr(ctx: unknown, key: string): string | null {
   return String(v)
 }
 
+// SEC-001 — neutralização de CSV Formula Injection (ver docs no teste campanhaRespostasCsv.test.ts).
+// Gatilhos: = + - @ e as variantes de largura total, mesmo precedidos de espaços ou caracteres
+// invisíveis/de controle. Um número puro com sinal (-5, +5583999999999, -3,5) não é fórmula.
+const NUMERO_PURO = /^[+-]?\d+(?:[.,]\d+)?$/
+const INICIO_PERIGOSO = /^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠])/u
+// Defesa adicional para quem importa com vírgula ou tabulação: ali o campo é partido no meio e o
+// trecho seguinte vira uma célula. Só altera o que começaria como fórmula ("=" sempre; + - @ apenas
+// colados ao próximo caractere), preservando listas ("- item") e números ("1, -5").
+const MEIO_PERIGOSO = /([,\t\r\n][\s\p{Cc}\p{Cf}"]*)(?=[=＝]|(?![+-]\d+(?:\.\d+)?(?:$|[,\t\r\n]))[+\-@＋－＠](?!\s|$))/gu
+
+export function neutralizarFormulaCsv(valor: string): string {
+  if (NUMERO_PURO.test(valor)) return valor
+  const meio = valor.replace(MEIO_PERIGOSO, "$1'")
+  return INICIO_PERIGOSO.test(meio) ? `'${meio}` : meio
+}
+
 function csvEscape(val: unknown): string {
   let s: string
   if (val == null) s = ''
   else if (val instanceof Date) {
     s = val.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+  } else if (typeof val === 'string') {
+    // Só texto é neutralizado: números (nota) e datas saem como sempre.
+    s = neutralizarFormulaCsv(val)
   } else {
     s = String(val)
   }
