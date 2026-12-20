@@ -30,27 +30,50 @@ function ctxStr(ctx: unknown, key: string): string | null {
   return String(v)
 }
 
-// SEC-001 — neutralização de CSV Formula Injection (ver docs no teste campanhaRespostasCsv.test.ts).
+// SEC-001 — neutralização de CSV Formula Injection. O formato oficial do export usa ";": nele só o
+// início do campo importa, porque o restante fica dentro da célula. Cobertura medida e limites em
+// campanhaRespostasCsv.test.ts.
 // Gatilhos: = + - @ e as variantes de largura total, mesmo precedidos de espaços ou caracteres
 // invisíveis/de controle. Um número puro com sinal (-5, +5583999999999, -3,5) não é fórmula.
 const NUMERO_PURO = /^[+-]?\d+(?:[.,]\d+)?$/
 const INICIO_PERIGOSO = /^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+\-@＝＋－＠])/u
-// Defesa adicional para quem importa com vírgula ou tabulação: ali o campo é partido no meio e o
-// trecho seguinte vira uma célula. Só altera o que começaria como fórmula ("=" sempre; + - @ apenas
-// colados ao próximo caractere), preservando listas ("- item") e números ("1, -5").
+// Defesa adicional para quem abre com vírgula ou tabulação (ex.: Excel com separador de lista ","):
+// o campo é partido e o trecho seguinte vira uma célula, que pode atravessar as colunas seguintes.
+// Por isso a regra NÃO depende do conteúdo do próprio campo: "=" sempre, + - @ sempre que colados ao
+// próximo caractere. Afrouxar isto preservaria "@nome", mas deixaria a construção vir de outro campo.
 const MEIO_PERIGOSO = /([,\t\r\n][\s\p{Cc}\p{Cf}"]*)(?=[=＝]|(?![+-]\d+(?:\.\d+)?(?:$|[,\t\r\n]))[+\-@＋－＠](?!\s|$))/gu
+// + - @ seguidos de espaço (lista "- item") só quando há adiante, no mesmo campo, chamada de função,
+// DDE ou referência externa. Mitigação parcial: não enxerga os outros campos.
+const MEIO_COM_ESPACO = /([,\t\r\n][\s\p{Cc}\p{Cf}"]*)([+\-@＋－＠])(?=\s)/gu
+const CONSTRUCAO_ATIVA = /[\p{L}\p{N}_.]\s*\(|\||![\p{L}$']/gu
+// Telefone "+55 (83) 90000-0000": só dígitos, espaço, parênteses e hífen — não há como formar
+// função, referência ou DDE. Vale apenas para a coluna Telefone.
+const TELEFONE_INTERNACIONAL = /^\+\d{1,3} ?\(\d{2,3}\) ?\d{4,5}[- ]?\d{4}$/
 
 export function neutralizarFormulaCsv(valor: string): string {
   if (NUMERO_PURO.test(valor)) return valor
-  const meio = valor.replace(MEIO_PERIGOSO, "$1'")
+  const colados = valor.replace(MEIO_PERIGOSO, "$1'")
+  let ultimaAtiva = -1
+  for (const m of colados.matchAll(CONSTRUCAO_ATIVA)) ultimaAtiva = m.index
+  const meio = colados.replace(MEIO_COM_ESPACO, (trecho, antes: string, gatilho: string, pos: number) =>
+    ultimaAtiva > pos + antes.length ? `${antes}'${gatilho}` : trecho)
   return INICIO_PERIGOSO.test(meio) ? `'${meio}` : meio
 }
+
+export function neutralizarTelefoneCsv(valor: string): string {
+  return TELEFONE_INTERNACIONAL.test(valor) ? valor : neutralizarFormulaCsv(valor)
+}
+
+// Marca a coluna Telefone, única com regra própria de neutralização.
+class Telefone { constructor(readonly valor: string) {} }
 
 function csvEscape(val: unknown): string {
   let s: string
   if (val == null) s = ''
   else if (val instanceof Date) {
     s = val.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+  } else if (val instanceof Telefone) {
+    s = neutralizarTelefoneCsv(val.valor)
   } else if (typeof val === 'string') {
     // Só texto é neutralizado: números (nota) e datas saem como sempre.
     s = neutralizarFormulaCsv(val)
@@ -263,7 +286,7 @@ export function gerarCsvRespostas(tituloCampanha: string, respostas: RespostaRow
     r.estado,
     r.nota,
     r.comentario,
-    r.telefone,
+    r.telefone === null ? null : new Telefone(r.telefone),
     r.confirmacao_leitura ? 'Sim' : 'Não',
   ].map(csvEscape).join(';'))
 

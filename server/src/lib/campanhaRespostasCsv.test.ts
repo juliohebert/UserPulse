@@ -1,11 +1,12 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { gerarCsvRespostas, neutralizarFormulaCsv, RespostaRow } from './campanhaRespostasCsv'
+import { gerarCsvRespostas, neutralizarFormulaCsv, neutralizarTelefoneCsv, RespostaRow } from './campanhaRespostasCsv'
 
 // SEC-001 — CSV Formula Injection no export de respostas.
-// Protegido (medido no LibreOffice 26.2 com fórmulas "=" e avaliação ligada): separadores ";",
-// ",", tabulação e os três juntos, com ou sem remoção de espaços.
-// NÃO protegido: separadores espaço ou "|". Excel não foi testado; + - @ seguem a orientação OWASP.
+// Formato oficial: ";" — nenhuma célula começa como fórmula nos casos abaixo.
+// Vírgula e tabulação NÃO são formatos suportados: há só defesa adicional. "=" não gerou fórmula no
+// LibreOffice 26.2; + - @ podem sobrar (célula que atravessa campos). Espaço e "|" sem proteção.
+// Excel não foi testado.
 
 const linha = (extra: Partial<RespostaRow> = {}): RespostaRow => ({
   id: '1', tipo: 'feedback', data_hora: new Date('2026-07-10T12:00:00Z'), usuario_id: null, usuario_nome: null, usuario_email: null,
@@ -30,7 +31,7 @@ function celulas(csv: string, sep: string): string[] {
   out.push(atual)
   return out
 }
-const executavel = (c: string) => /^[\s\p{Cc}\p{Cf}]*(?:[=＝]|[+\-@＋－＠](?!\s|$))/u.test(c) && !/^[+-]?\d+(?:[.,]\d+)?$/.test(c)
+const executavel = (c: string) => /^[\s\p{Cc}\p{Cf}]*(?:[=＝]|[+\-@＋－＠](?!\s|$))/u.test(c)
 
 describe('neutralizarFormulaCsv', () => {
   test('gatilhos no início do campo ganham apóstrofo', () => {
@@ -46,7 +47,7 @@ describe('neutralizarFormulaCsv', () => {
   })
   test('textos legítimos não mudam', () => {
     for (const v of ['', 'ok', 'Maria D\'Ávila', 'a@x.invalid', 'bem-vindo', '2 + 2 = 4', ' espaços ', '(83) 90000-0000',
-      'linha1\nlinha2', 'lista:\n- item\n- outro', 'sim, mas - demorou', 'bom; rápido', '123', '[object Object]']) {
+      'linha1\nlinha2', 'lista:\n- item\n- outro', 'sim, mas - demorou', 'ok, - adorei!', 'bom; rápido', '123', '[object Object]']) {
       assert.equal(neutralizarFormulaCsv(v), v, JSON.stringify(v))
     }
   })
@@ -56,8 +57,21 @@ describe('neutralizarFormulaCsv', () => {
   test('trechos que virariam célula com vírgula, tabulação ou quebra de linha', () => {
     assert.equal(neutralizarFormulaCsv('x,=1+1'), "x,'=1+1")
     assert.equal(neutralizarFormulaCsv('x\t@a'), "x\t'@a")
+    // afrouxar estes dois deixaria a construção perigosa vir de outra coluna
+    assert.equal(neutralizarFormulaCsv('ok, @joao'), "ok, '@joao")
+    assert.equal(neutralizarFormulaCsv('x,-"'), "x,'-\"")
+    for (const v of ["x,- cmd|'/C calc'!A0", 'x,+HYPERLINK ("u")', 'x\n-2+3+cmd|a', "x,+'p'!A1"]) assert.ok(neutralizarFormulaCsv(v).slice(2).startsWith("'"), v)
     assert.equal(neutralizarFormulaCsv('x\n"=1+1"'), "x\n\"'=1+1\"")
     assert.equal(neutralizarFormulaCsv('a, -5'), 'a, -5')
+  })
+  test('telefone internacional formatado só é preservado na coluna Telefone', () => {
+    for (const v of ['+55 (83) 90000-0000', '+55(83)900000000', '+1 (212) 5550-0000']) assert.equal(neutralizarTelefoneCsv(v), v)
+    for (const v of ['+55 (83) 90000-0000+cmd|a', '+SUM(1)', '+55 (83) 90000-0000\n=1', ' +55 (83) 90000-0000', '=55']) {
+      assert.equal(neutralizarTelefoneCsv(v)[0], "'", v)
+    }
+    const tel = '+55 (83) 90000-0000'
+    const [, l] = gerarCsvRespostas('T', [linha({ telefone: tel, comentario: tel })]).split('\r\n')
+    assert.ok(l.endsWith(`;'${tel};${tel};Não`), l)
   })
   test('é idempotente e suporta conteúdo longo', () => {
     const v = `=${'a,=1\n'.repeat(20_000)}${' '.repeat(20_000)}`
@@ -68,7 +82,7 @@ describe('neutralizarFormulaCsv', () => {
 })
 
 describe('gerarCsvRespostas com conteúdo hostil', () => {
-  const hostis = ['=1+1', ' =1+1', '\t=1+1', 'x,=1+1', 'x\t=1+1', 'x\r\n=1+1', 'x;=1+1', 'x,"=1+1"', 'x",=1+1', 'a;"b,=1+1', '"=1+1', 'x, @a', '@a', '+a', '-a']
+  const hostis = ['=1+1', ' =1+1', '\t=1+1', 'x,=1+1', 'x\t=1+1', 'x\r\n=1+1', 'x;=1+1', 'x,"=1+1"', 'x",=1+1', 'a;"b,=1+1', '"=1+1', 'x, @a(1)', "x,- cmd|'a'!A0", '@a', '+a', '-a']
   const csv = gerarCsvRespostas('=titulo,=2', hostis.map(v => linha({
     usuario_id: v, usuario_nome: v, usuario_email: v, cliente_id: v, cliente_nome: v, unidade_id: v, unidade_nome: v,
     perfil: v, usuario_tipo: v, estado: v, comentario: v, telefone: v,
