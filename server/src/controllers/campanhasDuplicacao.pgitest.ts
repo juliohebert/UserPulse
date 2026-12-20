@@ -77,8 +77,8 @@ describe('duplicar contra PostgreSQL real', { skip: !url && 'REF009_PG_URL não 
     assert.deepEqual(await contar(), antes)
   })
 
-  // Comportamento anterior, registrado e não alterado: o slug é escolhido antes do insert e o limite é
-  // conferido sem lock. Duplicações simultâneas podem colidir (500) ou passar juntas do limite.
+  // BUG-001: a duplicação é serializada por tenant (advisory lock); a prova de slug único e limite sob
+  // concorrência está em campanhasDuplicacaoConcorrencia.pgitest.ts. Aqui só a ausência de cópia parcial.
   test('concorrência: nunca há cópia parcial', async () => {
     const codigos: Record<string, number> = {}
     for (let i = 0; i < 20; i++) {
@@ -86,6 +86,7 @@ describe('duplicar contra PostgreSQL real', { skip: !url && 'REF009_PG_URL não 
     }
     const [campanhas, destaques, conteudos, regras] = await contar()
     assert.equal(campanhas - 1, codigos[201])
+    assert.equal(codigos[500] ?? 0, 0)
     assert.deepEqual([destaques - 1, conteudos, regras], [campanhas, campanhas, campanhas])
     let acima = 0
     const trial = { id: 'p', eh_plano_trial: true, limite_campanhas_ativas: 2 }

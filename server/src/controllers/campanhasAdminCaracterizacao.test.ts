@@ -51,6 +51,8 @@ function instalar(ov: Record<string, Override>) {
     })
   }
   p.$queryRaw = async () => []
+  // BUG-001: duplicar toma um advisory lock por tenant dentro da transação; registrado como operação própria.
+  p.$executeRaw = async (...args: unknown[]) => { chamadas.push({ modelo: '$executeRaw', metodo: 'advisoryLock', args }); return 0 }
   p.$transaction = async (fn: any) => {
     const inicio = chamadas.length
     chamadas.push({ modelo: '$tx', metodo: 'begin', args: null })
@@ -67,7 +69,7 @@ function instalar(ov: Record<string, Override>) {
 beforeEach(() => {
   mock.timers.enable({ apis: ['Date'], now: AGORA })
   chamadas = []; seq = 0
-  for (const m of [...MODELOS, '$queryRaw', '$transaction']) salvos[m] = p[m]
+  for (const m of [...MODELOS, '$queryRaw', '$executeRaw', '$transaction']) salvos[m] = p[m]
   console.error = () => undefined
   delete process.env.USERPULSE_ALWAYS_SHOW_USER_IDS
 })
@@ -316,7 +318,7 @@ describe('administração de campanhas (status, vigência, elegibilidade): statu
 const GOLDEN: Record<string, string> = {
   atualizar: '9c5f72e78deec055e717d72273d8501adf83378e202f869d46c0ea4aa03e9e45',
   criar: 'a54a10487f24927b3196095adbc3ec6c0f165368425fe9d86f769f33c890e0e3',
-  duplicar: '46cf40c4c6b880f461069c2bdf0a3b2bfc49bb9f08a9f1850bda495ca754802b',
+  duplicar: 'bcb96aa555867605b20e4d0d76da45a67e2a1f15f94e78ab3b801e4edd4db654',
   encerrar: '178d102952fca0570544c8aa9cef87c345ae0f44895d7a4147d4134d4a6866e0',
   remover: '8a8d104caa26e9ac5b7f50a090cbcc7eabebe4ceab845ac240cb359b2c67c6a4',
   testarElegibilidade: 'd5dd238e7279d6ab84deef75f45068bf05de0729b4f7afab5de4f5735afa50c5',

@@ -185,16 +185,17 @@ export function motivoLimiteTrialAtingido(limite: number | null | undefined, tot
 // itens inativos e alternando qual fica ativo. Planos pagos continuam
 // exatamente como antes (só conta ativos). Ver deveChecarLimiteCadastro
 // abaixo pra quando essa checagem entra em jogo na criação.
-export async function checarLimiteCampanhasAtivas(tenantId: string, plano: Plano | null, excluirId?: string): Promise<string | null> {
+// `db` (BUG-001) permite contar dentro de uma transação já aberta, em vez de pedir outra conexão ao pool.
+export async function checarLimiteCampanhasAtivas(tenantId: string, plano: Plano | null, excluirId?: string, db: Pick<Prisma.TransactionClient, 'campanha'> = prisma): Promise<string | null> {
   if (!plano?.limite_campanhas_ativas) return null
   const excluir = excluirId ? { id: { not: excluirId } } : {}
   if (plano.eh_plano_trial) {
-    const total = await prisma.campanha.count({ where: { tenant_id: tenantId, ...excluir } })
+    const total = await db.campanha.count({ where: { tenant_id: tenantId, ...excluir } })
     return motivoLimiteTrialAtingido(plano.limite_campanhas_ativas, total, 'campanha')
   }
   // Fase 1 dos 3 status — conta por `status: 'ATIVA'` (fonte única de
   // verdade), nunca por `ativo` (mantido só por compatibilidade de deploy).
-  const total = await prisma.campanha.count({ where: { tenant_id: tenantId, status: 'ATIVA', ...excluir } })
+  const total = await db.campanha.count({ where: { tenant_id: tenantId, status: 'ATIVA', ...excluir } })
   return motivoLimiteAtivosAtingido(plano.limite_campanhas_ativas, total, 'campanha(s) ativa(s)')
 }
 
