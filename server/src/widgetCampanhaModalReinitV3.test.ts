@@ -1,4 +1,4 @@
-import { test, describe, before, beforeEach } from 'node:test'
+import { test, describe, before, beforeEach, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -225,14 +225,16 @@ function campanha(over: Partial<Campanha> = {}): Campanha {
   }
 }
 
-function imprimirTimeline() {
-  console.log('\n──────── TIMELINE ────────')
-  for (const e of eventos) console.log(`  +${String(e.t).padStart(5)}ms  ${e.tipo}${e.info ? '  ' + e.info : ''}`)
-  console.log('  scheduleAutoOpen(s) criados:')
+// A linha do tempo vai por t.diagnostic(), NUNCA por console.log: o executor do Node usa o stdout do
+// processo do teste para receber os resultados em quadros binários, e texto cru grudado a um quadro
+// pode ser lido como quadro ("Unable to deserialize cloned data", QA-001).
+function imprimirTimeline(t: TestContext) {
+  t.diagnostic('──────── TIMELINE ────────')
+  for (const e of eventos) t.diagnostic(`  +${String(e.t).padStart(5)}ms  ${e.tipo}${e.info ? '  ' + e.info : ''}`)
+  t.diagnostic('  scheduleAutoOpen(s) criados:')
   for (const r of timersLog.filter(x => x.tag === 'scheduleAutoOpen')) {
-    console.log(`    timer #${r.id}  atraso=${r.delay}ms  estado=${r.estado}`)
+    t.diagnostic(`    timer #${r.id}  atraso=${r.delay}ms  estado=${r.estado}`)
   }
-  console.log('──────────────────────────\n')
 }
 
 // Forma do bug (pré-fix): init #1 -> abre (viz #1) -> init #2 (MESMA config,
@@ -252,7 +254,7 @@ async function abrirCampanha(over: Partial<Campanha> = {}) {
 }
 
 describe('v3: re-init redundante do host NÃO deve fechar/reagendar a campanha aberta', () => {
-  test('init() repetido com a MESMA config efetiva e modal aberto é no-op (root preservado, 1 visualização)', async () => {
+  test('init() repetido com a MESMA config efetiva e modal aberto é no-op (root preservado, 1 visualização)', async (t) => {
     await abrirCampanha()
     assert.equal(overlayAberto(), true, 'pré: modal aberto')
     assert.equal(visualizacoes(), 1, 'pré: 1 visualização')
@@ -270,7 +272,7 @@ describe('v3: re-init redundante do host NÃO deve fechar/reagendar a campanha a
     dispararTodosOsTimers()
     await tick(); await tick()
     dispararTodosOsTimers()
-    imprimirTimeline()
+    imprimirTimeline(t)
 
     assert.equal(rootAberto.isConnected, true, 'root do modal aberto NÃO foi removido')
     assert.equal(overlayAberto(), true, 'modal continua aberto')
