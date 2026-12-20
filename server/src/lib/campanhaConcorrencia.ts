@@ -1,7 +1,6 @@
 import prisma from './prisma'
-import { avaliarPoliticaReexibicao, filtroFeedbackGeralReexibicao, POLITICA_REEXIBIR_A_CADA_24H } from './reexibicao'
-import { buscarHistoricoReexibicao24h } from './reexibicaoHistorico'
-import { eventoConclusaoCompativel, matchesUrlContem, ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
+import { decidirReexibicao } from './campanhaReexibicaoDecisao'
+import { eventoConclusaoCompativel, matchesUrlContem } from './campanhaElegibilidadeRegras'
 
 // Disputa por prioridade na simulação de elegibilidade (REF-012; extraída de campanhaElegibilidade). Só leitura.
 // Mantém exatamente a ordem original: uma consulta de candidatas, filtro por regra, e então cada concorrente que
@@ -78,44 +77,7 @@ async function concorrenteBloqueada(c: CampanhaComRegras, uid: string, alwaysSho
   }
 
   if (uid && !alwaysShow && !competitorBlocked) {
-    const cPolicy = c.politica_reexibicao || 'uma_vez_apos_visualizacao'
-    // Mesmo raciocínio de filtroFeedbackGeral da campanha avaliada — só o feedback
-    // GERAL da campanha concorrente conta pro gating dela.
-    const filtroFeedbackGeralC = filtroFeedbackGeralReexibicao(c.id, uid, c.tipo_avaliacao_feedback)
-    if (cPolicy === 'uma_vez_apos_visualizacao') {
-      const jaViu = await prisma.eventoCampanha.findFirst({ where: { campanha_id: c.id, usuario_id: uid, tipo_evento: 'visualizacao' } })
-      if (jaViu) competitorBlocked = true
-      if (!competitorBlocked) {
-        if (c.exige_confirmacao_leitura) {
-          const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: c.id, usuario_id: uid } })
-          if (jaConf) competitorBlocked = true
-        } else {
-          const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeralC, orderBy: { criado_em: 'desc' } })
-          if (uf) competitorBlocked = true
-        }
-      }
-    } else if (cPolicy === 'ate_responder_ou_confirmar') {
-      if (c.exige_confirmacao_leitura) {
-        const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: c.id, usuario_id: uid } })
-        if (jaConf) competitorBlocked = true
-      } else {
-        const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeralC, orderBy: { criado_em: 'desc' } })
-        if (uf) competitorBlocked = true
-      }
-    } else if (cPolicy === POLITICA_REEXIBIR_A_CADA_24H) {
-      if (avaliarPoliticaReexibicao(c, await buscarHistoricoReexibicao24h(c, uid), agora).bloqueado) competitorBlocked = true
-    } else if (cPolicy === 'reexibir_apos_dias') {
-      const dias = c.reexibir_apos_dias
-      if (dias && dias > 0) {
-        const [v, f, cf] = await Promise.all([
-          prisma.eventoCampanha.findFirst({ where: { campanha_id: c.id, usuario_id: uid, tipo_evento: 'visualizacao' }, orderBy: { criado_em: 'desc' } }),
-          prisma.feedback.findFirst({ where: filtroFeedbackGeralC, orderBy: { criado_em: 'desc' } }),
-          prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: c.id, usuario_id: uid }, orderBy: { criado_em: 'desc' } }),
-        ])
-        const ultima = ultimaInteracaoEmDias([v?.criado_em, f?.criado_em, cf?.criado_em], agora)
-        if (ultima && ultima.diasDesde < dias) competitorBlocked = true
-      }
-    }
+    competitorBlocked = (await decidirReexibicao(c, uid, agora))?.status === 'bloqueado'
   }
 
   return competitorBlocked
