@@ -12,6 +12,11 @@ import prisma from '../lib/prisma'
  */
 
 /** Modelos persistidos no MVP. Client é estático (config), tokens JWT não são armazenados, refresh/device/DCR ficam fora. */
+/** Consumo negado por regra (inexistente, expirado ou já consumido) — distinto de falha de infraestrutura (erro de banco etc.). */
+export class ArtefatoOidcIndisponivelError extends Error {
+  constructor(mensagem: string) { super(mensagem); this.name = 'ArtefatoOidcIndisponivelError' }
+}
+
 export const MODELOS_OIDC = ['Session', 'Interaction', 'Grant', 'AuthorizationCode', 'AccessToken'] as const
 const PERMITIDOS = new Set<string>(MODELOS_OIDC)
 /** Modelos indexados por grantId (revokeByGrantId os remove; Grant/Session/Interaction nunca). */
@@ -113,8 +118,11 @@ export class ArmazenamentoOidc {
       ON CONFLICT ("model_nome", "id_hash") DO UPDATE SET
         "payload_cifrado" = EXCLUDED."payload_cifrado", "grant_hash" = EXCLUDED."grant_hash", "uid_hash" = EXCLUDED."uid_hash",
         "user_code_hash" = EXCLUDED."user_code_hash", "expira_em" = EXCLUDED."expira_em"
-      WHERE "mcp_oidc_artefatos"."consumido_em" IS NULL
+      WHERE "mcp_oidc_artefatos"."consumido_em" IS NULL OR "mcp_oidc_artefatos"."model_nome" = 'Interaction'
       RETURNING 1 AS ok`
+    // Exceção deliberada (P07c): Interaction consumida = "decisão já tomada" (claim atômico do consentimento); o provider
+    // ainda precisa gravar o resultado nela. O carimbo consumido_em NUNCA é alterado pelo upsert (não reativa); consume()
+    // continua único (UPDATE condicional). AuthorizationCode/AccessToken/Grant/Session consumidos seguem bloqueados.
     if (r.length !== 1) throw new Error('artefato OIDC já consumido: reativação negada')
   }
 
@@ -126,7 +134,7 @@ export class ArmazenamentoOidc {
       WHERE "model_nome" = ${model} AND "id_hash" = ${this.idHash(model, id)}
         AND "consumido_em" IS NULL AND "expira_em" > timezone('UTC', now())
       RETURNING 1 AS ok`
-    if (r.length !== 1) throw new Error('artefato OIDC inexistente, expirado ou já consumido')
+    if (r.length !== 1) throw new ArtefatoOidcIndisponivelError('artefato OIDC inexistente, expirado ou já consumido')
   }
 
   async destroy(model: string, id: string): Promise<void> {
