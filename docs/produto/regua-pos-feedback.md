@@ -65,6 +65,17 @@ Pendentes de aprovação do PO (nada é apagado até decidir):
 - Atomicidade: com a flag ligada, falha inesperada do enqueue propaga e faz **rollback do tx inteiro, feedback incluso** (erro não é escondido; resposta 500 existente). Com a flag desligada nada disso ocorre.
 - Prova PG dirigida: `lib/reguaFeedbackEnqueue.pgitest.test.ts` (banco `reg04_descartavel`, fora do `npm test`).
 
+## 6d. REG-05a — claim/ack/resposta in-app (backend; widget em REG-05b)
+
+- Opt-in: `Tenant.regua_feedback_optin` (default false), ligado (sticky) na MESMA transação da primeira ativação de regra IN_APP (flag global já exigida). Chega pelo SELECT que `resolverTenantPublico` já faz; `GET /api/widget/aparencia` ganha `regua_feedback: true` só com flag global E opt-in (sem query nova; demais clientes recebem o JSON de sempre).
+- Endpoints públicos (`POST /api/widget/regua/proxima|exibida|resposta`, `controllers/widget/regua.ts`): flag global off → 204 sem consulta; tenant inválido/sem opt-in → 204. Body: `public_key`, `sistema`, `usuario_id` (+ `claim_token`, `resposta`). Resposta de `proxima`: só `mensagem` (estática da regra), `claim_token`, `claim_expira_em`; nunca ids, nota ou PII.
+- Token/lease: token aleatório de 32 bytes (base64url); só o SHA-256 vai ao banco (`claim_hash`). `proxima` faz o claim num único UPDATE (`FOR UPDATE SKIP LOCKED`) com tenant+sistema+usuário, canal IN_APP, estado PENDENTE/ENTREGUE, janela, tentativas < máximo, lease livre e regra ATIVA; no máximo 3 candidatos por chamada. Lease de 120 s; expirado, outra aba (ou a mesma) pode reivindicar de novo e o token antigo perde validade.
+- Uma reserva por identidade: o claim roda numa transação com lock advisory não bloqueante por tenant+sistema+usuário (concorrente recebe 204) e só reserva se nenhuma entrega da identidade tem lease ativo; outras identidades não se bloqueiam.
+- Exibição: consultar NÃO conta. `exibida` (ack) só vale com lease vigente, regra ATIVA, validade e tentativas disponíveis; incrementa `tentativas` uma única vez por claim, marca ENTREGUE, reprograma `disponivel_em` (+60 min) se ainda há tentativas e validade (`proximaDisponibilidade`) e guarda o hash do token em `claim_acks` (máx 3). Repetir o ack de um token já confirmado é idempotente.
+- Resposta: só com o token de uma exibição confirmada (`claim_acks`), entrega ENTREGUE e dentro da validade (`aceitaResposta`), mesmo com regra pausada ou novo claim não confirmado; token apenas reservado não responde; consumo atômico, uma vez; fica em `resposta_texto` (texto simples ≤ 2000), sem tocar Feedback/NPS. Pausar/expirar/esgotar impede nova exibição; SEM_OBSERVACAO cancela se há observação posterior do mesmo usuário/campanha/sistema (checada só no candidato).
+- Limitações: identidade é a informada pelo widget (A5 adiado, não é prova); e-mail/WhatsApp seguem fora; nada ativado em produção.
+- Prova PG dirigida: `lib/reguaFeedbackEntrega.pgitest.test.ts` (banco `reg05a_descartavel`, fora do `npm test`).
+
 ## 7. Testes
 
 Unitários da regra pura (`src/lib/reguaFeedback.test.ts`). Concorrência/SQL (enqueue sob 20 POSTs, CHECKs, chave composta) serão prova PG dirigida em REG-04, não aqui.

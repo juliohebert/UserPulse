@@ -25,7 +25,7 @@ export function canalAtivavel(canal: CanalRegua, capacidades: CapacidadesCanal =
 
 export const LIMITES_REGUA = Object.freeze({
   mensagemMax: 500, atrasoMinutosMax: 10_080, validadeHorasMin: 1, validadeHorasMax: 720,
-  tentativasMax: 3, tentativasPadrao: 1, prioridadeMax: 1000, prioridadePadrao: 100,
+  tentativasMax: 3, tentativasPadrao: 1, prioridadeMax: 1000, prioridadePadrao: 100, respostaMax: 2000,
 })
 
 export interface RegraConfig {
@@ -67,6 +67,17 @@ export function validarRegraFeedback(r: RegraConfig, capacidades: CapacidadesCan
 /** Flag de capacidade do backend (REG-03): ativar regra IN_APP só com REGUA_FEEDBACK_ENABLED=true (padrão: desligada; REG-05 conclui). */
 export function reguaFeedbackHabilitada(env: Record<string, string | undefined> = process.env): boolean {
   return env.REGUA_FEEDBACK_ENABLED === 'true'
+}
+
+/** Capacidade in-app exposta ao cliente: exige a flag global E o opt-in persistido do tenant. */
+export function reguaInAppExposta(tenantOptin: boolean, env: Record<string, string | undefined> = process.env): boolean {
+  return tenantOptin === true && reguaFeedbackHabilitada(env)
+}
+
+/** Resposta complementar: texto simples não vazio, até 2000 (CHECK da entrega); devolve o texto aparado. */
+export function validarRespostaComplementar(texto: unknown): string | null {
+  const t = typeof texto === 'string' ? texto.trim() : ''
+  return t && t.length <= LIMITES_REGUA.respostaMax && !TEXTO_SIMPLES_INVALIDO.test(t) ? t : null
 }
 
 const CAMPOS_REGRA: Array<[string, keyof RegraConfig, 'texto' | 'numero']> = [

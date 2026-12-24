@@ -13,6 +13,7 @@ import {
 import { verificarHistorico, resolverChaveRegraFeedback } from '../lib/reexibicaoHistorico'
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
 import { enfileirarReguaPosFeedback } from '../lib/reguaFeedbackEnqueue'
+import { reguaInAppExposta } from '../lib/reguaFeedback'
 import { bloquearPorCampanhaUsuario, NAMESPACE_CONCLUSAO_EVENTO, NAMESPACE_CONFIRMACAO_LEITURA, NAMESPACE_FEEDBACK_GERAL } from '../lib/bloqueioIdempotencia'
 import {
   calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde, extrairContextoCampanhaJornada,
@@ -748,6 +749,7 @@ export async function buscarAparencia(req: Request, res: Response) {
     res.json({
       cor_principal: aparencia?.cor_principal ?? null,
       logo_url: aparencia?.logo_url ?? null,
+      ...(reguaInAppExposta(resolucao.reguaFeedbackOptin) ? { regua_feedback: true } : {}),
     })
   } catch {
     res.json({ cor_principal: null, logo_url: null })

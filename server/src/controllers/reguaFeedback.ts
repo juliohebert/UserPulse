@@ -137,10 +137,17 @@ export async function atualizar(req: Request, res: Response) {
     if (invalidos.length) return res.status(400).json({ erro: invalidos[0], erros: invalidos })
     // Concorrência: UPDATE condicional na versão lida pelo cliente; entregas já criadas guardam snapshot e não são tocadas.
     // UPDATE condicional que já devolve a linha recém salva (atômico; sem releitura que poderia ver a edição seguinte).
-    const [salva] = await prisma.reguaFeedbackRegra.updateManyAndReturn({
-      where: { id: atual.id, tenant_id: tenantId, versao },
-      data: { ...dadosDe(config), versao: { increment: 1 } },
-      select: COLUNAS,
+    // Primeira ativação IN_APP (flag global já validada acima) liga o opt-in do tenant na mesma transação; é sticky.
+    const [salva] = await prisma.$transaction(async (tx) => {
+      const linhas = await tx.reguaFeedbackRegra.updateManyAndReturn({
+        where: { id: atual.id, tenant_id: tenantId, versao },
+        data: { ...dadosDe(config), versao: { increment: 1 } },
+        select: COLUNAS,
+      })
+      if (linhas.length && config.status === 'ATIVA' && config.canal === 'IN_APP') {
+        await tx.tenant.updateMany({ where: { id: tenantId, regua_feedback_optin: false }, data: { regua_feedback_optin: true } })
+      }
+      return linhas
     })
     if (!salva) return res.status(409).json({ erro: 'A regra foi alterada por outra pessoa. Recarregue e tente novamente.' })
     res.json(salva)

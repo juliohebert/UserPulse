@@ -10,6 +10,14 @@ export const NAMESPACE_CONFIRMACAO_LEITURA = 'confirmacao_leitura:'
 export const NAMESPACE_CONCLUSAO_EVENTO = 'conclusao_evento:'
 export const NAMESPACE_FEEDBACK_GERAL = 'feedback_geral:'
 
+export const NAMESPACE_REGUA_IDENTIDADE = 'regua_identidade:'
+
+/** Lock advisory transacional NÃO bloqueante (false = outra transação já o detém). Liberado no commit/rollback. */
+export async function tentarBloquearPorChave(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, chave: string): Promise<boolean> {
+  const [r] = await tx.$queryRaw<Array<{ ok: boolean }>>`SELECT pg_try_advisory_xact_lock(hashtextextended(${chave}, 0)) AS ok`
+  return r?.ok === true
+}
+
 export function chaveBloqueioIdempotencia(namespace: string, campanhaId: string, usuarioId: string): string {
   return `${namespace}${campanhaId}:${usuarioId}`
 }
