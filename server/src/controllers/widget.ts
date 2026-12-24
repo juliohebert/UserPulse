@@ -8,9 +8,9 @@ import { buscarCampanha, buscarCandidatas, construirFiltroCandidatas, destaquesR
 import { buscarTour, buscarTourCandidatos, registrarEventoTour } from './widget/tours'
 import { buscarJornadas, buscarPreviewJornada, registrarEventoJornada } from './widget/jornadas'
 import {
-  TIPO_EVENTO_FECHAMENTO_MANUAL,
+  TIPO_EVENTO_FECHAMENTO_MANUAL, avaliarReexibicaoPorDias,
 } from '../lib/reexibicao'
-import { verificarHistorico } from '../lib/reexibicaoHistorico'
+import { verificarHistorico, resolverChaveRegraFeedback } from '../lib/reexibicaoHistorico'
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
 import { bloquearPorCampanhaUsuario, NAMESPACE_CONCLUSAO_EVENTO, NAMESPACE_CONFIRMACAO_LEITURA, NAMESPACE_FEEDBACK_GERAL } from '../lib/bloqueioIdempotencia'
 import {
@@ -209,8 +209,18 @@ export async function registrarConfirmacao(req: Request, res: Response) {
       // A4: uma confirmação por usuário e campanha. Lock + consulta + create no mesmo tx; reenvio/concorrência
       // devolve a existente (mesmo 201), sem nova linha e sem reaplicar a conclusão de Jornada.
       await bloquearPorCampanhaUsuario(tx, NAMESPACE_CONFIRMACAO_LEITURA, campanha_id, String(usuario_id))
-      const existente = await tx.confirmacaoLeitura.findFirst({ where: { campanha_id, usuario_id: String(usuario_id) } })
-      if (existente) return { confirmacao: existente, conclusao: false, progresso: undefined }
+      // REX-01: só com `reexibir_apos_dias` positivo (e fora de Jornada) a confirmação é por CICLO: a mais recente é
+      // reutilizada enquanto a regra pura de dias ainda bloqueia; passada a janela, uma nova confirmação é legítima.
+      // Demais políticas (inclusive 24h explícita e sem reexibição) seguem com uma única confirmação (A4).
+      const dias = campanha.reexibir_apos_dias ?? campanha.intervalo_reexibicao_dias
+      const porCiclo = campanha.politica_reexibicao === 'reexibir_apos_dias' && !!dias && dias > 0 && !extrairContextoCampanhaJornada(contexto)
+      const existente = await tx.confirmacaoLeitura.findFirst({
+        where: { campanha_id, usuario_id: String(usuario_id) },
+        ...(porCiclo ? { orderBy: { criado_em: 'desc' as const } } : {}),
+      })
+      if (existente && (!porCiclo || avaliarReexibicaoPorDias(dias, existente.criado_em, new Date(), 'confirmacao').bloqueado)) {
+        return { confirmacao: existente, conclusao: false, progresso: undefined }
+      }
       const confirmacao = await tx.confirmacaoLeitura.create({
         data: {
           campanha_id,
@@ -335,11 +345,24 @@ export async function registrarFeedback(req: Request, res: Response) {
     // campanha_id e usuario_id não permite antecipar uma nova resposta.
     const contextoJornada = extrairContextoCampanhaJornada(contexto)
     const aplicaGuardaHistorico = !contextoJornada && !isAlwaysShowUser(String(usuario_id))
+    // REX-01: o escopo por regra só vale com chave de regra configurada da campanha E visualização persistida do
+    // usuário com a mesma chave. Sem prova, a guarda segue por campanha e a marca não é gravada.
+    let chaveRegra: string | null = null
+    let contextoGravado = contexto
+    if (aplicaGuardaHistorico) {
+      chaveRegra = await resolverChaveRegraFeedback(campanha, String(usuario_id), contexto, { sistema, tela })
+      // marcador não comprovado (qualquer tipo, inclusive vazio/não-string) sai do contexto; o resto fica intacto
+      if (!chaveRegra && contexto && typeof contexto === 'object' && !Array.isArray(contexto) && Object.prototype.hasOwnProperty.call(contexto, '__up_regra')) {
+        const { __up_regra: _semProva, ...resto } = contexto
+        contextoGravado = resto
+      }
+    }
+    const opcoesHistorico = { ignorarVisualizacao: true, ...(chaveRegra ? { chaveRegra } : {}) }
     if (aplicaGuardaHistorico) {
       // A visualização da exibição atual já foi registrada antes do submit e
       // não pode bloquear a primeira resposta legítima. Feedback/confirmação
       // persistidos continuam sendo considerados normalmente.
-      const reexibicao = await verificarHistorico(campanha, String(usuario_id), new Date(), { ignorarVisualizacao: true })
+      const reexibicao = await verificarHistorico(campanha, String(usuario_id), new Date(), opcoesHistorico)
       if (reexibicao.bloqueado) return res.status(409).json({ erro: reexibicao.motivo })
     }
 
@@ -372,7 +395,7 @@ export async function registrarFeedback(req: Request, res: Response) {
       // seguem permitindo (a decisão continua sendo de verificarHistorico); só a ordem das concorrentes é serializada.
       if (aplicaGuardaHistorico) {
         await bloquearPorCampanhaUsuario(tx, NAMESPACE_FEEDBACK_GERAL, campanha_id, String(usuario_id))
-        const reexibicao = await verificarHistorico(campanha, String(usuario_id), new Date(), { ignorarVisualizacao: true }, tx)
+        const reexibicao = await verificarHistorico(campanha, String(usuario_id), new Date(), opcoesHistorico, tx)
         if (reexibicao.bloqueado) return { bloqueio: reexibicao.motivo }
       }
       const feedback = await tx.feedback.create({
@@ -390,7 +413,7 @@ export async function registrarFeedback(req: Request, res: Response) {
           tela: tela || null,
           navegador: navegador || null,
           dispositivo: dispositivo || null,
-          contexto: contexto ?? null,
+          contexto: contextoGravado ?? null,
         },
       })
       const conclusao = await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto)
