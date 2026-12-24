@@ -1,0 +1,234 @@
+/**
+ * MCP-P07d — OAuth PRÓPRIO local, ponta a ponta: P07c real (login por sessão UserPulse + consentimento + JWT RFC 9068)
+ * + handler MCP HTTP em loopback com validador em modo próprio (grant_id obrigatório) + Grant vivo consultado a CADA chamada.
+ * Duas instâncias Prisma/Provider (A emite e revoga; B é a "réplica" que atende o MCP). NÃO entra no `npm test`.
+ * ATENÇÃO: apaga toda a tabela mcp_oidc_artefatos. Exige banco local exclusivo, já migrado, de nome exato:
+ *   REF009_PG_URL=postgresql://...@127.0.0.1:PORTA/mcp_p07d_descartavel npx tsx --test src/mcp/mcpOidcP07d.pgitest.test.ts
+ * Tudo sintético; sem IdP externo; sem ChatGPT/Claude (cliente real = P07e).
+ */
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, test } from 'node:test'
+import { SignJWT, generateKeyPair } from 'jose'
+import { criarHandlerMcpHttp } from './httpHandler'
+import { criarLimitadorConcorrencia } from './limitadorConcorrencia'
+import { criarRateLimiter } from './rateLimiter'
+import { criarValidadorToken } from './tokenValidator'
+
+const url = process.env.REF009_PG_URL
+if (url) {
+  const u = new URL(url)
+  if (!['127.0.0.1', 'localhost'].includes(u.hostname) || u.pathname !== '/mcp_p07d_descartavel') throw new Error('REF009_PG_URL precisa apontar para o banco local exclusivo "mcp_p07d_descartavel".')
+  process.env.DATABASE_URL = url
+  process.env.ADMIN_JWT_SECRET = randomBytes(32).toString('hex') // segredo sintético só deste processo
+}
+
+const ESC = ['userpulse:connection:read', 'userpulse:campaigns:read', 'userpulse:campaigns:metrics:read']
+const CLIENT = 'cli-p07d'
+const ADMINS = ['aP7dA1', 'aP7dA2', 'aP7dB1']
+const TENANTS = ['tP7dA', 'tP7dB']
+const CA1 = '00000000-0000-4000-8000-0000000007a1'
+const CA2 = '00000000-0000-4000-8000-0000000007a2'
+const CB1 = '00000000-0000-4000-8000-0000000007b1'
+const CAMPANHAS = [CA1, CA2, CB1]
+
+class Jar {
+  m = new Map<string, string>()
+  absorver(r: Response) {
+    for (const c of (r.headers as any).getSetCookie?.() ?? []) {
+      const [par, ...attrs] = String(c).split(';'); const i = par.indexOf('=')
+      const n = par.slice(0, i).trim(); const v = par.slice(i + 1).trim()
+      if (v === '' || attrs.some((a) => /^\s*max-age=0/i.test(a))) this.m.delete(n); else this.m.set(n, v)
+    }
+  }
+  header() { return [...this.m].map(([k, v]) => `${k}=${v}`).join('; ') }
+}
+
+describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip: !url && 'REF009_PG_URL não definido' }, () => {
+  let pA: any; let pB: any; let providerA: any; let providerB: any; let servidor: Server
+  let ORIGEM = ''; let ISSUER = ''; let RECURSO = ''; let REDIRECT = ''
+  let cookieDe: (id: string) => string
+  let cfgA: any // serviço de revogação na instância A
+  let privJwk: any
+  let falhaStore = false
+  const diags: unknown[] = []
+  const grants = () => pA.mcpOidcArtefato.count({ where: { model_nome: 'Grant' } })
+
+  async function req(jar: Jar, alvo: string, init: RequestInit & { headers?: Record<string, string> } = {}) {
+    const r = await fetch(alvo, { redirect: 'manual', ...init, headers: { ...(init.headers ?? {}), cookie: jar.header() } })
+    jar.absorver(r); return r
+  }
+  async function percorrer(jar: Jar, inicio: string) {
+    let atual = inicio
+    for (let i = 0; i < 12; i++) {
+      const r = await req(jar, atual)
+      if (r.status >= 300 && r.status < 400) {
+        const loc = new URL(r.headers.get('location')!, atual).href
+        if (loc.startsWith(REDIRECT)) return { redirect: new URL(loc), resposta: undefined as Response | undefined }
+        atual = loc; continue
+      }
+      return { redirect: undefined as URL | undefined, resposta: r }
+    }
+    throw new Error('redirects demais')
+  }
+  const pkce = () => { const v = randomBytes(32).toString('base64url'); return { v, c: createHash('sha256').update(v).digest('base64url') } }
+  const urlAuth = (c: string, scope = ESC.join(' ')) => `${ISSUER}/auth?${new URLSearchParams({
+    client_id: CLIENT, response_type: 'code', redirect_uri: REDIRECT, scope, state: 's', code_challenge: c, code_challenge_method: 'S256', resource: RECURSO,
+  })}`
+  const novoJar = (id: string) => { const j = new Jar(); j.m.set('up_admin_session', cookieDe(id)); return j }
+  /** Fluxo P07c completo (login pela sessão UserPulse + consentimento explícito + troca do code). Devolve o JWT. */
+  async function autorizar(adminId: string, scope = ESC.join(' ')): Promise<string> {
+    const jar = novoJar(adminId); const pk = pkce()
+    const r = await percorrer(jar, urlAuth(pk.c, scope))
+    assert.ok(r.resposta?.status === 200, `consentimento: ${r.resposta?.status} diag=${JSON.stringify(diags.slice(-3))}`)
+    const det: any = await r.resposta!.json()
+    const c = await req(jar, `${ORIGEM}/interaction/${det.uid}/confirm`, { method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGEM }, body: JSON.stringify({ consentimento: true, csrf: det.csrf }) })
+    assert.equal(c.status, 303)
+    const fim = await percorrer(jar, new URL(c.headers.get('location')!, ORIGEM).href)
+    const code = fim.redirect?.searchParams.get('code'); assert.ok(code, 'esperava code')
+    const t = await fetch(`${ISSUER}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: code!, redirect_uri: REDIRECT, code_verifier: pk.v, client_id: CLIENT }) })
+    assert.equal(t.status, 200)
+    return ((await t.json()) as any).access_token
+  }
+  const claims = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString())
+  async function rpc(token: string, body: unknown) {
+    const res = await fetch(`${ORIGEM}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` }, body: JSON.stringify(body) })
+    const texto = await res.text()
+    const bruto = res.headers.get('content-type')?.includes('text/event-stream') ? (texto.split('\n').find((l) => l.startsWith('data:'))?.slice(5).trim() ?? '') : texto
+    let json: any = null; try { json = JSON.parse(bruto) } catch { /* não JSON */ }
+    return { status: res.status, json }
+  }
+  const chamar = (token: string, name: string, args: unknown = {}) => rpc(token, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+  const falhou = (r: { json: any }) => Boolean(r.json?.error) || r.json?.result?.isError === true
+  const ids = (r: { json: any }): string[] => (r.json?.result?.structuredContent?.items ?? []).map((i: any) => i.campaign_id).sort()
+  /** Token assinado pela chave REAL do provider (para forjar apenas claims de grant): prova que o grant vivo é quem decide. */
+  const assinar = async (extra: Record<string, unknown>, sub: string) => {
+    const { importJWK } = await import('jose'); const k = await importJWK(privJwk, 'RS256'); const agora = Math.floor(Date.now() / 1000)
+    return new SignJWT({ scope: ESC.join(' '), client_id: CLIENT, ...extra }).setProtectedHeader({ alg: 'RS256', typ: 'at+jwt', kid: 'k-p07d' })
+      .setIssuer(ISSUER).setAudience(RECURSO).setSubject(sub).setIssuedAt(agora).setExpirationTime(agora + 300).setJti(randomBytes(8).toString('hex')).sign(k)
+  }
+
+  before(async () => {
+    const { default: express } = await import('express')
+    const { PrismaClient } = await import('@prisma/client')
+    const { signSessionToken } = await import('../lib/auth')
+    const { ArmazenamentoOidc, criarAdapterOidcPrisma } = await import('../services/mcpOidcPrismaAdapter')
+    const { criarProviderOidcLocal } = await import('../services/mcpOidcProviderLocal')
+    const { criarRouterInteracaoOidc } = await import('../routes/mcpOidcInteracao')
+    const { criarRevogacaoOidcProprio, criarVinculoOidcProprio } = await import('../services/mcpOidcGrantService')
+    const { criarMcpReadFacade } = await import('../services/mcpReadFacade')
+    const { McpReadPrismaRepository } = await import('../services/mcpReadPrismaRepository')
+
+    pA = new PrismaClient({ datasources: { db: { url } } }); pB = new PrismaClient({ datasources: { db: { url } } })
+    await pA.$executeRaw`DELETE FROM "mcp_oidc_artefatos"`
+    await pA.campanha.deleteMany({ where: { id: { in: CAMPANHAS } } })
+    await pA.adminUser.deleteMany({ where: { id: { in: ADMINS } } })
+    await pA.tenant.deleteMany({ where: { id: { in: TENANTS } } })
+    for (const t of TENANTS) await pA.tenant.create({ data: { id: t, nome: t, slug: t.toLowerCase(), status: 'TRIAL', trial_fim: new Date(Date.now() + 86_400_000) } })
+    const adm = (id: string, tenant: string) => pA.adminUser.create({ data: { id, nome: id, email: `${id}@example.invalid`, password_hash: 'SINTETICO_NAO_E_SENHA', role: 'ADMIN', tenant_id: tenant } })
+    await adm('aP7dA1', 'tP7dA'); await adm('aP7dA2', 'tP7dA'); await adm('aP7dB1', 'tP7dB')
+    const camp = (id: string, tenant: string) => pA.campanha.create({ data: { id, tenant_id: tenant, slug: id, nome_interno: id, titulo: 'T', descricao: 'D', tipo: 'PESQUISA', sistema: 'SIS', tela: 'tela', status: 'ATIVA' } })
+    await camp(CA1, 'tP7dA'); await camp(CA2, 'tP7dA'); await camp(CB1, 'tP7dB')
+    cookieDe = (id) => signSessionToken({ sub: id, email: `${id}@example.invalid`, role: 'ADMIN' })
+
+    const app = express()
+    servidor = await new Promise<Server>((ok) => { const s = app.listen(0, '127.0.0.1', () => ok(s)) })
+    const porta = (servidor.address() as AddressInfo).port
+    ORIGEM = `http://127.0.0.1:${porta}`; ISSUER = `${ORIGEM}/oidc`; RECURSO = `${ORIGEM}/mcp`; REDIRECT = `${ORIGEM}/cb`
+
+    const par: any = generateKeyPairSync('rsa', { modulusLength: 2048 })
+    privJwk = par.privateKey.export({ format: 'jwk' }); const pub: any = par.publicKey.export({ format: 'jwk' })
+    Object.assign(privJwk, { kid: 'k-p07d', use: 'sig', alg: 'RS256' }); Object.assign(pub, { kid: 'k-p07d', use: 'sig', alg: 'RS256' })
+    const mestra = randomBytes(32); const cookieKeys = [randomBytes(32).toString('hex')]
+    const montar = (db: any) => criarProviderOidcLocal({
+      issuer: ISSUER, recurso: RECURSO, cliente: { clientId: CLIENT, redirectUri: REDIRECT }, jwks: { keys: [privJwk] }, cookieKeys,
+      adapter: criarAdapterOidcPrisma(new ArmazenamentoOidc(db, mestra)), diagnostico: (d) => { diags.push(d) },
+    })
+    providerA = await montar(pA); providerB = await montar(pB)
+    app.use('/oidc', providerA.callback())
+    app.use(criarRouterInteracaoOidc({ provider: providerA, origemEsperada: ORIGEM, csrfKey: randomBytes(32), diagnostico: (d) => { diags.push(d) } }))
+
+    cfgA = { provider: providerA, issuer: ISSUER, recurso: RECURSO, clientId: CLIENT }
+    // A "réplica" B atende o MCP; o wrapper só permite simular falha do store (sem tocar na lógica real).
+    const providerBFalivel = { Grant: { find: async (id: string) => { if (falhaStore) throw new Error('db fora'); return providerB.Grant.find(id) }, adapter: providerB.Grant.adapter } }
+    const handler = criarHandlerMcpHttp({
+      facade: criarMcpReadFacade(new McpReadPrismaRepository(pB), { cursorSecret: Uint8Array.from(Buffer.alloc(32, 7)), now: () => new Date() }),
+      validarToken: criarValidadorToken({ issuer: ISSUER, audience: RECURSO, chaves: pub, exigirGrantId: true }),
+      vinculos: criarVinculoOidcProprio({ issuer: ISSUER }),
+      revogacoes: criarRevogacaoOidcProprio({ provider: providerBFalivel as any, issuer: ISSUER, recurso: RECURSO, clientId: CLIENT }),
+      recursoUrl: RECURSO, segredoPseudonimo: Uint8Array.from(Buffer.alloc(32, 9)),
+      limitadorConcorrencia: criarLimitadorConcorrencia({ global: 64, porChave: 16 }),
+      authorizationServers: [ISSUER], scopesSuportados: ESC, hostsPermitidos: ['127.0.0.1', 'localhost'], originsPermitidas: [],
+      limitePorPrincipal: criarRateLimiter({ limite: 1000, janelaMs: 60_000 }), limitePorOrigemRede: criarRateLimiter({ limite: 100_000, janelaMs: 60_000 }),
+    })
+    app.all('/mcp', (req, res) => { void handler(req, res) }) // app.all não remove o prefixo: o handler vê "/mcp"
+  })
+  after(async () => {
+    await new Promise<void>((ok) => (servidor ? servidor.close(() => ok()) : ok()))
+    await pA?.$disconnect(); await pB?.$disconnect()
+  })
+
+  test('JWT real da P07c atende o MCP; cada admin só vê o próprio tenant (DB a cada chamada)', async () => {
+    const a1 = await autorizar('aP7dA1'); const b1 = await autorizar('aP7dB1')
+    assert.equal(typeof claims(a1).grant_id, 'string')
+    const ra = await chamar(a1, 'listar_campanhas'); assert.equal(ra.status, 200); assert.ok(!falhou(ra), JSON.stringify(ra.json).slice(0, 200))
+    assert.deepEqual(ids(ra), [CA1, CA2].sort())
+    assert.deepEqual(ids(await chamar(b1, 'listar_campanhas')), [CB1])
+  })
+
+  test('escopos: token só com connection:read lê a conexão mas não lista campanhas; escrita nunca é concedida', async () => {
+    const t = await autorizar('aP7dA1', 'userpulse:connection:read')
+    assert.deepEqual(claims(t).scope.split(' '), ['userpulse:connection:read'])
+    assert.ok(!falhou(await chamar(t, 'consultar_conexao'))); assert.ok(falhou(await chamar(t, 'listar_campanhas')))
+    const antes = await grants(); const pk = pkce()
+    const r = await percorrer(novoJar('aP7dA1'), urlAuth(pk.c, `${ESC[0]} userpulse:campaigns:write`))
+    assert.equal(r.redirect?.searchParams.get('code') ?? null, null); assert.equal(await grants(), antes)
+  })
+
+  test('token sem grant_id, forjado, de outro grant ou de grant inexistente → 401 (nunca 200)', async () => {
+    const real = await autorizar('aP7dA1'); const outro = await autorizar('aP7dA2')
+    const { privateKey } = await generateKeyPair('RS256'); const agora = Math.floor(Date.now() / 1000)
+    const deOutraChave = await new SignJWT({ scope: ESC.join(' '), client_id: CLIENT, grant_id: claims(real).grant_id }).setProtectedHeader({ alg: 'RS256', typ: 'at+jwt', kid: 'k-p07d' })
+      .setIssuer(ISSUER).setAudience(RECURSO).setSubject('aP7dA1').setIssuedAt(agora).setExpirationTime(agora + 300).sign(privateKey)
+    for (const t of [await assinar({}, 'aP7dA1'), deOutraChave, await assinar({ grant_id: claims(outro).grant_id }, 'aP7dA1'), await assinar({ grant_id: 'inexistente' }, 'aP7dA1'),
+      await assinar({ grant_id: claims(real).grant_id, scope: `${ESC.join(' ')} userpulse:campaigns:write` }, 'aP7dA1')]) {
+      assert.equal((await chamar(t, 'listar_campanhas')).status, 401)
+    }
+    assert.equal((await chamar(real, 'listar_campanhas')).status, 200)
+  })
+
+  test('revogação IMEDIATA (instância A revoga, B atende): só o grant do dono cai; outros usuários/tenants intactos; owner rebaixado ainda revoga', async () => {
+    const { revogarGrantOidcProprio } = await import('../services/mcpOidcGrantService')
+    const a1 = await autorizar('aP7dA1'); const a2 = await autorizar('aP7dA2'); const b1 = await autorizar('aP7dB1')
+    for (const t of [a1, a2, b1]) assert.equal((await chamar(t, 'listar_campanhas')).status, 200)
+    assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dA2' }, claims(a1).grant_id), 'nao_encontrado', 'não revoga grant de outro usuário')
+    assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dB1' }, claims(a1).grant_id), 'nao_encontrado', 'nem de outro tenant')
+    assert.equal((await chamar(a1, 'listar_campanhas')).status, 200)
+    assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dA1' }, claims(a1).grant_id), 'revogado')
+    assert.equal((await chamar(a1, 'listar_campanhas')).status, 401, 'token ainda não expirado, mas grant destruído: 401 já na próxima chamada')
+    assert.equal((await chamar(a2, 'listar_campanhas')).status, 200); assert.equal((await chamar(b1, 'listar_campanhas')).status, 200)
+    assert.equal(await pA.mcpOidcArtefato.count({ where: { model_nome: 'Grant' } }) >= 2, true)
+    await pA.adminUser.update({ where: { id: 'aP7dA2' }, data: { role: 'VIEWER' } }) // rebaixado depois de consentir
+    assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dA2' }, claims(a2).grant_id), 'revogado')
+    assert.equal((await chamar(a2, 'listar_campanhas')).status, 401)
+    await pA.adminUser.update({ where: { id: 'aP7dA2' }, data: { role: 'ADMIN' } })
+  })
+
+  test('reautorização cria OUTRO grant: o token antigo continua 401, o novo funciona', async () => {
+    const { revogarGrantOidcProprio } = await import('../services/mcpOidcGrantService')
+    const velho = await autorizar('aP7dA1')
+    assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dA1' }, claims(velho).grant_id), 'revogado')
+    const novo = await autorizar('aP7dA1')
+    assert.notEqual(claims(novo).grant_id, claims(velho).grant_id)
+    assert.equal((await chamar(velho, 'listar_campanhas')).status, 401); assert.equal((await chamar(novo, 'listar_campanhas')).status, 200)
+  })
+
+  test('falha do store de grant → 503 (fail-closed, sem dados); volta ao normal quando o store volta', async () => {
+    const t = await autorizar('aP7dA1')
+    falhaStore = true
+    try { const r = await chamar(t, 'listar_campanhas'); assert.equal(r.status, 503); assert.ok(!JSON.stringify(r.json).includes(CA1)) } finally { falhaStore = false }
+    assert.equal((await chamar(t, 'listar_campanhas')).status, 200)
+  })
+})

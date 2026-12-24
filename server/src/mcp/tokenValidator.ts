@@ -28,6 +28,8 @@ export interface TokenValidado {
   clientId: string
   expiraEm: number // epoch segundos
   emitidoEm: number
+  /** Só no modo próprio (opt-in `exigirGrantId`): id do Grant vivo que autoriza este token. Ausente no modo legado. */
+  grantId?: string
 }
 
 export interface OpcoesValidadorToken {
@@ -39,6 +41,11 @@ export interface OpcoesValidadorToken {
   toleranciaRelogioSegundos?: number
   /** Relógio injetável (epoch ms) — testes. */
   agora?: () => number
+  /**
+   * Opt-in do OAuth próprio (P07d): exige o claim `grant_id` (string 1–128, já dentro de JWT assinado e validado) e o
+   * devolve em `grantId`, para o handler consultar o Grant vivo a cada chamada. Sem opt-in nada muda (modo legado).
+   */
+  exigirGrantId?: boolean
 }
 
 function ehJwk(v: unknown): v is JWK {
@@ -133,6 +140,12 @@ export function criarValidadorToken(opcoes: OpcoesValidadorToken) {
       if (exp <= iat || exp - iat > vidaMax) throw new TokenInvalidoError('invalido')
       const scopeClaim = payload.scope
       const scopes = typeof scopeClaim === 'string' ? scopeClaim.split(' ').filter(Boolean) : []
+      let grantId: string | undefined
+      if (opcoes.exigirGrantId) {
+        const g = payload.grant_id
+        if (typeof g !== 'string' || g.length === 0 || g.length > 128) throw new TokenInvalidoError('invalido')
+        grantId = g
+      }
       return {
         issuer: opcoes.issuer,
         subject: sub,
@@ -141,6 +154,7 @@ export function criarValidadorToken(opcoes: OpcoesValidadorToken) {
         clientId,
         expiraEm: exp,
         emitidoEm: iat,
+        ...(grantId !== undefined ? { grantId } : {}),
       }
     }
   }

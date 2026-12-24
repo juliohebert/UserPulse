@@ -176,7 +176,11 @@ export function criarHandlerMcpHttp(opcoes: OpcoesHandlerMcp) {
     // 5) Revogação e vínculo de identidade (identidade externa → AdminUser).
     let adminUserId: string | null
     try {
-      if (await opcoes.revogacoes.estaRevogado({ issuer: token.issuer, subject: token.subject, jti: token.jti, clientId: token.clientId })) {
+      // Modo próprio (opt-in do validador): repassa grantId/escopos para checar o Grant vivo; legado = argumentos idênticos aos de antes.
+      const consulta = token.grantId !== undefined
+        ? { issuer: token.issuer, subject: token.subject, jti: token.jti, clientId: token.clientId, grantId: token.grantId, scopes: [...token.scopes] }
+        : { issuer: token.issuer, subject: token.subject, jti: token.jti, clientId: token.clientId }
+      if (await opcoes.revogacoes.estaRevogado(consulta)) {
         return falha(401, 'revogado', 'unauthorized', { 'www-authenticate': desafio('invalid_token') }, principal)
       }
     } catch (error) { // store de revogação indisponível: falha fechada, causa registrada só pelo nome da classe
