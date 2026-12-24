@@ -49,11 +49,12 @@ export function CampanhaQuickView({ campanha, onClose }: Props) {
             )}
             <button
               onClick={() => navigate(`/campanhas/${campanha.id}/preview`)}
-              title="Preview"
+              title="Prévia e teste de elegibilidade"
+              aria-label="Prévia e teste de elegibilidade"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary text-label-md font-bold hover:opacity-90 transition-opacity"
             >
               <span className="material-symbols-outlined text-[16px]">visibility</span>
-              Preview
+              Prévia e teste
             </button>
             <button
               onClick={onClose}
