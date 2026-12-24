@@ -234,6 +234,8 @@ model Tenant {
   aparenciasWidget  AparenciaWidget[]
   telasCatalogo     TelaCatalogo[]
   eventosUsuario    EventoUsuario[]
+  reguasFeedback    ReguaFeedbackRegra[]
+  reguaEntregas     ReguaFeedbackEntrega[]
   trialEmailAlertas TrialEmailAlerta[]
   convites          ConviteUsuario[]
 
@@ -668,6 +670,7 @@ model Campanha {
 
   tenant        Tenant                 @relation(fields: [tenant_id], references: [id])
   feedbacks     Feedback[]
+  reguasFeedback ReguaFeedbackRegra[]
   eventos       EventoCampanha[]
   confirmacoes  ConfirmacaoLeitura[]
   etapasJornada EtapaJornada[]
@@ -842,6 +845,8 @@ model Feedback {
   campanha     Campanha              @relation(fields: [campanha_id], references: [id])
   destaqueItem CampanhaDestaqueItem? @relation(fields: [destaque_item_id], references: [id], onDelete: SetNull)
 
+  reguaEntrega ReguaFeedbackEntrega?
+
   // "Uma resposta atual" por usuário+item+tipo — um novo envio ATUALIZA em
   // vez de duplicar (registrarUtilidadeDestaque usa upsert com esta chave
   // composta, que o Postgres compila num INSERT ... ON CONFLICT DO UPDATE
@@ -860,6 +865,79 @@ model Feedback {
   @@index([campanha_id, tipo_avaliacao])
   @@index([campanha_id, tipo_avaliacao, criado_em], map: "feedbacks_campanha_tipo_criado_idx")
   @@map("feedbacks")
+}
+
+// ─── Régua pós-feedback (REG-02: SÓ modelo; nada lê/escreve isto em runtime ainda) ──────────────────────────────
+// Contrato completo em docs/produto/regua-pos-feedback.md. Regra de negócio pura em server/src/lib/reguaFeedback.ts.
+// Valores de status/canal/publico/estado são String + CHECK na migration (padrão do schema; CHECK não é representável aqui).
+// Regra: configuração por campanha NPS; v1 = UM canal por regra. tenant_id é denormalizado só para a chave composta
+// (id, tenant_id) que blinda a entrega; a coerência regra.tenant == campanha.tenant é validada na escrita (REG-03).
+model ReguaFeedbackRegra {
+  id              String   @id @default(uuid())
+  tenant_id       String
+  campanha_id     String
+  status          String   @default("RASCUNHO") // RASCUNHO | ATIVA | PAUSADA
+  canal           String   @default("IN_APP") // IN_APP | EMAIL | WHATSAPP (ativável só se a CAPACIDADE do canal existir: service)
+  nota_min        Int
+  nota_max        Int
+  publico         String   @default("SEM_OBSERVACAO") // SEM_OBSERVACAO | TODOS_DA_FAIXA
+  mensagem        String // texto simples, snapshot copiado para a entrega
+  atraso_minutos  Int      @default(60)
+  validade_horas  Int      @default(168)
+  max_tentativas  Int      @default(1)
+  prioridade      Int      @default(100) // maior vence; empate: criada antes, depois id
+  versao          Int      @default(1) // incrementa a cada edição de conteúdo (entregas guardam a versão)
+  criado_em       DateTime @default(now())
+  atualizado_em   DateTime @updatedAt
+
+  tenant   Tenant                 @relation(fields: [tenant_id], references: [id])
+  campanha Campanha               @relation(fields: [campanha_id], references: [id], onDelete: Cascade)
+  entregas ReguaFeedbackEntrega[]
+
+  @@unique([id, tenant_id], map: "regua_regras_id_tenant_key")
+  @@index([campanha_id, status])
+  @@index([tenant_id, campanha_id])
+  @@map("regua_feedback_regras")
+}
+
+// Entrega/registro: no máximo UMA por Feedback (unique feedback_id = idempotência do enqueue e "uma abordagem por
+// feedback"). Snapshot de canal/mensagem/tentativas/versão: editar a regra não muda o que já foi enfileirado; pausar
+// a regra impede a entrega por leitura do status da regra (sem UPDATE em massa). Sem contato copiado (e-mail/telefone
+// virão de fonte verificada em REG-06/07). usuario_id é cópia do Feedback (só identificados) para o índice de entrega.
+// A resposta complementar fica AQUI (resposta_texto), separada do Feedback original: não altera NPS/métricas.
+model ReguaFeedbackEntrega {
+  id                   String    @id @default(uuid())
+  regra_id             String
+  tenant_id            String
+  feedback_id          String
+  usuario_id           String
+  sistema              String // snapshot de Feedback.sistema: identidade in-app = tenant + sistema + usuario_id
+  regra_versao         Int
+  canal                String
+  publico              String // snapshot do público da regra (a decisão nunca lê o filtro editado depois)
+  mensagem             String
+  max_tentativas       Int
+  estado               String    @default("PENDENTE") // PENDENTE | ENTREGUE | RESPONDIDO | EXPIRADO | CANCELADO
+  tentativas           Int       @default(0)
+  disponivel_em        DateTime // agendada; reprogramada em retentativa
+  expira_em            DateTime
+  primeira_entrega_em  DateTime? // entrega de fato (usuário voltou e viu) ≠ disponivel_em
+  ultima_tentativa_em  DateTime?
+  respondido_em        DateTime?
+  resposta_texto       String?
+  criado_em            DateTime  @default(now())
+
+  regra    ReguaFeedbackRegra @relation(fields: [regra_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+  tenant   Tenant             @relation(fields: [tenant_id], references: [id])
+  feedback Feedback           @relation(fields: [feedback_id], references: [id], onDelete: Cascade)
+
+  @@unique([feedback_id])
+  // Fila "devida" para worker multitenant (REG-06/07): canal+estado+data; tenant só como filtro quando necessário.
+  // In-app por identidade (REG-05): tenant+sistema+usuário. Estado de claim/lease: definido em REG-04/05 ANTES de ligar runtime.
+  @@index([canal, estado, disponivel_em])
+  @@index([tenant_id, sistema, usuario_id, estado, disponivel_em], map: "regua_entregas_identidade_idx")
+  @@index([regra_id])
+  @@map("regua_feedback_entregas")
 }
 
 model TelaCatalogo {
