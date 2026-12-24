@@ -8,7 +8,7 @@ import { condicaoConvitePendente } from './convites'
 // (que já resolve tenant via sessão em requireAdminAuth.ts).
 
 export type ResolucaoTenantPublico =
-  | { ok: true; tenantId: string }
+  | { ok: true; tenantId: string; reguaFeedbackOptin: boolean }
   | { ok: false }
 
 // Decisão pura (sem banco) de se um tenant já resolvido pode atender uma
@@ -42,7 +42,7 @@ export async function resolverTenantPublico(publicKeyBruta: unknown): Promise<Re
   const tenant = await prisma.tenant.findUnique({ where: { public_key: publicKey } })
   if (!tenantPublicoPermiteAcesso(tenant)) return { ok: false }
 
-  return { ok: true, tenantId: tenant!.id }
+  return { ok: true, tenantId: tenant!.id, reguaFeedbackOptin: tenant!.regua_feedback_optin === true }
 }
 
 // Helpers de escopo/limite de tenant, usados pelos controllers admin

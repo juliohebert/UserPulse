@@ -115,6 +115,7 @@ model Tenant {
   slug                       String       @unique
   public_key                 String       @unique @default(uuid())
   status                     TenantStatus @default(TRIAL)
+  regua_feedback_optin       Boolean      @default(false) // opt-in sticky da régua in-app: ligado na 1ª ativação IN_APP sob a flag global
   trial_inicio               DateTime?
   trial_fim                  DateTime?
   // Controle de licença PAGA — tudo ajustado manualmente pelo super admin no
@@ -925,6 +926,9 @@ model ReguaFeedbackEntrega {
   ultima_tentativa_em  DateTime?
   respondido_em        DateTime?
   resposta_texto       String?
+  claim_hash           String? // SHA-256 do token opaco do lease atual (o token nunca é persistido)
+  claim_expira_em      DateTime?
+  claim_acks           String[]  @default([]) // hashes dos tokens de exibições confirmadas (máx 3); só eles respondem
   criado_em            DateTime  @default(now())
 
   regra    ReguaFeedbackRegra @relation(fields: [regra_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
@@ -937,6 +941,7 @@ model ReguaFeedbackEntrega {
   @@index([canal, estado, disponivel_em])
   @@index([tenant_id, sistema, usuario_id, estado, disponivel_em], map: "regua_entregas_identidade_idx")
   @@index([regra_id])
+  @@index([claim_hash])
   @@map("regua_feedback_entregas")
 }
 

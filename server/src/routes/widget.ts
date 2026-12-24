@@ -3,6 +3,7 @@ import * as widget from '../controllers/widget'
 import { buscarCampanha, buscarCandidatas } from '../controllers/widget/campanhas'
 import { buscarTour, buscarTourCandidatos, registrarEventoTour } from '../controllers/widget/tours'
 import { buscarJornadas, buscarPreviewJornada, registrarEventoJornada } from '../controllers/widget/jornadas'
+import { proximaEntregaRegua, confirmarEntregaRegua, responderEntregaRegua } from '../controllers/widget/regua'
 
 const router = Router()
 
@@ -22,5 +23,8 @@ router.post('/tour/evento', registrarEventoTour)
 router.get('/jornadas', buscarJornadas)
 router.get('/jornadas/preview', buscarPreviewJornada)
 router.post('/jornada/evento', registrarEventoJornada)
+router.post('/regua/proxima', proximaEntregaRegua)
+router.post('/regua/exibida', confirmarEntregaRegua)
+router.post('/regua/resposta', responderEntregaRegua)
 
 export default router

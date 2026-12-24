@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
-  aceitaResposta, calcularJanelaEntrega, proximaDisponibilidade, regraSeAplica, selecionarRegra, situacaoEntrega, validarRegraFeedback,
+  aceitaResposta, calcularJanelaEntrega, proximaDisponibilidade, regraSeAplica, reguaInAppExposta, selecionarRegra, situacaoEntrega, validarRegraFeedback, validarRespostaComplementar,
   type EntregaParaDecisao, type RegraConfig, type RegraParaSelecao,
 } from './reguaFeedback'
 
@@ -60,6 +60,19 @@ describe('aplicabilidade e seleção (uma abordagem por feedback)', () => {
     assert.equal(selecionarRegra([a, b], fb())?.id, 'a')
     assert.equal(selecionarRegra([d, c, b, a], fb())?.id, 'c'); assert.equal(selecionarRegra([a, b, c, d], fb())?.id, 'c')
     assert.equal(selecionarRegra([regra({ notaMin: 9, notaMax: 10 })], fb()), null)
+  })
+})
+
+describe('capacidade in-app exposta e resposta complementar', () => {
+  test('só com flag global E opt-in do tenant', () => {
+    assert.equal(reguaInAppExposta(true, { REGUA_FEEDBACK_ENABLED: 'true' }), true)
+    assert.equal(reguaInAppExposta(false, { REGUA_FEEDBACK_ENABLED: 'true' }), false)
+    assert.equal(reguaInAppExposta(true, {}), false)
+  })
+  test('resposta: texto simples, não vazio, até 2000, aparado', () => {
+    assert.equal(validarRespostaComplementar('  ótimo  '), 'ótimo')
+    assert.equal(validarRespostaComplementar('a'.repeat(2000)), 'a'.repeat(2000))
+    for (const ruim of ['', '   ', 'a'.repeat(2001), '<b>x</b>', 42, null]) assert.equal(validarRespostaComplementar(ruim), null)
   })
 })
 
