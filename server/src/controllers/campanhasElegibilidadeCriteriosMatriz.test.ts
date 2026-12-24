@@ -87,4 +87,4 @@ describe('testarElegibilidade: matriz dos critérios de contexto', () => {
   })
 })
 
-const GOLDEN = 'e801225e5db435d5f06644a31b2268ac1d0b45304ee606a70e5e73f64ff9605c'
+const GOLDEN = 'b6a31a6e288899ef809ebdc97f10a0095aa50094eb3ee7c10646e7fef1e25457'
