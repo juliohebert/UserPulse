@@ -134,15 +134,15 @@ export function blocosDashboardVisiveis(modoExibicao: string): BlocosDashboard {
   }
   const indicadoresInteracoes: IndicadorResumoDef[] = destaque
     ? [
-        { key: 'visualizacoes', label: 'Visualizações' },
+        { key: 'visualizacoes', label: 'Exibições' },
         { key: 'interacoes', label: 'Interações' },
         { key: 'cliquesCta', label: 'Cliques CTA' },
         { key: 'dispensas', label: 'Dispensas' },
-        { key: 'usuariosUnicos', label: 'Usuários únicos' },
+        { key: 'usuariosUnicos', label: 'Usuários distintos com ID' },
       ]
     : [
-        { key: 'visualizacoes', label: 'Visualizações' },
-        { key: 'usuariosUnicos', label: 'Únicos' },
+        { key: 'visualizacoes', label: 'Exibições' },
+        { key: 'usuariosUnicos', label: 'Usuários distintos com ID' },
         { key: 'cliquesCta', label: 'Cliques CTA' },
         { key: 'clicadoresUnicos', label: 'Clicadores únicos' },
         { key: 'taxaClique', label: 'Taxa de clique' },

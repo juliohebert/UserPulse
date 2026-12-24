@@ -84,8 +84,8 @@ const PERFIL_SUPER_USUARIO = 'SUPER_USUARIO'
 // whitespace-pre-line no balão (ver uso abaixo) fazem cada métrica ficar em
 // linha própria, sem precisar de markup/ReactNode no componente compartilhado.
 const TOOLTIP_DESEMPENHO_DESTAQUES = [
-  'Visualizações: exibições do destaque registradas pelo widget (não confirmam leitura).',
-  'Únicos: quantidade de usuários diferentes em cada métrica.',
+  'Exibições: exibições do destaque registradas pelo widget (não confirmam leitura).',
+  'Distintos com ID: IDs de usuário distintos presentes no registro em cada métrica; eventos sem ID não entram.',
   'Interações: cliques no badge para abrir ou fechar os detalhes da novidade.',
   'Cliques CTA: cliques no botão de ação configurado no destaque.',
   'Dispensaram: usuários que fecharam o destaque explicitamente.',
@@ -513,7 +513,6 @@ export function CampanhaDashboard() {
   const kpiMedia: number | null = data?.media ?? null
   const kpiDistribuicao: Record<string, number> = data?.distribuicao ?? {}
   const kpiTaxaClique = kpiVisualizacoes > 0 ? Math.round((kpiCliques / kpiVisualizacoes) * 1000) / 10 : 0
-  const kpiRespondentesUnicos = data?.respondentes_unicos ?? 0
   // total real de interações no período (visualizações + cliques, contagens completas do backend)
   const totalEventosPeriodo = kpiVisualizacoes + kpiCliques
 
@@ -625,8 +624,6 @@ export function CampanhaDashboard() {
   const taxaRespostaPorVisualizacao = kpiVisualizacoes > 0
     ? Math.round((kpiTotal / kpiVisualizacoes) * 1000) / 10
     : 0
-  // baseado em usuários (card Respostas) — só faz sentido quando há usuários respondentes identificados
-  const temRespondentes = kpiRespondentesUnicos > 0
 
   const atalhos = [
     {
@@ -768,23 +765,23 @@ export function CampanhaDashboard() {
             <div className="mb-4 grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-4">
               <KpiCard
                 icon="visibility" iconColor="text-primary" iconBg="bg-primary/10"
-                label="Visualizações" value={kpiVisualizacoes.toLocaleString('pt-BR')}
+                label="Exibições registradas" value={kpiVisualizacoes.toLocaleString('pt-BR')}
                 trend={variacaoVisualizacoes}
-                sub={`${kpiVisualizacoesUnicas.toLocaleString('pt-BR')} usuários únicos`}
-                subTooltip="Visualizações únicas representam a quantidade de usuários distintos com exibição dos destaques registrada pelo widget no período selecionado."
+                sub={`${kpiVisualizacoesUnicas.toLocaleString('pt-BR')} usuários distintos com ID`}
+                subTooltip="Exibições dos destaques registradas pelo widget no período selecionado. Usuários distintos com ID = IDs de usuário distintos presentes no registro; eventos sem ID não entram."
               />
               <KpiCard
                 icon="touch_app" iconColor="text-secondary" iconBg="bg-secondary/10"
                 label="Interações" value={kpiInteracoes.toLocaleString('pt-BR')}
-                sub={`${kpiTaxaInteracao.toLocaleString('pt-BR')}% das visualizações`}
-                subTooltip="Interações = cliques no badge para abrir ou fechar os detalhes de um destaque. Taxa = interações ÷ visualizações totais. O cálculo respeita o período selecionado."
+                sub={`${kpiTaxaInteracao.toLocaleString('pt-BR')}% das exibições`}
+                subTooltip="Interações = cliques no badge para abrir ou fechar os detalhes de um destaque. Taxa = interações ÷ exibições registradas (total de eventos). O cálculo respeita o período selecionado."
               />
               <KpiCard
                 icon="ads_click" iconColor="text-tertiary" iconBg="bg-tertiary/10"
                 label="Cliques CTA" value={kpiCliques.toLocaleString('pt-BR')}
                 trend={variacaoCliques}
-                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários únicos · ${kpiTaxaClique.toLocaleString('pt-BR')}% das visualizações`}
-                subTooltip="Taxa de clique = cliques no CTA ÷ visualizações totais dos destaques (não por usuários únicos). O cálculo respeita o período selecionado."
+                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários distintos com ID · ${kpiTaxaClique.toLocaleString('pt-BR')}% das exibições`}
+                subTooltip="Taxa de clique = cliques no CTA ÷ exibições registradas dos destaques (total de eventos, não por usuários distintos). Usuários distintos com ID = IDs presentes no registro; eventos sem ID não entram. O cálculo respeita o período selecionado."
               />
               <KpiCard
                 icon="thumbs_up_down" iconColor="text-primary" iconBg="bg-primary/10"
@@ -798,28 +795,24 @@ export function CampanhaDashboard() {
             <div className="mb-4 grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-4">
               <KpiCard
                 icon="visibility" iconColor="text-primary" iconBg="bg-primary/10"
-                label="Impressões" value={kpiVisualizacoes.toLocaleString('pt-BR')}
+                label="Exibições registradas" value={kpiVisualizacoes.toLocaleString('pt-BR')}
                 trend={variacaoVisualizacoes}
-                sub={data.comparacao ? `vs. ${data.comparacao.visualizacoes.toLocaleString('pt-BR')} no período anterior` : `${kpiVisualizacoesUnicas.toLocaleString('pt-BR')} usuários únicos`}
-                subTooltip="Visualizações únicas representam a quantidade de usuários distintos com exibição da campanha registrada pelo widget no período selecionado."
+                sub={data.comparacao ? `vs. ${data.comparacao.visualizacoes.toLocaleString('pt-BR')} no período anterior` : `${kpiVisualizacoesUnicas.toLocaleString('pt-BR')} usuários distintos com ID`}
+                subTooltip={`Exibições da campanha registradas pelo widget no período selecionado. Usuários distintos com ID (${kpiVisualizacoesUnicas.toLocaleString('pt-BR')}) = IDs de usuário distintos presentes no registro; eventos sem ID não entram.`}
               />
               <KpiCard
                 icon="forum" iconColor="text-secondary" iconBg="bg-secondary/10"
                 label="Respostas" value={kpiTotal.toLocaleString('pt-BR')}
                 trend={variacaoRespostas}
                 sub={`Taxa de resposta de ${taxaRespostaPorVisualizacao.toLocaleString('pt-BR')}%`}
-                subTooltip={
-                  temRespondentes
-                    ? "Taxa de resposta = usuários que responderam ÷ usuários únicos que visualizaram a campanha. O cálculo respeita o período selecionado."
-                    : "Média de respostas por usuário único que visualizou a campanha (sem usuários respondentes identificados para calcular uma taxa). O cálculo respeita o período selecionado."
-                }
+                subTooltip="Taxa de resposta = respostas ÷ exibições registradas pelo widget (total de eventos, não por usuários distintos). O cálculo respeita o período selecionado."
               />
               <KpiCard
                 icon="ads_click" iconColor="text-tertiary" iconBg="bg-tertiary/10"
                 label="Cliques CTA" value={kpiCliques.toLocaleString('pt-BR')}
                 trend={variacaoCliques}
-                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários únicos · ${kpiTaxaClique.toLocaleString('pt-BR')}% das visualizações`}
-                subTooltip="Taxa de clique = cliques no CTA ÷ visualizações totais da campanha (não por usuários únicos). O cálculo respeita o período selecionado."
+                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários distintos com ID · ${kpiTaxaClique.toLocaleString('pt-BR')}% das exibições`}
+                subTooltip="Taxa de clique = cliques no CTA ÷ exibições registradas da campanha (total de eventos, não por usuários distintos). Usuários distintos com ID = IDs presentes no registro; eventos sem ID não entram. O cálculo respeita o período selecionado."
               />
               {kpiTotal > 0 ? (
                 <KpiCard
@@ -845,7 +838,7 @@ export function CampanhaDashboard() {
                 serie={serieImpressao}
                 serieAnterior={serieAnterior}
                 mediaDiaria={mediaDiaria}
-                titulo="Impressões dos destaques"
+                titulo="Exibições registradas dos destaques"
               />
               <ActivityPanel atividade={atividadeSemana} maiorDia={maiorDia} total={totalAtividade} percentualMaiorDia={percentualMaiorDia} nomesDias={nomesDias} />
             </div>
@@ -876,7 +869,7 @@ export function CampanhaDashboard() {
                 sub="usuários confirmaram" large />
               <KpiCard icon="percent" iconColor="text-primary" iconBg="bg-primary/10"
                 label="Taxa de confirmação" value={`${data.percentual_confirmacao.toLocaleString('pt-BR')}%`}
-                sub={data.visualizacoes > 0 ? `${data.total_confirmacoes} de ${data.visualizacoes}` : 'sem visualizações'} large />
+                sub={data.visualizacoes > 0 ? `${data.total_confirmacoes} de ${data.visualizacoes}` : 'sem exibições registradas'} large />
             </div>
           )}
 
@@ -1773,7 +1766,7 @@ function formatarDataGrafico(data: string) {
     .replace('.', '')
 }
 
-function ImpressionChart({ serie, serieAnterior, mediaDiaria, titulo = 'Impressões da campanha' }: {
+function ImpressionChart({ serie, serieAnterior, mediaDiaria, titulo = 'Exibições registradas da campanha' }: {
   serie: SerieImpressaoDashboard
   serieAnterior: SerieImpressaoDashboard
   mediaDiaria: number
@@ -1884,7 +1877,7 @@ function ImpressionChart({ serie, serieAnterior, mediaDiaria, titulo = 'Impress�
             >
               <p className="text-[12px] font-medium leading-4 text-[#d0d5dd]">{formatarDataGrafico(pontoAtivo.data)}</p>
               <div className="mt-2 flex items-end justify-between gap-3">
-                <span className="text-[11px] font-semibold text-[#98a2b3]">Impressões</span>
+                <span className="text-[11px] font-semibold text-[#98a2b3]">Exibições</span>
                 <strong className="text-[22px] leading-none">{pontoAtivo.visualizacoes.toLocaleString('pt-BR')}</strong>
               </div>
               {comparacaoVisivel && pontoAnterior && (
@@ -1913,8 +1906,8 @@ function ImpressionChart({ serie, serieAnterior, mediaDiaria, titulo = 'Impress�
 
 function EngagementFunnel({ visualizacoes, respostas, cliques, taxaResposta, taxaClique }: { visualizacoes: number; respostas: number; cliques: number; taxaResposta: number; taxaClique: number }) {
   const etapas = [
-    { icon: 'visibility', nome: 'Impressões', valor: visualizacoes, badge: 'Base total', cor: '#0064e0', fundo: '#f8fafc', descricao: 'Total de vezes que a campanha foi visualizada pelos usuários no período selecionado.', largura: 100 },
-    { icon: 'forum', nome: 'Respostas', valor: respostas, badge: `${taxaResposta.toLocaleString('pt-BR')}%`, cor: '#7a5af8', fundo: '#f4f0ff', descricao: 'Usuários que enviaram uma nota ou feedback depois de visualizar a campanha.', largura: taxaResposta },
+    { icon: 'visibility', nome: 'Exibições registradas', valor: visualizacoes, badge: 'Base total', cor: '#0064e0', fundo: '#f8fafc', descricao: 'Total de exibições da campanha registradas pelo widget no período selecionado.', largura: 100 },
+    { icon: 'forum', nome: 'Respostas', valor: respostas, badge: `${taxaResposta.toLocaleString('pt-BR')}%`, cor: '#7a5af8', fundo: '#f4f0ff', descricao: 'Respostas (nota ou feedback) no período; a taxa é respostas ÷ exibições registradas.', largura: taxaResposta },
     { icon: 'ads_click', nome: 'Cliques CTA', valor: cliques, badge: `${taxaClique.toLocaleString('pt-BR')}%`, cor: '#12b76a', fundo: '#ecfdf3', descricao: 'Ação paralela: cliques no botão configurado, sem depender do envio de resposta.', largura: taxaClique },
   ]
   return (
@@ -1939,7 +1932,7 @@ function EngagementFunnel({ visualizacoes, respostas, cliques, taxaResposta, tax
 function ActivityPanel({ atividade, maiorDia, total, percentualMaiorDia, nomesDias }: { atividade: AtividadeSemanaDashboard; maiorDia: { dia: number; visualizacoes: number } | null; total: number; percentualMaiorDia: number; nomesDias: string[] }) {
   const maximo = Math.max(1, ...atividade.map(item => item.visualizacoes))
   const nomesDiasCompletos = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado']
-  return <article className="rounded-[22px] border border-[#e7ebf2] bg-white p-[22px] shadow-sm"><h3 className="text-[16px] font-extrabold tracking-[-0.015em] text-[#101828]">Dias mais ativos</h3><p className="mt-1 text-[12px] font-semibold text-[#98a2b3]">Visualizações por dia da semana</p>
+  return <article className="rounded-[22px] border border-[#e7ebf2] bg-white p-[22px] shadow-sm"><h3 className="text-[16px] font-extrabold tracking-[-0.015em] text-[#101828]">Dias mais ativos</h3><p className="mt-1 text-[12px] font-semibold text-[#98a2b3]">Exibições registradas por dia da semana</p>
     {total === 0 ? <EmptySection icon="bar_chart" title="Sem dados de atividade" message="Os dias mais ativos aparecerão com as primeiras visualizações." /> : <><div className="mt-4 flex h-[178px] items-end gap-2 border-b border-[#e7ebf2] px-1 pb-1.5">{atividade.map(item => { const ativo = maiorDia?.dia === item.dia; return <div key={item.dia} className="flex h-full flex-1 flex-col items-center justify-end gap-2"><span className="text-[10px] font-extrabold text-[#344054]">{item.visualizacoes}</span><div className={`w-full max-w-[42px] rounded-t-[10px] ${ativo ? 'bg-gradient-to-b from-[#4e8efc] to-[#0064e0] shadow-[0_8px_22px_rgba(11,111,251,.16)]' : 'bg-[#edf1f6]'}`} style={{ height: `${Math.max(8, Math.round(item.visualizacoes / maximo * 100))}%` }} /><span className={`text-[11px] font-bold ${ativo ? 'text-primary' : 'text-[#98a2b3]'}`}>{nomesDias[item.dia]}</span></div>})}</div><div className="mt-4 flex items-center gap-4 rounded-2xl bg-[#f8fafc] px-4 py-3.5"><strong className="shrink-0 text-[32px] leading-none tracking-[-0.04em] text-[#101828]">{percentualMaiorDia.toLocaleString('pt-BR')}%</strong><div className="border-l border-[#e7ebf2] pl-4"><p className="text-[11px] font-extrabold uppercase tracking-[.04em] text-[#98a2b3]">Maior concentração</p><p className="mt-1 text-[12px] font-semibold leading-[1.45] text-[#667085]">das visualizações aconteceram na <strong className="text-[#344054]">{maiorDia ? nomesDiasCompletos[maiorDia.dia] : '—'}</strong>.</p></div></div></>}
   </article>
 }
@@ -2001,8 +1994,8 @@ function DestaquePerformanceCard({ item, liderUtilidade }: { item: DesempenhoDes
       </div>
 
       <div className="mt-5 flex items-end justify-between gap-4 border-b border-[#e7ebf2] pb-4">
-        <div><p className="text-[10px] font-extrabold uppercase tracking-[.05em] text-[#98a2b3]">Visualizações</p><strong className="mt-1 block text-[32px] leading-none tracking-[-0.04em] text-[#101828]">{item.visualizacoes.toLocaleString('pt-BR')}</strong></div>
-        <div className="text-right"><p className="text-[10px] font-extrabold uppercase tracking-[.05em] text-[#98a2b3]">Usuários únicos</p><strong className="mt-1 block text-[20px] text-[#344054]">{item.visualizacoes_unicas.toLocaleString('pt-BR')}</strong></div>
+        <div><p className="text-[10px] font-extrabold uppercase tracking-[.05em] text-[#98a2b3]">Exibições</p><strong className="mt-1 block text-[32px] leading-none tracking-[-0.04em] text-[#101828]">{item.visualizacoes.toLocaleString('pt-BR')}</strong></div>
+        <div className="text-right"><p className="text-[10px] font-extrabold uppercase tracking-[.05em] text-[#98a2b3]">Usuários distintos com ID</p><strong className="mt-1 block text-[20px] text-[#344054]">{item.visualizacoes_unicas.toLocaleString('pt-BR')}</strong></div>
       </div>
 
       <div className="mt-4 grid grid-cols-3 gap-2">
@@ -2010,7 +2003,7 @@ function DestaquePerformanceCard({ item, liderUtilidade }: { item: DesempenhoDes
           <div key={metrica.rotulo} className={`min-w-0 rounded-2xl p-3 ${metrica.fundo}`}>
             <p className="truncate text-[10px] font-extrabold uppercase tracking-[.03em] text-[#667085]" title={metrica.rotulo}>{metrica.rotulo}</p>
             <div className="mt-2 flex items-end gap-1.5"><strong className={`text-[20px] leading-none ${metrica.cor}`}>{metrica.valor.toLocaleString('pt-BR')}</strong><span className={`text-[10px] font-extrabold ${metrica.cor}`}>{metrica.taxa.toLocaleString('pt-BR')}%</span></div>
-            <p className="mt-1.5 truncate text-[10px] font-semibold text-[#98a2b3]">{metrica.unicos.toLocaleString('pt-BR')} únicos</p>
+            <p className="mt-1.5 truncate text-[10px] font-semibold text-[#98a2b3]">{metrica.unicos.toLocaleString('pt-BR')} distintos com ID</p>
           </div>
         ))}
       </div>

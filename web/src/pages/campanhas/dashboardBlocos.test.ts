@@ -118,11 +118,11 @@ describe('blocosDashboardVisiveis — destaque_elemento não renderiza blocos de
     assert.deepEqual(
       blocos.indicadoresInteracoes.map(i => ({ key: i.key, label: i.label })),
       [
-        { key: 'visualizacoes', label: 'Visualizações' },
+        { key: 'visualizacoes', label: 'Exibições' },
         { key: 'interacoes', label: 'Interações' },
         { key: 'cliquesCta', label: 'Cliques CTA' },
         { key: 'dispensas', label: 'Dispensas' },
-        { key: 'usuariosUnicos', label: 'Usuários únicos' },
+        { key: 'usuariosUnicos', label: 'Usuários distintos com ID' },
       ],
     )
   })
@@ -157,8 +157,8 @@ describe('blocosDashboardVisiveis — outros tipos de campanha continuam com o r
     assert.deepEqual(
       blocos.indicadoresInteracoes.map(i => ({ key: i.key, label: i.label })),
       [
-        { key: 'visualizacoes', label: 'Visualizações' },
-        { key: 'usuariosUnicos', label: 'Únicos' },
+        { key: 'visualizacoes', label: 'Exibições' },
+        { key: 'usuariosUnicos', label: 'Usuários distintos com ID' },
         { key: 'cliquesCta', label: 'Cliques CTA' },
         { key: 'clicadoresUnicos', label: 'Clicadores únicos' },
         { key: 'taxaClique', label: 'Taxa de clique' },
