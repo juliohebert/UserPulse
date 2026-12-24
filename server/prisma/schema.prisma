@@ -984,6 +984,9 @@ model AparenciaWidget {
   sistema       String?
   cor_principal String?
   logo_url      String?
+  // HELP-03: opt-in explícito da Central de Ajuda nova (default false = modo legado). Só vale com CENTRAL_AJUDA_ENABLED=true.
+  // Sem UI de gestão ainda (HELP-06); mesma resolução tenant/sistema do restante da aparência.
+  central_ajuda Boolean  @default(false)
   criado_em     DateTime @default(now())
   atualizado_em DateTime @updatedAt
 
