@@ -2,6 +2,7 @@ import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import prisma from '../../lib/prisma'
 import { resolverTenantPublico } from '../../lib/tenantGuards'
+import { validarUrlExternaHttps } from '../../lib/validacao'
 import { verificarTokenPreviewJornada } from '../../lib/jornadaPreviewToken'
 import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
@@ -232,6 +233,10 @@ export async function registrarEventoJornada(req: Request, res: Response) {
     if (etapa_id && (!etapa || etapa.bloco_id !== bloco_id)) return res.status(404).json({ erro: 'Etapa não encontrada.' })
     if (tipo_evento === 'etapa_concluida' && etapa && (etapa.tipo === 'tour' || etapa.tipo === 'campanha')) {
       return res.status(400).json({ erro: 'A conclusão desta etapa deve ser registrada pelo endpoint do conteúdo.' })
+    }
+    // HELP-02: link legado inválido nunca abre no widget, então a conclusão forjada não avança o progresso (histórico intocado).
+    if (tipo_evento === 'etapa_concluida' && etapa?.tipo === 'link' && validarUrlExternaHttps(etapa.url)) {
+      return res.status(400).json({ erro: 'Este link está indisponível.' })
     }
 
     const execucaoId = typeof execucao_jornada_id === 'string' && execucao_jornada_id.trim() ? execucao_jornada_id.trim() : null

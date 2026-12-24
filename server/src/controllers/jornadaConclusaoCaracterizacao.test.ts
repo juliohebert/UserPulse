@@ -248,6 +248,20 @@ describe('coordenação evento → conclusão de jornada: status, corpo, operaç
     assert.deepEqual(t.find(x => x.cenario === 'bloco_concluido sem progresso → 409')!.code, 409)
     assert.equal(t.find(x => x.cenario === 'duplicado (P2002) idêntico → 200 deduplicado e reavalia progresso')!.code, 200)
   })
+  test('HELP-02: etapa_concluida de link com URL inválida é recusada sem escrita; link válido e etapa_aberta seguem', async () => {
+    const rodar = async (url: string | null, extra: Record<string, unknown> = {}) => {
+      chamadas = []; seq = 0
+      instalar(jbase({ 'etapaJornada.findFirst': () => ({ id: 'e2', bloco_id: 'b1', tipo: 'link', url }) }))
+      const r = res(); await registrarEventoJornada({ params: {}, query: {}, ...ej(extra) } as any, r)
+      return { code: r.code, body: r.body, escreveu: chamadas.some(c => c.modelo === 'eventoJornada' && ESCRITAS.has(c.metodo)) }
+    }
+    for (const ruim of ['javascript:alert(1)', 'http://exemplo.com', 'https://u:p@exemplo.com', 'https:///exemplo.com', null]) {
+      const r = await rodar(ruim)
+      assert.deepEqual([r.code, r.body, r.escreveu], [400, { erro: 'Este link está indisponível.' }, false], String(ruim))
+    }
+    assert.equal((await rodar('https://exemplo.com/ajuda')).code, 201)
+    assert.notEqual((await rodar('javascript:alert(1)', { tipo_evento: 'etapa_aberta' })).code, 400)
+  })
   test('funções puras: calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde', () => {
     const blocos = BLOCOS
     const saida = [
