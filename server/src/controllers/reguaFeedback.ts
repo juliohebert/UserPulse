@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express'
 import prisma from '../lib/prisma'
 import { motivoBloqueioAtivacao, motivoBloqueioEscrita } from '../lib/tenantGuards'
+import { decodificarCursor, listarRespostas, resumirRegra } from '../lib/reguaFeedbackResultados'
 import { aplicarCorpoRegra, reguaFeedbackHabilitada, validarRegraFeedback, type RegraConfig } from '../lib/reguaFeedback'
 
 /**
@@ -81,6 +82,33 @@ export async function buscarPorId(req: Request, res: Response) {
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar regra.' })
+  }
+}
+
+// REG-08 — leitura de resultados. 404 cruzado: a regra precisa ser do tenant da sessão (nunca do query/body).
+const regraDoTenant = (tenantId: string, id: unknown) => prisma.reguaFeedbackRegra.findFirst({ where: { id: String(id), tenant_id: tenantId }, select: { id: true } })
+
+export async function resumo(req: Request, res: Response) {
+  try {
+    const tenantId = req.adminUser!.tenant_id
+    if (!(await regraDoTenant(tenantId, req.params.id))) return res.status(404).json({ erro: 'Regra não encontrada.' })
+    res.json(await resumirRegra(tenantId, String(req.params.id)))
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao carregar o resumo.' })
+  }
+}
+
+export async function respostas(req: Request, res: Response) {
+  try {
+    const tenantId = req.adminUser!.tenant_id
+    const cursor = decodificarCursor(req.query.cursor)
+    if (cursor === 'invalido') return res.status(400).json({ erro: 'Cursor inválido.' })
+    if (!(await regraDoTenant(tenantId, req.params.id))) return res.status(404).json({ erro: 'Regra não encontrada.' })
+    res.json(await listarRespostas(tenantId, String(req.params.id), cursor))
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao listar respostas.' })
   }
 }
 
