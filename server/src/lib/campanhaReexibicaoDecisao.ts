@@ -1,6 +1,9 @@
 import type { Campanha } from '@prisma/client'
 import prisma from './prisma'
-import { avaliarPoliticaReexibicao, filtroFeedbackGeralReexibicao, POLITICA_REEXIBIR_A_CADA_24H } from './reexibicao'
+import {
+  avaliarPoliticaReexibicao, filtroFeedbackGeralReexibicao, fonteReferenciaReexibicao, POLITICA_REEXIBIR_A_CADA_24H,
+  type FonteReferenciaReexibicao,
+} from './reexibicao'
 import { buscarHistoricoReexibicao24h } from './reexibicaoHistorico'
 import { ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
 
@@ -21,10 +24,10 @@ export type MotivoBloqueio =
   | 'intervalo_em_curso'                                 // detalhes em `intervalo`
 
 export type DecisaoReexibicao =
-  | { status: 'liberado'; motivo: MotivoLiberado; intervalo?: { dias: number; diasDesde: number } }
+  | { status: 'liberado'; motivo: MotivoLiberado; intervalo?: { dias: number; diasDesde: number }; fonte?: FonteReferenciaReexibicao }
   | { status: 'bloqueado'; motivo: Exclude<MotivoBloqueio, 'janela_24h' | 'intervalo_em_curso'> }
   | { status: 'bloqueado'; motivo: 'janela_24h'; motivo24h: string }
-  | { status: 'bloqueado'; motivo: 'intervalo_em_curso'; intervalo: { dias: number; diasDesde: number; maisRecente: Date } }
+  | { status: 'bloqueado'; motivo: 'intervalo_em_curso'; intervalo: { dias: number; diasDesde: number; maisRecente: Date; fonte: FonteReferenciaReexibicao } }
   | { status: 'aviso'; motivo: 'dias_nao_definido' }
 
 type CampanhaReexibicao = Pick<Campanha, 'id' | 'politica_reexibicao' | 'exige_confirmacao_leitura' | 'tipo_avaliacao_feedback' | 'reexibir_apos_dias'>
@@ -70,18 +73,22 @@ export async function decidirReexibicao(
   }
 
   if (policy === 'reexibir_apos_dias') {
-    const dias = campanha.reexibir_apos_dias
+    // Mesmos dias (com fallback legado) e mesma âncora do gating real (avaliarPoliticaReexibicao): a contagem só
+    // reinicia com confirmação, resposta ou, sem nenhuma das duas, visualização — não com a interação mais recente.
+    const dias = campanha.reexibir_apos_dias ?? campanha.intervalo_reexibicao_dias
     if (!dias || dias <= 0) return { status: 'aviso', motivo: 'dias_nao_definido' }
     const [ultimaViz, ultimoFb, ultimaConf] = await Promise.all([
       prisma.eventoCampanha.findFirst({ where: { campanha_id: id, usuario_id: uid, tipo_evento: 'visualizacao' }, orderBy: { criado_em: 'desc' } }),
       prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
       prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid }, orderBy: { criado_em: 'desc' } }),
     ])
-    const ultima = ultimaInteracaoEmDias([ultimaViz?.criado_em, ultimoFb?.criado_em, ultimaConf?.criado_em], agora)
-    if (!ultima) return { status: 'liberado', motivo: 'sem_interacao' }
+    const fonte = fonteReferenciaReexibicao(campanha)
+    const referencia = (fonte === 'confirmacao' ? ultimaConf : fonte === 'feedback' ? ultimoFb : ultimaViz)?.criado_em
+    const ultima = ultimaInteracaoEmDias([referencia], agora)
+    if (!ultima) return { status: 'liberado', motivo: 'sem_interacao', fonte }
     return ultima.diasDesde < dias
-      ? { status: 'bloqueado', motivo: 'intervalo_em_curso', intervalo: { dias, diasDesde: ultima.diasDesde, maisRecente: ultima.maisRecente } }
-      : { status: 'liberado', motivo: 'intervalo_transcorrido', intervalo: { dias, diasDesde: ultima.diasDesde } }
+      ? { status: 'bloqueado', motivo: 'intervalo_em_curso', intervalo: { dias, diasDesde: ultima.diasDesde, maisRecente: ultima.maisRecente, fonte } }
+      : { status: 'liberado', motivo: 'intervalo_transcorrido', intervalo: { dias, diasDesde: ultima.diasDesde }, fonte }
   }
 
   return null

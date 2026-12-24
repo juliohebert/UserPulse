@@ -87,4 +87,4 @@ describe('testarElegibilidade: matriz da política de reexibição do alvo', () 
   })
 })
 
-const GOLDEN = '4cb8808a5bc95246ab1cf4113a56e4968a29bdde86a7d64ec20284ae98c96660'
+const GOLDEN = '9bacfa21f0669e26084683e24fb87f8fd4b706aac36aa310cd4de8015df32fe3'
