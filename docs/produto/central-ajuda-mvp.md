@@ -1,6 +1,6 @@
 # Central de Ajuda — MVP (HELP-01..06)
 
-Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementados. HELP-04..06 ainda não existem. Nada ativado, sem custo e sem integração de terceiros.
+Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementados. HELP-04 (backend do catálogo) implementado; HELP-05..06 ainda não existem. Nada ativado, sem custo e sem integração de terceiros.
 
 ## Arquitetura (decisões)
 
@@ -27,10 +27,22 @@ Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementa
 - **Limites (A5 adiada):** `usuario_id` é o informado pelo host e nenhum identificador do navegador autentica; o catálogo é público por `public_key` — sem conteúdo privado nem credenciais. Rollout: ligar `CENTRAL_AJUDA_ENABLED` só depois de HELP-04..06.
 - **Prova:** `widgetCentralAjuda.test.ts` (opt-in/fallback, zero chamadas até o clique, legado e tour preservados, ícone/FAB) e `lib/centralAjuda.test.ts` (rollout × opt-in).
 
+## HELP-04 (feito, só backend) — catálogo de conteúdo
+
+- **Modelo:** `ConteudoAjuda` (`conteudos_ajuda`), uma entidade tipada `DOCUMENTACAO | NOVIDADE`, independente das jornadas (sem tabela de associação; futuras relações reutilizáveis referenciam o id, sem duplicar conteúdo). `tenant_id` + `sistema_id` obrigatórios; FK composta `(sistema_id, tenant_id) → sistemas(id, tenant_id)` (novo índice único `sistemas_id_tenant_key`, mesmo padrão da régua) impede, no banco, apontar para sistema de outro tenant. Migration aditiva `20260924120000_add_conteudos_ajuda` (não executada por mim).
+- **Campos:** `titulo` (≤150), `resumo` (≤500, texto simples, sem HTML), `categoria?` (≤60), `url` (HTTPS pelo helper HELP-02; obrigatória em DOCUMENTACAO, opcional em NOVIDADE), `status` `RASCUNHO | PUBLICADO | ARQUIVADO`, `criado_em/atualizado_em/publicado_em`. Tipo e sistema não mudam após criado. Nada busca a URL; sem Confluence/Octadesk/login externo.
+- **Admin** `/api/ajuda/conteudos` (RBAC do módulo JORNADAS: leitura `VISUALIZAR`, escrita `requireEscritaConteudo`): `GET /` (`sistema_id` OBRIGATÓRIO — 400 se ausente; filtros `tipo`, `status`; índice tenant+sistema+criado_em; cursor, página ≤ 50; tenant cruzado não recebe dados), `GET /:id`, `POST /`, `PUT /:id`, `POST /:id/publicar`, `POST /:id/arquivar`. Tenant da sessão; id de outro tenant = 404; sem DELETE (arquivar); `PUT` não muda status (só as ações); arquivado não edita (publicar de novo). Publicação explícita, sem agendamento; `publicar` revalida o conteúdo persistido.
+- **Público (lazy)** `GET /api/widget/ajuda/conteudos?public_key&sistema&tipo[&cursor]`: 404 genérico sem flag global `CENTRAL_AJUDA_ENABLED` (nenhuma consulta), sem chave válida, sem sistema cadastrado exato ou sem opt-in da aparência do MESMO sistema (mesma resolução do `/aparencia`, agora em `lib/aparenciaResolucao.ts`, sem consulta nova no `/aparencia`). Só `PUBLICADO`, só campos públicos (`id, tipo, titulo, resumo, categoria, url, publicado_em`), ordenado por `(publicado_em, id)` desc com cursor estável, página ≤ 50. DOCUMENTACAO legada com URL inválida é omitida; NOVIDADE perde só a URL.
+- **Sistema inativo** (`sistemas.remover` = soft delete `ativo:false`): sem catálogo público (404) e sem `central_ajuda` no `/aparencia` (mesma resolução, zero consulta nova; cor/logo legado intactos). Não cria nem publica conteúdo; o histórico segue legível no admin.
+- **Integridade:** CHECKs à mão na migration (tipo, status, `PUBLICADO` ⇒ `publicado_em`, `DOCUMENTACAO` ⇒ URL não vazia; a sintaxe https fica no helper HELP-02). Corpo que não é objeto JSON ⇒ 400. `PUT`/`publicar`/`arquivar` condicionam o UPDATE a `atualizado_em` lido (sem lock/tabela); mudança concorrente ⇒ 409.
+- **Índices:** `(tenant, sistema, tipo, status, publicado_em desc, id desc)` para o público e `(tenant, sistema, criado_em desc, id desc)` para o admin.
+- **ATENÇÃO — catálogo PÚBLICO:** acessível por `public_key`; nunca colocar informação privada, chaves, tokens ou links assinados nos conteúdos.
+- **Prova:** `lib/conteudoAjuda.test.ts` (regras: URL, texto simples, estados, projeção pública, cursor) e `lib/conteudoAjuda.pgitest.test.ts` (PG descartável: FK/tenancy, 404 cruzado, publicação, gate público, paginação > 50). Sem widget/UI (HELP-05/06).
+
 ## Checklist
 
 - [x] HELP-02 URL HTTPS segura (backend + defesa no widget)
 - [x] HELP-03 Central opt-in: chave no `/aparencia`, abertura lazy (`abrirCentral`), `help_selector` opcional, fallback FAB, zero fetch de navegação com a Central nova
-- [ ] HELP-04 Conteúdo reutilizável: modelo tipado DOCUMENTACAO/NOVIDADE (migration aditiva), CRUD admin com RBAC existente, endpoint público paginado lazy por tenant
+- [x] HELP-04 Conteúdo reutilizável: modelo tipado DOCUMENTACAO/NOVIDADE (migration aditiva), CRUD admin com RBAC existente, endpoint público paginado lazy por tenant (só backend)
 - [ ] HELP-05 Abas da Central: jornadas (reuso do motor de tour manual), documentação e novidades; sem alterar progresso histórico
 - [ ] HELP-06 Admin da Central e documentação de integração (aviso: catálogo público; sem credenciais/conteúdo privado)

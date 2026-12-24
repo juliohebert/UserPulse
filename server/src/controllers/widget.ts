@@ -14,7 +14,8 @@ import { verificarHistorico, resolverChaveRegraFeedback } from '../lib/reexibica
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
 import { enfileirarReguaPosFeedback } from '../lib/reguaFeedbackEnqueue'
 import { reguaInAppExposta } from '../lib/reguaFeedback'
-import { centralAjudaExposta } from '../lib/centralAjuda'
+import { centralAjudaDoSistema } from '../lib/centralAjuda'
+import { resolverAparenciaDoSistema } from '../lib/aparenciaResolucao'
 import { bloquearPorCampanhaUsuario, NAMESPACE_CONCLUSAO_EVENTO, NAMESPACE_CONFIRMACAO_LEITURA, NAMESPACE_FEEDBACK_GERAL } from '../lib/bloqueioIdempotencia'
 import {
   calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde, extrairContextoCampanhaJornada,
@@ -733,25 +734,12 @@ export async function buscarAparencia(req: Request, res: Response) {
     const resolucao = await resolverTenantPublico(public_key)
     if (!resolucao.ok) return res.json({ cor_principal: null, logo_url: null })
 
-    const sistemaConfig = await prisma.sistema.findFirst({
-      where: { tenant_id: resolucao.tenantId, identificador: String(sistema) },
-    })
-    const aparenciaEspecifica = sistemaConfig
-      ? await prisma.aparenciaWidget.findUnique({
-        where: { tenant_id_sistema_id: { tenant_id: resolucao.tenantId, sistema_id: sistemaConfig.id } },
-      })
-      : await prisma.aparenciaWidget.findUnique({
-        where: { tenant_id_sistema: { tenant_id: resolucao.tenantId, sistema: String(sistema) } },
-      })
-    const aparenciaDefault = aparenciaEspecifica
-      ? null
-      : await prisma.aparenciaWidget.findFirst({ where: { tenant_id: resolucao.tenantId, sistema_id: null } })
-    const aparencia = aparenciaEspecifica ?? aparenciaDefault
+    const { sistemaConfig, aparencia } = await resolverAparenciaDoSistema(resolucao.tenantId, String(sistema))
     res.json({
       cor_principal: aparencia?.cor_principal ?? null,
       logo_url: aparencia?.logo_url ?? null,
       ...(reguaInAppExposta(resolucao.reguaFeedbackOptin) ? { regua_feedback: true } : {}),
-      ...(centralAjudaExposta(aparencia?.central_ajuda) ? { central_ajuda: true } : {}),
+      ...(centralAjudaDoSistema(sistemaConfig, aparencia?.central_ajuda) ? { central_ajuda: true } : {}),
     })
   } catch {
     res.json({ cor_principal: null, logo_url: null })

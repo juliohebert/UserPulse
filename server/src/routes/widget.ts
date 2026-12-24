@@ -5,6 +5,8 @@ import { buscarTour, buscarTourCandidatos, registrarEventoTour } from '../contro
 import { buscarJornadas, buscarPreviewJornada, registrarEventoJornada } from '../controllers/widget/jornadas'
 import { proximaEntregaRegua, confirmarEntregaRegua, responderEntregaRegua } from '../controllers/widget/regua'
 
+import { buscarConteudosAjuda } from '../controllers/widget/ajuda'
+
 const router = Router()
 
 router.get('/campanha', buscarCampanha)
@@ -23,6 +25,7 @@ router.post('/tour/evento', registrarEventoTour)
 router.get('/jornadas', buscarJornadas)
 router.get('/jornadas/preview', buscarPreviewJornada)
 router.post('/jornada/evento', registrarEventoJornada)
+router.get('/ajuda/conteudos', buscarConteudosAjuda)
 router.post('/regua/proxima', proximaEntregaRegua)
 router.post('/regua/exibida', confirmarEntregaRegua)
 router.post('/regua/resposta', responderEntregaRegua)

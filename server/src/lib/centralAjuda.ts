@@ -6,3 +6,7 @@
 export const centralAjudaHabilitada = (): boolean => process.env.CENTRAL_AJUDA_ENABLED === 'true'
 
 export const centralAjudaExposta = (optIn: boolean | null | undefined): boolean => centralAjudaHabilitada() && optIn === true
+
+/** HELP-04: a Central só existe para sistema CADASTRADO e ATIVO (soft delete = ativo:false) — cor/logo seguem a regra legada. */
+export const centralAjudaDoSistema = (sistema: { ativo: boolean } | null | undefined, optIn: boolean | null | undefined): boolean =>
+  sistema?.ativo === true && centralAjudaExposta(optIn)

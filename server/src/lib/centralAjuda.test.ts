@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { centralAjudaExposta } from './centralAjuda'
+import { centralAjudaDoSistema, centralAjudaExposta } from './centralAjuda'
 
 // HELP-03 — a Central nova só é exposta com rollout global ligado E opt-in persistente explícito.
 const anterior = process.env.CENTRAL_AJUDA_ENABLED
@@ -17,4 +17,11 @@ test('rollout ligado: só opt-in === true expõe; ausente/false/nulo preservam o
   process.env.CENTRAL_AJUDA_ENABLED = 'true'
   assert.equal(centralAjudaExposta(true), true)
   for (const v of [false, null, undefined]) assert.equal(centralAjudaExposta(v), false)
+})
+
+test('HELP-04: só sistema cadastrado e ativo (soft delete = ativo:false nega)', () => {
+  process.env.CENTRAL_AJUDA_ENABLED = 'true'
+  assert.equal(centralAjudaDoSistema({ ativo: true }, true), true)
+  for (const s of [{ ativo: false }, null, undefined]) assert.equal(centralAjudaDoSistema(s, true), false)
+  assert.equal(centralAjudaDoSistema({ ativo: true }, false), false)
 })
