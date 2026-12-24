@@ -230,13 +230,29 @@ describe('REG-05a: claim/ack/resposta in-app', { skip: !url && 'REF009_PG_URL n�
     const chamar = async (fn: any, body: object) => { const r = res(); await fn({ body }, r); return r }
     try {
       await preparar(); await novaEntrega({ entrega: { disponivel_em: new Date(Date.now() - 60_000), expira_em: new Date(Date.now() + 48 * 3_600_000) } })
-      const { proximaEntregaRegua } = await import('../controllers/widget/regua')
+      const { proximaEntregaRegua, confirmarEntregaRegua, responderEntregaRegua } = await import('../controllers/widget/regua')
       const corpo = { public_key: 'pk-rg5t1', sistema: 'SIS', usuario_id: 'u1' }
+      const ack = { ...corpo, claim_token: 'tok-qualquer', resposta: 'x' }
       delete process.env.REGUA_FEEDBACK_ENABLED
       assert.equal((await chamar(proximaEntregaRegua, corpo)).statusCode, 204, 'flag global off')
+      assert.equal((await chamar(confirmarEntregaRegua, ack)).statusCode, 404, 'flag off: ack nunca 204')
+      assert.equal((await chamar(responderEntregaRegua, ack)).statusCode, 404, 'flag off: resposta nunca 204')
       process.env.REGUA_FEEDBACK_ENABLED = 'true'
       assert.equal((await chamar(proximaEntregaRegua, { ...corpo, public_key: 'pk-inexistente' })).statusCode, 204, 'tenant inválido')
+      assert.equal((await chamar(confirmarEntregaRegua, { ...ack, public_key: 'pk-inexistente' })).statusCode, 404, 'tenant inválido: ack')
+      assert.equal((await chamar(responderEntregaRegua, { ...ack, public_key: 'pk-rg5t3' })).statusCode, 404, 'sem opt-in: resposta')
       assert.equal((await chamar(proximaEntregaRegua, { ...corpo, public_key: 'pk-rg5t3' })).statusCode, 204, 'sem opt-in')
+      // QA always-show: nunca consome régua (nem reserva a entrega do tenant com opt-in)
+      const qaAnterior = process.env.USERPULSE_ALWAYS_SHOW_USER_IDS
+      process.env.USERPULSE_ALWAYS_SHOW_USER_IDS = 'qa-user'
+      try {
+        const qa = { ...corpo, usuario_id: 'qa-user' }
+        assert.equal((await chamar(proximaEntregaRegua, qa)).statusCode, 204, 'QA: proxima')
+        assert.equal((await chamar(confirmarEntregaRegua, { ...qa, claim_token: 't' })).statusCode, 404, 'QA: ack')
+        assert.equal((await chamar(responderEntregaRegua, { ...qa, claim_token: 't', resposta: 'x' })).statusCode, 404, 'QA: resposta')
+      } finally {
+        if (qaAnterior === undefined) delete process.env.USERPULSE_ALWAYS_SHOW_USER_IDS; else process.env.USERPULSE_ALWAYS_SHOW_USER_IDS = qaAnterior
+      }
       const ok = await chamar(proximaEntregaRegua, corpo)
       assert.equal(ok.statusCode, 200); assert.deepEqual(Object.keys(ok.body).sort(), ['claim_expira_em', 'claim_token', 'mensagem'])
 

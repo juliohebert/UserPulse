@@ -112,6 +112,7 @@
     } finally {
       presentationState.drenando = false;
     }
+    if (!presentationState.ativo) reguaAoOciar();
   }
 
   function presentationIniciarColeta() {
@@ -155,6 +156,7 @@
     if (presentationState.ativo && presentationState.ativo.tipo === 'destaque') {
       destaqueElementoDesmontarTodos();
     }
+    if (presentationState.ativo && presentationState.ativo.tipo === 'regua') reguaFecharModal(true);
     presentationState.ativo = null;
     presentationState.aguardando = presentationState.aguardando.filter(function (pendente) {
       return pendente.key !== normalizado.key;
@@ -179,6 +181,7 @@
       item.geracaoContexto = novaGeracao;
       return true;
     });
+    reguaAoNovoContexto();
   }
 
   function presentationGetTestSnapshot() {
@@ -197,6 +200,7 @@
     presentationState.geracaoContexto = 0;
     presentationState.drenando = false;
     presentationState.coletasPorGeracao = {};
+    reguaReiniciar(true);
   }
 
   function presentationReiniciarRuntime() {
@@ -205,6 +209,308 @@
     presentationState.drenando = false;
     presentationState.coletasPorGeracao = {};
     presentationState.geracaoContexto++;
+    reguaReiniciar();
+  }
+
+  // ─── Régua pós-feedback in-app (REG-05b) ────────────────────────────────────
+  // Gate: SOMENTE a resposta REAL de GET /aparencia (regua_feedback === true); o cache local de aparência guarda só
+  // cor/logo e nunca influencia aqui. Prioridade inferior a campanhas/tours/jornadas (classe 9). Sem polling/timer
+  // periódico: só tenta quando o coordenador fica ocioso (presentationDrenar), no máximo 1 busca por janela
+  // (REGUA_INTERVALO_MIN_MS). A5 adiado: a identidade é a informada no init() — nada aqui a comprova.
+  var REGUA_INTERVALO_MIN_MS = 60000;
+  var REGUA_RESPOSTA_MAX = 2000;
+  var REGUA_CLASSE = 9;
+  var REGUA_KEY = 'regua:feedback';
+  var REGUA_ACK_ESPERAS_MS = [1000, 3000];
+  var REGUA_TIMEOUT_MS = 10000;
+  // ultimaBusca sobrevive a re-init (throttle por identidade); avaliacaoInicial = coletas de campanha/tour já iniciadas
+  // pelo init() corrente; escopo = { geracaoContexto, assinatura, invalido } compartilhado pela busca em voo e pela modal.
+  // ultimaBusca: mapa em memória (sem storage) chave→instante, limitado a REGUA_THROTTLE_MAX identidades (A→B→A mantém a janela).
+  var REGUA_THROTTLE_MAX = 20;
+  var REGUA_FECHO_SUCESSO_MS = 1500;
+  var reguaState = { capaz: false, chave: null, geracao: 0, emVoo: false, ultimaBusca: {}, modal: null, avaliacaoInicial: false, escopo: null };
+
+  function reguaRegistrarBusca(chave, em) {
+    var mapa = reguaState.ultimaBusca;
+    delete mapa[chave];
+    mapa[chave] = em;
+    var chaves = Object.keys(mapa);
+    for (var i = 0; chaves.length - i > REGUA_THROTTLE_MAX; i++) delete mapa[chaves[i]];
+  }
+
+  function reguaAbaOculta() {
+    return document.hidden === true;
+  }
+
+  function reguaChave(config) {
+    return config ? JSON.stringify([config.public_key || '', config.sistema || '', config.usuario_id || '']) : null;
+  }
+
+  function reguaReiniciar(zerarThrottle) {
+    reguaState.geracao++;
+    reguaState.capaz = false;
+    reguaState.chave = null;
+    reguaState.emVoo = false;
+    reguaState.avaliacaoInicial = false;
+    if (reguaState.escopo) reguaState.escopo.invalido = true;
+    reguaState.escopo = null;
+    if (zerarThrottle) reguaState.ultimaBusca = {};
+    reguaFecharModal(true);
+  }
+
+  function reguaDefinirCapacidade(aparenciaReal, config) {
+    if (!aparenciaReal || aparenciaReal.regua_feedback !== true) return;
+    if (config && state.config !== config) return;
+    reguaState.capaz = true;
+    reguaState.chave = reguaChave(state.config);
+    reguaAoOciar();
+  }
+
+  // Chamado ao fim do callback de tourRetomarSeHouver, depois de iniciar as coletas de campanha/tour: a aparência pode
+  // resolver ANTES disso e a régua nunca disputa com a retomada nem com a avaliação inicial.
+  function reguaAvaliacaoInicialIniciada(config) {
+    if (config && state.config !== config) return;
+    reguaState.avaliacaoInicial = true;
+    reguaAoOciar();
+  }
+
+  function reguaOcupado() {
+    return state.open || Boolean(state.timer) || Boolean(state.destaqueTimer) || tourState.ativo || jornadaState.aberto || destaqueElementoInstancias.length > 0;
+  }
+
+  // Fora do escopo: anônimo, sem chave, modo slug, preview/gravador e SUPER_USUARIO nunca veem a régua.
+  function reguaElegivel() {
+    var config = state.config;
+    if (!config || config.slug || !config.public_key || !config.sistema || !config.usuario_id) return false;
+    if (runtimeEmPreview() || recorderState.ativo) return false;
+    var contexto = resolveContexto();
+    return !(contexto && contexto.usuario_tipo === 'SUPER_USUARIO');
+  }
+
+  // Identidade + URL + contexto efetivo (chaves ordenadas); null = inconclusivo (trata como mudança).
+  function reguaAssinatura() {
+    try {
+      var contexto = resolveContexto() || {};
+      var pares = Object.keys(contexto).sort().map(function (k) { return [k, contexto[k]]; });
+      return JSON.stringify([reguaChave(state.config), window.location.href, pares]);
+    } catch (_e) { return null; }
+  }
+
+  // Chamado por presentationNovoContexto (URL e updateContext). Mesma assinatura = redundante: preserva a modal (sem
+  // piscar) e só rebaseia a geração; senão invalida a busca/modal sem drenar antes das novas coletas.
+  function reguaAoNovoContexto() {
+    var escopo = reguaState.escopo;
+    if (!escopo) return;
+    var atual = reguaAssinatura();
+    if (atual !== null && atual === escopo.assinatura) { escopo.geracaoContexto = presentationState.geracaoContexto; return; }
+    escopo.invalido = true;
+    reguaState.escopo = null;
+    reguaFecharModal(true);
+  }
+
+  function reguaPodeBuscar() {
+    if (!reguaState.capaz || !reguaState.avaliacaoInicial || reguaState.emVoo || reguaState.modal) return false;
+    if (!reguaElegivel() || reguaChave(state.config) !== reguaState.chave || reguaAbaOculta()) return false;
+    if (reguaOcupado() || presentationState.ativo || presentationState.aguardando.length > 0) return false;
+    if ((presentationState.coletasPorGeracao[presentationState.geracaoContexto] || 0) > 0) return false;
+    var ultima = reguaState.ultimaBusca[reguaState.chave];
+    return ultima === undefined || Date.now() - ultima >= REGUA_INTERVALO_MIN_MS;
+  }
+
+  function reguaAoOciar() {
+    if (!reguaState.capaz || !reguaPodeBuscar()) return;
+    reguaBuscar();
+  }
+
+  // Um único timeout pontual por requisição (sem polling) + abort quando disponível: request pendurado nunca trava a fila.
+  function reguaPostar(identidade, caminho, extra) {
+    var corpo = { public_key: identidade.public_key, sistema: identidade.sistema, usuario_id: identidade.usuario_id };
+    for (var chave in extra) if (Object.prototype.hasOwnProperty.call(extra, chave)) corpo[chave] = extra[chave];
+    return new Promise(function (resolve) {
+      var concluido = false;
+      var timer = null;
+      var controle = typeof AbortController === 'function' ? new AbortController() : null;
+      var concluir = function (resultado) {
+        if (concluido) return;
+        concluido = true;
+        if (timer !== null && typeof window.clearTimeout === 'function') window.clearTimeout(timer);
+        resolve(resultado);
+      };
+      timer = window.setTimeout(function () {
+        if (controle) { try { controle.abort(); } catch (_e) { /* já concluída */ } }
+        concluir({ status: 0, corpo: null });
+      }, REGUA_TIMEOUT_MS);
+      var opcoes = { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(corpo) };
+      if (controle) opcoes.signal = controle.signal;
+      fetch(apiUrl('/api/widget/regua/' + caminho), opcoes).then(function (response) {
+        if (response.status !== 200) return { status: response.status, corpo: null };
+        return response.json().then(function (json) { return { status: 200, corpo: json }; }, function () { return { status: 200, corpo: null }; });
+      }).then(concluir, function () { concluir({ status: 0, corpo: null }); });
+    });
+  }
+
+  function reguaClaimValido(corpo) {
+    if (!corpo || typeof corpo.mensagem !== 'string' || !corpo.mensagem.trim() || typeof corpo.claim_token !== 'string' || !corpo.claim_token) return null;
+    var expiraEm = Date.parse(corpo.claim_expira_em);
+    if (!isFinite(expiraEm) || expiraEm <= Date.now()) return null;
+    return { mensagem: corpo.mensagem, token: corpo.claim_token, expiraEm: expiraEm };
+  }
+
+  function reguaBuscar() {
+    var config = state.config;
+    var identidade = { public_key: config.public_key, sistema: config.sistema, usuario_id: config.usuario_id };
+    var chave = reguaState.chave;
+    var geracaoRegua = reguaState.geracao;
+    var escopo = { geracaoContexto: presentationState.geracaoContexto, assinatura: reguaAssinatura(), invalido: false };
+    var valida = function () {
+      return !escopo.invalido && geracaoRegua === reguaState.geracao && escopo.geracaoContexto === presentationState.geracaoContexto
+        && reguaState.capaz && reguaChave(state.config) === chave && reguaElegivel();
+    };
+    reguaState.escopo = escopo;
+    reguaState.emVoo = true;
+    reguaRegistrarBusca(chave, Date.now());
+    reguaPostar(identidade, 'proxima', {}).then(function (resposta) {
+      if (geracaoRegua === reguaState.geracao) reguaState.emVoo = false;
+      if (!valida() || resposta.status !== 200) return;
+      var claim = reguaClaimValido(resposta.corpo);
+      if (!claim) return;
+      presentationEnfileirar({
+        key: REGUA_KEY,
+        tipo: 'regua',
+        origem: 'autonomo',
+        prioridadeClasse: REGUA_CLASSE,
+        validoAte: claim.expiraEm,
+        validar: function () { return valida() && !reguaOcupado() && !reguaAbaOculta(); },
+        abrir: function () { reguaAbrir(claim, identidade, valida); },
+      });
+    });
+  }
+
+  function reguaEl(tag, classe, texto) {
+    var el = document.createElement(tag);
+    if (classe) el.className = classe;
+    if (texto != null) el.textContent = texto;
+    return el;
+  }
+
+  function reguaAtualizarEnviar(m) {
+    m.enviar.disabled = !m.ackOk || m.enviando || m.respondida || m.indisponivel || !String(m.textarea.value || '').trim();
+    m.enviar.textContent = m.enviando ? 'Enviando…' : 'Enviar';
+  }
+
+  function reguaAbrir(claim, identidade, valida) {
+    // Aba oculta: não exibe (e portanto nunca envia ack invisível).
+    if (!valida() || claim.expiraEm <= Date.now() || reguaAbaOculta()) { presentationLiberar(REGUA_KEY); return; }
+    ensureStyles();
+    var raiz = reguaEl('div', 'up-widget-root');
+    var overlay = reguaEl('div', 'up-widget-overlay');
+    overlay.style.position = 'fixed';
+    var dialogo = reguaEl('div', 'up-modal');
+    dialogo.setAttribute('role', 'dialog');
+    dialogo.setAttribute('aria-modal', 'true');
+    dialogo.setAttribute('aria-labelledby', 'up-regua-titulo');
+    var cabecalho = reguaEl('div', 'up-modal-header');
+    var titulo = reguaEl('h2', 'up-title', 'Queremos ouvir você');
+    titulo.id = 'up-regua-titulo';
+    var fechar = reguaEl('button', 'up-close', '×');
+    fechar.type = 'button';
+    fechar.setAttribute('aria-label', 'Fechar');
+    var corpo = reguaEl('div', 'up-body');
+    var mensagem = reguaEl('p', null, claim.mensagem); // sempre textContent: o texto da régua nunca é HTML
+    mensagem.style.margin = '0';
+    var textarea = reguaEl('textarea', 'up-textarea');
+    textarea.setAttribute('maxlength', String(REGUA_RESPOSTA_MAX));
+    textarea.setAttribute('aria-label', 'Sua resposta');
+    var erro = reguaEl('p', 'up-error', '');
+    erro.setAttribute('role', 'alert');
+    var enviar = reguaEl('button', 'up-submit', 'Enviar');
+    enviar.type = 'button';
+    enviar.disabled = true;
+    var cancelar = reguaEl('button', 'up-secondary', 'Agora não');
+    cancelar.type = 'button';
+    cabecalho.appendChild(titulo); cabecalho.appendChild(fechar);
+    corpo.appendChild(mensagem); corpo.appendChild(textarea); corpo.appendChild(erro); corpo.appendChild(enviar); corpo.appendChild(cancelar);
+    dialogo.appendChild(cabecalho); dialogo.appendChild(corpo);
+    overlay.appendChild(dialogo); raiz.appendChild(overlay);
+
+    var m = {
+      raiz: raiz, identidade: identidade, claim: claim, valida: valida, anterior: document.activeElement || null,
+      textarea: textarea, enviar: enviar, cancelar: cancelar, mensagem: mensagem, erro: erro,
+      ackOk: false, enviando: false, respondida: false, indisponivel: false, encerrado: false,
+    };
+    fechar.addEventListener('click', function () { reguaFecharModal(); });
+    cancelar.addEventListener('click', function () { reguaFecharModal(); });
+    overlay.addEventListener('keydown', function (ev) { if (ev && ev.key === 'Escape') reguaFecharModal(); });
+    textarea.addEventListener('input', function () { reguaAtualizarEnviar(m); });
+    enviar.addEventListener('click', function () { reguaEnviar(m); });
+
+    reguaState.modal = m;
+    document.body.appendChild(raiz);
+    try { if (textarea.focus) textarea.focus(); } catch (_e) { /* foco é só conveniência */ }
+    reguaConfirmar(m, 0); // ack só DEPOIS da inserção; consultar (claim) nunca conta como exibição
+  }
+
+  function reguaConfirmar(m, tentativa) {
+    if (m.encerrado) return;
+    if (m.claim.expiraEm <= Date.now() || !m.valida()) { reguaFecharModal(); return; }
+    reguaPostar(m.identidade, 'exibida', { claim_token: m.claim.token }).then(function (resposta) {
+      if (m.encerrado) return;
+      if (resposta.status === 204) { m.ackOk = true; reguaAtualizarEnviar(m); return; }
+      if ((resposta.status === 0 || resposta.status >= 500) && tentativa < REGUA_ACK_ESPERAS_MS.length) {
+        window.setTimeout(function () { reguaConfirmar(m, tentativa + 1); }, REGUA_ACK_ESPERAS_MS[tentativa]);
+        return;
+      }
+      reguaFecharModal(); // 404/expirado/falha persistente: sem resposta possível, a fila não trava
+    });
+  }
+
+  function reguaEnviar(m) {
+    if (m.encerrado || !m.ackOk || m.enviando || m.respondida || m.indisponivel) return;
+    var texto = String(m.textarea.value || '').trim();
+    if (!texto) return;
+    if (texto.length > REGUA_RESPOSTA_MAX) { m.erro.textContent = 'A resposta pode ter até ' + REGUA_RESPOSTA_MAX + ' caracteres.'; return; }
+    // Pós-ack o lease não importa: o backend aceita a resposta até a validade da entrega (404 tratado abaixo).
+    if (!m.valida()) { reguaFecharModal(); return; }
+    m.enviando = true;
+    m.erro.textContent = '';
+    reguaAtualizarEnviar(m);
+    reguaPostar(m.identidade, 'resposta', { claim_token: m.claim.token, resposta: texto }).then(function (resposta) {
+      if (m.encerrado) return;
+      m.enviando = false;
+      if (resposta.status === 204) {
+        m.respondida = true;
+        m.mensagem.textContent = 'Obrigado pela sua resposta.';
+        m.textarea.style.display = 'none';
+        m.enviar.style.display = 'none';
+        m.cancelar.textContent = 'Fechar';
+        m.erro.textContent = '';
+        // Fecho automático único (mesma instância); limpo em reguaFecharModal. Fila nunca fica presa.
+        m.timerFecho = window.setTimeout(function () { if (reguaState.modal === m) reguaFecharModal(); }, REGUA_FECHO_SUCESSO_MS);
+        return;
+      }
+      if (resposta.status === 404) { m.indisponivel = true; m.erro.textContent = 'Esta mensagem não está mais disponível.'; }
+      else if (resposta.status === 400) m.erro.textContent = 'Não foi possível enviar essa resposta. Revise o texto.';
+      else m.erro.textContent = 'Não foi possível enviar agora. Tente novamente.';
+      reguaAtualizarEnviar(m); // o texto digitado é preservado
+    });
+  }
+
+  // semDrenar: usado quando outro item vai assumir o foco logo em seguida (ação manual) ou no reset.
+  function reguaFecharModal(semDrenar) {
+    var m = reguaState.modal;
+    if (!m) return false;
+    reguaState.modal = null;
+    m.encerrado = true;
+    if (m.timerFecho != null && typeof window.clearTimeout === 'function') window.clearTimeout(m.timerFecho);
+    m.timerFecho = null;
+    if (m.raiz && typeof m.raiz.remove === 'function') m.raiz.remove();
+    try { if (m.anterior && typeof m.anterior.focus === 'function') m.anterior.focus(); } catch (_e) { /* foco é só conveniência */ }
+    presentationLiberar(REGUA_KEY, Boolean(semDrenar));
+    return true;
+  }
+
+  function reguaGetTestSnapshot() {
+    return { capaz: reguaState.capaz, emVoo: reguaState.emVoo, modalAberto: Boolean(reguaState.modal) };
   }
 
   var spaListenerBound = false;
@@ -3990,7 +4296,7 @@
     // (evaluateUrlCampaigns) continuam intactos.
     if (
       state.config &&
-      (state.open || state.timer || tourState.ativo || jornadaState.aberto) &&
+      (state.open || state.timer || tourState.ativo || jornadaState.aberto || reguaState.modal) &&
       !Object.keys(pendingContext).length &&
       initConfigEfetivaIgual(normalizeConfig(config || {}), state.config)
     ) {
@@ -4188,6 +4494,8 @@
       aparenciaPromise.then(function () {
         return aparenciaFetch.real;
       }).then(function (aparenciaReal) {
+        // REG-05b: o gate da régua vem SOMENTE desta resposta real (nunca do cache local nem de `pronta`).
+        reguaDefinirCapacidade(aparenciaReal, normalized);
         // fetchAparencia() devolve null tanto pra "sem configuração salva"
         // quanto pra falha de rede/parse (ver comentário nela) — só o
         // segundo caso chega aqui como null de verdade, já que o endpoint
@@ -4302,6 +4610,7 @@
           .then(finalizarColetaInicial, finalizarColetaInicial);
       }
       if (normalized.sistema) avaliarTourAutomatico(normalized);
+      reguaAvaliacaoInicialIniciada(normalized);
     });
 
     // Jornadas nunca disparam sozinhas — só reavalia se o botão flutuante deve
@@ -12306,6 +12615,11 @@
     presentationIniciarColeta: presentationIniciarColeta,
     presentationGetTestSnapshot: presentationGetTestSnapshot,
     presentationResetTestState: presentationResetTestState,
+    presentationReiniciarRuntime: presentationReiniciarRuntime,
+    reguaDefinirCapacidade: reguaDefinirCapacidade,
+    reguaAoOciar: reguaAoOciar,
+    reguaGetTestSnapshot: reguaGetTestSnapshot,
+    reguaAvaliacaoInicialIniciada: reguaAvaliacaoInicialIniciada,
     avaliarSegmentacaoTour: avaliarSegmentacaoTour,
     tourVoltar: tourVoltar,
     finalizarTour: finalizarTour,
