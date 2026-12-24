@@ -7,6 +7,7 @@ import { podeGerenciarModulo } from '../../utils/permissions'
 import { Button } from '../../components/ui/Button'
 import { Pagination } from '../../components/ui/Pagination'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
+import { ReguaResultados } from './ReguaResultados'
 
 // REG-03b — configuração da régua pós-feedback. Espelha o contrato de server/src/controllers/reguaFeedback.ts; as regras de
 // negócio (faixa, limites, capacidade de ativação, versão) são decididas e validadas no servidor, aqui só UX.
@@ -55,6 +56,7 @@ export function ReguaFeedbackPage() {
   const [recarga, setRecarga] = useState(0)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
+  const [resultadosId, setResultadosId] = useState<string | null>(null) // REG-08: regra selecionada explicitamente
   const [form, setForm] = useState<Form | null>(null)
   const [ocupado, setOcupado] = useState(false) // save/pausa em andamento: bloqueia novas interações
   const [aviso, setAviso] = useState<{ tipo: 'erro' | 'conflito'; texto: string } | null>(null)
@@ -204,6 +206,9 @@ export function ReguaFeedbackPage() {
         </section>
       )}
 
+      {resultadosId && (
+        <ReguaResultados key={resultadosId} regraId={resultadosId} nome={nomeCampanha.get(lista?.itens.find(r => r.id === resultadosId)?.campanha_id ?? '') ?? 'Campanha'} onFechar={() => setResultadosId(null)} />
+      )}
       {avisoLista && (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-2xl border border-error/40 bg-error/5 px-4 py-3 text-body-md text-error">
           {avisoLista.texto}
@@ -226,8 +231,11 @@ export function ReguaFeedbackPage() {
                 </div>
                 <p className="mt-2 break-words text-body-md text-on-surface-variant">{r.mensagem}</p>
                 <p className="mt-1 text-label-md text-outline">Após {r.atraso_minutos} min · válida por {r.validade_horas} h · {r.max_tentativas} tentativa(s) · prioridade {r.prioridade}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant="secondary" onClick={() => setResultadosId(r.id)}>Resultados</Button>
+                </div>
                 {podeEscrever && (
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-2 flex flex-wrap gap-2">
                     <Button size="sm" variant="secondary" disabled={ocupado} onClick={() => { setForm(r); setAviso(null); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Editar</Button>
                     {r.status !== 'PAUSADA' && <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => pausar(r)}>Pausar</Button>}
                   </div>

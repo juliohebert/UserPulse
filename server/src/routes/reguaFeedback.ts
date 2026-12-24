@@ -9,6 +9,8 @@ const router = Router()
 
 router.get('/', requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), regua.listar)
 router.post('/', requireEscritaConteudo('CAMPANHAS'), regua.criar)
+router.get('/:id/resumo', requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), regua.resumo) // REG-08 (somente leitura)
+router.get('/:id/respostas', requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), regua.respostas)
 router.get('/:id', requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), regua.buscarPorId)
 router.put('/:id', requireEscritaConteudo('CAMPANHAS'), regua.atualizar)
 
