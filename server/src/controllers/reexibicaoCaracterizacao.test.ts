@@ -117,6 +117,7 @@ function preparar(c: any, h: Hist) {
   stub('confirmacaoLeitura', 'findFirst', (a) => (dono(a) ? linha(h.conf) : null))
   stub('confirmacaoLeitura', 'findMany', (a) => { const l = dono(a) ? linha(h.conf) : null; return l ? [l] : [] })
   p.$transaction = async (fn: (tx: unknown) => unknown) => fn(p)
+  p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op)
 }
 
 beforeEach(() => {
@@ -124,11 +125,12 @@ beforeEach(() => {
   chamadas = []
   for (const m of ['tenant', 'campanha', 'campanhaDestaqueItem', 'eventoUsuario', 'eventoCampanha', 'feedback', 'confirmacaoLeitura']) originais[m] = { ...p[m] }
   originais.$transaction = p.$transaction
+  originais.$executeRaw = p.$executeRaw
   process.env.USERPULSE_ALWAYS_SHOW_USER_IDS = 'qa'
 })
 afterEach(() => {
   mock.timers.reset()
-  for (const [m, v] of Object.entries(originais)) { if (m === '$transaction') p.$transaction = v; else Object.assign(p[m], v) }
+  for (const [m, v] of Object.entries(originais)) { if (m === '$transaction' || m === '$executeRaw') p[m] = v; else Object.assign(p[m], v) }
   delete process.env.USERPULSE_ALWAYS_SHOW_USER_IDS
 })
 
@@ -219,7 +221,7 @@ const GOLDEN = {
   handlers: {
     buscarCampanha: '8a164d11072897cf56bc26612c96b7425d2b31cf9a8b9d79451d094463f71692',
     buscarCandidatas: 'c30e08e396a219c115421bb11a0f52a407c74078e16145d3a5815d681679be75',
-    registrarFeedback: '5538d7cb03a0075f5cca3c1f89bcd9a2db6e8de653b2e55b2bf16e3fae4667a0',
+    registrarFeedback: '0d943bbe4fbea1067dc66f99a720c93351873a0ed1aa8f4398e2d0cf838806a3',
     testarElegibilidade: 'd376d092f1d617ab3e730aec918ccf75eb0119eded1080e9b3d85a1ae7666f19',
   } as Record<string, string>,
 }

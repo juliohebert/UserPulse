@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import prisma from './prisma'
 import { chaveRegraExibicao } from './regrasExibicao'
 import {
@@ -23,7 +24,10 @@ export async function verificarHistorico(
   },
   uidStr: string,
   agora: Date,
-  opcoes: { ignorarVisualizacao?: boolean } = {}
+  opcoes: { ignorarVisualizacao?: boolean } = {},
+  // A4: permite consultar pelo `tx` da transação que também grava (lock + verificação + insert no mesmo cliente).
+  // Sem ele usa o cliente global, exatamente como antes.
+  db: Pick<Prisma.TransactionClient, 'eventoCampanha' | 'feedback' | 'confirmacaoLeitura'> = prisma,
 ): Promise<HistoricoResult> {
   // Gating de reexibição é só sobre o feedback GERAL da campanha (nps/csat,
   // resolvido por Campanha.tipo_avaliacao_feedback) — utilidade_destaque é
@@ -33,12 +37,12 @@ export async function verificarHistorico(
   const filtroFeedbackGeral = filtroFeedbackGeralReexibicao(campanha.id, uidStr, campanha.tipo_avaliacao_feedback)
 
   const [ultimaViz, ultimoFb, ultimaConf, ultimoFech] = await Promise.all([
-    prisma.eventoCampanha.findFirst({
+    db.eventoCampanha.findFirst({
       where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: 'visualizacao' },
       orderBy: { criado_em: 'desc' },
     }),
-    prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
-    prisma.confirmacaoLeitura.findFirst({
+    db.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
+    db.confirmacaoLeitura.findFirst({
       where: { campanha_id: campanha.id, usuario_id: uidStr },
       orderBy: { criado_em: 'desc' },
     }),
@@ -49,7 +53,7 @@ export async function verificarHistorico(
     // fechamento continua valendo normalmente na elegibilidade de EXIBIÇÃO
     // (buscarCandidatas/buscarCampanha, que não passam essa opção).
     campanha.politica_reexibicao === POLITICA_REEXIBIR_A_CADA_24H && !opcoes.ignorarVisualizacao
-      ? prisma.eventoCampanha.findFirst({
+      ? db.eventoCampanha.findFirst({
           where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: TIPO_EVENTO_FECHAMENTO_MANUAL },
           orderBy: { criado_em: 'desc' },
         })

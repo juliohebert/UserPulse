@@ -24,7 +24,7 @@ beforeEach(() => {
   atualizacoes = []; erros = []
   console.error = (...a: unknown[]) => { erros.push(a) }
   const p = prisma as unknown as Record<string, any>
-  for (const k of ['feedback', 'tenant', 'campanha', 'eventoCampanha', 'confirmacaoLeitura', '$transaction']) salvos[k] = p[k]
+  for (const k of ['feedback', 'tenant', 'campanha', 'eventoCampanha', 'confirmacaoLeitura', '$transaction', '$executeRaw']) salvos[k] = p[k]
   p.feedback = {
     findUnique: async (a: any) => feedbacks.find(f => f.id === a.where.id) ?? null,
     updateMany: async (a: any) => {
@@ -43,6 +43,7 @@ beforeEach(() => {
   p.eventoCampanha = { findFirst: async () => null }
   p.confirmacaoLeitura = { findFirst: async () => null }
   p.$transaction = async (fn: any) => fn(p)
+  p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op)
 })
 afterEach(() => {
   console.error = errOriginal

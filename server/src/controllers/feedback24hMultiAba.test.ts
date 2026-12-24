@@ -60,6 +60,7 @@ function prepararHistorico(h: Hist, camp: any = CAMP) {
   // registrarFeedback/registrarConfirmacao gravam dentro de
   // prisma.$transaction(async tx => ...): o stub reusa o próprio objeto como tx.
   p.$transaction = async (fn: (tx: unknown) => unknown) => fn(p)
+  p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op)
   void agora
 }
 
@@ -124,7 +125,8 @@ describe('multi-aba: fechamento em B não barra o feedback iniciado em A (reexib
     assert.equal(r.code, 201)
     assert.equal(consultouFechamento(), false)
     const fonte = readFileSync(new URL('./widget.ts', import.meta.url), 'utf8')
-    assert.equal((fonte.match(/await verificarHistorico\(/g) ?? []).length, 1, 'único call site: registrarFeedback')
+    // A4: registrarFeedback é o único consumidor, em 2 chamadas — corte rápido e reavaliação sob lock no mesmo tx.
+    assert.equal((fonte.match(/await verificarHistorico\(/g) ?? []).length, 2, 'únicos call sites: registrarFeedback (corte + reavaliação sob lock)')
   })
 })
 
