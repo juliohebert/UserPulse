@@ -165,6 +165,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
   const itemsPrincipais: Item[] = [
     { icon: 'dashboard', label: 'Dashboard', to: '/' },
     ...(podeVisualizarModulo(user, 'CAMPANHAS') ? [{ icon: 'campaign', label: 'Campanhas', to: '/campanhas' }] : []),
+    ...(podeVisualizarModulo(user, 'CAMPANHAS') ? [{ icon: 'rule', label: 'Régua pós-feedback', to: '/regua-feedback' }] : []),
     ...(podeVisualizarModulo(user, 'TOURS') ? [{ icon: 'map', label: 'Tours Guiados', to: '/tours' }] : []),
     ...(podeVisualizarModulo(user, 'JORNADAS') ? [{ icon: 'route', label: 'Jornadas', to: '/jornadas' }] : []),
     ...(podeVisualizarModulo(user, 'CONFIGURACOES') ? [ITEM_CONFIGURACOES] : []),

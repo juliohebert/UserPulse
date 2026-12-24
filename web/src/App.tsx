@@ -37,6 +37,16 @@ import { AdminPlanosIndex } from './pages/admin/Planos'
 
 const CampanhaFormIndex = lazy(() => import('./pages/campanhas/CampanhaForm').then(modulo => ({ default: modulo.CampanhaFormIndex })))
 
+const ReguaFeedbackPage = lazy(() => import('./pages/regua/ReguaFeedback').then(modulo => ({ default: modulo.ReguaFeedbackPage })))
+
+function ReguaFeedbackLazy() {
+  return (
+    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
+      <ReguaFeedbackPage />
+    </Suspense>
+  )
+}
+
 function CampanhaFormLazy() {
   return (
     <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando editor...</div>}>
@@ -93,6 +103,7 @@ export default function App() {
               <Route path="campanhas" element={<CampanhasIndex />} />
               <Route path="campanhas/:id/dashboard" element={<CampanhaDashboard />} />
               <Route path="campanhas/:id/preview" element={<CampanhaPreview />} />
+              <Route path="regua-feedback" element={<ReguaFeedbackLazy />} />
             </Route>
             <Route element={<RequireAcessoModulo modulo="CAMPANHAS" nivel="GERENCIAR" />}>
               <Route path="campanhas/nova" element={<CampanhaFormLazy />} />
