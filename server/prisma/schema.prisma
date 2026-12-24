@@ -387,6 +387,7 @@ model AdminUser {
   mcpVinculos         McpVinculoIdentidade[] @relation("McpVinculoAdmin")
   mcpVinculosAprovados McpVinculoIdentidade[] @relation("McpVinculoAprovador")
   mcpRevogacoes       McpRevogacao[]
+  mcpEstadosVinculo   McpEstadoVinculo[]
 
   @@index([tenant_id])
   @@map("admin_users")
@@ -417,6 +418,24 @@ model McpVinculoIdentidade {
   @@unique([issuer, subject])
   @@index([admin_user_id])
   @@map("mcp_vinculos_identidade")
+}
+
+// MCP-P05: state/nonce de uso único do fluxo de vínculo, compartilhado entre réplicas.
+// Guarda SÓ hashes sha256 (state e sessão), nunca valor bruto/cookie/token. Efêmero: o consumo
+// é DELETE ... RETURNING atômico; expirados são limpos sob demanda (limparExpirados), sem cron.
+// CHECKs (tamanho dos hashes, expira_em > criado_em) existem só no SQL da migration.
+model McpEstadoVinculo {
+  estado_hash   String   @id
+  admin_user_id String
+  sessao_hash   String
+  expira_em     DateTime
+  criado_em     DateTime @default(now())
+
+  adminUser AdminUser @relation(fields: [admin_user_id], references: [id], onDelete: Cascade)
+
+  @@index([expira_em])
+  @@index([admin_user_id])
+  @@map("mcp_estados_vinculo")
 }
 
 // escopo SUBJECT | JTI | CLIENT, alvos mutuamente exclusivos (CHECK). issuer sempre

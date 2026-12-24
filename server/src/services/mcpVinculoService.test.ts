@@ -107,6 +107,20 @@ describe('MCP-P04 serviço de vínculo próprio', () => {
     assert.equal(criados.length, 1)
   })
 
+  test('P05: a sessão chega ao store só como hash sha256 (nunca o id bruto) e o TTL override é validado', async () => {
+    const { servico, mapa } = montar()
+    const { state } = await servico.iniciar(P1)
+    const [guardado] = [...mapa.values()]
+    assert.match(guardado.sessaoId, /^[0-9a-f]{64}$/)
+    assert.notEqual(guardado.sessaoId, P1.sessaoId)
+    assert.ok(![...mapa.keys()].includes(state))
+    const base = { repo: {} as never, estados: {} as never, verificador: {} as never, issuerEsperado: ISS }
+    for (const ttlMs of [0, -1, 1.5, Number.NaN, 15 * 60_000 + 1, Number.POSITIVE_INFINITY]) {
+      assert.throws(() => criarServicoMcpVinculo({ ...base, ttlMs }), /ttlMs/)
+    }
+    assert.doesNotThrow(() => criarServicoMcpVinculo({ ...base, ttlMs: 60_000 }))
+  })
+
   test('principal malformado e revogação: seletor inválido, mapeamento de resultados', async () => {
     const { servico } = montar()
     await assert.rejects(servico.iniciar({ adminUserId: '', sessaoId: 's' }), erro('entrada_invalida'))

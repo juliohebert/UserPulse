@@ -5,8 +5,8 @@
  * Fica em src/mcp/ para não violar o teste de isolamento do módulo (nada fora de src/mcp o importa).
  *
  * Tudo sintético: o "IdP" é um par de chaves em memória usado só aqui para assinar provas e tokens; não existe
- * provedor, endpoint nem OAuth real. O estado de uso único é em memória (single-process): LIMITE do harness —
- * multi-réplica exigiria store persistente (schema novo, fora do P04). Não valida ChatGPT nem nenhum cliente real.
+ * provedor, endpoint nem OAuth real. O state de uso único usa o store REAL do P05 (PostgreSQL): o state é criado por
+ * uma instância Prisma/serviço (A) e concluído por outra (B). Não valida ChatGPT nem nenhum cliente real.
  */
 import assert from 'node:assert/strict'
 import { createServer as criarHttp, type Server } from 'node:http'
@@ -14,10 +14,7 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { SignJWT, generateKeyPair, jwtVerify, type CryptoKey } from 'jose'
 import { criarMcpReadFacade } from '../services/mcpReadFacade'
-import {
-  criarServicoMcpVinculo, McpVinculoError,
-  type EstadoVinculo, type EstadoVinculoStore, type VerificadorProvaIdentidade,
-} from '../services/mcpVinculoService'
+import { criarServicoMcpVinculo, McpVinculoError, type VerificadorProvaIdentidade } from '../services/mcpVinculoService'
 import { criarHandlerMcpHttp } from './httpHandler'
 import { criarLimitadorConcorrencia } from './limitadorConcorrencia'
 import { criarRateLimiter } from './rateLimiter'
@@ -52,9 +49,13 @@ describe('MCP-P04: vínculo próprio e revogação, ponta a ponta local', { skip
   let chaveOutroIdp: CryptoKey
   let servidor: Server
   let base: string
-  let servico: ReturnType<typeof criarServicoMcpVinculo>
+  type Servico = ReturnType<typeof criarServicoMcpVinculo>
+  let servicoA: Servico // "réplica" A: cria o state (iniciar) e revoga
+  let servicoB: Servico // "réplica" B: conclui o vínculo com outra instância Prisma
+  let servico: Servico // iniciar/revogar em A, concluir em B
+  // Só avança o relógio na CONCLUSÃO (expiração). iniciar sempre roda com deslocamento 0, então expira_em fica no
+  // futuro em relação ao criado_em do banco (CHECK expira_em > criado_em do P05).
   let deslocamentoMs = 0
-  const estadosMemoria = new Map<string, EstadoVinculo>()
 
   const sessao = (adminUserId: string, sessaoId = `sessao-${adminUserId}`) => ({ adminUserId, sessaoId })
   const prova = (nonce: string, sub: string, o: { iss?: string; chave?: CryptoKey; semExp?: boolean; semNonce?: boolean } = {}) => {
@@ -115,10 +116,8 @@ describe('MCP-P04: vínculo próprio e revogação, ponta a ponta local', { skip
     } })
     await camp(C1, 'tVe1'); await camp(C2, 'tVe1'); await camp(C3, 'tVe2')
 
-    const estados: EstadoVinculoStore = {
-      async salvar(h, e) { estadosMemoria.set(h, e) },
-      async consumir(h) { const e = estadosMemoria.get(h) ?? null; estadosMemoria.delete(h); return e },
-    }
+    const { EstadoVinculoPrismaStore } = await import('../services/mcpEstadoVinculoPrismaStore')
+    await pA.mcpEstadoVinculo.deleteMany({ where: { admin_user_id: { in: ADMINS } } })
     const verificador: VerificadorProvaIdentidade = {
       async verificar(p, nonce) {
         try {
@@ -130,10 +129,16 @@ describe('MCP-P04: vínculo próprio e revogação, ponta a ponta local', { skip
         } catch { return null }
       },
     }
-    servico = criarServicoMcpVinculo({
-      repo: new McpVinculoPrismaRepository(pA), estados, verificador, issuerEsperado: ISSUER,
+    const montar = (db: any) => criarServicoMcpVinculo({
+      repo: new McpVinculoPrismaRepository(db), estados: new EstadoVinculoPrismaStore(db), verificador, issuerEsperado: ISSUER,
       agora: () => new Date(Date.now() + deslocamentoMs),
     })
+    servicoA = montar(pA); servicoB = montar(pB)
+    servico = {
+      iniciar: (p) => servicoA.iniciar(p),
+      concluir: (p, e) => servicoB.concluir(p, e),
+      revogar: (p, e) => servicoA.revogar(p, e),
+    }
 
     const handler = criarHandlerMcpHttp({
       facade: criarMcpReadFacade(new McpReadPrismaRepository(pB), { cursorSecret: Uint8Array.from(Buffer.alloc(32, 7)), now: () => new Date() }),
@@ -230,7 +235,7 @@ describe('MCP-P04: vínculo próprio e revogação, ponta a ponta local', { skip
   test('mesmo state em 6 conclusões simultâneas (replay concorrente) → 1 vínculo', async () => {
     const p = sessao('aVe1c'); const { state } = await servico.iniciar(p)
     const pr = await prova(state, 'ext-replay')
-    const rs = await Promise.allSettled(Array.from({ length: 6 }, () => servico.concluir(p, { state, prova: pr, consentimento: true })))
+    const rs = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => (i % 2 ? servicoA : servicoB).concluir(p, { state, prova: pr, consentimento: true })))
     assert.equal(rs.filter((r) => r.status === 'fulfilled').length, 1)
     assert.equal(await pA.mcpVinculoIdentidade.count({ where: { issuer: ISSUER, subject: 'ext-replay' } }), 1)
   })
