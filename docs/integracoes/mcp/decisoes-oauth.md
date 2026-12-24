@@ -21,8 +21,8 @@ Status: contrato proposto. Nada está ativo, contratado ou exposto. Piloto SOMEN
 
 ## 3. IdP: candidato, não escolhido
 
-- Auth0 é apenas CANDIDATO: segundo o blog oficial (`auth0.com/blog/jwt-access-tokens-profiles-now-in-ga/`) há profile RFC 9068; `auth0.com/ai/docs/mcp/overview` trata MCP. Não está escolhido, contratado nem testado com ChatGPT.
-- Qualquer IdP serve se cumprir a seção 1. Escolha do IdP = decisão do PO, fora desta tarefa. Nenhuma conta externa é criada.
+- Diretriz do PO (reforçada após o P05): zero contratação e zero serviço pago; o MCP é do próprio UserPulse. O IdP real é decisão FUTURA, sem dependência de fornecedor pago e sem cadastro/conta externa. Auth0 (blog oficial sobre profile RFC 9068; `auth0.com/ai/docs/mcp/overview`) foi citado só como referência inicial do formato e NÃO é proposta nem escolha.
+- Qualquer IdP serve se cumprir a seção 1, inclusive um emissor próprio/auto-hospedado, a avaliar quando for decidido. Nada disso é validado com ChatGPT.
 
 ## 4. Piloto sem IdP real
 
@@ -64,10 +64,20 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 
 - `services/mcpVinculoService.ts` (regras), `services/mcpVinculoPrismaRepository.ts` (persistência, transação com `updateMany` condicional + SUBJECT idempotente). Não há rota, UI nem IdP; o principal (admin + id da sessão) deve vir do middleware de sessão, nunca do corpo.
 - `state`/nonce: aleatório, só o hash é guardado, uso único, preso a admin + sessão, expira (5 min). A prova externa entra por porta `VerificadorProvaIdentidade` SEM implementação de produção (depende do IdP, ainda não escolhido).
-- O store de `state` também é só porta: a implementação em memória existe apenas nos testes (single-process). Produção multi-réplica exige store persistente (schema novo, decisão pendente).
+- O store de `state` é uma porta; a implementação real (PostgreSQL, multi-réplica) chegou no P05. Os testes unitários usam um store em memória só como mock, e o E2E PG exercita o store real (state criado por uma instância, concluído por outra).
 - Vincular exige `AdminUser` ativo com role ADMIN (EDITOR/VIEWER/SUPER_ADMIN negados no piloto). A sessão virá de middleware futuro, ainda não montado.
 - Revogação: ADMIN ativo do mesmo tenant ou o próprio dono (que ainda revoga após perder o papel, desde que ativo); outro tenant responde `nao_encontrado`. Re-vínculo do mesmo `(iss, sub)` sempre negado.
 - Testado só com identidades/tokens sintéticos e PG descartável (`src/mcp/mcpVinculoE2e.pgitest.test.ts`); nada valida OAuth real nem ChatGPT.
+
+### Nota P05 (state de uso único compartilhado entre réplicas)
+
+- Tabela aditiva `mcp_estados_vinculo` (migration `20260919120000_add_mcp_estado_vinculo`) e `services/mcpEstadoVinculoPrismaStore.ts` (`EstadoVinculoPrismaStore`, implementa `EstadoVinculoStore`). Mesmo PostgreSQL; sem Redis, infra, dependência ou rota.
+- Só hashes sha256 são persistidos: o serviço hasheia o `state` e agora também a sessão (com prefixo de domínio); o store recusa qualquer valor que não seja sha256 hex. Nunca token, cookie ou state bruto. FK para `AdminUser` (CASCADE, estado é efêmero); índice em `expira_em`; CHECKs de formato e `expira_em > criado_em`.
+- Consumo = `DELETE ... RETURNING` parametrizado: 1 vencedor entre réplicas; inexistente → `null`; erro de banco propaga (503 no transporte futuro). A expiração é verificada no consumo pelo serviço (relógio injetável); state expirado é consumido e negado.
+- TTL fixo de 5 min; override só inteiro positivo até 15 min (senão o serviço nem é criado).
+- Limpeza: `limparExpirados(agora, limite)` é explícita e limitada (1–1000, padrão 200), apaga só expirados e reafirma a condição no DELETE. Nada a chama automaticamente: sem cron no app e sem custo no widget. Operação futura = job externo/manual; sem limpeza, linhas expiradas só ocupam espaço (não dão acesso, pois o serviço nega).
+- Próximo passo previsto (P06, ainda sem código): testar o handler MCP com o Claude CLI real, localmente, usando token sintético e sem OAuth real. Não valida OAuth, IdP nem ChatGPT.
+- Pendências antes de qualquer fluxo real: decidir o IdP (futuro, sem fornecedor pago); implementar `VerificadorProvaIdentidade` (validar assinatura/issuer/audience/exp e o nonce); fluxo authorization code + PKCE (code_verifier/challenge, redirect URI, client registration); middleware de sessão que forneça `PrincipalAutenticado` (com `sessaoId` estável) e transporte/rotas com RBAC, rate limit e HTTPS; job de limpeza; revisão de segurança. Nada disso existe nem foi validado com ChatGPT.
 
 ## 7. Critérios de aceite
 

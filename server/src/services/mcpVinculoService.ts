@@ -7,13 +7,15 @@ import { createHash, randomBytes } from 'node:crypto'
  * `PrincipalAutenticado` a partir da sessão UserPulse já validada (nunca do body).
  *
  * Ainda NÃO existe IdP escolhido nem provedor de prova: `VerificadorProvaIdentidade`
- * é uma porta sem implementação de produção, e `EstadoVinculoStore` idem — o estado
- * de uso único precisa ser persistente/compartilhado entre réplicas (schema novo, fora
- * do P04). Implementações em memória existem só no harness de teste (single-process).
+ * é uma porta sem implementação de produção (a escolha do IdP é decisão futura, sem
+ * dependência de fornecedor pago). `EstadoVinculoStore` tem implementação real em
+ * PostgreSQL (MCP-P05, services/mcpEstadoVinculoPrismaStore.ts), compartilhada entre
+ * réplicas; os testes unitários usam um store em memória só como mock.
  */
 
 /** Vem do middleware de sessão. `sessaoId` = identificador opaco da sessão UserPulse (ex.: hash do cookie). */
 export interface PrincipalAutenticado { adminUserId: string; sessaoId: string }
+/** `sessaoId` aqui é o HASH (sha256 hex) da sessão: o serviço nunca entrega o id bruto da sessão ao store. */
 export interface EstadoVinculo { adminUserId: string; sessaoId: string; expiraEm: Date }
 export interface IdentidadeExterna { issuer: string; subject: string }
 
@@ -48,7 +50,9 @@ export class McpVinculoError extends Error {
 }
 
 export const TTL_ESTADO_VINCULO_MS = 5 * 60_000
+export const TTL_MAX_ESTADO_VINCULO_MS = 15 * 60_000
 const hashEstado = (estado: string) => createHash('sha256').update(estado).digest('hex')
+const hashSessao = (sessaoId: string) => createHash('sha256').update(`mcp-vinculo-sessao:${sessaoId}`).digest('hex')
 const texto = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max
 
 export function criarServicoMcpVinculo(deps: {
@@ -63,6 +67,7 @@ export function criarServicoMcpVinculo(deps: {
   const agora = deps.agora ?? (() => new Date())
   const ttl = deps.ttlMs ?? TTL_ESTADO_VINCULO_MS
   if (!deps.issuerEsperado) throw new Error('issuerEsperado é obrigatório')
+  if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > TTL_MAX_ESTADO_VINCULO_MS) throw new Error('ttlMs deve ser inteiro positivo até 15 min')
 
   function validarPrincipal(p: PrincipalAutenticado) {
     if (!p || !texto(p.adminUserId, 128) || !texto(p.sessaoId, 256)) throw new McpVinculoError('entrada_invalida')
@@ -74,7 +79,7 @@ export function criarServicoMcpVinculo(deps: {
       validarPrincipal(principal)
       const state = randomBytes(32).toString('base64url')
       const expiraEm = new Date(agora().getTime() + ttl)
-      await deps.estados.salvar(hashEstado(state), { adminUserId: principal.adminUserId, sessaoId: principal.sessaoId, expiraEm })
+      await deps.estados.salvar(hashEstado(state), { adminUserId: principal.adminUserId, sessaoId: hashSessao(principal.sessaoId), expiraEm })
       return { state, expiraEm }
     },
 
@@ -90,7 +95,7 @@ export function criarServicoMcpVinculo(deps: {
       // Consome ANTES de verificar: replay e tentativa com prova ruim queimam o state.
       const estado = await deps.estados.consumir(hashEstado(entrada.state))
       if (!estado || estado.expiraEm.getTime() <= agora().getTime()
-        || estado.adminUserId !== principal.adminUserId || estado.sessaoId !== principal.sessaoId) {
+        || estado.adminUserId !== principal.adminUserId || estado.sessaoId !== hashSessao(principal.sessaoId)) {
         throw new McpVinculoError('estado_invalido') // mesma resposta p/ ausente, replay, expirado, outro admin/sessão
       }
 
