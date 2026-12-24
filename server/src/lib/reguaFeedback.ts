@@ -46,12 +46,13 @@ const inteiro = (v: unknown, min: number, max: number) => typeof v === 'number' 
 const TEXTO_SIMPLES_INVALIDO = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]|<\s*[a-zA-Z/!?]/
 
 /** Valida a configuração (retorna TODOS os erros; vazio = válida). Mensagens genéricas, sem eco do conteúdo. */
-export function validarRegraFeedback(r: RegraConfig, capacidades: CapacidadesCanal = {}): string[] {
+export function validarRegraFeedback(r: RegraConfig, capacidades: CapacidadesCanal = {}, opcoes: { inAppHabilitado?: boolean } = {}): string[] {
   const e: string[] = []
   if (r.campanhaTipoAvaliacao !== 'nps') e.push('A régua só se aplica a campanhas NPS.')
   if (!(STATUS_REGRA as readonly string[]).includes(r.status)) e.push('Status inválido.')
   if (!(CANAIS_REGUA as readonly string[]).includes(r.canal)) e.push('Canal inválido.')
   else if (r.status === 'ATIVA' && !canalAtivavel(r.canal, capacidades)) e.push('Este canal não está disponível para ativação.')
+  else if (r.status === 'ATIVA' && r.canal === 'IN_APP' && opcoes.inAppHabilitado !== true) e.push('A ativação do canal in-app ainda não está habilitada neste ambiente.')
   if (!inteiro(r.notaMin, 0, 10) || !inteiro(r.notaMax, 0, 10) || r.notaMin > r.notaMax) e.push('Faixa de notas inválida (inteiros de 0 a 10, mínimo ≤ máximo).')
   if (!(PUBLICOS_REGUA as readonly string[]).includes(r.publico)) e.push('Público inválido.')
   const msg = typeof r.mensagem === 'string' ? r.mensagem.trim() : ''
@@ -61,6 +62,34 @@ export function validarRegraFeedback(r: RegraConfig, capacidades: CapacidadesCan
   if (!inteiro(r.maxTentativas, 1, LIMITES_REGUA.tentativasMax)) e.push('Tentativas fora do limite.')
   if (!inteiro(r.prioridade, 0, LIMITES_REGUA.prioridadeMax)) e.push('Prioridade fora do limite.')
   return e
+}
+
+/** Flag de capacidade do backend (REG-03): ativar regra IN_APP só com REGUA_FEEDBACK_ENABLED=true (padrão: desligada; REG-05 conclui). */
+export function reguaFeedbackHabilitada(env: Record<string, string | undefined> = process.env): boolean {
+  return env.REGUA_FEEDBACK_ENABLED === 'true'
+}
+
+const CAMPOS_REGRA: Array<[string, keyof RegraConfig, 'texto' | 'numero']> = [
+  ['status', 'status', 'texto'], ['canal', 'canal', 'texto'], ['publico', 'publico', 'texto'], ['mensagem', 'mensagem', 'texto'],
+  ['nota_min', 'notaMin', 'numero'], ['nota_max', 'notaMax', 'numero'], ['atraso_minutos', 'atrasoMinutos', 'numero'],
+  ['validade_horas', 'validadeHoras', 'numero'], ['max_tentativas', 'maxTentativas', 'numero'], ['prioridade', 'prioridade', 'numero'],
+]
+
+/**
+ * Sobrepõe o corpo da requisição (snake_case) sobre a base (defaults na criação / regra atual na edição). Só os campos da
+ * lista branca são lidos (tenant_id/campanha_id/versao nunca entram aqui); tipo errado vira erro. A validação de
+ * negócio continua em `validarRegraFeedback` (única fonte; o frontend só espelha por UX).
+ */
+export function aplicarCorpoRegra(base: Partial<RegraConfig>, body: unknown): { config: RegraConfig; erros: string[] } {
+  const corpo = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+  const config: Record<string, unknown> = { ...base }
+  const erros: string[] = []
+  for (const [chave, campo, tipo] of CAMPOS_REGRA) {
+    if (!Object.prototype.hasOwnProperty.call(corpo, chave) || corpo[chave] === undefined) continue
+    if (typeof corpo[chave] !== (tipo === 'texto' ? 'string' : 'number')) erros.push(`Campo ${chave} com tipo inválido.`)
+    else config[campo] = corpo[chave]
+  }
+  return { config: config as unknown as RegraConfig, erros }
 }
 
 export interface RegraParaSelecao extends Pick<RegraConfig, 'status' | 'canal' | 'notaMin' | 'notaMax' | 'publico' | 'prioridade'> {

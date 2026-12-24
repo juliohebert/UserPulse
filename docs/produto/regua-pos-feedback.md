@@ -49,6 +49,14 @@ Pendentes de aprovação do PO (nada é apagado até decidir):
 2. Texto ao usuário "por que estou vendo isto" (sugestão: copy fixa neutra, sem citar a nota).
 3. Fallback/sequência entre canais (sugestão: adiar até REG-06/07 estarem estáveis).
 
+## 6b. REG-03 — API de configuração (backend; UI em PR separado)
+
+- `/api/regua-feedback` (`routes/reguaFeedback.ts`, `controllers/reguaFeedback.ts`), montada atrás de `requireAdminAuth` + `requireAcessoOperacional`. RBAC igual ao de Campanhas: `GET` = CAMPANHAS/VISUALIZAR; `POST`/`PUT` = `requireEscritaConteudo('CAMPANHAS')`; escrita também respeita `motivoBloqueioEscrita` do tenant. Sem `DELETE` (pausar; histórico preservado).
+- Endpoints: `GET /` (paginado, filtro `campanha_id`, devolve `capacidades`), `GET /:id`, `POST /` (campanha NPS com feedback habilitado do tenant; **sempre RASCUNHO**), `PUT /:id` (exige `versao`; campanha imutável; `UPDATE … WHERE versao` → 409 em conflito; cada edição incrementa `versao`). Tenant vem da sessão, nunca do body; tudo é escopado por `tenant_id`; regra de outro tenant = 404.
+- Pausa explícita: `PUT` com SÓ `{status:'PAUSADA', versao}` pausa sem depender da campanha (que pode ter virado CSAT/sem feedback) nem da flag, sem mexer em outros campos (mesmos guards de tenant/escrita/versão). Qualquer outro conteúdo no corpo segue o caminho validado. `pagina` (1–100000), `limite` (1–100) e `versao` (1–2147483646) fora da faixa dão 400. O UPDATE condicional devolve a linha salva atomicamente (`updateManyAndReturn`).
+- Validação única em `lib/reguaFeedback` (`aplicarCorpoRegra` + `validarRegraFeedback`). Capacidade: in-app só ativa com `REGUA_FEEDBACK_ENABLED=true` (padrão desligado; não configurado em nenhum ambiente; REG-05 conclui); EMAIL/WHATSAPP **nunca** ativam (podem ser salvos como RASCUNHO/PAUSADA). Nada lê ou grava entrega, feedback ou widget.
+- Proposta de UI (PR separado, só quando aprovado): seção "Régua pós-feedback" ligada a Campanhas, reutilizando o cliente HTTP e componentes atuais; deve mostrar status e capacidades vindas do backend, rotular canais externos como "indisponível para ativação" e nunca sugerir que algo foi enviado.
+
 ## 7. Testes
 
 Unitários da regra pura (`src/lib/reguaFeedback.test.ts`). Concorrência/SQL (enqueue sob 20 POSTs, CHECKs, chave composta) serão prova PG dirigida em REG-04, não aqui.
