@@ -14,6 +14,7 @@ import { verificarHistorico, resolverChaveRegraFeedback } from '../lib/reexibica
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
 import { enfileirarReguaPosFeedback } from '../lib/reguaFeedbackEnqueue'
 import { reguaInAppExposta } from '../lib/reguaFeedback'
+import { centralAjudaExposta } from '../lib/centralAjuda'
 import { bloquearPorCampanhaUsuario, NAMESPACE_CONCLUSAO_EVENTO, NAMESPACE_CONFIRMACAO_LEITURA, NAMESPACE_FEEDBACK_GERAL } from '../lib/bloqueioIdempotencia'
 import {
   calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde, extrairContextoCampanhaJornada,
@@ -750,6 +751,7 @@ export async function buscarAparencia(req: Request, res: Response) {
       cor_principal: aparencia?.cor_principal ?? null,
       logo_url: aparencia?.logo_url ?? null,
       ...(reguaInAppExposta(resolucao.reguaFeedbackOptin) ? { regua_feedback: true } : {}),
+      ...(centralAjudaExposta(aparencia?.central_ajuda) ? { central_ajuda: true } : {}),
     })
   } catch {
     res.json({ cor_principal: null, logo_url: null })

@@ -182,6 +182,7 @@
       return true;
     });
     reguaAoNovoContexto();
+    if (centralState.modo === 'central') centralInvalidarClique(); // HELP-03: clique em voo de contexto anterior
   }
 
   function presentationGetTestSnapshot() {
@@ -201,6 +202,7 @@
     presentationState.drenando = false;
     presentationState.coletasPorGeracao = {};
     reguaReiniciar(true);
+    centralReiniciar();
   }
 
   function presentationReiniciarRuntime() {
@@ -210,6 +212,7 @@
     presentationState.coletasPorGeracao = {};
     presentationState.geracaoContexto++;
     reguaReiniciar();
+    centralReiniciar();
   }
 
   // ─── Régua pós-feedback in-app (REG-05b) ────────────────────────────────────
@@ -511,6 +514,116 @@
 
   function reguaGetTestSnapshot() {
     return { capaz: reguaState.capaz, emVoo: reguaState.emVoo, modalAberto: Boolean(reguaState.modal) };
+  }
+
+  // ─── Central de Ajuda opt-in (HELP-03) ──────────────────────────────────────
+  // modo: 'legado' (padrão: FAB/consultas/abrirJornadas() exatamente como antes) | 'pendente' (init com aparência a
+  // buscar: sem fetch de jornadas até a resposta REAL) | 'central' (opt-in `central_ajuda === true` na resposta real de
+  // GET /aparencia — nunca cache). No modo central: zero fetch de jornadas fora do clique, sem gatilho botao_ajuda/tour
+  // automático; o clique reutiliza o painel/fila de jornadas. `help_selector` é só referência: o widget cria o PRÓPRIO
+  // ícone como irmão seguinte do elemento (sem tocar filhos/handlers do host); ausente/inválido → FAB. Sem observer/polling.
+  // pendente: decisão LIMITADA pelo timeout de aparência existente (APARENCIA_TIMEOUT_MS); sem resposta a tempo → legado
+  // naquele init (nesse caso excepcional pode haver consulta legada de jornadas; a Central confirmada nunca consulta).
+  // intencao: no máximo UM clique explícito guardado enquanto pendente. cliqueSeq/emVoo: um fetch por clique.
+  var CENTRAL_TIMEOUT_MS = 10000; // fetch de jornadas por clique: rede que nunca responde não trava a Central
+  var centralState = { modo: 'legado', icone: null, timer: null, timerClique: null, abort: null, intencao: false, cliqueSeq: 0, emVoo: false };
+
+  function centralLimparTimerClique() {
+    if (centralState.timerClique !== null) { window.clearTimeout(centralState.timerClique); centralState.timerClique = null; }
+  }
+
+  // Invalida o clique em voo (timer, flag e resposta tardia) — contexto novo, reinit ou timeout.
+  function centralInvalidarClique() {
+    centralLimparTimerClique();
+    var ctrl = centralState.abort;
+    centralState.abort = null;
+    if (ctrl) { try { ctrl.abort(); } catch (_e) {} } // cancela o fetch pendente na rede (quando há AbortController)
+    centralState.cliqueSeq++;
+    centralState.emVoo = false;
+  }
+
+  function centralIconeAtivo() {
+    var ic = centralState.icone;
+    return Boolean(ic && ic.parentNode && ic.isConnected !== false); // host removeu o header → inativo (cai no FAB)
+  }
+
+  function centralRemoverIcone() {
+    var icone = centralState.icone;
+    centralState.icone = null;
+    if (icone && typeof icone.remove === 'function') icone.remove();
+  }
+
+  function centralLimparTimer() {
+    if (centralState.timer !== null) { window.clearTimeout(centralState.timer); centralState.timer = null; }
+  }
+
+  function centralReiniciar() {
+    centralLimparTimer();
+    centralState.modo = 'legado';
+    centralState.intencao = false;
+    centralInvalidarClique(); // invalida clique/fetch em voo e item na fila
+    centralRemoverIcone();
+  }
+
+  function centralMontarIcone() {
+    var seletor = state.config && state.config.help_selector;
+    var alvo = null;
+    if (seletor && jornadaPodeAbrirCentral()) { try { alvo = document.querySelector(seletor); } catch (_e) { alvo = null; } }
+    if (!alvo || !alvo.parentNode) { centralRemoverIcone(); return false; }
+    if (centralIconeAtivo() && centralState.icone.previousSibling === alvo) return true; // já no lugar
+    centralRemoverIcone();
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('aria-label', 'Ajuda');
+    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin-left:8px;border:0;border-radius:999px;background:transparent;color:inherit;cursor:pointer';
+    btn.innerHTML = icon('help');
+    var svg = btn.querySelector ? btn.querySelector('svg') : null;
+    if (svg) { svg.style.width = '18px'; svg.style.height = '18px'; svg.style.fill = 'currentColor'; }
+    btn.addEventListener('click', function () { abrirCentral(); });
+    alvo.parentNode.insertBefore(btn, alvo.nextSibling);
+    centralState.icone = btn;
+    return true;
+  }
+
+  // Sem consulta: só monta/remove ícone ou FAB conforme o contexto de usuário válido.
+  function centralReavaliar() {
+    if (centralState.modo !== 'central') return;
+    if (!jornadaPodeAbrirCentral()) { centralRemoverIcone(); jornadaState.fabDisponivel = false; renderJornadaFab(false); return; }
+    jornadaState.fabDisponivel = true; // FAB é o fallback sempre que o ícone do host não existir/sumir
+    centralMontarIcone();
+    renderJornadaFab(true); // com ícone ativo remove o FAB; sem ele, mostra o FAB
+  }
+
+  // Inicia a decisão do init: `real` = promessa da resposta REAL de /aparencia (nunca cache). Limitada por timeout único.
+  function centralIniciarDecisao(real, config) {
+    centralLimparTimer();
+    centralState.intencao = false;
+    if (!real) { centralState.modo = 'legado'; avaliarJornadasParaBotao(config); return; }
+    centralState.modo = 'pendente';
+    centralState.timer = window.setTimeout(function () { centralState.timer = null; centralDecidir(null, config); }, APARENCIA_TIMEOUT_MS);
+    real.then(function (aparenciaReal) { centralDecidir(aparenciaReal, config); }, function () { centralDecidir(null, config); });
+  }
+
+  // Só decide uma vez por init (pendente → legado|central); respostas tardias/obsoletas são ignoradas.
+  function centralDecidir(aparenciaReal, config) {
+    if (centralState.modo !== 'pendente' || !state.config || (config && state.config !== config)) return;
+    centralLimparTimer();
+    var quer = centralState.intencao;
+    centralState.intencao = false;
+    if (aparenciaReal && aparenciaReal.central_ajuda === true && !jornadaState.modoTeste) {
+      centralState.modo = 'central';
+      centralReavaliar();
+    } else {
+      centralState.modo = 'legado';
+      avaliarJornadasParaBotao(state.config);
+    }
+    if (quer) abrirCentral(); // clique explícito feito durante a espera, agora com o modo conhecido
+  }
+
+  // API pública opcional. Modo central: abre o painel de jornadas (fetch só aqui), sem tour automático. Senão = legado.
+  function abrirCentral() {
+    if (centralState.modo === 'central') abrirJornadasDepoisGatilho();
+    else abrirJornadasPublico();
   }
 
   var spaListenerBound = false;
@@ -1624,6 +1737,9 @@
     }
     if (name === 'undo') {
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8Z"/></svg>';
+    }
+    if (name === 'help') { // círculo com "?" (HELP-03)
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 18h2v-2h-2v2Zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2Zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8Zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4Z"/></svg>';
     }
     if (name === 'route') {
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4zm0 5h10v2H4zm0 5h16v2H4z"/></svg>';
@@ -3791,7 +3907,7 @@
     // usuario_id/usuario_nome) quanto publicKey (camelCase), pra não exigir
     // um nome exato de quem já tenha copiado de outro exemplo.
     var publicKey = c.public_key || c.publicKey;
-    return {
+    var normalizada = {
       public_key: publicKey ? String(publicKey) : '',
       slug: c.slug ? String(c.slug) : '',
       sistema: c.sistema ? String(c.sistema) : '',
@@ -3802,6 +3918,9 @@
       contexto: Object.keys(contexto).length ? contexto : null,
       contextProvider: typeof c.contextProvider === 'function' ? c.contextProvider : null,
     };
+    // HELP-03: só presente quando informado (o formato legado da config não muda). Mera referência de elemento do host.
+    if (typeof c.help_selector === 'string' && c.help_selector.trim()) normalizada.help_selector = c.help_selector.trim();
+    return normalizada;
   }
 
   // Anexa public_key (se configurado) a uma query string de rota pública do
@@ -4616,7 +4735,9 @@
     // Jornadas nunca disparam sozinhas — só reavalia se o botão flutuante deve
     // aparecer (não reabre o painel, mesmo que estivesse aberto antes do init()).
     fecharJornadaPainel();
-    avaliarJornadasParaBotao(normalized);
+    // HELP-03: com aparência a buscar, a elegibilidade de jornadas espera a resposta REAL dela (opt-in da Central nova →
+    // zero fetch de jornadas fora do clique; senão segue o fluxo legado inalterado). Sem aparência: legado imediato.
+    centralIniciarDecisao(aparenciaFetch ? aparenciaFetch.real : null, normalized);
   }
 
   function track(eventoNome, metadataOpcional) {
@@ -4805,7 +4926,7 @@
   // teste sem precisar simular o fetch de aparência/tour/candidata inicial
   // que um init() de verdade dispara — substitui state.config por um objeto
   // NOVO (nunca muta um já existente), mesmo comportamento de init().
-  var CONFIG_TEST_STATE_CAMPOS_PERMITIDOS = ['sistema', 'tela', 'usuario_id', 'contexto', 'slug', 'public_key'];
+  var CONFIG_TEST_STATE_CAMPOS_PERMITIDOS = ['sistema', 'tela', 'usuario_id', 'contexto', 'slug', 'public_key', 'help_selector'];
   function configSetTestState(parcial) {
     if (!parcial) return;
     var novoConfig = {};
@@ -5049,6 +5170,7 @@
   function jornadaReavaliarAposNavegacao() {
     var config = state.config;
     if (!config) return;
+    if (centralState.modo !== 'legado') { centralReavaliar(); return; } // HELP-03: pendente/central nunca buscam jornadas aqui
     if (!jornadaContextoValido()) {
       // Invalida qualquer busca de elegibilidade ainda em andamento — se ela
       // chegar depois, não pode reaproveitar um resultado que já era antigo
@@ -11688,16 +11810,16 @@
     return true;
   }
 
-  function fetchJornadas(sistema, tela, usuario_id, contexto) {
+  function fetchJornadas(sistema, tela, usuario_id, contexto, signal) {
     var params = new URLSearchParams();
     if (sistema) params.set('sistema', sistema);
     if (tela) params.set('tela', tela);
     if (usuario_id) params.set('usuario_id', usuario_id);
     appendContexto(params, contexto);
     appendPublicKey(params);
-    return fetch(apiUrl('/api/widget/jornadas?' + params.toString()), {
-      headers: { Accept: 'application/json' },
-    }).then(function (response) {
+    var opcoes = { headers: { Accept: 'application/json' } };
+    if (signal) opcoes.signal = signal; // só o clique da Central nova passa signal
+    return fetch(apiUrl('/api/widget/jornadas?' + params.toString()), opcoes).then(function (response) {
       if (!response.ok) return [];
       return response.json();
     });
@@ -12356,6 +12478,8 @@
 
   function renderJornadaFab(mostrar) {
     var existente = document.getElementById(JORNADA_FAB_ID);
+    if (centralIconeAtivo()) { if (existente) existente.remove(); return; } // HELP-03: ícone do host no lugar do FAB
+    if (centralState.icone) centralRemoverIcone(); // host removeu o header: cai no FAB
     var podeExibir = mostrar && jornadaPodeAbrirCentral();
     if (!podeExibir || jornadaState.aberto) {
       if (existente) existente.remove();
@@ -12368,7 +12492,7 @@
     btn.id = JORNADA_FAB_ID;
     btn.className = 'up-jorn-fab';
     btn.setAttribute('aria-label', 'Ajuda');
-    btn.innerHTML = icon('route') + '<span>Ajuda</span>';
+    btn.innerHTML = icon(centralState.modo === 'central' ? 'help' : 'route') + '<span>Ajuda</span>';
     btn.addEventListener('click', function () { abrirJornadasPublico(); });
     document.body.appendChild(btn);
   }
@@ -12378,6 +12502,7 @@
   // aparece. Nunca abre o painel sozinho, nunca inicia tour sozinho.
   function avaliarJornadasParaBotao(config) {
     if (jornadaState.modoTeste) return;
+    if (centralState.modo !== 'legado') return; // HELP-03: Central nova (ou decisão pendente) nunca consulta jornadas aqui
     var meuToken = ++jornadaElegibilidadeToken;
     var contexto = resolveContexto();
     fetchJornadas(config.sistema, config.tela, config.usuario_id, contexto).then(function (jornadas) {
@@ -12410,6 +12535,8 @@
   // "Central de ajuda" no host, ou o botão flutuante "Ajuda"):
   //   window.UserPulse.abrirJornadas()
   function abrirJornadasPublico() {
+    if (centralState.modo === 'central') { abrirCentral(); return; } // Central nova: sem gatilho botao_ajuda/tour automático
+    if (centralState.modo === 'pendente') { centralState.intencao = true; return; } // espera a decisão limitada (1 intenção, sem tour antes)
     var config = state.config;
     if (!config || runtimeEmPreview() || !config.sistema) {
       abrirJornadasDepoisGatilho();
@@ -12440,12 +12567,44 @@
       return;
     }
     ensureStyles();
+    // HELP-03 (só Central nova): um fetch por clique (cliques simultâneos ignorados) e resposta/item na fila obsoletos
+    // (contexto/SPA/reinit/identidade mudou) são descartados reaproveitando a geração do coordenador; fluxo legado intacto.
+    var central = centralState.modo === 'central';
+    if (central && centralState.emVoo) return;
+    var meuClique = ++centralState.cliqueSeq;
+    var geracaoClique = presentationState.geracaoContexto;
+    if (central) centralState.emVoo = true;
+    var obsoleto = function () {
+      return central && (meuClique !== centralState.cliqueSeq || geracaoClique !== presentationState.geracaoContexto || state.config !== config || centralState.modo !== 'central');
+    };
+    var ctrlClique = null;
+    if (central && typeof window.AbortController === 'function') {
+      try { ctrlClique = new window.AbortController(); centralState.abort = ctrlClique; } catch (_e) { ctrlClique = null; }
+    }
+    var liberarClique = function () {
+      if (central && meuClique === centralState.cliqueSeq) {
+        centralLimparTimerClique();
+        if (centralState.abort === ctrlClique) centralState.abort = null; // concluído: só solta a referência
+        centralState.emVoo = false;
+      }
+    };
+    if (central) {
+      centralLimparTimerClique();
+      centralState.timerClique = window.setTimeout(function () {
+        if (meuClique !== centralState.cliqueSeq) return;
+        centralInvalidarClique(); // libera novo clique; a resposta tardia vira obsoleta e é descartada
+        jornadaMostrarAvisoIndisponivel('Não foi possível carregar a ajuda agora.');
+      }, CENTRAL_TIMEOUT_MS);
+    }
     // Invalida qualquer avaliação em segundo plano (avaliarJornadasParaBotao)
     // ainda em andamento — o que essa busca vai encontrar é a fonte mais
     // confiável possível, já que é exatamente o que vai ficar na tela.
     jornadaElegibilidadeToken++;
     var contexto = resolveContexto();
-    fetchJornadas(config.sistema, config.tela, config.usuario_id, contexto).then(function (jornadas) {
+    fetchJornadas(config.sistema, config.tela, config.usuario_id, contexto, ctrlClique ? ctrlClique.signal : undefined).then(function (jornadas) {
+      var descartar = obsoleto();
+      liberarClique();
+      if (descartar) return;
       // Pré-marca jornada._concluidaRegistrada com o que já veio concluído do
       // servidor (sessões anteriores) — bloco.progresso.concluido em si já
       // vem certo do servidor, sem precisar de flag equivalente por bloco.
@@ -12463,11 +12622,15 @@
       // (que só atualiza se ainda for a avaliação mais recente). Sem isso,
       // fechar o painel podia usar um valor antigo de fabDisponivel e o botão
       // "Ajuda" ficava escondido mesmo com jornada elegível de verdade.
-      jornadaState.fabDisponivel = jornadaState.jornadas.length > 0;
-      if (!jornadaState.jornadas.length) return;
+      jornadaState.fabDisponivel = centralState.modo === 'central' || jornadaState.jornadas.length > 0;
+      if (!jornadaState.jornadas.length) {
+        if (centralState.modo === 'central') jornadaMostrarAvisoIndisponivel('Nenhum conteúdo de ajuda disponível.');
+        return;
+      }
       presentationEnfileirar({
         tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
+        validar: central ? function () { return !obsoleto(); } : undefined,
         abrir: function () {
           jornadaState.blocoAtivo = null;
           jornadaState.busca = '';
@@ -12480,11 +12643,14 @@
         },
       });
     }).catch(function () {
+      liberarClique();
+      if (obsoleto()) return;
       jornadaState.jornadas = [];
-      jornadaState.fabDisponivel = false;
+      jornadaState.fabDisponivel = centralState.modo === 'central';
       presentationEnfileirar({
         key: 'jornada_panel:central', tipo: 'jornada_panel', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
+        validar: central ? function () { return !obsoleto(); } : undefined,
         abrir: function () {
           jornadaState.blocoAtivo = null;
           jornadaState.busca = '';
@@ -12551,6 +12717,7 @@
   window.UserPulse.updateContext = updateContext;
   window.UserPulse.iniciarTour = iniciarTourPublico;
   window.UserPulse.abrirJornadas = abrirJornadasPublico;
+  window.UserPulse.abrirCentral = abrirCentral;
   window.UserPulse.debug = debugAtivar;
   window.UserPulse.debugState = debugSnapshot;
   // Não é API pública (mesma convenção de _q/_up_ready acima) — só existe
@@ -12638,6 +12805,9 @@
     reguaAoOciar: reguaAoOciar,
     reguaGetTestSnapshot: reguaGetTestSnapshot,
     reguaAvaliacaoInicialIniciada: reguaAvaliacaoInicialIniciada,
+    centralIniciarDecisao: centralIniciarDecisao,
+    centralGetTestSnapshot: function () { return { modo: centralState.modo, icone: centralIconeAtivo(), intencao: centralState.intencao, emVoo: centralState.emVoo, timerPendente: centralState.timer !== null }; },
+    jornadaReavaliarAposNavegacao: jornadaReavaliarAposNavegacao,
     avaliarSegmentacaoTour: avaliarSegmentacaoTour,
     tourVoltar: tourVoltar,
     finalizarTour: finalizarTour,
