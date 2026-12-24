@@ -658,6 +658,9 @@ export async function registrarEventoUsuario(req: Request, res: Response) {
         evento: eventoStr,
         cliente_id: clienteId,
         unidade_id: unidadeId,
+        perfil: perfilStr,
+        usuario_tipo: usuTipo,
+        estado: estadoStr,
         criado_em: { gte: cincoSegundosAtras },
       },
     })
