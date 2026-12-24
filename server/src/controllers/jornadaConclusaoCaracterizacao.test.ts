@@ -47,6 +47,7 @@ function instalar(ov: Record<string, Override>) {
     })
   }
   p.$queryRaw = async () => []
+  p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op; não entra no hash)
   p.$transaction = async (fn: any) => {
     const inicio = chamadas.length
     chamadas.push({ modelo: '$tx', metodo: 'begin', args: null })
@@ -63,7 +64,7 @@ function instalar(ov: Record<string, Override>) {
 beforeEach(() => {
   mock.timers.enable({ apis: ['Date'], now: AGORA })
   chamadas = []; seq = 0
-  for (const m of [...MODELOS, '$queryRaw', '$transaction']) salvos[m] = p[m]
+  for (const m of [...MODELOS, '$queryRaw', '$executeRaw', '$transaction']) salvos[m] = p[m]
   console.error = () => undefined
   delete process.env.USERPULSE_ALWAYS_SHOW_USER_IDS
 })
@@ -267,8 +268,8 @@ describe('coordenação evento → conclusão de jornada: status, corpo, operaç
 
 const GOLDEN: Record<string, string> = {
   registrarEvento: '9193e66871d5542007e7a3d4f747523ded722b55cf7307cf496598a575b242e2',
-  registrarConfirmacao: '552b63ae1acf16a19195d70e3ffb3c5f380c051d58cfe0c6fb8cc769470a3e80',
-  registrarFeedback: 'dec29c4e5c47fa1dad41488574e06d8e9f8448c1dcfffb5f5455092732a2f9c2',
+  registrarConfirmacao: 'cd36dad18daafe7fdb8294068385a6e29a396f7af0224e4fada4f2ce3d1a56f5',
+  registrarFeedback: '0273e8dd1f71f4057053a9bbccdc6de7d3dbfbf97b9761d6988c1010794d1c47',
   registrarEventoTour: '5cb908166d9af806f2da17a40ac1bd77e6409705ae864d5880df06e5acecd450',
   registrarEventoJornada: '9abc7dba0ea67f3d7c7122886b63f01fff261c8a1e163db31effe5b4b0ddd000',
 }

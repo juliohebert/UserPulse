@@ -12,6 +12,7 @@ import {
 } from '../lib/reexibicao'
 import { verificarHistorico } from '../lib/reexibicaoHistorico'
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
+import { bloquearPorCampanhaUsuario, NAMESPACE_CONCLUSAO_EVENTO, NAMESPACE_CONFIRMACAO_LEITURA, NAMESPACE_FEEDBACK_GERAL } from '../lib/bloqueioIdempotencia'
 import {
   calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde, extrairContextoCampanhaJornada,
   concluirEtapaCampanhaEmTransacao,
@@ -205,6 +206,11 @@ export async function registrarConfirmacao(req: Request, res: Response) {
     }
 
     const resultado = await prisma.$transaction(async tx => {
+      // A4: uma confirmação por usuário e campanha. Lock + consulta + create no mesmo tx; reenvio/concorrência
+      // devolve a existente (mesmo 201), sem nova linha e sem reaplicar a conclusão de Jornada.
+      await bloquearPorCampanhaUsuario(tx, NAMESPACE_CONFIRMACAO_LEITURA, campanha_id, String(usuario_id))
+      const existente = await tx.confirmacaoLeitura.findFirst({ where: { campanha_id, usuario_id: String(usuario_id) } })
+      if (existente) return { confirmacao: existente, conclusao: false, progresso: undefined }
       const confirmacao = await tx.confirmacaoLeitura.create({
         data: {
           campanha_id,
@@ -328,7 +334,8 @@ export async function registrarFeedback(req: Request, res: Response) {
     // A escrita aplica a mesma regra autoritativa das candidatas: conhecer
     // campanha_id e usuario_id não permite antecipar uma nova resposta.
     const contextoJornada = extrairContextoCampanhaJornada(contexto)
-    if (!contextoJornada && !isAlwaysShowUser(String(usuario_id))) {
+    const aplicaGuardaHistorico = !contextoJornada && !isAlwaysShowUser(String(usuario_id))
+    if (aplicaGuardaHistorico) {
       // A visualização da exibição atual já foi registrada antes do submit e
       // não pode bloquear a primeira resposta legítima. Feedback/confirmação
       // persistidos continuam sendo considerados normalmente.
@@ -359,6 +366,15 @@ export async function registrarFeedback(req: Request, res: Response) {
     }
 
     const resultado = await prisma.$transaction(async tx => {
+      // A4: a verificação acima é só um corte rápido. Sob a política existente, duas respostas simultâneas passariam
+      // juntas por ela. Aqui o histórico é reavaliado com o lock (campanha+usuário) tomado, pelo mesmo `tx` que grava,
+      // então a segunda vê a primeira já commitada e recebe o mesmo 409 de hoje. Políticas que permitem nova resposta
+      // seguem permitindo (a decisão continua sendo de verificarHistorico); só a ordem das concorrentes é serializada.
+      if (aplicaGuardaHistorico) {
+        await bloquearPorCampanhaUsuario(tx, NAMESPACE_FEEDBACK_GERAL, campanha_id, String(usuario_id))
+        const reexibicao = await verificarHistorico(campanha, String(usuario_id), new Date(), { ignorarVisualizacao: true }, tx)
+        if (reexibicao.bloqueado) return { bloqueio: reexibicao.motivo }
+      }
       const feedback = await tx.feedback.create({
         data: {
           campanha_id,
@@ -381,6 +397,7 @@ export async function registrarFeedback(req: Request, res: Response) {
       if (conclusao.erro) throw new Error(conclusao.erro)
       return { feedback, conclusao: conclusao.aplicada, progresso: conclusao.progresso }
     })
+    if ('bloqueio' in resultado) return res.status(409).json({ erro: resultado.bloqueio })
 
     // Token de curta duração que autoriza SOMENTE o PATCH de telefone deste feedback
     // (SAAS-006). Sem segredo configurado, nenhum token é emitido (falha fechada).
@@ -560,20 +577,26 @@ export async function registrarConclusaoEvento(req: Request, res: Response) {
     // Apply segmentation — only conclude campaigns that match the user's context
     const elegiveis = campanhas.filter(c => passaSegmentacao(c, ctx))
 
-    for (const c of elegiveis) {
-      const jaExiste = await prisma.eventoCampanha.findFirst({
-        where: { campanha_id: c.id, usuario_id: uidStr, tipo_evento: 'conclusao' },
-      })
-      if (!jaExiste) {
-        await prisma.eventoCampanha.create({
-          data: {
-            campanha_id: c.id,
-            tipo_evento: 'conclusao',
-            usuario_id: uidStr,
-            sistema: sistemaStr,
-          },
+    // A4: uma conclusão por usuário e campanha, inclusive sob concorrência entre réplicas. Uma transação curta
+    // por campanha (sem aninhar), em ordem de id determinística, com lock + consulta + create no mesmo tx.
+    const ordenadas = [...elegiveis].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    for (const c of ordenadas) {
+      await prisma.$transaction(async tx => {
+        await bloquearPorCampanhaUsuario(tx, NAMESPACE_CONCLUSAO_EVENTO, c.id, uidStr)
+        const jaExiste = await tx.eventoCampanha.findFirst({
+          where: { campanha_id: c.id, usuario_id: uidStr, tipo_evento: 'conclusao' },
         })
-      }
+        if (!jaExiste) {
+          await tx.eventoCampanha.create({
+            data: {
+              campanha_id: c.id,
+              tipo_evento: 'conclusao',
+              usuario_id: uidStr,
+              sistema: sistemaStr,
+            },
+          })
+        }
+      })
     }
 
     res.status(201).json({ ok: true, campanhas_concluidas: elegiveis.length })

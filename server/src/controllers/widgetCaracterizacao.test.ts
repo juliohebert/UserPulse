@@ -49,13 +49,14 @@ function instalar(ov: Record<string, Override>) {
     })
   }
   p.$queryRaw = async () => []
+  p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op; não entra no hash)
   p.$transaction = async (fn: any) => (typeof fn === 'function' ? fn(p) : Promise.all(fn))
 }
 
 beforeEach(() => {
   mock.timers.enable({ apis: ['Date'], now: AGORA })
   chamadas = []; seq = 0
-  for (const m of [...MODELOS, '$queryRaw', '$transaction']) salvos[m] = p[m]
+  for (const m of [...MODELOS, '$queryRaw', '$executeRaw', '$transaction']) salvos[m] = p[m]
   console.error = () => undefined
   process.env.USERPULSE_ALWAYS_SHOW_USER_IDS = 'qa'
 })
@@ -327,8 +328,8 @@ const GOLDEN: Record<string, string> = {
   buscarCampanha: '2aeed9b9e7ec5301d4a02450ad5cb3e8d2dfa4add1e3643470cc40f71c42a0b2',
   buscarCandidatas: 'd7d4c3aecb3f585266a63267775dc8e2876a28d200bf9d8aac5f301143587e50',
   registrarEvento: 'd76728d8c3449b26fd20f82083edb6f4225295ec4456ce43b62f293e00498dd8',
-  registrarConfirmacao: 'e76ab00ff48fe80c24a30e31e8d22ed9065faede5a56c3a5098602c567499c30',
-  registrarFeedback: '39d03e571e712d5e160fd77fbfb35ea86f084e17780febb93d7bbec316be0184',
+  registrarConfirmacao: 'f1779be37f373cf1d96283d8c518cbbf3bfd8361b2024e3ccbc4d791e8604ec7',
+  registrarFeedback: '0c5e8e767ae2bf31949b954b72275de2d72e8f968a5dca29333abebb2d9127ba',
   registrarUtilidadeDestaque: 'cef9f26c05f516fecd43728b37ffac3b6297a643e71375a58529b44036791514',
   registrarConclusaoEvento: '0c34acef096abbc4bd9f1f7ba063bcdf9ada6b146d398d44e487c096cc51501d',
   registrarEventoUsuario: '92850ad560723aed4c060ae24937b7e1467f7c4a9a0b9cb39e5793acf7dfc5b5',

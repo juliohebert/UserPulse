@@ -12,7 +12,7 @@ import { classificarCampanhaParaGravacao, janelaProvaExibicao, JANELA_CONCLUSAO_
 const AGORA = new Date('2026-07-10T12:00:00.000Z')
 const H = 3_600_000
 const ha = (ms: number) => new Date(AGORA.getTime() - ms)
-const MODELOS = ['tenant', 'campanha', 'eventoCampanha', 'confirmacaoLeitura', 'feedback', 'campanhaDestaqueItem', 'campanhaConteudoItem', '$transaction']
+const MODELOS = ['tenant', 'campanha', 'eventoCampanha', 'confirmacaoLeitura', 'feedback', 'campanhaDestaqueItem', 'campanhaConteudoItem', '$transaction', '$executeRaw']
 const p = prisma as any
 const salvos: Record<string, unknown> = {}
 const errOriginal = console.error
@@ -63,6 +63,7 @@ beforeEach(() => {
   p.campanhaDestaqueItem = { findUnique: async (a: any) => (a.where.id === 'd1' ? { id: 'd1', campanha_id: 'c1' } : null) }
   p.campanhaConteudoItem = { findUnique: async () => null }
   p.$transaction = async (fn: any) => fn(p)
+  p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op)
 })
 afterEach(() => {
   mock.timers.reset(); console.error = errOriginal
