@@ -23,6 +23,39 @@ const OPCOES_TRANSACAO = {
 }
 const TENTATIVAS_SLUG = 2
 
+// OPS-001 — limite de ESPERA pela aquisição do lock (não da transação inteira). O timeout de 15 s da transação só
+// derruba a fila no cliente; no banco a sessão seguia aguardando o advisory lock. Com `lock_timeout` local à
+// transação, o PostgreSQL aborta a espera (55P03) e a transação inteira sofre rollback: nada é gravado, a conexão
+// volta ao pool e quem chamou recebe o mesmo erro genérico de sempre (500 — nunca sucesso falso), sem retry.
+// Padrão 5 s: acima do pior caso medido de fila saudável (~3 s) e bem abaixo dos 15 s de `timeout`, deixando folga
+// para contagem/slug/insert depois do lock. Configurável por CAMPANHA_LOCK_TIMEOUT_MS (inteiro, 500–10000 ms);
+// valor inválido ou fora da faixa é ignorado (aviso no log) e vale o padrão — nunca sobe acima do timeout da tx.
+export const LOCK_TIMEOUT_PADRAO_MS = 5_000
+const LOCK_TIMEOUT_MIN_MS = 500
+const LOCK_TIMEOUT_MAX_MS = 10_000
+
+export function resolverLockTimeoutMs(bruto: string | undefined): number {
+  if (bruto === undefined || bruto.trim() === '') return LOCK_TIMEOUT_PADRAO_MS
+  const n = Number(bruto)
+  if (!/^\d+$/.test(bruto.trim()) || !Number.isSafeInteger(n) || n < LOCK_TIMEOUT_MIN_MS || n > LOCK_TIMEOUT_MAX_MS) {
+    console.warn(`CAMPANHA_LOCK_TIMEOUT_MS inválido (${LOCK_TIMEOUT_MIN_MS}–${LOCK_TIMEOUT_MAX_MS} ms, inteiro); usando ${LOCK_TIMEOUT_PADRAO_MS} ms.`)
+    return LOCK_TIMEOUT_PADRAO_MS
+  }
+  return n
+}
+const LOCK_TIMEOUT_MS = resolverLockTimeoutMs(process.env.CAMPANHA_LOCK_TIMEOUT_MS)
+
+// Único ponto que adquire o lock por tenant (cadastro/duplicação e ativação). `set_config(..., true)` vale só
+// para a transação corrente, não toca outras conexões nem o valor global; o valor anterior é restaurado logo após
+// a aquisição para que as demais instruções da transação (contagem, slug, insert) não herdem o prazo do lock.
+// Se a aquisição falhar a transação já está abortada e o valor local morre com o rollback.
+export async function adquirirLockTenant(tx: Prisma.TransactionClient, tenantId: string, lockTimeoutMs: number = LOCK_TIMEOUT_MS): Promise<void> {
+  const anterior = await tx.$queryRaw<Array<{ valor: string }>>`SELECT current_setting('lock_timeout') AS valor`
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${lockTimeoutMs}ms`}, true)`
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${PREFIXO_LOCK + tenantId}, 0))`
+  await tx.$executeRaw`SELECT set_config('lock_timeout', ${anterior[0]?.valor ?? '0'}, true)`
+}
+
 function conflitoDeSlug(err: unknown): boolean {
   if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') return false
   const alvo = (err.meta as { target?: unknown } | undefined)?.target
@@ -43,7 +76,7 @@ export async function ativarCampanhaNoLimite<T>(
   gravar: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<ResultadoCadastro<T>> {
   return prisma.$transaction(async tx => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${PREFIXO_LOCK + tenantId}, 0))`
+    await adquirirLockTenant(tx, tenantId)
     // Status relido SOB o lock: o lido antes (requisição) pode estar velho — outra requisição pode ter desativado a
     // campanha no intervalo. Só limita quando a gravação de fato AUMENTA a contagem; re-salvar campanha que
     // continua ATIVA segue permitido mesmo com o tenant lotado.
@@ -66,7 +99,7 @@ export async function cadastrarCampanhaNoLimite<T>(
   for (let tentativa = 1; ; tentativa++) {
     try {
       return await prisma.$transaction(async tx => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${PREFIXO_LOCK + tenantId}, 0))`
+        await adquirirLockTenant(tx, tenantId)
 
         // Fase 6D — a campanha nasce sempre em RASCUNHO, mas em trial o limite conta TOTAL cadastrado: sem esta
         // checagem criar/duplicar seria um jeito de contornar o limite (nunca dispara o bloqueio de "ativação").

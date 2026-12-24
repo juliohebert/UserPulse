@@ -14,7 +14,8 @@ function simular(ativas: number, total = ativas, statusAtual = 'RASCUNHO') {
   const filtros: any[] = []
   const locks: unknown[][] = []
   const tx: any = {
-    $executeRaw: async (...a: unknown[]) => { eventos.push('lock'); locks.push(a) },
+    $queryRaw: async () => [{ valor: '0' }],
+    $executeRaw: async (...a: any[]) => { if (String(a[0].join('?')).includes('pg_advisory_xact_lock')) { eventos.push('lock'); locks.push(a) } },
     campanha: { findFirst: async () => { eventos.push('status'); return { status: statusAtual } }, count: async ({ where }: any) => { eventos.push('count'); filtros.push(where); return where.status === 'ATIVA' ? ativas : total } },
   }
   ;(prisma as any).$transaction = async (fn: (t: unknown) => unknown, opcoes: unknown) => { eventos.push('tx'); filtros.push(opcoes); return fn(tx) }

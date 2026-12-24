@@ -92,7 +92,10 @@ async function executar(c: Cenario) {
     create: async (args: any) => { chamadas.push(['create', args]); if (c.falha === 'create') throw new Error('falha'); return { id: 'copia', slug: args.data.slug } },
   }
   // BUG-001: a duplicação roda numa transação com advisory lock por tenant; ambos entram na sequência registrada.
-  p.$executeRaw = async (...args: unknown[]) => { chamadas.push(['$executeRaw', args]); return 0 }
+  // OPS-001: o set_config do lock_timeout (e a leitura do valor anterior) não é operação de negócio — só o advisory
+  // lock segue registrado, como antes, para que o golden continue provando a mesma sequência de negócio.
+  p.$queryRaw = async () => [{ valor: '0' }]
+  p.$executeRaw = async (...args: any[]) => { if (String(args[0].join('?')).includes('pg_advisory_xact_lock')) chamadas.push(['$executeRaw', args]); return 0 }
   p.$transaction = async (fn: any) => {
     chamadas.push(['$tx', 'begin'])
     try { const r = await fn(p); chamadas.push(['$tx', 'commit']); return r } catch (e) { chamadas.push(['$tx', 'rollback']); throw e }
