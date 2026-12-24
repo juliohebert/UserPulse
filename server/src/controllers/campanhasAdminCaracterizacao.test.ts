@@ -52,7 +52,8 @@ function instalar(ov: Record<string, Override>) {
   }
   p.$queryRaw = async () => []
   // BUG-001/BUG-002: criar e duplicar tomam um advisory lock por tenant dentro da transação; registrado como operação própria.
-  p.$executeRaw = async (...args: unknown[]) => { chamadas.push({ modelo: '$executeRaw', metodo: 'advisoryLock', args }); return 0 }
+  // OPS-001: set_config do lock_timeout não é operação de negócio; só o advisory lock segue registrado.
+  p.$executeRaw = async (...args: any[]) => { if (String(args[0].join('?')).includes('pg_advisory_xact_lock')) chamadas.push({ modelo: '$executeRaw', metodo: 'advisoryLock', args }); return 0 }
   p.$transaction = async (fn: any) => {
     const inicio = chamadas.length
     chamadas.push({ modelo: '$tx', metodo: 'begin', args: null })

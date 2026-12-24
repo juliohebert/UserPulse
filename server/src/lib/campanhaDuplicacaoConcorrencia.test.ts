@@ -20,7 +20,8 @@ beforeEach(() => {
   for (const m of ['campanha', '$transaction', '$executeRaw']) salvos[m] = p[m]
   eventos = []; opcoes = undefined; falhasCreate = []
   const tx = {
-    $executeRaw: async (_s: unknown, chave: string) => { eventos.push(`lock:${chave}`); return 0 },
+    $queryRaw: async () => [{ valor: '0' }],
+    $executeRaw: async (s: any, chave: string) => { if (String(s.join('?')).includes('pg_advisory_xact_lock')) eventos.push(`lock:${chave}`); return 0 },
     campanha: {
       findFirst: async (a: any) => { if (a.where.slug !== undefined) { eventos.push(`slug?${a.where.slug}`); return null } return ORIGINAL },
       count: async () => { eventos.push('count'); return 0 },

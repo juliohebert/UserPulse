@@ -22,7 +22,9 @@ beforeEach(() => {
   for (const m of ['campanha', '$transaction', '$executeRaw']) salvos[m] = p[m]
   eventos = []; opcoes = undefined; falhas = []; total = 0
   const tx = {
-    $executeRaw: async (_s: unknown, chave: string) => { eventos.push(`lock:${chave}`); return 0 },
+    // set_config do lock_timeout (OPS-001) não é "lock": só a instrução do advisory lock entra na sequência
+    $queryRaw: async () => [{ valor: '0' }],
+    $executeRaw: async (s: any, chave: string) => { if (String(s.join('?')).includes('pg_advisory_xact_lock')) eventos.push(`lock:${chave}`); return 0 },
     campanha: {
       findFirst: async (a: any) => { eventos.push(`slug?${a.where.slug}`); return null },
       count: async () => { eventos.push('count-tx'); return total },
