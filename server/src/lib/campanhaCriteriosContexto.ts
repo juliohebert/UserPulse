@@ -138,7 +138,7 @@ export function avaliarCriteriosContexto(campanha: CampanhaComRegras, entrada: E
   if (gatilho === 'apos_evento') {
     const eventoInf = evento ? String(evento).trim() : ''
     if (!campanha.evento) {
-      ok('Gatilho', 'Gatilho: após evento (sem evento específico configurado).')
+      block('Gatilho/Evento', 'A campanha usa o gatilho após evento, mas não tem evento configurado; o widget não a seleciona.')
     } else if (!eventoInf) {
       block('Gatilho/Evento', `A campanha dispara no evento "${campanha.evento}". Nenhum evento foi informado.`)
     } else if (eventoInf !== campanha.evento) {

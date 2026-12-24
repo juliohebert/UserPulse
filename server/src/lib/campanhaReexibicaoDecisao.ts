@@ -1,8 +1,8 @@
 import type { Campanha } from '@prisma/client'
 import prisma from './prisma'
 import {
-  avaliarPoliticaReexibicao, filtroFeedbackGeralReexibicao, fonteReferenciaReexibicao, POLITICA_REEXIBIR_A_CADA_24H,
-  type FonteReferenciaReexibicao,
+  avaliarPoliticaReexibicao, dataMaisRecentePorRegra, filtroFeedbackGeralReexibicao, fonteReferenciaReexibicao,
+  POLITICA_REEXIBIR_A_CADA_24H, TIPO_EVENTO_FECHAMENTO_MANUAL, type FonteReferenciaReexibicao,
 } from './reexibicao'
 import { buscarHistoricoReexibicao24h } from './reexibicaoHistorico'
 import { ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
@@ -32,41 +32,72 @@ export type DecisaoReexibicao =
 
 type CampanhaReexibicao = Pick<Campanha, 'id' | 'politica_reexibicao' | 'exige_confirmacao_leitura' | 'tipo_avaliacao_feedback' | 'reexibir_apos_dias'>
 
+type LinhaHistorico = { criado_em: Date; contexto: unknown }
+
+// Sem chave: a consulta única de sempre (campanha inteira). Com chave (campanha multi-regra): todas as linhas, só com
+// criado_em/contexto, e vale a mais recente da regra ou legada (dataMaisRecentePorRegra, como verificarHistoricoPorRegra).
+async function ultimaPorRegra(
+  chave: string | null, primeira: () => Promise<{ criado_em: Date } | null>, todas: () => Promise<LinhaHistorico[]>,
+): Promise<Date | null> {
+  if (!chave) return (await primeira())?.criado_em ?? null
+  return dataMaisRecentePorRegra(await todas(), chave)
+}
+
 // Devolve null quando a política não é uma das quatro conhecidas (nenhum critério é produzido nem consulta feita).
+// `chaveRegra` (chaveEscopoReexibicao) restringe o histórico à regra de exibição casada; null = campanha inteira.
 export async function decidirReexibicao(
   campanha: CampanhaReexibicao & Parameters<typeof avaliarPoliticaReexibicao>[0] & Parameters<typeof buscarHistoricoReexibicao24h>[0],
   uid: string,
   agora: Date,
+  chaveRegra: string | null = null,
 ): Promise<DecisaoReexibicao | null> {
   const id = campanha.id
   const policy = campanha.politica_reexibicao || 'uma_vez_apos_visualizacao'
   // Só o feedback GERAL (nps/csat, Campanha.tipo_avaliacao_feedback) conta como "já respondida"; utilidade_destaque
   // é independente (espelha verificarHistorico do widget).
   const filtroFeedbackGeral = filtroFeedbackGeralReexibicao(id, uid, campanha.tipo_avaliacao_feedback)
+  const whereViz = { campanha_id: id, usuario_id: uid, tipo_evento: 'visualizacao' }
+  const whereConf = { campanha_id: id, usuario_id: uid }
+  const desc = { orderBy: { criado_em: 'desc' as const } }
+  const campos = { select: { criado_em: true, contexto: true } }
+  const dataViz = (ordenar: boolean) => ultimaPorRegra(chaveRegra,
+    () => prisma.eventoCampanha.findFirst({ where: whereViz, ...(ordenar && desc) }),
+    () => prisma.eventoCampanha.findMany({ where: whereViz, ...desc, ...campos }))
+  const dataConf = (ordenar: boolean) => ultimaPorRegra(chaveRegra,
+    () => prisma.confirmacaoLeitura.findFirst({ where: whereConf, ...(ordenar && desc) }),
+    () => prisma.confirmacaoLeitura.findMany({ where: whereConf, ...desc, ...campos }))
+  const dataFeedback = () => ultimaPorRegra(chaveRegra,
+    () => prisma.feedback.findFirst({ where: filtroFeedbackGeral, ...desc }),
+    () => prisma.feedback.findMany({ where: filtroFeedbackGeral, ...desc, ...campos }))
 
   if (policy === 'uma_vez_apos_visualizacao') {
-    const jaViu = await prisma.eventoCampanha.findFirst({ where: { campanha_id: id, usuario_id: uid, tipo_evento: 'visualizacao' } })
-    if (jaViu) return { status: 'bloqueado', motivo: 'ja_visualizou' }
+    if (await dataViz(false)) return { status: 'bloqueado', motivo: 'ja_visualizou' }
     if (campanha.exige_confirmacao_leitura) {
-      const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid } })
-      return jaConf ? { status: 'bloqueado', motivo: 'ja_confirmou' } : { status: 'liberado', motivo: 'nao_viu_nem_confirmou' }
+      return await dataConf(false) ? { status: 'bloqueado', motivo: 'ja_confirmou' } : { status: 'liberado', motivo: 'nao_viu_nem_confirmou' }
     }
-    const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } })
-    return uf ? { status: 'bloqueado', motivo: 'ja_respondeu' } : { status: 'liberado', motivo: 'nao_viu_nem_respondeu' }
+    return await dataFeedback() ? { status: 'bloqueado', motivo: 'ja_respondeu' } : { status: 'liberado', motivo: 'nao_viu_nem_respondeu' }
   }
 
   if (policy === 'ate_responder_ou_confirmar') {
     if (campanha.exige_confirmacao_leitura) {
-      const jaConf = await prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid } })
-      return jaConf ? { status: 'bloqueado', motivo: 'ja_confirmou' } : { status: 'liberado', motivo: 'nao_confirmou' }
+      return await dataConf(false) ? { status: 'bloqueado', motivo: 'ja_confirmou' } : { status: 'liberado', motivo: 'nao_confirmou' }
     }
-    const uf = await prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } })
-    return uf ? { status: 'bloqueado', motivo: 'ja_respondeu' } : { status: 'liberado', motivo: 'nao_respondeu' }
+    return await dataFeedback() ? { status: 'bloqueado', motivo: 'ja_respondeu' } : { status: 'liberado', motivo: 'nao_respondeu' }
   }
 
   if (policy === POLITICA_REEXIBIR_A_CADA_24H) {
     // Mesma decisão pura e mesmas fontes do gating real (widget.ts).
-    const resultado = avaliarPoliticaReexibicao(campanha, await buscarHistoricoReexibicao24h(campanha, uid), agora)
+    let historico
+    if (chaveRegra) {
+      const [ultimaVisualizacao, ultimoFeedback, ultimaConfirmacao, fechamentos] = await Promise.all([
+        dataViz(true), dataFeedback(), dataConf(true),
+        prisma.eventoCampanha.findMany({ where: { ...whereConf, tipo_evento: TIPO_EVENTO_FECHAMENTO_MANUAL }, ...desc, ...campos }),
+      ])
+      historico = { ultimaVisualizacao, ultimoFeedback, ultimaConfirmacao, ultimoFechamento: dataMaisRecentePorRegra(fechamentos, chaveRegra) }
+    } else {
+      historico = await buscarHistoricoReexibicao24h(campanha, uid)
+    }
+    const resultado = avaliarPoliticaReexibicao(campanha, historico, agora)
     return resultado.bloqueado
       ? { status: 'bloqueado', motivo: 'janela_24h', motivo24h: resultado.motivo }
       : { status: 'liberado', motivo: 'janela_24h_transcorrida' }
@@ -77,13 +108,9 @@ export async function decidirReexibicao(
     // reinicia com confirmação, resposta ou, sem nenhuma das duas, visualização — não com a interação mais recente.
     const dias = campanha.reexibir_apos_dias ?? campanha.intervalo_reexibicao_dias
     if (!dias || dias <= 0) return { status: 'aviso', motivo: 'dias_nao_definido' }
-    const [ultimaViz, ultimoFb, ultimaConf] = await Promise.all([
-      prisma.eventoCampanha.findFirst({ where: { campanha_id: id, usuario_id: uid, tipo_evento: 'visualizacao' }, orderBy: { criado_em: 'desc' } }),
-      prisma.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
-      prisma.confirmacaoLeitura.findFirst({ where: { campanha_id: id, usuario_id: uid }, orderBy: { criado_em: 'desc' } }),
-    ])
+    const [ultimaViz, ultimoFb, ultimaConf] = await Promise.all([dataViz(true), dataFeedback(), dataConf(true)])
     const fonte = fonteReferenciaReexibicao(campanha)
-    const referencia = (fonte === 'confirmacao' ? ultimaConf : fonte === 'feedback' ? ultimoFb : ultimaViz)?.criado_em
+    const referencia = fonte === 'confirmacao' ? ultimaConf : fonte === 'feedback' ? ultimoFb : ultimaViz
     const ultima = ultimaInteracaoEmDias([referencia], agora)
     if (!ultima) return { status: 'liberado', motivo: 'sem_interacao', fonte }
     return ultima.diasDesde < dias

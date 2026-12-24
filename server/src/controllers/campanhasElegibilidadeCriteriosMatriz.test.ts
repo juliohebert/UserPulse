@@ -59,12 +59,17 @@ async function executar(c: Cenario) {
   const chamadas: unknown[] = []
   const de = (w: any) => c.historico?.[w?.campanha_id] ?? {}
   const em = (d?: Date) => (d ? { criado_em: d } : null)
+  const lista = (d?: Date) => (d ? [{ criado_em: d, contexto: null }] : [])
   const respostas: Record<string, (a: any) => unknown> = {
     'campanha.findFirst': () => c.alvo ?? CAMP(),
     'campanha.findMany': () => c.rivais ?? [],
     'eventoCampanha.findFirst': a => em(a.where.tipo_evento === 'visualizacao' ? de(a.where).viz : de(a.where).fech),
     'feedback.findFirst': a => em(de(a.where).fb),
     'confirmacaoLeitura.findFirst': a => em(de(a.where).conf),
+    // caminho por regra (campanha multi-regra com regra casada): mesmas datas, como linhas sem __up_regra (legado)
+    'eventoCampanha.findMany': a => lista(a.where.tipo_evento === 'visualizacao' ? de(a.where).viz : de(a.where).fech),
+    'feedback.findMany': a => lista(de(a.where).fb),
+    'confirmacaoLeitura.findMany': a => lista(de(a.where).conf),
     // o evento de conclusão é filtrado por sistema/usuário/evento: identifica a campanha pela ordem das consultas
     'eventoUsuario.findMany': () => (c.rivais && c.historico?.c2?.eventos) || c.historico?.c1?.eventos || [],
   }
@@ -87,4 +92,6 @@ describe('testarElegibilidade: matriz dos critérios de contexto', () => {
   })
 })
 
-const GOLDEN = 'b6a31a6e288899ef809ebdc97f10a0095aa50094eb3ee7c10646e7fef1e25457'
+// ELG-003: delta deliberado sobre b6a31a6e…: (1) 'apos_evento' sem evento passa a bloquear (1 cenário); (2) os 13 cenários de campanha
+// multi-regra com usuário consultam o histórico por regra (findMany em vez de findFirst), com os mesmos resultados.
+const GOLDEN = 'effc7f0ebd27048826a42c315d58006b655da4839fa5535312857f9620ad4485'
