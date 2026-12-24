@@ -332,7 +332,8 @@ const GOLDEN: Record<string, string> = {
   registrarFeedback: '0c5e8e767ae2bf31949b954b72275de2d72e8f968a5dca29333abebb2d9127ba',
   registrarUtilidadeDestaque: 'cef9f26c05f516fecd43728b37ffac3b6297a643e71375a58529b44036791514',
   registrarConclusaoEvento: '0c34acef096abbc4bd9f1f7ba063bcdf9ada6b146d398d44e487c096cc51501d',
-  registrarEventoUsuario: '92850ad560723aed4c060ae24937b7e1467f7c4a9a0b9cb39e5793acf7dfc5b5',
+  // EVT-01: o where do findFirst de dedup ganhou perfil/usuario_tipo/estado (hash anterior: 92850ad5…); status e corpo idênticos.
+  registrarEventoUsuario: '7c99c454f540c89415bda25e9e61113f9891595b93b0b2fdc25d238d78560014',
   buscarTour: '79f6b8f2564f9682c729c5111aa30966c78c7ca7827cb76e6465c09d83a3832f',
   buscarTourCandidatos: '4c94e4c627fb0fc6c71f10356ad93caff8c4a5a9953cfb8c16f9c035f576b1c9',
   buscarAparencia: '13bdb1867ec188ce48b7be27474023ca060f92486b56c48f31d960db817cbdba',
