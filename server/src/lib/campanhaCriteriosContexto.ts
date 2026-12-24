@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { normalizarDominio } from './dominio'
 import { matchesUrlContem } from './campanhaElegibilidadeRegras'
+import type { SegCtx } from './segmentacao'
 
 // Critérios de contexto da simulação de elegibilidade (REF-014): status, vigência, sistema, tela/URL, gatilho e
 // segmentação. Funções puras: recebem a campanha, o pedido e o instante atual, e devolvem os critérios NA ORDEM de
@@ -42,8 +43,21 @@ export function formatarDataBR(d: Date): string {
   return d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
 }
 
+// Contexto de segmentação do pedido (valores normalizados, '' = não informado). Serve de SegCtx para passaSegmentacao.
+export function contextoSegmentacao(entrada: EntradaContexto): Required<SegCtx> {
+  const { cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio } = entrada
+  return {
+    cliente_id: cliente_id ? String(cliente_id).trim() : '',
+    unidade_id: unidade_id ? String(unidade_id).trim() : '',
+    perfil: perfil ? String(perfil).trim() : '',
+    usuario_tipo: usuario_tipo ? String(usuario_tipo).trim() : '',
+    estado: estado ? String(estado).trim() : '',
+    dominio: dominio ? normalizarDominio(String(dominio)) : '',
+  }
+}
+
 export function avaliarCriteriosContexto(campanha: CampanhaComRegras, entrada: EntradaContexto, agora: Date): CriterioAvaliado[] {
-  const { sistema, tela, url, evento, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio } = entrada
+  const { sistema, tela, url, evento } = entrada
   const avaliados: CriterioAvaliado[] = []
 
   function block(nome: string, motivo: string, detalhe?: string) {
@@ -136,14 +150,7 @@ export function avaliarCriteriosContexto(campanha: CampanhaComRegras, entrada: E
   }
 
   // 6. Segmentação por contexto
-  const ctx = {
-    cliente_id: cliente_id ? String(cliente_id).trim() : '',
-    unidade_id: unidade_id ? String(unidade_id).trim() : '',
-    perfil: perfil ? String(perfil).trim() : '',
-    usuario_tipo: usuario_tipo ? String(usuario_tipo).trim() : '',
-    estado: estado ? String(estado).trim() : '',
-    dominio: dominio ? normalizarDominio(String(dominio)) : '',
-  }
+  const ctx = contextoSegmentacao(entrada)
   ;[
     { lista: campanha.segmentar_cliente_ids, valor: ctx.cliente_id, nome: 'Segmentação — cliente', chave: 'cliente_id', ci: false },
     { lista: campanha.segmentar_unidade_ids, valor: ctx.unidade_id, nome: 'Segmentação — unidade', chave: 'unidade_id', ci: false },

@@ -321,6 +321,6 @@ const GOLDEN: Record<string, string> = {
   duplicar: 'bcb96aa555867605b20e4d0d76da45a67e2a1f15f94e78ab3b801e4edd4db654',
   encerrar: '178d102952fca0570544c8aa9cef87c345ae0f44895d7a4147d4134d4a6866e0',
   remover: '8a8d104caa26e9ac5b7f50a090cbcc7eabebe4ceab845ac240cb359b2c67c6a4',
-  testarElegibilidade: 'd5dd238e7279d6ab84deef75f45068bf05de0729b4f7afab5de4f5735afa50c5',
+  testarElegibilidade: 'd42cf8ec229931008eeda07f78d57cf4f58b929e22c498c07caba3fccbc93956',
 }
 const GOLDEN_PURAS = 'e946f2c21ea251a765ff44d344362ee083975b2e63f2a253f69ca1f3cedafd9b'

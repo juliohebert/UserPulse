@@ -1,7 +1,7 @@
 import prisma from './prisma'
 import { POLITICA_REEXIBIR_A_CADA_24H } from './reexibicao'
 import { decidirReexibicao } from './campanhaReexibicaoDecisao'
-import { avaliarCriteriosContexto, formatarDataBR, type Criterio } from './campanhaCriteriosContexto'
+import { avaliarCriteriosContexto, contextoSegmentacao, formatarDataBR, type Criterio } from './campanhaCriteriosContexto'
 import { isAlwaysShowUser } from './usuarioValidacao'
 import { encontrarCampanhaConcorrente, type CampanhaConcorrente } from './campanhaConcorrencia'
 import { eventoConclusaoCompativel, ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
@@ -72,6 +72,8 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
   }[policy] ?? policy
 
   const NOME_POLITICA = 'Política de reexibição'
+  // Âncora da contagem de "reexibir após X dias" (mesma do widget): confirmação > resposta > visualização.
+  const ROTULO_FONTE = { confirmacao: 'confirmação', feedback: 'resposta', visualizacao: 'visualização' }
   if (!uid) {
     ok(NOME_POLITICA, `Política: ${labelPolitica}. Nenhum usuário informado — verificação de histórico ignorada.`)
   } else if (alwaysShow) {
@@ -86,11 +88,11 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
       case 'ja_respondeu': block(NOME_POLITICA, `Usuário "${uid}" já respondeu esta campanha.`, pol); break
       case 'janela_24h': block(NOME_POLITICA, `Usuário "${uid}": ${d.motivo24h}`, pol); break
       case 'intervalo_em_curso': {
-        const { dias, diasDesde, maisRecente } = d.intervalo
+        const { dias, diasDesde, maisRecente, fonte } = d.intervalo
         block(
           NOME_POLITICA,
           `Usuário só poderá visualizar novamente após ${fmtDate(new Date(maisRecente.getTime() + dias * 86400000))}.`,
-          `Última interação há ${diasDesde} dia(s). Faltam ${dias - diasDesde} dia(s). ${pol}.`
+          `Última ${ROTULO_FONTE[fonte]} há ${diasDesde} dia(s). Faltam ${dias - diasDesde} dia(s). ${pol}.`
         )
         break
       }
@@ -99,8 +101,8 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
       case 'nao_confirmou': ok(NOME_POLITICA, `Usuário "${uid}" ainda não confirmou leitura. A campanha pode reaparecer. ${pol}.`); break
       case 'nao_respondeu': ok(NOME_POLITICA, `Usuário "${uid}" ainda não respondeu. A campanha pode reaparecer. ${pol}.`); break
       case 'janela_24h_transcorrida': ok(NOME_POLITICA, `Usuário "${uid}" pode ver a campanha (24h desde o último fechamento/exibição já transcorridas ou sem histórico). ${pol}.`); break
-      case 'sem_interacao': ok(NOME_POLITICA, `Usuário "${uid}" nunca interagiu com esta campanha. ${pol}.`); break
-      case 'intervalo_transcorrido': ok(NOME_POLITICA, `Última interação há ${d.intervalo!.diasDesde} dia(s). Intervalo de ${d.intervalo!.dias} dias já transcorreu. ${pol}.`); break
+      case 'sem_interacao': ok(NOME_POLITICA, `Usuário "${uid}" não tem ${ROTULO_FONTE[d.fonte!]} registrada nesta campanha. ${pol}.`); break
+      case 'intervalo_transcorrido': ok(NOME_POLITICA, `Última ${ROTULO_FONTE[d.fonte!]} há ${d.intervalo!.diasDesde} dia(s). Intervalo de ${d.intervalo!.dias} dias já transcorreu. ${pol}.`); break
       case 'dias_nao_definido': warn(NOME_POLITICA, `Política "${labelPolitica}" configurada mas sem número de dias definido.`); break
     }
   }
@@ -111,7 +113,7 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
       ok('Evento de conclusão', `Evento "${campanha.evento_conclusao}" configurado. Nenhum usuário informado — verificação ignorada.`)
     } else {
       const evList = await prisma.eventoUsuario.findMany({
-        where: { sistema: campanha.sistema, usuario_id: uid, evento: campanha.evento_conclusao },
+        where: { tenant_id: tenantId, sistema: campanha.sistema, usuario_id: uid, evento: campanha.evento_conclusao },
         orderBy: { criado_em: 'desc' },
       })
       let conclusaoEm: Date | null = null
@@ -132,7 +134,7 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
   let campanhaConcorrente: CampanhaConcorrente | null = null
 
   if (elegivel) {
-    campanhaConcorrente = await encontrarCampanhaConcorrente(id, { campanha, gatilho, tela, url, uid, alwaysShow, agora })
+    campanhaConcorrente = await encontrarCampanhaConcorrente(id, { campanha, gatilho, tela, url, uid, alwaysShow, agora, contexto: contextoSegmentacao(entrada) })
 
     if (campanhaConcorrente) {
       warn('Prioridade', `A campanha "${campanhaConcorrente.nome_interno}" (prioridade ${campanhaConcorrente.prioridade}) será exibida primeiro. Esta campanha não seria a primeira exibida nesta visita.`)

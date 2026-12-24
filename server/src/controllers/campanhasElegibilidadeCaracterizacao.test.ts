@@ -127,4 +127,4 @@ describe('testarElegibilidade: concorrentes e reservas', () => {
   })
 })
 
-const GOLDEN = '9e7edcf6a77a52a7c01e0bd735391d3d971fa5e6cbd724e246aad9a30322cfbb'
+const GOLDEN = 'cc192823efb4377516ed17adc9264d869d8eaa2dd7696d61df55c1068168251e'

@@ -1,6 +1,7 @@
 import prisma from './prisma'
 import { decidirReexibicao } from './campanhaReexibicaoDecisao'
 import { eventoConclusaoCompativel, matchesUrlContem } from './campanhaElegibilidadeRegras'
+import { passaSegmentacao, type SegCtx } from './segmentacao'
 
 // Disputa por prioridade na simulação de elegibilidade (REF-012; extraída de campanhaElegibilidade). Só leitura.
 // Mantém exatamente a ordem original: uma consulta de candidatas, filtro por regra, e então cada concorrente que
@@ -25,6 +26,7 @@ export interface EntradaConcorrencia {
   uid: string
   alwaysShow: boolean
   agora: Date
+  contexto: SegCtx // contexto de segmentação do pedido (contextoSegmentacao)
 }
 
 function buscarCandidatas(id: string, e: EntradaConcorrencia, telaStr: string | null) {
@@ -48,8 +50,9 @@ function buscarCandidatas(id: string, e: EntradaConcorrencia, telaStr: string | 
   return prisma.campanha.findMany({
     where: {
       tenant_id: campanha.tenant_id,
-      ativo: true,
-      sistema: campanha.sistema,
+      // Mesmos critérios do widget público (buscarCandidatas): status ATIVA e sistema sem diferenciar caixa.
+      status: 'ATIVA' as const,
+      sistema: { equals: campanha.sistema, mode: 'insensitive' as const },
       id: { not: id },
       // Múltiplas telas/URLs: concorre quem tiver QUALQUER regra compatível.
       regras: { some: { OR: modoFiltros } },
@@ -69,7 +72,7 @@ async function concorrenteBloqueada(c: CampanhaComRegras, uid: string, alwaysSho
   // Conclusao check — applies even to always-show users
   if (uid && c.encerrar_apos_evento && c.evento_conclusao) {
     const evConc = await prisma.eventoUsuario.findMany({
-      where: { sistema: c.sistema, usuario_id: uid, evento: c.evento_conclusao },
+      where: { tenant_id: c.tenant_id, sistema: c.sistema, usuario_id: uid, evento: c.evento_conclusao },
       orderBy: { criado_em: 'desc' },
     })
     const concluido = evConc.some(ev => eventoConclusaoCompativel(c, ev))
@@ -92,6 +95,8 @@ export async function encontrarCampanhaConcorrente(id: string, e: EntradaConcorr
   // Filter by mode match (same OR-entre-regras logic as widget.js checkMode)
   const urlInf2 = url ? String(url).trim() : ''
   const competidores = candidatos.filter(c => {
+    // Segmentação como no widget: concorrente que não alcança este contexto não disputa a exibição.
+    if (!passaSegmentacao(c, e.contexto)) return false
     const regrasC = c.regras.length > 0
       ? c.regras
       : [{ modo_identificacao: c.modo_identificacao || 'sistema_tela', tela: c.tela, url_contem: c.url_contem, data_cy: c.data_cy }]

@@ -220,6 +220,6 @@ const GOLDEN = {
     buscarCampanha: '8a164d11072897cf56bc26612c96b7425d2b31cf9a8b9d79451d094463f71692',
     buscarCandidatas: 'c30e08e396a219c115421bb11a0f52a407c74078e16145d3a5815d681679be75',
     registrarFeedback: '5538d7cb03a0075f5cca3c1f89bcd9a2db6e8de653b2e55b2bf16e3fae4667a0',
-    testarElegibilidade: '808b260cea09b80e64aea2b2b3d80d7bf02e69823ad4c706762d51301ce2015e',
+    testarElegibilidade: 'd376d092f1d617ab3e730aec918ccf75eb0119eded1080e9b3d85a1ae7666f19',
   } as Record<string, string>,
 }
