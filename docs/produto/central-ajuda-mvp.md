@@ -1,6 +1,6 @@
 # Central de Ajuda — MVP (HELP-01..06)
 
-Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementados. HELP-04 (backend do catálogo) implementado; HELP-05..06 ainda não existem. Nada ativado, sem custo e sem integração de terceiros.
+Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementados. HELP-04 (backend do catálogo) implementado; HELP-05 (abas no widget) implementado; HELP-06 ainda não existe. Nada ativado, sem custo e sem integração de terceiros.
 
 ## Arquitetura (decisões)
 
@@ -39,10 +39,19 @@ Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementa
 - **ATENÇÃO — catálogo PÚBLICO:** acessível por `public_key`; nunca colocar informação privada, chaves, tokens ou links assinados nos conteúdos.
 - **Prova:** `lib/conteudoAjuda.test.ts` (regras: URL, texto simples, estados, projeção pública, cursor) e `lib/conteudoAjuda.pgitest.test.ts` (PG descartável: FK/tenancy, 404 cruzado, publicação, gate público, paginação > 50). Sem widget/UI (HELP-05/06).
 
+## HELP-05 (feito) — abas da Central no widget
+
+- **Só no modo CENTRAL confirmado** e fora de preview (`centralAbasAtivas`); legado/preview mantêm o painel de sempre. Reaproveita o painel/fila/coordenador existentes; o clique do ícone/FAB abre o painel mesmo SEM jornadas (estado vazio + abas).
+- **Abas:** Jornadas (padrão; fluxo de pacote/etapa e tour manual inalterados, sem `botao_ajuda`), Documentações e Novidades. As abas somem dentro de um pacote (navegação preservada).
+- **Catálogo sob demanda:** nenhuma requisição ao abrir, navegar ou trocar contexto; só ao escolher a aba: `GET /api/widget/ajuda/conteudos?sistema&tipo&public_key[&cursor]` (sem `usuario_id`). Uma página ≤ 50 por vez, "Próxima página" e "Voltar ao início" sob clique (memória O(1): só a página atual, o cursor da próxima e o índice; sem pilha nem limite de páginas; os controles aparecem mesmo em página vazia com próximo cursor). Novidades mostram "Publicado em dd/mm/aaaa" quando a data é válida. Estados: carregando, erro com "Tentar novamente", vazio.
+- **Concorrência:** um pedido por vez, reaproveitando controller/timer/geração do clique da Central (`centralInvalidarClique`): trocar aba, fechar o painel, mudar de contexto (`presentationNovoContexto`) ou reiniciar abortam/invalidam o pedido; resposta tardia é descartada; timeout de 10 s vira erro com retry. Cache só durante a sessão do painel (zerado ao fechar/navegar/reiniciar). Mudança real de contexto/SPA fecha o painel central, limpa jornadas e catálogo anteriores sem nova consulta e libera o coordenador só se o item ativo for o próprio painel. Clique no ícone com o painel já aberto apenas foca (sem consulta nem item duplicado).
+- **Segurança/semântica:** conteúdo sempre com `escapeHtml`; link só com URL https validada (`urlExternaHttpsSegura`), `target="_blank" rel="noopener noreferrer"`, sem parâmetros/ids acrescentados. Documento/novidade nunca é etapa nem evento de jornada e não toca NPS.
+- **Prova:** `widgetCentralAjuda.test.ts` (VM): abre sem jornadas, lazy/isolamento, paginação sem acumular, invalidação por aba/contexto/fechar, timeout/retry, nenhum evento de jornada por link.
+
 ## Checklist
 
 - [x] HELP-02 URL HTTPS segura (backend + defesa no widget)
 - [x] HELP-03 Central opt-in: chave no `/aparencia`, abertura lazy (`abrirCentral`), `help_selector` opcional, fallback FAB, zero fetch de navegação com a Central nova
 - [x] HELP-04 Conteúdo reutilizável: modelo tipado DOCUMENTACAO/NOVIDADE (migration aditiva), CRUD admin com RBAC existente, endpoint público paginado lazy por tenant (só backend)
-- [ ] HELP-05 Abas da Central: jornadas (reuso do motor de tour manual), documentação e novidades; sem alterar progresso histórico
+- [x] HELP-05 Abas da Central: jornadas (reuso do motor de tour manual), documentação e novidades; sem alterar progresso histórico
 - [ ] HELP-06 Admin da Central e documentação de integração (aviso: catálogo público; sem credenciais/conteúdo privado)
