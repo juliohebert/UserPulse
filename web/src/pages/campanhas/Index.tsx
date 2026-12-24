@@ -208,11 +208,12 @@ function CampanhaCard({
       <div onClick={e => e.stopPropagation()} className="flex flex-wrap gap-1 mt-3 pt-3 border-t border-outline-variant/20 [&>button]:flex-1 [&>button]:min-w-[64px]">
         <button
           onClick={() => navigate(`/campanhas/${c.id}/preview`)}
-          aria-label={`Abrir preview de ${c.nome_interno}`}
+          aria-label={`Abrir prévia e teste de elegibilidade de ${c.nome_interno}`}
+          title="Prévia e teste de elegibilidade"
           className={`${actionBtn} text-on-surface-variant hover:text-primary hover:bg-primary-fixed`}
         >
           <span className="material-symbols-outlined text-[20px]">visibility</span>
-          <span className="text-[9px] font-semibold leading-none">Preview</span>
+          <span className="text-[9px] font-semibold leading-none">Prévia e teste</span>
         </button>
         <button
           onClick={() => navigate(`/campanhas/${c.id}/dashboard`)}
@@ -910,9 +911,9 @@ export function CampanhasIndex() {
                             <td className="px-4 py-4 align-middle text-right" onClick={e => e.stopPropagation()}>
                               <div className="flex items-center justify-end gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
                               <TooltipIconButton
-                                label="Preview"
+                                label="Prévia e teste de elegibilidade"
                                 onClick={() => navigate(`/campanhas/${c.id}/preview`)}
-                                ariaLabel={`Abrir preview de ${c.nome_interno}`}
+                                ariaLabel={`Abrir prévia e teste de elegibilidade de ${c.nome_interno}`}
                                 className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary-fixed rounded-full transition-all"
                               >
                                 <span className="material-symbols-outlined text-[18px]">visibility</span>

@@ -825,6 +825,19 @@ export function CampanhaPreview() {
                       : 'A campanha não seria exibida.'}
                 </p>
                 <p className="text-body-sm text-on-surface-variant mt-0.5">{eligResult.motivo}</p>
+                {!eligResult.elegivel && (
+                  <p className="text-body-sm text-on-surface-variant mt-1">
+                    Confira o motivo e os critérios bloqueados. Se necessário, revise a configuração da campanha.
+                    {podeEscrever && (
+                      <>
+                        {' '}
+                        <button type="button" onClick={() => navigate(rotaEditarCampanha(campanha))} className="text-primary font-semibold hover:underline">
+                          Editar campanha
+                        </button>
+                      </>
+                    )}
+                  </p>
+                )}
               </div>
             </div>
 
