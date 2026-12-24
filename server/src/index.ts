@@ -22,6 +22,7 @@ import { requireAdminAuth } from './middleware/requireAdminAuth'
 import { requireSuperAdmin } from './middleware/requireSuperAdmin'
 import { requireAcessoOperacional } from './middleware/requireAcessoOperacional'
 import { getSessionSecret } from './lib/auth'
+import { middlewareMetricasWidgetSeAtivo } from './lib/metricasWidget'
 import { resolverWidgetVersion, lerWidgetVersionDoArquivo, injetarVersaoNoLoader } from './lib/widgetVersion'
 import { iniciarSchedulerAlertasTrial } from './services/trialAlertasScheduler'
 import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
@@ -84,6 +85,11 @@ const corsAdmin = cors({ origin: adminOrigins, credentials: true })
 
 // Widget é embarcado em sites de clientes (origem desconhecida) → sempre aberto.
 const corsWidget = cors()
+
+// OBS-001 — métricas agregadas do /api/widget (opt-in via WIDGET_METRICAS; desligado = nada montado). Antes do
+// express.json() para também enxergar respostas do próprio parser (ex.: 413). Só observa; ver docs/operacao/metricas-widget.md.
+const metricasWidget = middlewareMetricasWidgetSeAtivo(process.env)
+if (metricasWidget) app.use('/api/widget', metricasWidget)
 
 app.use(express.json())
 app.use(cookieParser())
