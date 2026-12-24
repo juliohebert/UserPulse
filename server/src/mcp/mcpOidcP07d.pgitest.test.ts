@@ -7,7 +7,11 @@
  * Tudo sintético; sem IdP externo; sem ChatGPT/Claude (cliente real = P07e).
  */
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
@@ -54,6 +58,7 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
   let privJwk: any
   let falhaStore = false
   const diags: unknown[] = []
+  const eventosTool: Array<{ tool: string; resultado: string }> = [] // eventos reais do handler (hook onTool)
   const grants = () => pA.mcpOidcArtefato.count({ where: { model_nome: 'Grant' } })
 
   async function req(jar: Jar, alvo: string, init: RequestInit & { headers?: Record<string, string> } = {}) {
@@ -162,6 +167,7 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
       limitadorConcorrencia: criarLimitadorConcorrencia({ global: 64, porChave: 16 }),
       authorizationServers: [ISSUER], scopesSuportados: ESC, hostsPermitidos: ['127.0.0.1', 'localhost'], originsPermitidas: [],
       limitePorPrincipal: criarRateLimiter({ limite: 1000, janelaMs: 60_000 }), limitePorOrigemRede: criarRateLimiter({ limite: 100_000, janelaMs: 60_000 }),
+      onTool: (e) => eventosTool.push({ tool: e.tool, resultado: e.resultado }),
     })
     app.all('/mcp', (req, res) => { void handler(req, res) }) // app.all não remove o prefixo: o handler vê "/mcp"
   })
@@ -223,6 +229,48 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
     const novo = await autorizar('aP7dA1')
     assert.notEqual(claims(novo).grant_id, claims(velho).grant_id)
     assert.equal((await chamar(velho, 'listar_campanhas')).status, 401); assert.equal((await chamar(novo, 'listar_campanhas')).status, 200)
+  })
+
+  // P07e — OPCIONAL (MCP_PILOTO_CLAUDE=1; binário em MCP_PILOTO_CLAUDE_BIN, padrão `claude`): Claude Code REAL (subprocesso)
+  // consumindo este MCP local com o JWT emitido pelo fluxo OAuth real P07c/d. IMPORTANTE: a autenticação OAuth (cookie
+  // sintético assinado, consentimento, PKCE, troca do code) é feita pelo HARNESS; o Claude NÃO faz OAuth interativo — recebe
+  // só o token temporário (300 s) por config 0600 em diretório temporário, sem configuração global. Uma única chamada Claude.
+  test('P07e: Claude Code real lista só as campanhas do tenant A com token do provider; após revogar o grant o MESMO token dá 401', {
+    skip: process.env.MCP_PILOTO_CLAUDE !== '1' && 'MCP_PILOTO_CLAUDE=1 não definido',
+  }, async () => {
+    assert.ok(ORIGEM.startsWith('http://127.0.0.1:'), 'somente loopback')
+    const { revogarGrantOidcProprio } = await import('../services/mcpOidcGrantService')
+    const token = await autorizar('aP7dA1', 'userpulse:connection:read userpulse:campaigns:read')
+    const bin = process.env.MCP_PILOTO_CLAUDE_BIN || 'claude'
+    const dir = await mkdtemp(join(tmpdir(), 'up-claude-'))
+    const cfg = join(dir, 'mcp.json')
+    let stderrComTexto = false; let falhaSpawn = false; let saidaNaoJson = false; let saida = '' // diagnóstico só por flags: nunca texto do CLI
+    try {
+      await writeFile(cfg, JSON.stringify({ mcpServers: { userpulse_piloto: { type: 'http', url: RECURSO, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600 })
+      await chmod(cfg, 0o600)
+      const antes = eventosTool.length
+      const prompt = 'Chame a ferramenta mcp__userpulse_piloto__listar_campanhas uma única vez e responda somente com os campaign_id retornados, um por linha.'
+      const args = ['--print', prompt, '--no-session-persistence', '--restricted', '--strict-mcp-config', '--mcp-config', cfg, '--tools', '',
+        '--allowedTools', 'mcp__userpulse_piloto__listar_campanhas', '--output-format', 'json']
+      const codigo = await new Promise<number | null>((ok) => {
+        const p = spawn(bin, args, { cwd: dir, env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 180_000 })
+        p.stdout.on('data', (d) => { saida += d.toString() })
+        p.stderr.on('data', () => { stderrComTexto = true })
+        p.on('error', () => { falhaSpawn = true; ok(null) })
+        p.on('close', (c) => ok(c))
+      })
+      const novos = eventosTool.slice(antes)
+      let texto = ''
+      try { texto = String(JSON.parse(saida)?.result ?? '') } catch { saidaNaoJson = true }
+      const ok = codigo === 0 && novos.some((e) => e.tool === 'listar_campanhas' && e.resultado === 'ok')
+        && texto.includes(CA1) && texto.includes(CA2) && !texto.includes(CB1)
+      if (!ok) assert.fail(`Claude CLI: exit=${codigo}, eventos onTool=${JSON.stringify(novos)}, ids tenantA=${texto.includes(CA1) && texto.includes(CA2)}, vazou tenantB=${texto.includes(CB1)}, falhaSpawn=${falhaSpawn}, stderrComTexto=${stderrComTexto}, saidaNaoJson=${saidaNaoJson}`)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+    // revoga o grant do dono e prova, por HTTP direto (sem nova chamada Claude), que o MESMO token não vale mais
+    assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dA1' }, claims(token).grant_id), 'revogado')
+    assert.equal((await chamar(token, 'listar_campanhas')).status, 401)
   })
 
   test('falha do store de grant → 503 (fail-closed, sem dados); volta ao normal quando o store volta', async () => {
