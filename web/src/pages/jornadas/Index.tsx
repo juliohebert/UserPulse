@@ -289,6 +289,10 @@ export function JornadasIndex() {
             <div className="min-w-0">
               <h3 className="text-title-lg font-bold text-on-surface">Jornadas</h3>
             </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button onClick={() => navigate('/jornadas/central-ajuda')} variant="secondary" size="lg" iconLeft={<span className="material-symbols-outlined text-[18px]">help</span>}>
+              Central de Ajuda
+            </Button>
             {podeEscrever && (
               <Button
                 onClick={() => {
@@ -306,6 +310,7 @@ export function JornadasIndex() {
                 Nova Jornada
               </Button>
             )}
+            </div>
           </div>
 
           {!loading && !error && (

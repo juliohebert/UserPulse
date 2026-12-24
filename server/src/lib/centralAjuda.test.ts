@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { centralAjudaDoSistema, centralAjudaExposta } from './centralAjuda'
+import { centralAjudaDoSistema, centralAjudaExposta, validarOptInCentral } from './centralAjuda'
 
 // HELP-03 — a Central nova só é exposta com rollout global ligado E opt-in persistente explícito.
 const anterior = process.env.CENTRAL_AJUDA_ENABLED
@@ -19,9 +19,17 @@ test('rollout ligado: só opt-in === true expõe; ausente/false/nulo preservam o
   for (const v of [false, null, undefined]) assert.equal(centralAjudaExposta(v), false)
 })
 
-test('HELP-04: só sistema cadastrado e ativo (soft delete = ativo:false nega)', () => {
+test('HELP-06: opt-in é do Sistema — só cadastrado, ativo e com central_ajuda=true (soft delete nega); flag global manda', () => {
   process.env.CENTRAL_AJUDA_ENABLED = 'true'
-  assert.equal(centralAjudaDoSistema({ ativo: true }, true), true)
-  for (const s of [{ ativo: false }, null, undefined]) assert.equal(centralAjudaDoSistema(s, true), false)
-  assert.equal(centralAjudaDoSistema({ ativo: true }, false), false)
+  assert.equal(centralAjudaDoSistema({ ativo: true, central_ajuda: true }), true)
+  for (const s of [{ ativo: false, central_ajuda: true }, { ativo: true, central_ajuda: false }, null, undefined]) assert.equal(centralAjudaDoSistema(s), false)
+  delete process.env.CENTRAL_AJUDA_ENABLED
+  assert.equal(centralAjudaDoSistema({ ativo: true, central_ajuda: true }), false)
+})
+
+test('HELP-06: configuração exige booleano estrito; ligar exige sistema ativo, desligar sempre pode', () => {
+  for (const corpo of [undefined, null, [], {}, { central_ajuda: 'true' }, { central_ajuda: 1 }, { central_ajuda: null }]) assert.ok('erro' in validarOptInCentral(corpo, true), JSON.stringify(corpo))
+  assert.deepEqual(validarOptInCentral({ central_ajuda: true }, true), { valor: true })
+  assert.ok('erro' in validarOptInCentral({ central_ajuda: true }, false))
+  assert.deepEqual(validarOptInCentral({ central_ajuda: false }, false), { valor: false })
 })

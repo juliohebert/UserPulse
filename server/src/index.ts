@@ -13,6 +13,7 @@ import catalogoTelasRouter from './routes/catalogoTelas'
 import toursRouter from './routes/tours'
 import jornadasRouter from './routes/jornadas'
 import conteudosAjudaRouter from './routes/conteudosAjuda'
+import centralAjudaConfigRouter from './routes/centralAjudaConfig'
 import aparenciaWidgetRouter from './routes/aparenciaWidget'
 import authRouter from './routes/auth'
 import adminTenantsRouter from './routes/adminTenants'
@@ -146,6 +147,7 @@ app.use('/api/catalogo-telas', corsAdmin, requireAdminAuth, requireAcessoOperaci
 app.use('/api/tours', corsAdmin, requireAdminAuth, requireAcessoOperacional, toursRouter)
 app.use('/api/jornadas', corsAdmin, requireAdminAuth, requireAcessoOperacional, jornadasRouter)
 app.use('/api/ajuda/conteudos', corsAdmin, requireAdminAuth, requireAcessoOperacional, conteudosAjudaRouter)
+app.use('/api/ajuda', corsAdmin, requireAdminAuth, requireAcessoOperacional, centralAjudaConfigRouter)
 app.use('/api/aparencia-widget', corsAdmin, requireAdminAuth, requireAcessoOperacional, aparenciaWidgetRouter)
 app.use('/api/widget', corsWidget, widgetRouter)
 app.use('/api/dashboard', corsAdmin, requireAdminAuth, requireAcessoOperacional, dashboardRouter)
