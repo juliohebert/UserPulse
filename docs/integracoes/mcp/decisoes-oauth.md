@@ -60,6 +60,15 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 - Revogação de vínculo é futura: exigirá API de escrita própria (status `REVOGADO` + `revogado_em`, transacional, sem regravar `ATIVO`). Os adapters só leem; o banco hoje NÃO impede um UPDATE direto de `REVOGADO` → `ATIVO`, então a garantia de não reativação depende dessa API futura (ou de trigger, não incluído).
 - Limitação: o isolamento entre tenants na escrita de revogação SUBJECT/JTI também fica para essa API.
 
+### Nota P04 (serviço de vínculo próprio/revogação, sem rota montada)
+
+- `services/mcpVinculoService.ts` (regras), `services/mcpVinculoPrismaRepository.ts` (persistência, transação com `updateMany` condicional + SUBJECT idempotente). Não há rota, UI nem IdP; o principal (admin + id da sessão) deve vir do middleware de sessão, nunca do corpo.
+- `state`/nonce: aleatório, só o hash é guardado, uso único, preso a admin + sessão, expira (5 min). A prova externa entra por porta `VerificadorProvaIdentidade` SEM implementação de produção (depende do IdP, ainda não escolhido).
+- O store de `state` também é só porta: a implementação em memória existe apenas nos testes (single-process). Produção multi-réplica exige store persistente (schema novo, decisão pendente).
+- Vincular exige `AdminUser` ativo com role ADMIN (EDITOR/VIEWER/SUPER_ADMIN negados no piloto). A sessão virá de middleware futuro, ainda não montado.
+- Revogação: ADMIN ativo do mesmo tenant ou o próprio dono (que ainda revoga após perder o papel, desde que ativo); outro tenant responde `nao_encontrado`. Re-vínculo do mesmo `(iss, sub)` sempre negado.
+- Testado só com identidades/tokens sintéticos e PG descartável (`src/mcp/mcpVinculoE2e.pgitest.test.ts`); nada valida OAuth real nem ChatGPT.
+
 ## 7. Critérios de aceite
 
 - Token com `typ`, `iss`, `aud`, `exp`/`nbf`/`iat`, `client_id` ou `scope` inválidos → 401/403 (já coberto; manter).
