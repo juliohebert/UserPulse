@@ -15,5 +15,9 @@ export interface VinculoIdentidadeStore {
 
 export interface RevogacaoStore {
   /** true se o grant/token (issuer+sub, jti ou client) foi revogado. */
-  estaRevogado(args: { issuer: string; subject: string; jti: string | null; clientId: string }): Promise<boolean>
+  estaRevogado(args: {
+    issuer: string; subject: string; jti: string | null; clientId: string
+    /** Só no modo próprio (P07d): Grant vivo e escopos do token. Ausentes no modo legado (contrato inalterado). */
+    grantId?: string; scopes?: string[]
+  }): Promise<boolean>
 }
