@@ -96,7 +96,8 @@ export function avaliarCriteriosContexto(campanha: CampanhaComRegras, entrada: E
   const sistemaInf = sistema ? String(sistema).trim() : ''
   if (!sistemaInf) {
     warn('Sistema', `Nenhum sistema informado. A campanha é para "${campanha.sistema}".`)
-  } else if (campanha.sistema !== sistemaInf) {
+  } else if (campanha.sistema.toLowerCase() !== sistemaInf.toLowerCase()) {
+    // Sem diferenciar caixa, como o widget público (buscarCandidatas: sistema `equals` + `mode: insensitive`).
     block('Sistema', `Sistema "${sistemaInf}" não corresponde ao configurado "${campanha.sistema}".`)
   } else {
     ok('Sistema', campanha.sistema)

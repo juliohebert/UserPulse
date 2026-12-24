@@ -856,6 +856,11 @@ export function CampanhaPreview() {
               </ul>
             </div>
 
+            <p className="text-label-md text-on-surface-variant bg-surface-container-low rounded-xl px-4 py-2.5 flex items-start gap-2">
+              <span className="material-symbols-outlined text-[16px] mt-0.5 shrink-0">info</span>
+              <span>Esta simulação não verifica seletores <code className="bg-surface-container px-1 rounded text-[12px]">data-cy</code> (dependem do DOM do sistema integrado), campanhas concorrentes por <code className="bg-surface-container px-1 rounded text-[12px]">data-cy</code>, a fila de tours e jornadas nem o histórico por regra de exibição. O resultado é uma estimativa e não garante a exibição real.</span>
+            </p>
+
             {/* Campanha concorrente */}
             {eligResult.campanha_concorrente && (
               <div className="rounded-xl border border-[#ffe082] bg-[#fff8e1] p-4">
