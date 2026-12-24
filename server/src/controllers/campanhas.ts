@@ -28,7 +28,7 @@ import {
   CampanhaGrupoInput, RegraGrupoInput,
 } from '../lib/campanhaReordenacao'
 import { gerarSlugBase, slugUnico } from '../lib/campanhaSlug'
-import { cadastrarCampanhaNoLimite } from '../lib/campanhaCadastro'
+import { ativarCampanhaNoLimite, cadastrarCampanhaNoLimite } from '../lib/campanhaCadastro'
 import { duplicarCampanha } from '../lib/campanhaDuplicacao'
 import { avaliarElegibilidadeCampanha } from '../lib/campanhaElegibilidade'
 
@@ -807,7 +807,7 @@ export async function atualizar(req: Request, res: Response) {
     // já filtram destaques por ativo:true, então o widget para de mostrar o
     // item imediatamente, igual a antes). Só roda quando `sincronizacao` não
     // é nula — do contrário os itens existentes ficam completamente intocados.
-    const campanha = await prisma.campanha.update({
+    const gravarAtualizacao = (db: Prisma.TransactionClient) => db.campanha.update({
       where: { id },
       data: {
         ...(nome_interno !== undefined && { nome_interno: nome_interno.trim(), ...(nome_interno.trim() !== existente.nome_interno ? { slug } : {}) }),
@@ -931,6 +931,17 @@ export async function atualizar(req: Request, res: Response) {
       },
       include: { destaques: { orderBy: { ordem: 'asc' } }, conteudos: { orderBy: { ordem: 'asc' } }, regras: { orderBy: { ordem: 'asc' } } },
     })
+
+    // BUG-003 — publicar aumenta a contagem de ATIVAS: limite relido e gravação na mesma transação, sob o lock
+    // por tenant. Vale para TODA gravação que escreve status ATIVA (não só `publicandoAgora`, que usa o status lido
+    // antes e pode estar velho: outra requisição pode ter desativado a campanha); o status é relido sob o lock e
+    // só então se decide se há limite a checar. Edições sem status ATIVA seguem sem lock/transação extra.
+    if (statusDesejado === 'ATIVA') {
+      const r = await ativarCampanhaNoLimite(tenantId, tenant, existente.id, gravarAtualizacao)
+      if (r.resultado === 'limite_atingido') return res.status(403).json({ erro: r.motivo })
+      return res.json(r.campanha)
+    }
+    const campanha = await gravarAtualizacao(prisma)
 
     res.json(campanha)
   } catch (err) {

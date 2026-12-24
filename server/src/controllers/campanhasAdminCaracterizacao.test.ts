@@ -316,7 +316,7 @@ describe('administração de campanhas (status, vigência, elegibilidade): statu
 })
 
 const GOLDEN: Record<string, string> = {
-  atualizar: '9c5f72e78deec055e717d72273d8501adf83378e202f869d46c0ea4aa03e9e45',
+  atualizar: '44f0b4ea4775cb13109b21d308c50e82cac86d389d9eae0391739c283e5b2293',
   criar: '09245d500339025c606a422b6463b28934d4beccd54d9a7e9ac69c2b376e533b',
   duplicar: 'bcb96aa555867605b20e4d0d76da45a67e2a1f15f94e78ab3b801e4edd4db654',
   encerrar: '178d102952fca0570544c8aa9cef87c345ae0f44895d7a4147d4134d4a6866e0',
