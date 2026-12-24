@@ -33,6 +33,29 @@ export type ResultadoCadastro<T> =
   | { resultado: 'limite_atingido'; motivo: string }
   | { resultado: 'cadastrada'; campanha: T }
 
+// BUG-003 — publicar (RASCUNHO/INATIVA -> ATIVA) também aumenta a contagem do limite (planos pagos contam
+// status ATIVA; trial, o total). Mesmo lock por tenant e mesmo prefixo do cadastro: contagem e gravação na MESMA
+// transação, então duas ativações simultâneas disputando o último slot entram em fila e a segunda enxerga a primeira.
+export async function ativarCampanhaNoLimite<T>(
+  tenantId: string,
+  tenant: TenantComPlano,
+  campanhaId: string,
+  gravar: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<ResultadoCadastro<T>> {
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${PREFIXO_LOCK + tenantId}, 0))`
+    // Status relido SOB o lock: o lido antes (requisição) pode estar velho — outra requisição pode ter desativado a
+    // campanha no intervalo. Só limita quando a gravação de fato AUMENTA a contagem; re-salvar campanha que
+    // continua ATIVA segue permitido mesmo com o tenant lotado.
+    const atual = await tx.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, select: { status: true } })
+    if (atual?.status !== 'ATIVA') {
+      const limite = await checarLimiteCampanhasAtivas(tenantId, planoEfetivoParaLimite(tenant), campanhaId, tx)
+      if (limite) return { resultado: 'limite_atingido', motivo: limite } as const
+    }
+    return { resultado: 'cadastrada', campanha: await gravar(tx) } as const
+  }, OPCOES_TRANSACAO)
+}
+
 // `inserir` recebe a transação e o slug já escolhido e faz o insert (toda a árvore da campanha, num create aninhado).
 export async function cadastrarCampanhaNoLimite<T>(
   tenantId: string,
