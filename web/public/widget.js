@@ -182,7 +182,11 @@
       return true;
     });
     reguaAoNovoContexto();
-    if (centralState.modo === 'central') centralInvalidarClique(); // HELP-03: clique em voo de contexto anterior
+    if (centralState.modo === 'central') {
+      centralInvalidarClique();
+      centralAbasLimpar();
+      centralFecharPainelPorContexto(); // fecha o painel e limpa jornadas/catálogo antigos, sem nova consulta
+    } // HELP-03: clique em voo de contexto anterior
   }
 
   function presentationGetTestSnapshot() {
@@ -528,6 +532,11 @@
   var CENTRAL_TIMEOUT_MS = 10000; // fetch de jornadas por clique: rede que nunca responde não trava a Central
   var centralState = { modo: 'legado', icone: null, timer: null, timerClique: null, abort: null, intencao: false, cliqueSeq: 0, emVoo: false };
 
+  // HELP-05: abas do painel. cat[tipo] guarda SÓ a página atual (≤ 50 itens), o cursor da próxima e o índice (memória O(1),
+  // sem pilha); zerado ao fechar/reiniciar/mudar de contexto.
+  var CENTRAL_PAGINA_MAX = 50;
+  var centralAbas = { aba: 'jornadas', cat: { DOCUMENTACAO: centralCatalogoVazio(), NOVIDADE: centralCatalogoVazio() } };
+
   function centralLimparTimerClique() {
     if (centralState.timerClique !== null) { window.clearTimeout(centralState.timerClique); centralState.timerClique = null; }
   }
@@ -562,6 +571,7 @@
     centralState.modo = 'legado';
     centralState.intencao = false;
     centralInvalidarClique(); // invalida clique/fetch em voo e item na fila
+    centralAbasLimpar();
     centralRemoverIcone();
   }
 
@@ -1663,6 +1673,13 @@
       '.up-jorn-fab:hover{transform:translateY(-1px);box-shadow:0 18px 38px rgba(0,88,190,.34)}',
       '.up-jorn-fab svg{width:18px;height:18px;fill:currentColor}',
       '.up-jorn-aviso{position:fixed;bottom:24px;right:24px;max-width:260px;padding:10px 14px;border-radius:10px;background:#0b1c30;color:#fff;font-family:inherit;font-size:12.5px;font-weight:600;line-height:1.4;box-shadow:0 14px 32px rgba(11,28,48,.28);z-index:2147483620}',
+      '.up-central-abas{display:flex;gap:4px;padding:0 12px;border-bottom:1px solid rgba(194,198,214,.45);flex-shrink:0}',
+      '.up-central-aba{flex:1;min-height:40px;padding:8px 6px;border:0;border-bottom:2px solid transparent;background:none;font-family:inherit;font-size:12.5px;font-weight:700;color:#727785;cursor:pointer}',
+      '.up-central-aba[aria-selected="true"]{color:#0b1c30;border-bottom-color:#0b1c30}',
+      '.up-central-aba:focus-visible,.up-central-link:focus-visible{outline:2px solid #1d4ed8;outline-offset:2px}',
+      '.up-central-link{align-self:flex-start;font-size:12.5px;font-weight:700;color:#1d4ed8;text-decoration:underline}',
+      '.up-central-pag{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#727785}',
+      '.up-central-pag button:disabled{opacity:.5;cursor:default}',
       '@media (max-width:480px){.up-jorn-painel{width:100vw;max-width:100vw}}',
       // Destaque em elemento — badge/beacon ancorado num elemento da página
       // (via data-cy) + tooltip contextual. Mesma linguagem visual do
@@ -12182,6 +12199,189 @@
     );
   }
 
+  // HELP-05 — abas da Central (só modo central confirmado e fora de preview). Documentação/Novidades são catálogo PÚBLICO de
+  // leitura: nunca viram etapa/evento de jornada nem tocam NPS; carregam só quando a aba é escolhida (uma página ≤ 50 por
+  // vez, próxima/anterior por clique) e reaproveitam controller/timer/geração do clique da Central (centralInvalidarClique).
+  function centralAbasAtivas() {
+    return centralState.modo === 'central' && !jornadaState.modoTeste;
+  }
+
+  var CENTRAL_ABAS = [
+    { id: 'jornadas', rotulo: 'Jornadas' },
+    { id: 'DOCUMENTACAO', rotulo: 'Documentações' },
+    { id: 'NOVIDADE', rotulo: 'Novidades' },
+  ];
+
+  function centralCatalogoVazio() {
+    return { estado: 'idle', itens: [], indice: 0, alvo: { cursor: null, indice: 0 }, proximo: null };
+  }
+
+  function centralAbasLimpar() {
+    centralAbas.aba = 'jornadas';
+    centralAbas.cat = { DOCUMENTACAO: centralCatalogoVazio(), NOVIDADE: centralCatalogoVazio() };
+  }
+
+  function centralFetchCatalogo(tipo, cursor, signal) {
+    var params = new URLSearchParams();
+    params.set('sistema', state.config.sistema);
+    params.set('tipo', tipo);
+    if (cursor) params.set('cursor', cursor);
+    appendPublicKey(params);
+    var opcoes = { headers: { Accept: 'application/json' } };
+    if (signal) opcoes.signal = signal;
+    return fetch(apiUrl('/api/widget/ajuda/conteudos?' + params.toString()), opcoes).then(function (response) {
+      if (!response.ok) throw new Error('http');
+      return response.json();
+    });
+  }
+
+  // Carrega a página `indice` do catálogo da aba. Uma requisição por vez: invalida a anterior (controller/timer/seq).
+  function centralCarregarCatalogo(tipo, cursor, indice) {
+    var cat = centralAbas.cat[tipo];
+    if (!cat || !centralAbasAtivas() || !jornadaState.aberto || !state.config) return;
+    centralInvalidarClique();
+    var meu = centralState.cliqueSeq;
+    var geracao = presentationState.geracaoContexto;
+    var config = state.config;
+    var ctrl = null;
+    if (typeof window.AbortController === 'function') {
+      try { ctrl = new window.AbortController(); centralState.abort = ctrl; } catch (_e) { ctrl = null; }
+    }
+    cat.estado = 'carregando';
+    cat.alvo = { cursor: cursor, indice: indice };
+    centralState.emVoo = true;
+    var obsoleto = function () {
+      return meu !== centralState.cliqueSeq || geracao !== presentationState.geracaoContexto || state.config !== config || !centralAbasAtivas() || !jornadaState.aberto;
+    };
+    var liberar = function () {
+      centralLimparTimerClique();
+      if (centralState.abort === ctrl) centralState.abort = null;
+      centralState.emVoo = false;
+    };
+    centralState.timerClique = window.setTimeout(function () {
+      if (meu !== centralState.cliqueSeq) return;
+      centralInvalidarClique(); // aborta o fetch e descarta a resposta tardia
+      cat.estado = 'erro';
+      renderJornadaPainel();
+    }, CENTRAL_TIMEOUT_MS);
+    renderJornadaPainel();
+    centralFetchCatalogo(tipo, cursor, ctrl ? ctrl.signal : undefined).then(function (dados) {
+      if (obsoleto()) return;
+      liberar();
+      cat.itens = dados && Array.isArray(dados.itens) ? dados.itens.slice(0, CENTRAL_PAGINA_MAX) : [];
+      cat.indice = indice;
+      cat.proximo = dados && typeof dados.proximo_cursor === 'string' && dados.proximo_cursor ? dados.proximo_cursor : null;
+      cat.estado = 'ok';
+      renderJornadaPainel();
+    }).catch(function () {
+      if (obsoleto()) return;
+      liberar();
+      cat.estado = 'erro';
+      renderJornadaPainel();
+    });
+  }
+
+  function centralSelecionarAba(aba) {
+    if (!centralAbasAtivas() || !jornadaState.aberto || aba === centralAbas.aba) return;
+    if (aba !== 'jornadas' && !centralAbas.cat[aba]) return;
+    // Trocar de aba invalida a requisição da aba anterior (quem estava carregando volta a "não carregada").
+    centralInvalidarClique();
+    ['DOCUMENTACAO', 'NOVIDADE'].forEach(function (t) { if (centralAbas.cat[t].estado === 'carregando') centralAbas.cat[t].estado = 'idle'; });
+    centralAbas.aba = aba;
+    jornadaState.blocoAtivo = null;
+    var cat = centralAbas.cat[aba];
+    if (cat && cat.estado === 'idle') { centralCarregarCatalogo(aba, null, 0); return; }
+    renderJornadaPainel();
+  }
+
+  // Navegação O(1): só "Próxima" (cursor devolvido pelo servidor) e "Voltar ao início" — sem pilha de cursores.
+  function centralMudarPagina(acao) {
+    var cat = centralAbas.cat[centralAbas.aba];
+    if (!cat || cat.estado !== 'ok') return; // sem cliques simultâneos: só com a página carregada
+    if (acao === 'prox' && cat.proximo) centralCarregarCatalogo(centralAbas.aba, cat.proximo, cat.indice + 1);
+    else if (acao === 'inicio' && cat.indice > 0) centralCarregarCatalogo(centralAbas.aba, null, 0);
+  }
+
+  // Mudança real de contexto/SPA: o painel central fecha (sem nova consulta e sem reexibir jornada da segmentação anterior).
+  // O coordenador só libera o item se ele for o próprio painel da Central — nunca outro conteúdo ativo.
+  function centralFecharPainelPorContexto() {
+    jornadaState.jornadas = [];
+    if (!jornadaState.aberto) return;
+    jornadaState.aberto = false;
+    jornadaState.blocoAtivo = null;
+    var existente = document.getElementById(JORNADA_PAINEL_ID);
+    if (existente) existente.remove();
+    renderJornadaFab(jornadaState.fabDisponivel);
+    if (presentationState.ativo && presentationState.ativo.tipo === 'jornada_panel') presentationLiberar(presentationState.ativo.key);
+  }
+
+  function centralFocarPainel() {
+    var root = document.getElementById(JORNADA_PAINEL_ID);
+    var alvo = root && typeof root.querySelector === 'function' ? root.querySelector('[data-up-jorn-fechar]') : null;
+    if (alvo && typeof alvo.focus === 'function') alvo.focus();
+  }
+
+  // Data de publicação (Novidades): pt-BR dd/mm/aaaa só se o ISO for válido; senão nada.
+  function centralDataPtBr(valor) {
+    if (typeof valor !== 'string') return '';
+    var d = new Date(valor);
+    if (isNaN(d.getTime())) return '';
+    return ('0' + d.getDate()).slice(-2) + '/' + ('0' + (d.getMonth() + 1)).slice(-2) + '/' + d.getFullYear();
+  }
+
+  function centralAbasHtml() {
+    return (
+      '<div class="up-central-abas" role="tablist" aria-label="Seções da Central de ajuda">' +
+        CENTRAL_ABAS.map(function (a) {
+          var sel = a.id === centralAbas.aba;
+          return '<button type="button" class="up-central-aba" role="tab" aria-selected="' + (sel ? 'true' : 'false') + '" data-up-central-aba="' + a.id + '">' + a.rotulo + '</button>';
+        }).join('') +
+      '</div>'
+    );
+  }
+
+  // Texto simples sempre escapado; link só com URL https validada, em nova aba, sem query/ids acrescentados.
+  function centralItemHtml(item, comData) {
+    if (!item || typeof item !== 'object') return '';
+    var url = typeof item.url === 'string' ? urlExternaHttpsSegura(item.url) : null;
+    var data = comData ? centralDataPtBr(item.publicado_em) : '';
+    return (
+      '<div class="up-jorn-card up-central-item">' +
+        '<h4 class="up-jorn-card-titulo">' + escapeHtml(item.titulo) + '</h4>' +
+        (data ? '<p class="up-jorn-card-desc">Publicado em ' + escapeHtml(data) + '</p>' : '') +
+        (item.categoria ? '<p class="up-jorn-card-desc">' + escapeHtml(item.categoria) + '</p>' : '') +
+        '<p class="up-jorn-card-desc">' + escapeHtml(item.resumo) + '</p>' +
+        (url ? '<a class="up-central-link" href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">Abrir</a>' : '') +
+      '</div>'
+    );
+  }
+
+  function centralCatalogoHtml() {
+    var cat = centralAbas.cat[centralAbas.aba];
+    var corpo;
+    if (cat.estado === 'carregando' || cat.estado === 'idle') {
+      corpo = '<div class="up-jorn-vazio" role="status"><p class="up-jorn-vazio-texto">Carregando…</p></div>';
+    } else if (cat.estado === 'erro') {
+      corpo = '<div class="up-jorn-vazio" role="alert"><p class="up-jorn-vazio-texto">Não foi possível carregar agora.</p>' +
+        '<button type="button" class="up-jorn-voltar" data-up-central-retry>Tentar novamente</button></div>';
+    } else if (!cat.itens.length) {
+      corpo = '<div class="up-jorn-vazio"><p class="up-jorn-vazio-texto">Nenhum conteúdo disponível no momento.</p></div>';
+    }
+    if (cat.estado === 'ok') {
+      // Controles também em página vazia com próximo cursor (o servidor pode omitir item inválido da página).
+      var itens = cat.itens.length ? cat.itens.map(function (i) { return centralItemHtml(i, centralAbas.aba === 'NOVIDADE'); }).join('') : (cat.proximo ? '<div class="up-jorn-vazio"><p class="up-jorn-vazio-texto">Nenhum item nesta página.</p></div>' : corpo);
+      corpo = itens +
+        ((cat.indice > 0 || cat.proximo)
+          ? '<div class="up-central-pag">' +
+              '<button type="button" class="up-jorn-voltar" data-up-central-pag="inicio"' + (cat.indice > 0 ? '' : ' disabled') + '>Voltar ao início</button>' +
+              '<span>Página ' + (cat.indice + 1) + '</span>' +
+              '<button type="button" class="up-jorn-voltar" data-up-central-pag="prox"' + (cat.proximo ? '' : ' disabled') + '>Próxima página</button>' +
+            '</div>'
+          : '');
+    }
+    return '<div class="up-jorn-secao" role="tabpanel">' + corpo + '</div>';
+  }
+
   function renderJornadaPainel() {
     var existente = document.getElementById(JORNADA_PAINEL_ID);
     if (!jornadaState.aberto) {
@@ -12198,15 +12398,18 @@
 
     // Busca só aparece na lista de pacotes — dentro de um pacote específico
     // (blocoAtivo) some, igual à seção "Jornadas" e o "Continue de onde parou".
+    var abas = centralAbasAtivas();
     var html =
       '<div class="up-jorn-painel">' +
         '<div class="up-jorn-header">' +
           '<h3 class="up-jorn-header-titulo">Central de ajuda</h3>' +
           '<button type="button" class="up-close" data-up-jorn-fechar aria-label="Fechar">' + icon('close') + '</button>' +
         '</div>' +
+        (abas && !jornadaState.blocoAtivo ? centralAbasHtml() : '') +
         '<div class="up-jorn-body">' +
-          (jornadaState.blocoAtivo ? '' : renderJornadaBuscaInputHtml()) +
-          renderJornadaPainelHtml() +
+          (abas && centralAbas.aba !== 'jornadas'
+            ? centralCatalogoHtml()
+            : (jornadaState.blocoAtivo ? '' : renderJornadaBuscaInputHtml()) + renderJornadaPainelHtml()) +
         '</div>' +
       '</div>';
 
@@ -12219,7 +12422,13 @@
       root.addEventListener('click', jornadaPainelClick);
       root.addEventListener('input', jornadaPainelInput);
     }
+    var abaComFoco = existente && document.activeElement && typeof document.activeElement.getAttribute === 'function'
+      ? document.activeElement.getAttribute('data-up-central-aba') : null;
     root.innerHTML = html;
+    if (abaComFoco) {
+      var abaNova = root.querySelector('[data-up-central-aba="' + abaComFoco + '"]');
+      if (abaNova) abaNova.focus();
+    }
 
     if (buscaTinhaFoco) {
       var buscaNova = root.querySelector('[data-up-jorn-busca]');
@@ -12241,6 +12450,7 @@
     if (!jornadaState.aberto) return;
     jornadaState.aberto = false;
     jornadaState.blocoAtivo = null;
+    if (centralState.modo === 'central') { centralInvalidarClique(); centralAbasLimpar(); } // cache só durante a sessão do painel
     var existente = document.getElementById(JORNADA_PAINEL_ID);
     if (existente) existente.remove();
     renderJornadaFab(jornadaState.fabDisponivel);
@@ -12297,6 +12507,16 @@
   function jornadaPainelClick(e) {
     var fechar = e.target.closest('[data-up-jorn-fechar]');
     if (fechar) { fecharJornadaPainel(); return; }
+
+    var abaCentral = e.target.closest('[data-up-central-aba]');
+    if (abaCentral) { centralSelecionarAba(abaCentral.getAttribute('data-up-central-aba')); return; }
+    var pagCentral = e.target.closest('[data-up-central-pag]');
+    if (pagCentral) { if (!pagCentral.disabled) centralMudarPagina(pagCentral.getAttribute('data-up-central-pag')); return; }
+    if (e.target.closest('[data-up-central-retry]')) {
+      var catRetry = centralAbas.cat[centralAbas.aba];
+      if (catRetry && catRetry.estado === 'erro') centralCarregarCatalogo(centralAbas.aba, catRetry.alvo.cursor, catRetry.alvo.indice);
+      return;
+    }
 
     var voltar = e.target.closest('[data-up-jorn-voltar-pacotes]');
     if (voltar) { jornadaState.blocoAtivo = null; renderJornadaPainel(); return; }
@@ -12570,6 +12790,7 @@
     // HELP-03 (só Central nova): um fetch por clique (cliques simultâneos ignorados) e resposta/item na fila obsoletos
     // (contexto/SPA/reinit/identidade mudou) são descartados reaproveitando a geração do coordenador; fluxo legado intacto.
     var central = centralState.modo === 'central';
+    if (central && jornadaState.aberto) { centralFocarPainel(); return; } // painel já aberto: só foca, sem nova consulta
     if (central && centralState.emVoo) return;
     var meuClique = ++centralState.cliqueSeq;
     var geracaoClique = presentationState.geracaoContexto;
@@ -12623,10 +12844,8 @@
       // fechar o painel podia usar um valor antigo de fabDisponivel e o botão
       // "Ajuda" ficava escondido mesmo com jornada elegível de verdade.
       jornadaState.fabDisponivel = centralState.modo === 'central' || jornadaState.jornadas.length > 0;
-      if (!jornadaState.jornadas.length) {
-        if (centralState.modo === 'central') jornadaMostrarAvisoIndisponivel('Nenhum conteúdo de ajuda disponível.');
-        return;
-      }
+      // Central nova abre mesmo SEM jornadas (as abas de catálogo seguem disponíveis); legado segue sem abrir.
+      if (!jornadaState.jornadas.length && !central) return;
       presentationEnfileirar({
         tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
