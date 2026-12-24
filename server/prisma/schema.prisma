@@ -438,6 +438,30 @@ model McpEstadoVinculo {
   @@map("mcp_estados_vinculo")
 }
 
+// MCP-P07b: artefatos do oidc-provider (Session, Interaction, Grant, AuthorizationCode, AccessToken opaco).
+// NADA em claro: ids/uid viram HMAC (hex) e o payload vai cifrado (AES-256-GCM, AAD = modelo + id_hash).
+// Chaves injetadas (nunca em env real aqui); sem FK para AdminUser: o vínculo é o `sub` dentro do payload cifrado.
+// Expiração/consumo usam o relógio do BANCO (UTC). CHECKs (modelos permitidos, formato dos hashes, tamanho do
+// cifrado, expira_em > criado_em) existem só no SQL da migration 20260920120000.
+model McpOidcArtefato {
+  model_nome      String
+  id_hash         String
+  payload_cifrado Bytes
+  grant_hash      String?
+  uid_hash        String?
+  user_code_hash  String?
+  expira_em       DateTime
+  consumido_em    DateTime?
+  criado_em       DateTime @default(now())
+
+  @@id([model_nome, id_hash])
+  @@unique([model_nome, uid_hash])
+  @@unique([model_nome, user_code_hash])
+  @@index([grant_hash])
+  @@index([expira_em])
+  @@map("mcp_oidc_artefatos")
+}
+
 // escopo SUBJECT | JTI | CLIENT, alvos mutuamente exclusivos (CHECK). issuer sempre
 // obrigatório (jti/client_id só valem dentro do issuer). SUBJECT/JTI exigem
 // admin_user_id (quem revogou); CLIENT é global e exclusivo do operador (admin_user_id NULL).
