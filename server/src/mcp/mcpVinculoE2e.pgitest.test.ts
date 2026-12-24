@@ -6,10 +6,16 @@
  *
  * Tudo sintético: o "IdP" é um par de chaves em memória usado só aqui para assinar provas e tokens; não existe
  * provedor, endpoint nem OAuth real. O state de uso único usa o store REAL do P05 (PostgreSQL): o state é criado por
- * uma instância Prisma/serviço (A) e concluído por outra (B). Não valida ChatGPT nem nenhum cliente real.
+ * uma instância Prisma/serviço (A) e concluído por outra (B). Não valida ChatGPT.
+ * Caso OPCIONAL P06 (MCP_PILOTO_CLAUDE=1): cliente real Claude Code em subprocesso (--restricted, --strict-mcp-config,
+ * só listar_campanhas), contra este MCP em loopback, com token sintético — NÃO é OAuth real nem IdP.
  */
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer as criarHttp, type Server } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import { SignJWT, generateKeyPair, jwtVerify, type CryptoKey } from 'jose'
@@ -56,6 +62,7 @@ describe('MCP-P04: vínculo próprio e revogação, ponta a ponta local', { skip
   // Só avança o relógio na CONCLUSÃO (expiração). iniciar sempre roda com deslocamento 0, então expira_em fica no
   // futuro em relação ao criado_em do banco (CHECK expira_em > criado_em do P05).
   let deslocamentoMs = 0
+  const eventosTool: Array<{ tool: string; resultado: string }> = [] // evento real do handler (hook onTool)
 
   const sessao = (adminUserId: string, sessaoId = `sessao-${adminUserId}`) => ({ adminUserId, sessaoId })
   const prova = (nonce: string, sub: string, o: { iss?: string; chave?: CryptoKey; semExp?: boolean; semNonce?: boolean } = {}) => {
@@ -151,6 +158,7 @@ describe('MCP-P04: vínculo próprio e revogação, ponta a ponta local', { skip
       hostsPermitidos: ['127.0.0.1', 'localhost'], originsPermitidas: [],
       limitePorPrincipal: criarRateLimiter({ limite: 1000, janelaMs: 60_000 }),
       limitePorOrigemRede: criarRateLimiter({ limite: 100_000, janelaMs: 60_000 }),
+      onTool: (e) => eventosTool.push({ tool: e.tool, resultado: e.resultado }),
     })
     servidor = criarHttp((req, res) => { void handler(req, res) })
     await new Promise<void>((ok) => servidor['listen'](0, '127.0.0.1', ok))
@@ -251,6 +259,52 @@ describe('MCP-P04: vínculo próprio e revogação, ponta a ponta local', { skip
     await assert.rejects(servico.revogar(sessao('aVe1'), { vinculoId: 'inexistente' }), erro('nao_encontrado'))
     assert.equal((await chamar(await emitir('ext-1'), 'consultar_conexao')).status, 200, 'vínculo intacto')
     assert.equal(await pA.mcpRevogacao.count({ where: { issuer: ISSUER, subject: 'ext-1' } }), 0)
+  })
+
+  // P06 — OPCIONAL: cliente Claude Code REAL (subprocesso) chamando este MCP local. Só roda com MCP_PILOTO_CLAUDE=1.
+  // Token sintético (chaves em memória deste teste), servidor em 127.0.0.1, config temporário 0600 removido no finally.
+  // NÃO é OAuth real nem IdP: o token é assinado aqui mesmo. Binário: MCP_PILOTO_CLAUDE_BIN (padrão `claude` no PATH).
+  test('P06: Claude Code real lista só as campanhas do tenant 1 via MCP local (token sintético, sem OAuth real)', {
+    skip: process.env.MCP_PILOTO_CLAUDE !== '1' && 'MCP_PILOTO_CLAUDE=1 não definido',
+  }, async () => {
+    assert.ok(base.startsWith('http://127.0.0.1:'), 'somente loopback')
+    await vincular(sessao('aVe1c'), 'ext-claude')
+    const vinculo = await pA.mcpVinculoIdentidade.findUnique({ where: { issuer_subject: { issuer: ISSUER, subject: 'ext-claude' } } })
+    const token = await emitir('ext-claude', 'userpulse:connection:read userpulse:campaigns:read', 'jti-claude')
+    const bin = process.env.MCP_PILOTO_CLAUDE_BIN || 'claude'
+    const dir = await mkdtemp(join(tmpdir(), 'up-claude-'))
+    const cfg = join(dir, 'mcp.json')
+    // Diagnóstico só por categorias/flags: nenhum texto do CLI (stdout/stderr) entra na mensagem de falha.
+    let stderrComTexto = false
+    let falhaSpawn = false
+    let saidaNaoJson = false
+    let saida = ''
+    try {
+      await writeFile(cfg, JSON.stringify({ mcpServers: { userpulse_piloto: { type: 'http', url: `${base}/mcp`, headers: { Authorization: `Bearer ${token}` } } } }), { mode: 0o600 })
+      await chmod(cfg, 0o600)
+      const antes = eventosTool.length
+      const prompt = 'Chame a ferramenta mcp__userpulse_piloto__listar_campanhas uma única vez e responda somente com os campaign_id retornados, um por linha.'
+      const args = ['--print', prompt, '--no-session-persistence', '--restricted', '--strict-mcp-config', '--mcp-config', cfg, '--tools', '',
+        '--allowedTools', 'mcp__userpulse_piloto__listar_campanhas', '--output-format', 'json']
+      const codigo = await new Promise<number | null>((ok) => {
+        // cwd temporário (sem CLAUDE.md/.mcp.json do repo) e ambiente mínimo; stdout/stderr só em memória.
+        const p = spawn(bin, args, { cwd: dir, env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 180_000 })
+        p.stdout.on('data', (d) => { saida += d.toString() })
+        p.stderr.on('data', () => { stderrComTexto = true }) // descartado: nunca guardado nem impresso
+        p.on('error', () => { falhaSpawn = true; ok(null) })
+        p.on('close', (c) => ok(c))
+      })
+      const novos = eventosTool.slice(antes)
+      let texto = ''
+      try { texto = String(JSON.parse(saida)?.result ?? '') } catch { saidaNaoJson = true }
+      const ok = codigo === 0 && novos.some((e) => e.tool === 'listar_campanhas' && e.resultado === 'ok')
+        && texto.includes(C1) && texto.includes(C2) && !texto.includes(C3)
+      if (!ok) assert.fail(`Claude CLI: exit=${codigo}, eventos onTool=${JSON.stringify(novos)}, ids tenant1=${texto.includes(C1) && texto.includes(C2)}, vazou tenant2=${texto.includes(C3)}, falhaSpawn=${falhaSpawn}, stderrComTexto=${stderrComTexto}, saidaNaoJson=${saidaNaoJson}`)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+      await servico.revogar(sessao('aVe1c'), { vinculoId: vinculo.id, motivo: 'fim_piloto_p06' })
+    }
+    assert.equal((await chamar(token, 'listar_campanhas')).status, 401, 'token do piloto revogado ao final')
   })
 
   test('revogação: 6 simultâneas → 1 revogado + idempotentes, 1 SUBJECT; token 401 (qualquer jti); sem reativação; outro tenant intacto', async () => {

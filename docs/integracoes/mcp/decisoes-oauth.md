@@ -76,7 +76,7 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 - Consumo = `DELETE ... RETURNING` parametrizado: 1 vencedor entre réplicas; inexistente → `null`; erro de banco propaga (503 no transporte futuro). A expiração é verificada no consumo pelo serviço (relógio injetável); state expirado é consumido e negado.
 - TTL fixo de 5 min; override só inteiro positivo até 15 min (senão o serviço nem é criado).
 - Limpeza: `limparExpirados(agora, limite)` é explícita e limitada (1–1000, padrão 200), apaga só expirados e reafirma a condição no DELETE. Nada a chama automaticamente: sem cron no app e sem custo no widget. Operação futura = job externo/manual; sem limpeza, linhas expiradas só ocupam espaço (não dão acesso, pois o serviço nega).
-- Próximo passo previsto (P06, ainda sem código): testar o handler MCP com o Claude CLI real, localmente, usando token sintético e sem OAuth real. Não valida OAuth, IdP nem ChatGPT.
+- P06 (opcional, só local): caso extra no E2E PG (`MCP_PILOTO_CLAUDE=1`) em que o Claude Code real, em subprocesso, chama `listar_campanhas` neste MCP via loopback com token sintético, config temporário 0600 e sem builtins; o vínculo é revogado ao final. Não valida OAuth, IdP nem ChatGPT.
 - Pendências antes de qualquer fluxo real: decidir o IdP (futuro, sem fornecedor pago); implementar `VerificadorProvaIdentidade` (validar assinatura/issuer/audience/exp e o nonce); fluxo authorization code + PKCE (code_verifier/challenge, redirect URI, client registration); middleware de sessão que forneça `PrincipalAutenticado` (com `sessaoId` estável) e transporte/rotas com RBAC, rate limit e HTTPS; job de limpeza; revisão de segurança. Nada disso existe nem foi validado com ChatGPT.
 
 ## 7. Critérios de aceite
