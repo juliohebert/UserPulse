@@ -850,7 +850,9 @@ describe('MCP-017: inatividade e ausência de acesso sem stores reais', () => {
         const caminho = join(dir, nome)
         if (statSync(caminho).isDirectory()) { if (caminho !== __dirname) varrer(caminho); continue }
         if (!/\.(ts|js|mjs)$/.test(nome)) continue
-        if (/from ['"](\.\.?\/)+mcp(\/|['"])|require\(['"](\.\.?\/)+mcp/.test(readFileSync(caminho, 'utf8'))) achados.push(caminho)
+        // `import type` é apagado na compilação (sem acoplamento em runtime): único import permitido (MCP-P03).
+        const fonte = readFileSync(caminho, 'utf8').replace(/^import type [^\n]*$/gm, '')
+        if (/from ['"](\.\.?\/)+mcp(\/|['"])|require\(['"](\.\.?\/)+mcp/.test(fonte)) achados.push(caminho)
       }
     }
     varrer(raiz)

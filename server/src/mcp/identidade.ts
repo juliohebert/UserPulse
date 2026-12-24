@@ -1,7 +1,9 @@
 /**
- * Portas de identidade/revogação. As implementações reais dependem de
- * decisões do PO (IdP, tabela de vínculo → migration) e NÃO existem nesta
- * fase; os testes usam implementações em memória com dados sintéticos.
+ * Portas de identidade/revogação. O handler depende só destas interfaces.
+ * Adapters Prisma (somente leitura, MCP-P03) ficam fora de src/mcp, em
+ * src/services/mcpIdentidadePrismaStores.ts, e importam estes tipos via
+ * `import type`. Não há API de escrita nem montagem no app; os testes do
+ * handler usam implementações em memória com dados sintéticos.
  */
 export interface VinculoIdentidadeStore {
   /**

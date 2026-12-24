@@ -384,9 +384,61 @@ model AdminUser {
   passwordResetTokens PasswordResetToken[]
   permissoes          AdminUserPermissao[]
   convitesEnviados    ConviteUsuario[]
+  mcpVinculos         McpVinculoIdentidade[] @relation("McpVinculoAdmin")
+  mcpVinculosAprovados McpVinculoIdentidade[] @relation("McpVinculoAprovador")
+  mcpRevogacoes       McpRevogacao[]
 
   @@index([tenant_id])
   @@map("admin_users")
+}
+
+// MCP remoto (MCP-P03, ver docs/integracoes/mcp/decisoes-oauth.md). Só persistência
+// para as portas de src/mcp/identidade.ts; nenhuma rota/escrita pública. tenant_id NÃO é
+// duplicado: o tenant é sempre derivado de AdminUser (opção minimalista do P02).
+// CHECKs (status, aprovação própria, alvo exclusivo por escopo) existem só no SQL da
+// migration 20260918120000 — Prisma não os representa.
+// No piloto o vínculo é só do próprio admin (aprovado_por = admin_user_id) e
+// (issuer, subject) é único em TODOS os status: vínculo revogado não é reativável.
+model McpVinculoIdentidade {
+  id                         String    @id @default(uuid())
+  admin_user_id              String
+  issuer                     String
+  subject                    String
+  status                     String
+  aprovado_por_admin_user_id String
+  consentimento_em           DateTime
+  criado_em                  DateTime  @default(now())
+  revogado_em                DateTime?
+  revogado_motivo            String?
+
+  adminUser  AdminUser @relation("McpVinculoAdmin", fields: [admin_user_id], references: [id], onDelete: Restrict)
+  aprovadoPor AdminUser @relation("McpVinculoAprovador", fields: [aprovado_por_admin_user_id], references: [id], onDelete: Restrict)
+
+  @@unique([issuer, subject])
+  @@index([admin_user_id])
+  @@map("mcp_vinculos_identidade")
+}
+
+// escopo SUBJECT | JTI | CLIENT, alvos mutuamente exclusivos (CHECK). issuer sempre
+// obrigatório (jti/client_id só valem dentro do issuer). SUBJECT/JTI exigem
+// admin_user_id (quem revogou); CLIENT é global e exclusivo do operador (admin_user_id NULL).
+model McpRevogacao {
+  id            String   @id @default(uuid())
+  escopo        String
+  issuer        String
+  subject       String?
+  jti           String?
+  client_id     String?
+  admin_user_id String?
+  motivo        String
+  criado_em     DateTime @default(now())
+
+  adminUser AdminUser? @relation(fields: [admin_user_id], references: [id], onDelete: Restrict)
+
+  @@unique([issuer, subject])
+  @@unique([issuer, jti])
+  @@unique([issuer, client_id])
+  @@map("mcp_revogacoes")
 }
 
 // Convite de acesso self-service (ADMIN do próprio tenant convida um novo
