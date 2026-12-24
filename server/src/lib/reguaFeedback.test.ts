@@ -20,7 +20,11 @@ describe('validação da regra', () => {
     assert.equal(validarRegraFeedback({ ...base, canal: 'EMAIL', status: 'ATIVA' }, { EMAIL: { configurado: true, consentimentoConfirmado: false } }).length, 1)
     assert.equal(validarRegraFeedback({ ...base, canal: 'EMAIL', status: 'ATIVA' }, { EMAIL: { configurado: false, consentimentoConfirmado: true } }).length, 1)
     assert.deepEqual(validarRegraFeedback({ ...base, canal: 'EMAIL', status: 'ATIVA' }, { EMAIL: { configurado: true, consentimentoConfirmado: true } }), [])
-    assert.deepEqual(validarRegraFeedback({ ...base, status: 'ATIVA' }), [])
+    assert.deepEqual(validarRegraFeedback({ ...base, status: 'ATIVA' }, {}, { inAppHabilitado: true }), [])
+  })
+  test('REG-03: ativar in-app exige a flag de capacidade (padrão desligada); rascunho/pausada sempre salvam', () => {
+    assert.equal(validarRegraFeedback({ ...base, status: 'ATIVA' }).length, 1)
+    for (const status of ['RASCUNHO', 'PAUSADA'] as const) assert.deepEqual(validarRegraFeedback({ ...base, status }), [])
   })
   test('só NPS; faixa inteira 0–10 com min ≤ max; limites de atraso/validade/tentativas/prioridade', () => {
     assert.equal(validarRegraFeedback({ ...base, campanhaTipoAvaliacao: 'csat' }).length, 1)

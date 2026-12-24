@@ -5,6 +5,7 @@ import dotenv from 'dotenv'
 import fs from 'fs'
 import path from 'path'
 import campanhasRouter from './routes/campanhas'
+import reguaFeedbackRouter from './routes/reguaFeedback'
 import widgetRouter from './routes/widget'
 import dashboardRouter from './routes/dashboard'
 import sistemasRouter from './routes/sistemas'
@@ -138,6 +139,7 @@ app.use('/api/auth', corsAdmin, authRouter)
 // Minha Assinatura, planos/cobrança/pagamento, Gestão SaaS e o webhook do
 // Asaas continuam acessíveis mesmo com o trial vencido).
 app.use('/api/campanhas', corsAdmin, requireAdminAuth, requireAcessoOperacional, campanhasRouter)
+app.use('/api/regua-feedback', corsAdmin, requireAdminAuth, requireAcessoOperacional, reguaFeedbackRouter)
 app.use('/api/sistemas', corsAdmin, requireAdminAuth, requireAcessoOperacional, sistemasRouter)
 app.use('/api/catalogo-telas', corsAdmin, requireAdminAuth, requireAcessoOperacional, catalogoTelasRouter)
 app.use('/api/tours', corsAdmin, requireAdminAuth, requireAcessoOperacional, toursRouter)
