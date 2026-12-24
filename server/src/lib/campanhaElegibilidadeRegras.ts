@@ -3,6 +3,7 @@
 // para as concorrentes; o comportamento é o mesmo de antes.
 
 import { listaContemInsensitive } from './segmentacao'
+import { chaveRegraExibicao } from './regrasExibicao'
 
 // Mirrors the url_contem matching logic in widget.js checkMode()
 export function matchesUrlContem(urlContem: string, testedUrl: string): boolean {
@@ -17,6 +18,27 @@ export function matchesUrlContem(urlContem: string, testedUrl: string): boolean 
   try { testPathname = new URL(testedUrl).pathname } catch { testPathname = testedUrl }
 
   return testPathname === normalized || testPathname.startsWith(normalized + '/')
+}
+
+type RegraCasavel = { modo_identificacao?: string | null; tela?: string | null; url_contem?: string | null; data_cy?: string | null }
+
+// Primeira regra que casa por tela/URL (checkModeRegra do widget). data_cy depende do DOM e nunca casa aqui.
+export function regraCasada(regras: RegraCasavel[], tela: string | null, url: string): RegraCasavel | undefined {
+  return regras.find(r => {
+    const modo = r.modo_identificacao || 'sistema_tela'
+    if (modo === 'sistema_tela') return r.tela === tela
+    if (modo === 'url_contem') return !!r.url_contem && !!url && matchesUrlContem(r.url_contem, url)
+    return false
+  })
+}
+
+// Chave do escopo de reexibição (__up_regra). null = sem escopo por regra: campanha de 1 regra, nenhuma regra casada
+// ou data_cy antes da casada (o DOM pode mudar qual é a primeira no widget; não afirmamos equivalência).
+export function chaveEscopoReexibicao(regras: RegraCasavel[], tela: string | null, url: string): string | null {
+  if (regras.length < 2) return null
+  const casada = regraCasada(regras, tela, url)
+  if (!casada || regras.slice(0, regras.indexOf(casada)).some(r => r.modo_identificacao === 'data_cy')) return null
+  return chaveRegraExibicao(casada)
 }
 
 export interface SegmentacaoConclusao {

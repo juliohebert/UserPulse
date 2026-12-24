@@ -1,6 +1,6 @@
 import prisma from './prisma'
 import { decidirReexibicao } from './campanhaReexibicaoDecisao'
-import { eventoConclusaoCompativel, matchesUrlContem } from './campanhaElegibilidadeRegras'
+import { chaveEscopoReexibicao, eventoConclusaoCompativel, regraCasada } from './campanhaElegibilidadeRegras'
 import { passaSegmentacao, type SegCtx } from './segmentacao'
 
 // Disputa por prioridade na simulação de elegibilidade (REF-012; extraída de campanhaElegibilidade). Só leitura.
@@ -66,7 +66,7 @@ function buscarCandidatas(id: string, e: EntradaConcorrencia, telaStr: string | 
 
 // A concorrente está bloqueada para o usuário (já concluiu, já viu/respondeu/confirmou, ou ainda no intervalo)?
 // Mesma lógica da campanha avaliada, mas só booleana.
-async function concorrenteBloqueada(c: CampanhaComRegras, uid: string, alwaysShow: boolean, agora: Date): Promise<boolean> {
+async function concorrenteBloqueada(c: CampanhaComRegras, uid: string, alwaysShow: boolean, agora: Date, chaveRegra: string | null): Promise<boolean> {
   let competitorBlocked = false
 
   // Conclusao check — applies even to always-show users
@@ -80,7 +80,7 @@ async function concorrenteBloqueada(c: CampanhaComRegras, uid: string, alwaysSho
   }
 
   if (uid && !alwaysShow && !competitorBlocked) {
-    competitorBlocked = (await decidirReexibicao(c, uid, agora))?.status === 'bloqueado'
+    competitorBlocked = (await decidirReexibicao(c, uid, agora, chaveRegra))?.status === 'bloqueado'
   }
 
   return competitorBlocked
@@ -100,12 +100,7 @@ export async function encontrarCampanhaConcorrente(id: string, e: EntradaConcorr
     const regrasC = c.regras.length > 0
       ? c.regras
       : [{ modo_identificacao: c.modo_identificacao || 'sistema_tela', tela: c.tela, url_contem: c.url_contem, data_cy: c.data_cy }]
-    return regrasC.some(r => {
-      const modoC = r.modo_identificacao || 'sistema_tela'
-      if (modoC === 'sistema_tela') return r.tela === telaStr
-      if (modoC === 'url_contem') return !!r.url_contem && !!urlInf2 && matchesUrlContem(r.url_contem, urlInf2)
-      return false // data_cy: can't verify remotely
-    })
+    return !!regraCasada(regrasC, telaStr, urlInf2) // data_cy: can't verify remotely
   })
 
   // Find first competitor that ranks before ours AND is eligible for the user
@@ -114,7 +109,7 @@ export async function encontrarCampanhaConcorrente(id: string, e: EntradaConcorr
       || (c.prioridade === campanha.prioridade && c.criado_em > campanha.criado_em)
     if (!ranksFirst) continue
 
-    if (!(await concorrenteBloqueada(c, uid, alwaysShow, agora))) {
+    if (!(await concorrenteBloqueada(c, uid, alwaysShow, agora, chaveEscopoReexibicao(c.regras, telaStr, urlInf2)))) {
       return {
         id: c.id,
         nome_interno: c.nome_interno,

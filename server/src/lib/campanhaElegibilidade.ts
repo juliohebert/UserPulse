@@ -4,7 +4,7 @@ import { decidirReexibicao } from './campanhaReexibicaoDecisao'
 import { avaliarCriteriosContexto, contextoSegmentacao, formatarDataBR, type Criterio } from './campanhaCriteriosContexto'
 import { isAlwaysShowUser } from './usuarioValidacao'
 import { encontrarCampanhaConcorrente, type CampanhaConcorrente } from './campanhaConcorrencia'
-import { eventoConclusaoCompativel, ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
+import { chaveEscopoReexibicao, eventoConclusaoCompativel, ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
 
 // Simulação de elegibilidade de campanha (REF-011, ARQ-002/M7). Só leitura. HTTP e autorização ficam no
 // controller. Distinta da elegibilidade pública do widget (controllers/widget): não unificar sem decidir
@@ -80,7 +80,8 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
     ok(NOME_POLITICA, `Usuário "${uid}" está na lista always-show — bloqueios de histórico ignorados.`)
   } else {
     // A decisão (e as consultas) vêm de campanhaReexibicaoDecisao; aqui só as mensagens de cada motivo.
-    const d = await decidirReexibicao(campanha, uid, agora)
+    const chaveRegra = chaveEscopoReexibicao(campanha.regras, tela ? String(tela).trim() : null, url ? String(url).trim() : '')
+    const d = await decidirReexibicao(campanha, uid, agora, chaveRegra)
     const pol = `Política: ${labelPolitica}`
     if (d) switch (d.motivo) {
       case 'ja_visualizou': block(NOME_POLITICA, `Usuário "${uid}" já visualizou esta campanha.`, pol); break
