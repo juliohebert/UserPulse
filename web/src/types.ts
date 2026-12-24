@@ -9,6 +9,12 @@ export interface ObservacaoCategoriaConfig {
 }
 export type ObservacaoCategorias = Partial<Record<CategoriaNps, ObservacaoCategoriaConfig>>
 
+// GET /api/dashboard/primeira-exibicao — primeira `visualizacao` persistida do tenant (marco de ativação, ONB-01).
+export interface PrimeiraExibicao {
+  criado_em: string
+  campanha: { id: string; nome: string }
+}
+
 export interface Campanha {
   id: string
   slug: string

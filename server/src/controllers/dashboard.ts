@@ -450,6 +450,34 @@ export function filtrosEventos(query: Request['query'], campanhaId: string): Pri
   return where
 }
 
+// Marco de ativação (ONB-01): primeira `visualizacao` persistida do tenant — o escopo vem SEMPRE da campanha dona do
+// evento (EventoCampanha não tem tenant_id). Contas internas (SUPER_USUARIO) não contam, como no resto do dashboard.
+export function wherePrimeiraExibicao(tenantId: string): Prisma.EventoCampanhaWhereInput {
+  return semSuperUsuario<Prisma.EventoCampanhaWhereInput>(
+    { tipo_evento: 'visualizacao', campanha: { tenant_id: tenantId } },
+    false,
+  )
+}
+
+export async function buscarPrimeiraExibicao(req: Request, res: Response) {
+  try {
+    // Leitura única (take implícito 1), tenant-scoped pela campanha. Limitação: o índice existente é por campanha_id,
+    // então o orderBy global entre as campanhas do tenant não tem garantia de evitar varredura em tenants com muito
+    // volume; aceito por ora (sem índice/migration/cache novos).
+    const evento = await prisma.eventoCampanha.findFirst({
+      where: wherePrimeiraExibicao(req.adminUser!.tenant_id),
+      orderBy: { criado_em: 'asc' },
+      select: { criado_em: true, campanha: { select: { id: true, nome_interno: true } } },
+    })
+    res.json({
+      primeira: evento ? { criado_em: evento.criado_em, campanha: { id: evento.campanha.id, nome: evento.campanha.nome_interno } } : null,
+    })
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao buscar a primeira exibição registrada.' })
+  }
+}
+
 export async function buscarDashboard(req: Request, res: Response) {
   try {
     const id = req.params.id as string

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { get, del } from "../services/api";
-import type { Campanha, TourGuiado } from "../types";
-import { getStatus, formatDate } from "../utils/campanha";
+import type { Campanha, PrimeiraExibicao, TourGuiado } from "../types";
+import { getStatus, formatDate, formatDateTime } from "../utils/campanha";
+import { estadoAtivacao, type AcaoAtivacao } from "../utils/ativacao";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { TypeBadge } from "../components/ui/TypeBadge";
 import { LoadingSpinner, ErrorState } from "../components/ui/EmptyState";
@@ -202,6 +203,68 @@ function OnboardingState({
         >
           Ver integração
         </Button>
+      </div>
+    </div>
+  );
+}
+
+const ROTULO_ACAO_ATIVACAO: Record<AcaoAtivacao, { label: string; rota: string }> = {
+  ver_integracao: { label: "Ver integração", rota: "/integracao" },
+  ver_campanhas: { label: "Ver campanhas", rota: "/campanhas" },
+  ativar_campanha: { label: "Ativar uma campanha", rota: "/campanhas" },
+  criar_campanha: { label: "Criar campanha", rota: "/campanhas/nova" },
+};
+
+// Marco de ativação (ONB-01): só afirma o que o evento persistido prova — uma exibição registrada pelo widget.
+// A ausência de evento NÃO diz que o widget está desconectado (pode não haver tráfego elegível ainda).
+function CardAtivacao({
+  estado,
+  primeira,
+  navigate,
+}: {
+  estado: NonNullable<ReturnType<typeof estadoAtivacao>>;
+  primeira: PrimeiraExibicao | null;
+  navigate: (to: string) => void;
+}) {
+  const marco = estado.estado === "com_exibicao" ? primeira : null;
+  const atingido = marco !== null;
+  const semCampanha = estado.estado === "sem_campanha";
+  return (
+    <div className="mb-6 flex flex-col sm:flex-row sm:items-center gap-4 p-5 rounded-3xl bg-white border border-outline-variant">
+      <span
+        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${atingido ? "bg-tertiary/15 text-tertiary" : "bg-primary/10 text-primary"}`}
+      >
+        <span className="material-symbols-outlined text-[20px]">
+          {atingido ? "check_circle" : "flag"}
+        </span>
+      </span>
+      <div className="flex-1 min-w-0">
+        <p className="text-body-md font-semibold text-on-surface">
+          {marco
+            ? `Primeira exibição registrada em ${formatDateTime(marco.criado_em)}`
+            : semCampanha
+              ? "Você já tem tours guiados, mas ainda não criou uma campanha"
+              : "Ainda sem exibição registrada pelo widget"}
+        </p>
+        <p className="text-body-sm text-on-surface-variant">
+          {marco
+            ? `Campanha "${marco.campanha.nome}". Registrada pelo widget; não confirma leitura nem interação.`
+            : semCampanha
+              ? "Crie a primeira campanha para acompanhar a primeira exibição registrada pelo widget."
+              : "Prévia e teste de elegibilidade no painel não contam como exibição. Assim que o widget registrar a primeira, ela aparece aqui."}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {estado.acoes.map((acao) => (
+          <Button
+            key={acao}
+            size="md"
+            variant="ghost"
+            onClick={() => navigate(ROTULO_ACAO_ATIVACAO[acao].rota)}
+          >
+            {ROTULO_ACAO_ATIVACAO[acao].label}
+          </Button>
+        ))}
       </div>
     </div>
   );
@@ -467,6 +530,25 @@ export function Dashboard() {
     loadTours();
   }, []);
 
+  // Marco de ativação: falha ou falta de permissão só escondem o card (undefined), nunca quebram o dashboard.
+  const podeVerCampanhas = podeVisualizarModulo(user, "CAMPANHAS");
+  const [primeiraExibicao, setPrimeiraExibicao] = useState<
+    PrimeiraExibicao | null | undefined
+  >(undefined);
+  // Chaveado pelo tenant da sessão: ao trocar de tenant sem remount, zera o estado e ignora resposta obsoleta.
+  const tenantId = user?.tenant.id;
+  useEffect(() => {
+    setPrimeiraExibicao(undefined);
+    if (!podeVerCampanhas || !tenantId) return;
+    let atual = true;
+    get<{ primeira: PrimeiraExibicao | null }>("/dashboard/primeira-exibicao")
+      .then((r) => atual && setPrimeiraExibicao(r.primeira))
+      .catch(() => atual && setPrimeiraExibicao(undefined));
+    return () => {
+      atual = false;
+    };
+  }, [podeVerCampanhas, tenantId]);
+
   const total = campanhas.length;
   const ativas = campanhas.filter((c) => getStatus(c) === "ativa").length;
   const totalFeedbacks = campanhas.reduce(
@@ -566,6 +648,18 @@ export function Dashboard() {
     });
   }
   const insightsVisiveis = insights.slice(0, 4);
+
+  const ativacao =
+    !loading && !error && toursDataReady && primeiraExibicao !== undefined
+      ? estadoAtivacao({
+          totalCampanhas: total,
+          totalTours: totalTours,
+          campanhasAtivas: ativas,
+          primeira: primeiraExibicao,
+          podeGerenciarCampanhas: podeGerenciarCampanhas,
+          podeVerIntegracao: podeVisualizarConfiguracoes,
+        })
+      : null;
 
   const isEmpty =
     !loading && !error && toursDataReady && total === 0 && totalTours === 0;
@@ -769,6 +863,13 @@ export function Dashboard() {
             />
           ) : (
             <>
+              {ativacao && (
+                <CardAtivacao
+                  estado={ativacao}
+                  primeira={primeiraExibicao ?? null}
+                  navigate={navigate}
+                />
+              )}
               {/* O que merece atenção */}
               <div className="mb-6">
                 <h3 className="text-title-lg font-semibold text-on-surface mb-3">

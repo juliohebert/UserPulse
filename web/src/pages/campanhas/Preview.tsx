@@ -267,7 +267,7 @@ export function CampanhaPreview() {
             <h2 className="text-title-lg font-bold text-on-surface">{campanha.nome_interno}</h2>
             <StatusBadge status={getStatus(campanha)} dataInicio={campanha.data_inicio} />
           </div>
-          <p className="text-body-md text-on-surface-variant mt-0.5">Modo teste: nenhum feedback será registrado.</p>
+          <p className="text-body-md text-on-surface-variant mt-0.5">Prévia visual no painel: não registra exibição nem feedback.</p>
         </div>
         <div className="flex flex-wrap gap-2 shrink-0">
           <Button
@@ -586,7 +586,7 @@ export function CampanhaPreview() {
           <span className="material-symbols-outlined text-on-surface-variant shrink-0 mt-0.5">rule</span>
           <div className="min-w-0">
             <h3 className="text-title-lg font-bold text-on-surface">Teste de elegibilidade</h3>
-            <p className="text-label-md text-outline mt-0.5">Simule se esta campanha seria exibida para um usuário. Nenhum dado é registrado.</p>
+            <p className="text-label-md text-outline mt-0.5">Simulação com os valores informados: não registra exibição e não comprova que o widget está instalado nem que a campanha apareceu no sistema.</p>
           </div>
         </div>
 
