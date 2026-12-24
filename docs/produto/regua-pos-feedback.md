@@ -57,6 +57,14 @@ Pendentes de aprovação do PO (nada é apagado até decidir):
 - Validação única em `lib/reguaFeedback` (`aplicarCorpoRegra` + `validarRegraFeedback`). Capacidade: in-app só ativa com `REGUA_FEEDBACK_ENABLED=true` (padrão desligado; não configurado em nenhum ambiente; REG-05 conclui); EMAIL/WHATSAPP **nunca** ativam (podem ser salvos como RASCUNHO/PAUSADA). Nada lê ou grava entrega, feedback ou widget.
 - Proposta de UI (PR separado, só quando aprovado): seção "Régua pós-feedback" ligada a Campanhas, reutilizando o cliente HTTP e componentes atuais; deve mostrar status e capacidades vindas do backend, rotular canais externos como "indisponível para ativação" e nunca sugerir que algo foi enviado.
 
+## 6c. REG-04 — enqueue transacional
+
+- `lib/reguaFeedbackEnqueue.ts` (`enfileirarReguaPosFeedback`), chamado uma vez em `registrarFeedback` (`widget.ts`) com o MESMO `tx` do `feedback.create`, após a conclusão de etapa. Resposta HTTP, Jornada, janela de reexibição e métricas não mudam.
+- Flag `REGUA_FEEDBACK_ENABLED` desligada (padrão): retorna antes de qualquer consulta (zero consultas extras; só a leitura da env). Ligada: elegibilidade em memória (NPS com nota, `usuario_id` e `sistema` não vazios/whitespace do feedback persistido, contexto ≠ `SUPER_USUARIO`; não roda para always-show/QA nem contexto de Jornada) → UMA consulta de regras ATIVAS IN_APP da campanha/tenant (também exige `campanha.tenant_id` = tenant, contra `tenant_id` denormalizado incoerente; custo proporcional ao nº de regras ativas da campanha, não O(1); sem quota até decisão do PO) → `selecionarRegra` (REG-02) → `createMany({ skipDuplicates })` com unique `feedback_id` (no máximo 1 entrega, mesmo concorrente). Snapshot de regra/versão/canal/público/mensagem/tentativas; `disponivel_em`/`expira_em` a partir de `feedback.criado_em`. Sem nome/e-mail/telefone.
+- EMAIL/WHATSAPP não são enfileirados (sem capacidade real). Sem provider, rede, cron ou entrega no tx; claim/lease/ack ficam para REG-05, antes de ativar.
+- Atomicidade: com a flag ligada, falha inesperada do enqueue propaga e faz **rollback do tx inteiro, feedback incluso** (erro não é escondido; resposta 500 existente). Com a flag desligada nada disso ocorre.
+- Prova PG dirigida: `lib/reguaFeedbackEnqueue.pgitest.test.ts` (banco `reg04_descartavel`, fora do `npm test`).
+
 ## 7. Testes
 
 Unitários da regra pura (`src/lib/reguaFeedback.test.ts`). Concorrência/SQL (enqueue sob 20 POSTs, CHECKs, chave composta) serão prova PG dirigida em REG-04, não aqui.

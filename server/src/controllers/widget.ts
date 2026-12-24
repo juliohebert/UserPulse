@@ -12,6 +12,7 @@ import {
 } from '../lib/reexibicao'
 import { verificarHistorico, resolverChaveRegraFeedback } from '../lib/reexibicaoHistorico'
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
+import { enfileirarReguaPosFeedback } from '../lib/reguaFeedbackEnqueue'
 import { bloquearPorCampanhaUsuario, NAMESPACE_CONCLUSAO_EVENTO, NAMESPACE_CONFIRMACAO_LEITURA, NAMESPACE_FEEDBACK_GERAL } from '../lib/bloqueioIdempotencia'
 import {
   calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde, extrairContextoCampanhaJornada,
@@ -418,6 +419,8 @@ export async function registrarFeedback(req: Request, res: Response) {
       })
       const conclusao = await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto)
       if (conclusao.erro) throw new Error(conclusao.erro)
+      // REG-04: enqueue da régua no MESMO tx (flag off = retorno imediato). QA/always-show e Jornada ficam de fora.
+      if (aplicaGuardaHistorico) await enfileirarReguaPosFeedback(tx, resolucao.tenantId, feedback)
       return { feedback, conclusao: conclusao.aplicada, progresso: conclusao.progresso }
     })
     if ('bloqueio' in resultado) return res.status(409).json({ erro: resultado.bloqueio })
