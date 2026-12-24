@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import prisma from './prisma'
 import { chaveRegraExibicao } from './regrasExibicao'
 import {
-  avaliarPoliticaReexibicao, dataMaisRecentePorRegra, filtroFeedbackGeralReexibicao,
+  avaliarPoliticaReexibicao, chaveRegraDoContexto, dataMaisRecentePorRegra, filtroFeedbackGeralReexibicao,
   POLITICA_REEXIBIR_A_CADA_24H, TIPO_EVENTO_FECHAMENTO_MANUAL,
   type HistoricoReexibicao, type HistoricoResult,
 } from './reexibicao'
@@ -24,11 +24,16 @@ export async function verificarHistorico(
   },
   uidStr: string,
   agora: Date,
-  opcoes: { ignorarVisualizacao?: boolean } = {},
+  // `chaveRegra` (REX-01) restringe feedback/confirmação à regra informada, com a mesma semântica de
+  // chaveRegraDoContexto: só NÃO conta a linha cujo marcador é uma string não vazia de OUTRA regra; contexto nulo,
+  // JSON null, marcador ausente, vazio ou de tipo não-string contam para todas. O Prisma não expressa isso, então
+  // este caminho (e só ele) usa SQL estático parametrizado. Só o chamador que já validou a chave deve passá-la.
+  opcoes: { ignorarVisualizacao?: boolean; chaveRegra?: string } = {},
   // A4: permite consultar pelo `tx` da transação que também grava (lock + verificação + insert no mesmo cliente).
   // Sem ele usa o cliente global, exatamente como antes.
-  db: Pick<Prisma.TransactionClient, 'eventoCampanha' | 'feedback' | 'confirmacaoLeitura'> = prisma,
+  db: Pick<Prisma.TransactionClient, 'eventoCampanha' | 'feedback' | 'confirmacaoLeitura' | '$queryRaw'> = prisma,
 ): Promise<HistoricoResult> {
+  const chaveRegra = opcoes.chaveRegra
   // Gating de reexibição é só sobre o feedback GERAL da campanha (nps/csat,
   // resolvido por Campanha.tipo_avaliacao_feedback) — utilidade_destaque é
   // independente por definição (avaliar "essa melhoria foi útil?" num
@@ -41,11 +46,26 @@ export async function verificarHistorico(
       where: { campanha_id: campanha.id, usuario_id: uidStr, tipo_evento: 'visualizacao' },
       orderBy: { criado_em: 'desc' },
     }),
-    db.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
-    db.confirmacaoLeitura.findFirst({
-      where: { campanha_id: campanha.id, usuario_id: uidStr },
-      orderBy: { criado_em: 'desc' },
-    }),
+    chaveRegra
+      ? db.$queryRaw<Array<{ criado_em: Date }>>`
+          SELECT criado_em FROM feedbacks
+          WHERE campanha_id = ${filtroFeedbackGeral.campanha_id} AND usuario_id = ${filtroFeedbackGeral.usuario_id}
+            AND tipo_avaliacao = ${filtroFeedbackGeral.tipo_avaliacao}
+            AND (jsonb_typeof(contexto->'__up_regra') IS DISTINCT FROM 'string'
+                 OR contexto->>'__up_regra' = '' OR contexto->>'__up_regra' = ${chaveRegra})
+          ORDER BY criado_em DESC LIMIT 1`.then(linhas => linhas[0] ?? null)
+      : db.feedback.findFirst({ where: filtroFeedbackGeral, orderBy: { criado_em: 'desc' } }),
+    chaveRegra
+      ? db.$queryRaw<Array<{ criado_em: Date }>>`
+          SELECT criado_em FROM confirmacoes_leitura
+          WHERE campanha_id = ${campanha.id} AND usuario_id = ${uidStr}
+            AND (jsonb_typeof(contexto->'__up_regra') IS DISTINCT FROM 'string'
+                 OR contexto->>'__up_regra' = '' OR contexto->>'__up_regra' = ${chaveRegra})
+          ORDER BY criado_em DESC LIMIT 1`.then(linhas => linhas[0] ?? null)
+      : db.confirmacaoLeitura.findFirst({
+          where: { campanha_id: campanha.id, usuario_id: uidStr },
+          orderBy: { criado_em: 'desc' },
+        }),
     // Só a política "A cada 24 horas" lê o fechamento — as demais não pagam
     // a query extra. Com ignorarVisualizacao (validação de uma RESPOSTA, ver
     // registrarFeedback) o fechamento também é ignorado: fechar a campanha
@@ -66,6 +86,47 @@ export async function verificarHistorico(
     ultimaConfirmacao: ultimaConf?.criado_em ?? null,
     ultimoFechamento: opcoes.ignorarVisualizacao ? null : (ultimoFech?.criado_em ?? null),
   }, agora)
+}
+
+// REX-01: valida a chave de regra que o widget carimba em `contexto.__up_regra` antes de usá-la como escopo de
+// gravação. Só é aceita se (1) a campanha tem 2+ regras e uma delas gera exatamente essa chave e (2) há visualização
+// persistida deste usuário/campanha com a MESMA chave (e, em sistema_tela, a mesma tela da regra). O servidor não
+// prova `data_cy` nem a URL real do host: nesses modos a prova é só a visualização com a mesma chave. Sem prova,
+// devolve null e quem chama mantém a guarda por campanha.
+// `informado` traz sistema/tela enviados no próprio feedback: o sistema, se vier, precisa bater com a campanha; em
+// sistema_tela a tela é obrigatória e precisa bater com a regra (sem ela, guarda global).
+export async function resolverChaveRegraFeedback(
+  campanha: { id: string; sistema?: string | null },
+  uidStr: string,
+  contexto: unknown,
+  informado: { sistema?: unknown; tela?: unknown } = {},
+  db: Pick<Prisma.TransactionClient, 'campanhaRegraExibicao' | 'eventoCampanha'> = prisma,
+): Promise<string | null> {
+  const chave = chaveRegraDoContexto(contexto)
+  if (!chave) return null
+  const sistemaInformado = typeof informado.sistema === 'string' ? informado.sistema.trim() : ''
+  if (sistemaInformado && campanha.sistema && sistemaInformado !== campanha.sistema.trim()) return null
+  const regras = await db.campanhaRegraExibicao.findMany({
+    where: { campanha_id: campanha.id },
+    select: { modo_identificacao: true, tela: true, url_contem: true, data_cy: true },
+  })
+  if (regras.length < 2) return null
+  const regra = regras.find(r => chaveRegraExibicao(r) === chave)
+  if (!regra) return null
+  const telaInformada = typeof informado.tela === 'string' ? informado.tela.trim() : ''
+  // sistema_tela: sem tela informada não há como conferir a regra → guarda global (o widget atual informa config.tela)
+  if (chave.startsWith('st|') && (!telaInformada || telaInformada !== (regra.tela ?? '').trim())) return null
+  const viz = await db.eventoCampanha.findFirst({
+    where: {
+      campanha_id: campanha.id,
+      usuario_id: uidStr,
+      tipo_evento: 'visualizacao',
+      contexto: { path: ['__up_regra'], equals: chave },
+      ...(chave.startsWith('st|') ? { tela: (regra.tela ?? '').trim() } : {}),
+    },
+    select: { id: true },
+  })
+  return viz ? chave : null
 }
 
 // Histórico completo (sem escopo por regra) para o simulador de
