@@ -1,12 +1,20 @@
 /**
- * HELP-03 — Central de Ajuda opt-in. Rollout global desligado por padrão (CENTRAL_AJUDA_ENABLED=true liga) E opt-in
- * persistente em AparenciaWidget.central_ajuda (padrão false). Qualquer outra coisa = modo legado do widget.
+ * Central de Ajuda opt-in. Rollout global desligado por padrão (CENTRAL_AJUDA_ENABLED=true liga) E opt-in persistente por
+ * SISTEMA (Sistema.central_ajuda, padrão false; HELP-06). Qualquer outra coisa = modo legado do widget.
  * Sem conteúdo privado: só um booleano público no GET /api/widget/aparencia.
  */
 export const centralAjudaHabilitada = (): boolean => process.env.CENTRAL_AJUDA_ENABLED === 'true'
 
 export const centralAjudaExposta = (optIn: boolean | null | undefined): boolean => centralAjudaHabilitada() && optIn === true
 
-/** HELP-04: a Central só existe para sistema CADASTRADO e ATIVO (soft delete = ativo:false) — cor/logo seguem a regra legada. */
-export const centralAjudaDoSistema = (sistema: { ativo: boolean } | null | undefined, optIn: boolean | null | undefined): boolean =>
-  sistema?.ativo === true && centralAjudaExposta(optIn)
+/** A Central só existe para sistema CADASTRADO, ATIVO (soft delete = ativo:false) e com opt-in próprio. Nunca herda aparência. */
+export const centralAjudaDoSistema = (sistema: { ativo: boolean; central_ajuda: boolean } | null | undefined): boolean =>
+  sistema?.ativo === true && centralAjudaExposta(sistema.central_ajuda)
+
+/** Regra do endpoint de configuração: só booleano estrito; ligar exige sistema ativo (desligar é sempre permitido). */
+export function validarOptInCentral(corpo: unknown, sistemaAtivo: boolean): { erro: string } | { valor: boolean } {
+  const v = typeof corpo === 'object' && corpo !== null && !Array.isArray(corpo) ? (corpo as Record<string, unknown>).central_ajuda : undefined
+  if (typeof v !== 'boolean') return { erro: 'central_ajuda deve ser booleano (true/false).' }
+  if (v && !sistemaAtivo) return { erro: 'Não é possível ativar a Central em um sistema inativo.' }
+  return { valor: v }
+}

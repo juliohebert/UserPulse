@@ -1,6 +1,6 @@
 # Central de Ajuda — MVP (HELP-01..06)
 
-Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementados. HELP-04 (backend do catálogo) implementado; HELP-05 (abas no widget) implementado; HELP-06 ainda não existe. Nada ativado, sem custo e sem integração de terceiros.
+Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementados. HELP-04 (backend do catálogo) implementado; HELP-05 (abas no widget) implementado; HELP-06 (opt-in por sistema + admin) implementado; HELP-03/04 abaixo citam o opt-in na aparência, hoje substituído pelo Sistema (ver HELP-06). Nada ativado, sem custo e sem integração de terceiros.
 
 ## Arquitetura (decisões)
 
@@ -48,10 +48,23 @@ Status: HELP-02 (validação de link externo) e HELP-03 (base opt-in) implementa
 - **Segurança/semântica:** conteúdo sempre com `escapeHtml`; link só com URL https validada (`urlExternaHttpsSegura`), `target="_blank" rel="noopener noreferrer"`, sem parâmetros/ids acrescentados. Documento/novidade nunca é etapa nem evento de jornada e não toca NPS.
 - **Prova:** `widgetCentralAjuda.test.ts` (VM): abre sem jornadas, lazy/isolamento, paginação sem acumular, invalidação por aba/contexto/fechar, timeout/retry, nenhum evento de jornada por link.
 
+## HELP-06 (feito) — opt-in por sistema, admin e integração
+
+- **Fonte de verdade do opt-in: `Sistema.central_ajuda`** (substitui `AparenciaWidget.central_ajuda` descrito em HELP-03/04). Motivo: ligar via aparência criava linha específica que suprimia o fallback de cor/logo da aparência default, ou propagava a flag default a sistemas inesperados. Agora o opt-in é exato por sistema, nunca herda e cor/logo não mudam. `/aparencia` usa o sistema já carregado (zero consulta nova); o catálogo público consulta só tenant + Sistema (ativo + opt-in), sem aparência.
+- **Migration** `20260925120000_add_sistema_central_ajuda` (aditiva, não executada por mim): coluna em `sistemas` (default false) e backfill SOMENTE de opt-in explícito por `sistema_id` com `tenant_id` coerente (aparência default/legado por texto não propaga). A coluna antiga `aparencias_widget.central_ajuda` fica preservada, **deprecada e sem leitura em runtime**; o `DROP` só numa migration futura, depois de checar produção. Migrations anteriores intactas.
+- **Admin** (`/api/ajuda`): `GET /status` (`{ global_habilitada }`, só booleano; `requireAcessoModulo('JORNADAS','VISUALIZAR')`) e `PUT /sistemas/:id/central-ajuda` (`{ central_ajuda: boolean }` estrito; guards `requireEscritaConfiguracao` (teto ADMIN/SUPER_ADMIN) + `requireGerenciarModuloConfiguracoes` (permissão CONFIGURACOES GERENCIAR quando o perfil é personalizado); tenant da sessão, sistema de outro tenant = 404; ligar exige sistema ativo na própria condição do UPDATE (409 se o sistema mudou/saiu do ativo); `motivoBloqueioEscrita`).
+  - **UI** (`/jornadas/central-ajuda`): ativar/desativar exige confirmação; o rótulo distingue desativada / ativa e pública / configurada mas NÃO pública (flag global desligada) / configurada com exposição desconhecida. Publicar/reativar conteúdo exige ConfirmDialog com aviso de exposição pública; editar conteúdo publicado avisa que salvar atualiza o público imediatamente; sistema inativo não cadastra nem publica (histórico/arquivar permanecem). Durante mutação, trocas de sistema/aba/filtro/página e duplo clique ficam bloqueados; links só renderizam se HTTPS válido sem credencial. Nada é ativado automaticamente e a flag global continua mandando.
+- **RBAC:** ADMIN configura o opt-in e gere conteúdo; EDITOR gere conteúdo (criar/editar/publicar/arquivar/reativar) mas não ativa; leitor só consulta.
+- **UI:** módulo Jornadas → botão "Central de Ajuda" (`/jornadas/central-ajuda`). Sistema obrigatório (sem ele, estado vazio); abas Documentações/Novidades; filtro de status; lista paginada por cursor (uma página, "Próxima página"/"Voltar ao início"); formulário com título/resumo/categoria/link HTTPS; publicar/arquivar/reativar; aviso destacado de catálogo público; aviso quando o rollout global está desligado; estados de carregando/erro/vazio/409 (mensagem do servidor + Recarregar); requisições canceladas ao trocar sistema/tipo/status/página. Links só são renderizados se `https://` (validado também no servidor), com `rel="noopener noreferrer"`.
+- **Integração no sistema do cliente** (sem alterar o host além do embed): `UserPulse.init({ sistema, usuario_id, public_key, help_selector: '#meu-ajuda' })` — `help_selector` é opcional (o widget cria o próprio botão ao lado do elemento); sem ele aparece o botão flutuante. Alternativa: um wrapper do host chama `window.UserPulse.abrirCentral()` num botão próprio. Sem opt-in/flag global o comportamento atual não muda.
+- **Rollout local:** 1) aplicar as migrations no banco local descartável; 2) iniciar o servidor com `CENTRAL_AJUDA_ENABLED=true` apenas na sessão local; 3) no admin, ativar a Central no sistema de teste e publicar conteúdos sintéticos; 4) abrir o widget do sistema de teste. **Não** definir a variável em Render/produção nem ativar dados reais nesta entrega.
+- **Prova:** `lib/centralAjuda.test.ts` (regras: opt-in do sistema ativo, booleano estrito) e `lib/conteudoAjuda.pgitest.test.ts` (PG descartável: RBAC real dos guards, tenant cruzado, opt-in sem criar aparência, fallback de cor/logo, sistema inativo, isolamento). Sem testes de marcação da UI.
+- **Critérios:** opt-in por sistema ✓ · sem propagação ✓ · cor/logo intactos ✓ · zero consulta extra no `/aparencia` ✓ · flag global manda ✓ · catálogo público avisado ✓ · RBAC ADMIN/EDITOR/leitor ✓ · sem dependência nova ✓.
+
 ## Checklist
 
 - [x] HELP-02 URL HTTPS segura (backend + defesa no widget)
 - [x] HELP-03 Central opt-in: chave no `/aparencia`, abertura lazy (`abrirCentral`), `help_selector` opcional, fallback FAB, zero fetch de navegação com a Central nova
 - [x] HELP-04 Conteúdo reutilizável: modelo tipado DOCUMENTACAO/NOVIDADE (migration aditiva), CRUD admin com RBAC existente, endpoint público paginado lazy por tenant (só backend)
 - [x] HELP-05 Abas da Central: jornadas (reuso do motor de tour manual), documentação e novidades; sem alterar progresso histórico
-- [ ] HELP-06 Admin da Central e documentação de integração (aviso: catálogo público; sem credenciais/conteúdo privado)
+- [x] HELP-06 Admin da Central e documentação de integração (aviso: catálogo público; sem credenciais/conteúdo privado)

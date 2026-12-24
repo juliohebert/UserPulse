@@ -266,6 +266,9 @@ model Sistema {
   // domínio cadastrado ainda para este sistema (não "todos os domínios" — essa
   // semântica é exclusiva de segmentar_dominios/segmentacao_regras).
   dominios      String[] @default([])
+  // HELP-06: opt-in da Central de Ajuda nova POR SISTEMA (fonte de verdade; default false = legado). Só vale com
+  // CENTRAL_AJUDA_ENABLED=true. Não depende de aparência (cor/logo ficam intactos) e nunca propaga entre sistemas.
+  central_ajuda Boolean  @default(false)
   criado_em     DateTime @default(now())
   atualizado_em DateTime @updatedAt
 
@@ -1016,8 +1019,8 @@ model AparenciaWidget {
   sistema       String?
   cor_principal String?
   logo_url      String?
-  // HELP-03: opt-in explícito da Central de Ajuda nova (default false = modo legado). Só vale com CENTRAL_AJUDA_ENABLED=true.
-  // Sem UI de gestão ainda (HELP-06); mesma resolução tenant/sistema do restante da aparência.
+  // DEPRECADO (HELP-06): NÃO é lido em runtime; o opt-in vive em Sistema.central_ajuda. Coluna mantida (sem DROP) só pelo
+  // histórico da migration HELP-03 e pelo backfill; remover em migration futura, depois de checar produção.
   central_ajuda Boolean  @default(false)
   criado_em     DateTime @default(now())
   atualizado_em DateTime @updatedAt

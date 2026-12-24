@@ -1,13 +1,13 @@
 import type { Request, Response } from 'express'
 import { resolverTenantPublico } from '../../lib/tenantGuards'
-import { resolverAparenciaDoSistema } from '../../lib/aparenciaResolucao'
+import prisma from '../../lib/prisma'
 import { centralAjudaDoSistema, centralAjudaHabilitada } from '../../lib/centralAjuda'
 import { decodificarCursor } from '../../lib/cursorPagina'
 import { ehTipo, listarCatalogoPublico } from '../../lib/conteudoAjuda'
 
 /**
  * HELP-04 — catálogo público da Central (consumido pelo widget em HELP-05, sob demanda; sem polling). Só responde com a
- * flag global ligada E o opt-in da aparência do MESMO sistema (mesma resolução do /aparencia); caso contrário 404
+ * flag global ligada E o opt-in do próprio Sistema ativo (Sistema.central_ajuda; sem aparência); caso contrário 404
  * genérico, sem revelar o motivo (flag desligada = nenhuma consulta). Catálogo PÚBLICO por public_key: só PUBLICADO e
  * só campos públicos; nunca conteúdo privado, ids internos além do id do item, nem rede externa.
  */
@@ -25,8 +25,9 @@ export async function buscarConteudosAjuda(req: Request, res: Response) {
 
     const tenant = await resolverTenantPublico(public_key)
     if (!tenant.ok) return res.status(404).json(INDISPONIVEL)
-    const { sistemaConfig, aparencia } = await resolverAparenciaDoSistema(tenant.tenantId, sistema.trim())
-    if (!sistemaConfig || !centralAjudaDoSistema(sistemaConfig, aparencia?.central_ajuda)) return res.status(404).json(INDISPONIVEL)
+    // Só tenant + Sistema (ativo + opt-in próprio): sem consulta de aparência.
+    const sistemaConfig = await prisma.sistema.findFirst({ where: { tenant_id: tenant.tenantId, identificador: sistema.trim() }, select: { id: true, ativo: true, central_ajuda: true } })
+    if (!sistemaConfig || !centralAjudaDoSistema(sistemaConfig)) return res.status(404).json(INDISPONIVEL)
 
     res.json(await listarCatalogoPublico(tenant.tenantId, sistemaConfig.id, tipo, c))
   } catch (err) {

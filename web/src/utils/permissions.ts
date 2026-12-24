@@ -39,6 +39,13 @@ export function podeExcluirOuImportarModulo(user: AdminUser | null | undefined, 
   return podeGerenciarModulo(user, modulo) && (user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN')
 }
 
+// HELP-06 — ativar/desativar a Central de Ajuda de um sistema é configuração do tenant: teto ADMIN/SUPER_ADMIN E
+// CONFIGURACOES GERENCIAR efetivo (espelha requireEscritaConfiguracao + requireGerenciarModuloConfiguracoes em
+// server/src/routes/centralAjudaConfig.ts). EDITOR gere conteúdo, mas não ativa.
+export function podeAtivarCentralAjuda(user: AdminUser | null | undefined): boolean {
+  return (user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN') && podeGerenciarModulo(user, 'CONFIGURACOES')
+}
+
 // ATENÇÃO: função LEGADA, mantida só pra Billing/Minha Assinatura
 // (AvisoComercial.tsx, rota /minha-assinatura em App.tsx) — regra fechada
 // da tarefa: "Billing/Minha Assinatura fica fora da nova permissão por

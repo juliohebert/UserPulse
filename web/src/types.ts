@@ -424,9 +424,28 @@ export interface Sistema {
   // QuarkClinic em vários subdomínios. Alimenta o multi-select de domínio em
   // Campanha/TourGuiado/Jornada; vazio = nenhum domínio cadastrado ainda.
   dominios: string[]
+  // HELP-06: opt-in da Central de Ajuda nova por sistema (só vale com o rollout global ligado).
+  central_ajuda: boolean
   criado_em: string
   atualizado_em: string
   _count?: { telas: number; aparencias: number }
+}
+
+// HELP-04/06 — conteúdo do catálogo (público por public_key; nunca dados privados). Espelha ConteudoAjuda.
+export type TipoConteudoAjuda = 'DOCUMENTACAO' | 'NOVIDADE'
+export type StatusConteudoAjuda = 'RASCUNHO' | 'PUBLICADO' | 'ARQUIVADO'
+export interface ConteudoAjuda {
+  id: string
+  sistema_id: string
+  tipo: TipoConteudoAjuda
+  titulo: string
+  resumo: string
+  categoria: string | null
+  url: string | null
+  status: StatusConteudoAjuda
+  criado_em: string
+  atualizado_em: string
+  publicado_em: string | null
 }
 
 export interface AparenciaWidget {
