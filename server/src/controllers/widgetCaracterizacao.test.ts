@@ -330,7 +330,7 @@ const GOLDEN: Record<string, string> = {
   registrarConfirmacao: 'e76ab00ff48fe80c24a30e31e8d22ed9065faede5a56c3a5098602c567499c30',
   registrarFeedback: '39d03e571e712d5e160fd77fbfb35ea86f084e17780febb93d7bbec316be0184',
   registrarUtilidadeDestaque: 'cef9f26c05f516fecd43728b37ffac3b6297a643e71375a58529b44036791514',
-  registrarConclusaoEvento: '83572bfdc005ddbbb27f6c917170443b70163c9dfba52f1ee14d198b3a3c7d6e',
+  registrarConclusaoEvento: '0c34acef096abbc4bd9f1f7ba063bcdf9ada6b146d398d44e487c096cc51501d',
   registrarEventoUsuario: '92850ad560723aed4c060ae24937b7e1467f7c4a9a0b9cb39e5793acf7dfc5b5',
   buscarTour: '79f6b8f2564f9682c729c5111aa30966c78c7ca7827cb76e6465c09d83a3832f',
   buscarTourCandidatos: '4c94e4c627fb0fc6c71f10356ad93caff8c4a5a9953cfb8c16f9c035f576b1c9',

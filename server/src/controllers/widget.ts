@@ -11,6 +11,7 @@ import {
   TIPO_EVENTO_FECHAMENTO_MANUAL,
 } from '../lib/reexibicao'
 import { verificarHistorico } from '../lib/reexibicaoHistorico'
+import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
 import {
   calcularConclusoesJornada, chaveEventoJornada, contextoEventoJornadaCorresponde, extrairContextoCampanhaJornada,
   concluirEtapaCampanhaEmTransacao,
@@ -100,6 +101,8 @@ export function validarConteudoItemEvento(
   return { erro: null, conteudoItemId: conteudoItemIdBruto }
 }
 
+const MOTIVO_GRAVACAO_SEM_EXIBICAO = 'Esta campanha não está mais disponível para novas respostas.'
+
 export async function registrarEvento(req: Request, res: Response) {
   try {
     const { public_key, campanha_id, tipo_evento, destaque_item_id, conteudo_item_id, usuario_id, sistema, tela, navegador, dispositivo, contexto } = req.body
@@ -121,6 +124,15 @@ export async function registrarEvento(req: Request, res: Response) {
     if (!campanha || campanha.tenant_id !== resolucao.tenantId) {
       return res.status(404).json({ erro: 'Campanha não encontrada.' })
     }
+
+    // A3: rascunho/início futuro recusa (404, como campanha inexistente). Inativa/vencida só aceita conclusão de
+    // exibição anterior provada; nova visualização e evento sem prova não persistem e respondem 201 silencioso
+    // (o widget trata evento como fire-and-forget, sem retentativa útil).
+    const gravacao = await avaliarGravacaoCampanha(
+      campanha, { usuarioId: usuario_id ? String(usuario_id) : null, novaVisualizacao: tipo_evento === 'visualizacao' }, new Date(),
+    )
+    if (gravacao === 'indisponivel') return res.status(404).json({ erro: 'Campanha não encontrada.' })
+    if (gravacao === 'sem_exibicao') return res.status(201).json({ ok: true, etapa_concluida: false })
 
     // Busca só por id (sem where campanha_id) — ownership/isolamento de
     // tenant são decididos por validarDestaqueItemEvento, não pela query.
@@ -184,6 +196,10 @@ export async function registrarConfirmacao(req: Request, res: Response) {
     if (!campanha || campanha.tenant_id !== resolucao.tenantId) {
       return res.status(404).json({ erro: 'Campanha não encontrada.' })
     }
+    // A3: ver registrarEvento. Sem prova de exibição, 409 com mensagem (o widget exibe `erro` ao usuário).
+    const gravacao = await avaliarGravacaoCampanha(campanha, { usuarioId: String(usuario_id) }, new Date())
+    if (gravacao === 'indisponivel') return res.status(404).json({ erro: 'Campanha não encontrada.' })
+    if (gravacao === 'sem_exibicao') return res.status(409).json({ erro: MOTIVO_GRAVACAO_SEM_EXIBICAO })
     if (!campanha.exige_confirmacao_leitura) {
       return res.status(400).json({ erro: 'Esta campanha não exige confirmação de leitura.' })
     }
@@ -304,6 +320,11 @@ export async function registrarFeedback(req: Request, res: Response) {
       return res.status(400).json({ erro: 'Campanha não encontrada.' })
     }
 
+    // A3: ver registrarEvento/registrarConfirmacao (400 mantém o contrato de "não encontrada" desta rota).
+    const gravacao = await avaliarGravacaoCampanha(campanha, { usuarioId: String(usuario_id) }, new Date())
+    if (gravacao === 'indisponivel') return res.status(400).json({ erro: 'Campanha não encontrada.' })
+    if (gravacao === 'sem_exibicao') return res.status(409).json({ erro: MOTIVO_GRAVACAO_SEM_EXIBICAO })
+
     // A escrita aplica a mesma regra autoritativa das candidatas: conhecer
     // campanha_id e usuario_id não permite antecipar uma nova resposta.
     const contextoJornada = extrairContextoCampanhaJornada(contexto)
@@ -408,6 +429,11 @@ export async function registrarUtilidadeDestaque(req: Request, res: Response) {
       return res.status(400).json({ erro: 'Campanha não encontrada.' })
     }
 
+    // A3: ver registrarFeedback.
+    const gravacao = await avaliarGravacaoCampanha(campanha, { usuarioId: String(usuario_id) }, new Date())
+    if (gravacao === 'indisponivel') return res.status(400).json({ erro: 'Campanha não encontrada.' })
+    if (gravacao === 'sem_exibicao') return res.status(409).json({ erro: MOTIVO_GRAVACAO_SEM_EXIBICAO })
+
     // Busca só por id (sem where campanha_id) — ownership/isolamento de
     // tenant são decididos por validarAvaliacaoFeedback, mesmo padrão de
     // validarDestaqueItemEvento (registrarEvento acima).
@@ -510,8 +536,16 @@ export async function registrarConclusaoEvento(req: Request, res: Response) {
     // Limitation: only campaigns active at the time of track() are concluded here.
     // Campaigns created after this event fire are not retroactively blocked.
     // Fase 1 dos 3 status — ver comentário equivalente em buscarCampanha.
+    // A3: também só em vigência (mesmo filtro de buscarCampanha/buscarCandidatas), inclusive nas bordas.
+    const agora = new Date()
     const campanhas = await prisma.campanha.findMany({
-      where: { tenant_id: resolucao.tenantId, status: 'ATIVA', sistema: sistemaStr, encerrar_apos_evento: true, evento_conclusao: eventoStr },
+      where: {
+        tenant_id: resolucao.tenantId, status: 'ATIVA', sistema: sistemaStr, encerrar_apos_evento: true, evento_conclusao: eventoStr,
+        AND: [
+          { OR: [{ data_inicio: null }, { data_inicio: { lte: agora } }] },
+          { OR: [{ data_fim: null }, { data_fim: { gte: agora } }] },
+        ],
+      },
       select: {
         id: true,
         segmentar_cliente_ids: true,
