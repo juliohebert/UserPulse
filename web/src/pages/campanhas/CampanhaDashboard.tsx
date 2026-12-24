@@ -84,7 +84,7 @@ const PERFIL_SUPER_USUARIO = 'SUPER_USUARIO'
 // whitespace-pre-line no balão (ver uso abaixo) fazem cada métrica ficar em
 // linha própria, sem precisar de markup/ReactNode no componente compartilhado.
 const TOOLTIP_DESEMPENHO_DESTAQUES = [
-  'Visualizações: vezes que o destaque apareceu para os usuários.',
+  'Visualizações: exibições do destaque registradas pelo widget (não confirmam leitura).',
   'Únicos: quantidade de usuários diferentes em cada métrica.',
   'Interações: cliques no badge para abrir ou fechar os detalhes da novidade.',
   'Cliques CTA: cliques no botão de ação configurado no destaque.',
@@ -771,7 +771,7 @@ export function CampanhaDashboard() {
                 label="Visualizações" value={kpiVisualizacoes.toLocaleString('pt-BR')}
                 trend={variacaoVisualizacoes}
                 sub={`${kpiVisualizacoesUnicas.toLocaleString('pt-BR')} usuários únicos`}
-                subTooltip="Visualizações únicas representam a quantidade de usuários distintos que visualizaram os destaques no período selecionado."
+                subTooltip="Visualizações únicas representam a quantidade de usuários distintos com exibição dos destaques registrada pelo widget no período selecionado."
               />
               <KpiCard
                 icon="touch_app" iconColor="text-secondary" iconBg="bg-secondary/10"
@@ -801,7 +801,7 @@ export function CampanhaDashboard() {
                 label="Impressões" value={kpiVisualizacoes.toLocaleString('pt-BR')}
                 trend={variacaoVisualizacoes}
                 sub={data.comparacao ? `vs. ${data.comparacao.visualizacoes.toLocaleString('pt-BR')} no período anterior` : `${kpiVisualizacoesUnicas.toLocaleString('pt-BR')} usuários únicos`}
-                subTooltip="Visualizações únicas representam a quantidade de usuários distintos que visualizaram a campanha no período selecionado."
+                subTooltip="Visualizações únicas representam a quantidade de usuários distintos com exibição da campanha registrada pelo widget no período selecionado."
               />
               <KpiCard
                 icon="forum" iconColor="text-secondary" iconBg="bg-secondary/10"

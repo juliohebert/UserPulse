@@ -10,5 +10,7 @@ const router = Router()
 // personalizadas sem acesso a Campanhas ainda lia tudo por aqui (SAAS-004/A1).
 // O isolamento por tenant continua no controller (findFirst com tenant_id).
 router.get('/campanhas/:id', requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), dashboard.buscarDashboard)
+// Marco de ativação do tenant (primeira exibição registrada): mesma permissão de leitura de Campanhas.
+router.get('/primeira-exibicao', requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), dashboard.buscarPrimeiraExibicao)
 
 export default router
