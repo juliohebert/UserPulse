@@ -1,0 +1,64 @@
+import { Prisma } from '@prisma/client'
+import prisma from './prisma'
+import { checarLimiteCampanhasAtivas, deveChecarLimiteCadastro, planoEfetivoParaLimite, TenantComPlano } from './tenantGuards'
+import { gerarSlugBase, slugUnico } from './campanhaSlug'
+
+// Cadastro de campanha com exclusão mútua por tenant (BUG-001 duplicar; BUG-002 criar). Único ponto que une
+// limite do plano, slug único e insert na MESMA transação, para que criação e duplicação simultâneas do mesmo
+// tenant compartilhem a mesma proteção:
+//  - advisory lock transacional POR TENANT (pg_advisory_xact_lock): cadastros do mesmo tenant entram em fila,
+//    outros tenants não são tocados; o lock cai no commit/rollback;
+//  - limite (trial conta TOTAL cadastrado) e slug são lidos pela própria transação (tx), nunca por outra
+//    conexão do pool — quem espera o lock segura a sua conexão, e pedir outra poderia travar o pool;
+//  - UMA nova tentativa, só se o insert violar a unicidade de slug (escrita fora do lock, ex.: atualizar
+//    campanha); qualquer outro erro, ou segunda colisão, sobe (500), sem retry;
+//  - maxWait/timeout cobrem a fila do tenant (padrões do Prisma, 2s/5s, são curtos); estourou: erro, sem retry.
+// Prefixo do lock mantido como na BUG-001 para que instâncias antigas e novas, durante um deploy gradual, ainda
+// se excluam mutuamente.
+const PREFIXO_LOCK = 'campanha_duplicar:'
+const OPCOES_TRANSACAO = {
+  isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+  maxWait: 10_000,
+  timeout: 15_000,
+}
+const TENTATIVAS_SLUG = 2
+
+function conflitoDeSlug(err: unknown): boolean {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') return false
+  const alvo = (err.meta as { target?: unknown } | undefined)?.target
+  return Array.isArray(alvo) ? alvo.includes('slug') : typeof alvo === 'string' && alvo.includes('slug')
+}
+
+export type ResultadoCadastro<T> =
+  | { resultado: 'limite_atingido'; motivo: string }
+  | { resultado: 'cadastrada'; campanha: T }
+
+// `inserir` recebe a transação e o slug já escolhido e faz o insert (toda a árvore da campanha, num create aninhado).
+export async function cadastrarCampanhaNoLimite<T>(
+  tenantId: string,
+  tenant: TenantComPlano,
+  nomeInterno: string,
+  inserir: (tx: Prisma.TransactionClient, slug: string) => Promise<T>,
+): Promise<ResultadoCadastro<T>> {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await prisma.$transaction(async tx => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${PREFIXO_LOCK + tenantId}, 0))`
+
+        // Fase 6D — a campanha nasce sempre em RASCUNHO, mas em trial o limite conta TOTAL cadastrado: sem esta
+        // checagem criar/duplicar seria um jeito de contornar o limite (nunca dispara o bloqueio de "ativação").
+        // Planos pagos continuam sem limite aqui (deveChecarLimiteCadastro(false, plano)).
+        if (deveChecarLimiteCadastro(false, tenant.plano)) {
+          const limite = await checarLimiteCampanhasAtivas(tenantId, planoEfetivoParaLimite(tenant), undefined, tx)
+          if (limite) return { resultado: 'limite_atingido', motivo: limite } as const
+        }
+
+        const slug = await slugUnico(tenantId, gerarSlugBase(nomeInterno), undefined, tx)
+        return { resultado: 'cadastrada', campanha: await inserir(tx, slug) } as const
+      }, OPCOES_TRANSACAO)
+    } catch (err) {
+      if (tentativa < TENTATIVAS_SLUG && conflitoDeSlug(err)) continue
+      throw err
+    }
+  }
+}

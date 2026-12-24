@@ -51,7 +51,7 @@ function instalar(ov: Record<string, Override>) {
     })
   }
   p.$queryRaw = async () => []
-  // BUG-001: duplicar toma um advisory lock por tenant dentro da transação; registrado como operação própria.
+  // BUG-001/BUG-002: criar e duplicar tomam um advisory lock por tenant dentro da transação; registrado como operação própria.
   p.$executeRaw = async (...args: unknown[]) => { chamadas.push({ modelo: '$executeRaw', metodo: 'advisoryLock', args }); return 0 }
   p.$transaction = async (fn: any) => {
     const inicio = chamadas.length
@@ -310,8 +310,8 @@ describe('validação e ownership de itens de campanha: status, corpo, nested wr
 const GOLDEN: Record<string, string> = {
   'atualizar: conteúdos': '5beff908ddc90da041571bc157586ad8ed52c6029cb856ee5ed67b32c58f20e4',
   'atualizar: destaques': '6da82eac78985b05d5f5c5b1480ae8872291e77cc1e56a3227f023f917efd9fa',
-  'criar: conteúdos': 'c89903b4bc7a5bf908604511567616ead7ba0e88c1928257a53f2d26b922552c',
-  'criar: destaques': 'e907eabe06480cfe41fcd47b6ea8d6a0f53aa55f4c61b73b53180dbbc1ff25e6',
+  'criar: conteúdos': '1b00b407bb4f44ead89287ca1209c95d52126370e67af56ae725bf0e992a0d05',
+  'criar: destaques': 'cab8b9bcedd687ba86811f60869365d869733b83526b491ba5c0617250bf9adb',
   'duplicar: itens': '25b2b69953b24efefd913a8bde7fe311e723ce4738265c6dc1a9694c46612f0b',
 }
 const GOLDEN_PURAS = '71de4ea613fca9cc46578b9d7c5f3ce912e8e3d0891eaa2d596a8080efdb6a76'
