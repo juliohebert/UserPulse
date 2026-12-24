@@ -38,7 +38,7 @@ beforeEach(() => {
   }
   p.tenant = { findUnique: async (a: any) => (a.where.public_key === 'pk-A' ? { id: 'tenant-A', status: 'ACTIVE' } : null) }
   p.campanha = { findUnique: async (a: any) => (a.where.id === 'camp-A'
-    ? { id: 'camp-A', tenant_id: 'tenant-A', politica_reexibicao: 'ate_responder_ou_confirmar', reexibir_apos_dias: null, intervalo_reexibicao_dias: null,
+    ? { id: 'camp-A', tenant_id: 'tenant-A', status: 'ATIVA', data_inicio: null, data_fim: null, politica_reexibicao: 'ate_responder_ou_confirmar', reexibir_apos_dias: null, intervalo_reexibicao_dias: null,
         exige_confirmacao_leitura: false, feedback_habilitado: true, tipo_avaliacao_feedback: 'nps', observacao_obrigatoria: false } : null) }
   p.eventoCampanha = { findFirst: async () => null }
   p.confirmacaoLeitura = { findFirst: async () => null }
