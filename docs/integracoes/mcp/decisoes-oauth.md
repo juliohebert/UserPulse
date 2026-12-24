@@ -52,6 +52,14 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 - Falha do store (erro/timeout) → negar (fail-closed, 503), nunca permitir.
 - Sem token, refresh token ou segredo armazenado.
 
+### Nota P03 (implementado: persistência + adapters somente leitura, sem endpoints)
+
+- Divergências do modelo acima, por simplicidade no piloto: `(issuer, subject)` é único em TODOS os status (sem índice parcial); não há `PENDENTE` nem `expira_em`/TTL; `tenant_id` não é duplicado (vem do `AdminUser`); CHECK de aprovação própria (`aprovado_por = admin_user_id`).
+- `mcp_revogacoes`: escopo SUBJECT/JTI/CLIENT com alvo exclusivo e `IS NOT NULL` explícito no CHECK. `issuer` sempre obrigatório. CLIENT é global e exclusivo do operador (`admin_user_id` NULL); SUBJECT/JTI exigem `admin_user_id`.
+- FKs para `admin_users` são `ON DELETE RESTRICT`: não é possível apagar um `AdminUser` com vínculo/revogação (auditoria preservada); o produto só inativa usuários.
+- Revogação de vínculo é futura: exigirá API de escrita própria (status `REVOGADO` + `revogado_em`, transacional, sem regravar `ATIVO`). Os adapters só leem; o banco hoje NÃO impede um UPDATE direto de `REVOGADO` → `ATIVO`, então a garantia de não reativação depende dessa API futura (ou de trigger, não incluído).
+- Limitação: o isolamento entre tenants na escrita de revogação SUBJECT/JTI também fica para essa API.
+
 ## 7. Critérios de aceite
 
 - Token com `typ`, `iss`, `aud`, `exp`/`nbf`/`iat`, `client_id` ou `scope` inválidos → 401/403 (já coberto; manter).
