@@ -11771,6 +11771,19 @@
     return 'Link';
   }
 
+  // HELP-02: defesa no ponto de abertura de link externo. Mesma regra de validarUrlExternaHttps (server/src/lib/validacao.ts):
+  // https absoluto, sem credenciais/controles/espaços, ≤ 2048. Devolve a URL normalizada ou null (legado inválido nunca abre).
+  function urlExternaHttpsSegura(valor) {
+    if (typeof valor !== 'string') return null;
+    if (/[\u0000-\u001f\u007f-\u009f\\]/.test(valor)) return null; // controles/barra no ORIGINAL (antes do trim)
+    var v = valor.trim();
+    if (!v || v.length > 2048 || /\s/.test(v) || !/^https:\/\/[^/?#]/i.test(v)) return null;
+    try {
+      var u = new URL(v);
+      return u.protocol === 'https:' && u.hostname && !u.username && !u.password ? u.href : null;
+    } catch (_e) { return null; }
+  }
+
   function renderJornadaEtapaHtml(jornada, bloco, etapa, index) {
     var status = etapa.status || 'pendente';
     var concluida = status === 'concluida';
@@ -11785,7 +11798,9 @@
     // disabled nativo bloqueia clique/reexecução no próprio DOM (o clique nem
     // chega ao listener delegado) — não depende só da checagem em
     // jornadaPainelClick, que fica como segunda camada de segurança.
-    var desabilitada = concluida && !podeRefazer && !podeRever;
+    // Link inválido nunca fica acionável (nem em "refazer"); concluída continua concluída e o progresso não muda.
+    var linkIndisponivel = etapa.tipo === 'link' && !urlExternaHttpsSegura(etapa.url);
+    var desabilitada = linkIndisponivel || (concluida && !podeRefazer && !podeRever);
     var classe = 'up-jorn-etapa' + (concluida ? ' up-jorn-etapa-concluida' : '');
     var marcador = concluida
       ? '<span class="up-jorn-etapa-check">' + icon('check') + '</span>'
@@ -11795,7 +11810,7 @@
         : '';
     var tipoTexto = concluida
         ? (podeRefazer ? 'Concluída · Refazer' : (podeRever ? 'Concluída · Rever tour' : 'Concluída'))
-        : jornadaTipoLabel(etapa) + (etapa.obrigatoria ? '' : ' · opcional');
+        : (linkIndisponivel ? 'Link indisponível' : jornadaTipoLabel(etapa) + (etapa.obrigatoria ? '' : ' · opcional'));
     return (
       '<button type="button" class="' + classe + '"' +
         ' data-up-jorn-jornada="' + escapeHtml(jornada.id) + '"' +
@@ -12199,6 +12214,9 @@
     var refazendo = concluida && Boolean(jornada.permitir_refazer);
     var revendoTour = concluida && !refazendo && etapa.tipo === 'tour';
     if (concluida && !refazendo && !revendoTour) return;
+    // Link inválido (legado): não abre, não registra abertura/conclusão e não avança a etapa.
+    var urlLink = etapa.tipo === 'link' ? urlExternaHttpsSegura(etapa.url) : null;
+    if (etapa.tipo === 'link' && !urlLink) { jornadaMostrarAvisoIndisponivel('Este link está indisponível.'); return; }
     var contextoExtra = refazendo ? { refazer: true } : (revendoTour ? { rever: true } : undefined);
 
     if (!jornada._iniciadaRegistrada) {
@@ -12213,8 +12231,8 @@
     }
     registrarEventoJornada(jornada.id, bloco.id, etapa.id, 'etapa_aberta', contextoExtra);
 
-    if (etapa.tipo === 'link' && etapa.url) {
-      window.open(etapa.url, etapa.abrir_nova_aba ? '_blank' : '_self', 'noopener,noreferrer');
+    if (etapa.tipo === 'link' && urlLink) {
+      window.open(urlLink, etapa.abrir_nova_aba ? '_blank' : '_self', 'noopener,noreferrer');
       if (jornadaState.modoTeste) {
         jornadaMarcarConcluida(jornada, bloco, etapa, contextoExtra, { etapa_concluida: true, bloco_concluido: true, jornada_concluida: true });
       } else {
@@ -12304,14 +12322,14 @@
     return jornadaContextoValido();
   }
 
-  function jornadaMostrarAvisoIndisponivel() {
+  function jornadaMostrarAvisoIndisponivel(texto) {
     ensureStyles();
     var existente = document.getElementById(JORNADA_AVISO_ID);
     if (existente) existente.remove();
     var aviso = document.createElement('div');
     aviso.id = JORNADA_AVISO_ID;
     aviso.className = 'up-jorn-aviso';
-    aviso.textContent = 'Ajuda indisponível nesta tela.';
+    aviso.textContent = typeof texto === 'string' ? texto : 'Ajuda indisponível nesta tela.';
     document.body.appendChild(aviso);
     window.setTimeout(function () {
       var el = document.getElementById(JORNADA_AVISO_ID);

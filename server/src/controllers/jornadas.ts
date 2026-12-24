@@ -5,7 +5,7 @@ import { assinarTokenPreviewJornada, verificarTokenPreviewJornada, JORNADA_PREVI
 import prisma from '../lib/prisma'
 import { checarLimiteJornadasAtivas, deveChecarLimiteCadastro, motivoBloqueioAtivacao, motivoBloqueioEscrita, motivoRecursoNaoPermitido, planoEfetivoParaLimite } from '../lib/tenantGuards'
 import { normalizarDominio } from '../lib/dominio'
-import { validarBooleanosEstritos } from '../lib/validacao'
+import { validarBooleanosEstritos, validarUrlExternaHttps } from '../lib/validacao'
 
 const TIPOS_ETAPA = ['tour', 'campanha', 'link']
 
@@ -103,7 +103,9 @@ async function slugUnico(tenantId: string, base: string, ignorarId?: string): Pr
 // tipo: tour_id (tipo tour), campanha_id (tipo campanha) ou url (tipo link) —
 // nunca mais de uma preenchida. Validado aqui na aplicação; não há constraint
 // de banco garantindo essa exclusividade (decisão do modelo aprovado).
-function validarEtapas(etapas: unknown, prefixo: string): { erro: string | null; lista: EtapaInput[] } {
+// validarUrl=false só na revalidação de dados JÁ persistidos (ativar/pausar não pode falhar por link legado inválido;
+// o widget bloqueia a abertura e o dado não é alterado).
+function validarEtapas(etapas: unknown, prefixo: string, validarUrl = true): { erro: string | null; lista: EtapaInput[] } {
   if (etapas === undefined || etapas === null) return { erro: null, lista: [] }
   if (!Array.isArray(etapas)) {
     return { erro: `${prefixo}: etapas deve ser uma lista.`, lista: [] }
@@ -133,6 +135,8 @@ function validarEtapas(etapas: unknown, prefixo: string): { erro: string | null;
       // link
       if (!temUrl) return { erro: `${rotulo}: url é obrigatória para o tipo "link".`, lista: [] }
       if (temTour || temCampanha) return { erro: `${rotulo}: tipo "link" não deve ter tour_id/campanha_id preenchidos.`, lista: [] }
+      const erroUrl = validarUrl ? validarUrlExternaHttps(e.url) : null
+      if (erroUrl) return { erro: `${rotulo}: ${erroUrl}`, lista: [] }
     }
   }
   return { erro: null, lista: etapas as EtapaInput[] }
@@ -140,7 +144,7 @@ function validarEtapas(etapas: unknown, prefixo: string): { erro: string | null;
 
 // blocos é opcional no payload (undefined = "não mexer" no PUT); cada bloco
 // exige título e suas próprias etapas são validadas com o mesmo validarEtapas.
-function validarBlocos(blocos: unknown): { erro: string | null; lista: BlocoValidado[] } {
+function validarBlocos(blocos: unknown, validarUrl = true): { erro: string | null; lista: BlocoValidado[] } {
   if (blocos === undefined) return { erro: null, lista: [] }
   if (!Array.isArray(blocos)) {
     return { erro: 'blocos deve ser uma lista.', lista: [] }
@@ -154,7 +158,7 @@ function validarBlocos(blocos: unknown): { erro: string | null; lista: BlocoVali
       if (b[campo] !== undefined && typeof b[campo] !== 'boolean') return { erro: `Pacote ${n}: ${campo} deve ser um booleano real (true ou false).`, lista: [] }
     }
     if (!b.titulo?.trim()) return { erro: `Pacote ${n}: título é obrigatório.`, lista: [] }
-    const { erro: erroEtapas, lista: listaEtapas } = validarEtapas(b.etapas, `Pacote ${n}`)
+    const { erro: erroEtapas, lista: listaEtapas } = validarEtapas(b.etapas, `Pacote ${n}`, validarUrl)
     if (erroEtapas) return { erro: erroEtapas, lista: [] }
     // Pacote vazio (sem etapas) apareceria como "concluído" automaticamente no
     // widget (nenhuma etapa obrigatória pendente) — não é um estado válido.
@@ -482,7 +486,7 @@ export async function atualizar(req: Request, res: Response) {
         orderBy: { ordem: 'asc' },
         include: { etapas: { orderBy: { ordem: 'asc' } } },
       })
-      const validacao = validarBlocos(persistidos)
+      const validacao = validarBlocos(persistidos, false)
       if (validacao.erro) return res.status(400).json({ erro: validacao.erro })
       if (validacao.lista.length === 0) return res.status(400).json({ erro: 'A jornada precisa ter pelo menos um pacote.' })
        if (!validacao.lista.some(b => b.ativo !== false && b.etapas.some(e => e.ativo !== false))) return res.status(400).json({ erro: 'Jornada ativa precisa de pelo menos um pacote e uma etapa ativos.' })
