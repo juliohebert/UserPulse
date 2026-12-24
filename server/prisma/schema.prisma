@@ -236,6 +236,7 @@ model Tenant {
   telasCatalogo     TelaCatalogo[]
   eventosUsuario    EventoUsuario[]
   reguasFeedback    ReguaFeedbackRegra[]
+  conteudosAjuda    ConteudoAjuda[]
   reguaEntregas     ReguaFeedbackEntrega[]
   trialEmailAlertas TrialEmailAlerta[]
   convites          ConviteUsuario[]
@@ -271,12 +272,43 @@ model Sistema {
   tenant     Tenant            @relation(fields: [tenant_id], references: [id])
   telas      TelaCatalogo[]
   aparencias AparenciaWidget[]
+  conteudosAjuda ConteudoAjuda[]
 
+  // Alvo da FK composta de ConteudoAjuda (sistema_id, tenant_id): o banco garante que o conteúdo só aponta para sistema
+  // do MESMO tenant (mesmo padrão de regua_regras_id_tenant_key).
+  @@unique([id, tenant_id], map: "sistemas_id_tenant_key")
   @@unique([tenant_id, slug])
   @@unique([tenant_id, identificador])
   @@index([tenant_id])
   @@index([tenant_id, padrao])
   @@map("sistemas")
+}
+
+// HELP-04 — catálogo da Central de Ajuda: UMA entidade tipada (DOCUMENTACAO | NOVIDADE), independente das jornadas
+// (futuras relações reutilizáveis ligam por id, sem duplicar conteúdo). Público por public_key: NUNCA guardar informação
+// privada, chaves ou links assinados. Texto simples (sem HTML). Sem delete destrutivo: ARQUIVADO. Publicação explícita
+// (sem agendamento): publicado_em é gravado ao publicar.
+model ConteudoAjuda {
+  id            String    @id @default(uuid())
+  tenant_id     String
+  sistema_id    String
+  tipo          String // DOCUMENTACAO | NOVIDADE
+  titulo        String
+  resumo        String
+  categoria     String?
+  url           String? // https obrigatório em DOCUMENTACAO, opcional em NOVIDADE
+  status        String    @default("RASCUNHO") // RASCUNHO | PUBLICADO | ARQUIVADO
+  criado_em     DateTime  @default(now())
+  atualizado_em DateTime  @updatedAt
+  publicado_em  DateTime?
+
+  tenant  Tenant  @relation(fields: [tenant_id], references: [id])
+  sistema Sistema @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id])
+
+  // Lista pública (tenant+sistema+tipo+status, cursor por publicado_em,id) e lista admin (cursor por criado_em,id).
+  @@index([tenant_id, sistema_id, tipo, status, publicado_em(sort: Desc), id(sort: Desc)], map: "conteudos_ajuda_catalogo_idx")
+  @@index([tenant_id, sistema_id, criado_em(sort: Desc), id(sort: Desc)], map: "conteudos_ajuda_admin_idx")
+  @@map("conteudos_ajuda")
 }
 
 // Limites nulos = sem limite (plano ilimitado nesse quesito — usado pelo
