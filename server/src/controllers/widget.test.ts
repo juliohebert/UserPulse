@@ -211,7 +211,10 @@ describe('avaliarPoliticaReexibicao — decisão autoritativa compartilhada', ()
     const inicio = FONTE_WIDGET.indexOf('export async function registrarFeedback')
     const fim = FONTE_WIDGET.indexOf('export async function registrarUtilidadeDestaque')
     const controller = FONTE_WIDGET.slice(inicio, fim)
-    assert.match(controller, /verificarHistorico\(campanha, String\(usuario_id\), new Date\(\), \{ ignorarVisualizacao: true \}\)/)
+    // REX-01: as opções (sempre com ignorarVisualizacao: true; chaveRegra só quando validada) são compartilhadas pelo corte rápido e pela revalidação sob lock
+    assert.match(controller, /const opcoesHistorico = \{ ignorarVisualizacao: true(, \.\.\.\(chaveRegra \? \{ chaveRegra \} : \{\}\))? \}/)
+    assert.match(controller, /verificarHistorico\(campanha, String\(usuario_id\), new Date\(\), opcoesHistorico\)/)
+    assert.match(controller, /bloquearPorCampanhaUsuario\(tx, NAMESPACE_FEEDBACK_GERAL[\s\S]*?verificarHistorico\(campanha, String\(usuario_id\), new Date\(\), opcoesHistorico, tx\)/)
     assert.match(controller, /if \(reexibicao\.bloqueado\) return res\.status\(409\)/)
   })
 
