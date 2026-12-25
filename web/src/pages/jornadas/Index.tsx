@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
+import { abrirPreviewJornada } from './abrirPreviewJornada'
 
 const PER_PAGE = 10
 
@@ -153,6 +154,7 @@ export function JornadasIndex() {
   const [filterEtapas, setFilterEtapas] = useState<FiltroEtapas>('todas')
   const [excluindoId, setExcluindoId] = useState<string | null>(null)
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
+  const [testandoId, setTestandoId] = useState<string | null>(null)
   const [jornadaExcluir, setJornadaExcluir] = useState<Jornada | null>(null)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const colunasRef = useRef<HTMLDivElement | null>(null)
@@ -276,6 +278,18 @@ export function JornadasIndex() {
     } finally {
       setDuplicandoId(null)
     }
+  }
+
+  // E03: mesmo fluxo do Form (abrirPreviewJornada), com a versão salva e os domínios já retornados na listagem.
+  const testarJornada = async (jornada: Jornada) => {
+    if (testandoId) return
+    setMensagem(null)
+    await abrirPreviewJornada({
+      jornadaId: jornada.id,
+      dominios: jornada.segmentar_dominios,
+      setErro: texto => setMensagem(texto ? { tipo: 'erro', texto } : null),
+      setGerando: gerando => setTestandoId(gerando ? jornada.id : null),
+    })
   }
 
   const excluirJornada = async () => {
@@ -569,7 +583,7 @@ export function JornadasIndex() {
                         {colunasVisiveis.atualizado && <td className="px-4 py-4 align-middle text-body-md text-on-surface-variant whitespace-nowrap hidden lg:table-cell">{formatDateTime(jornada.atualizado_em)}</td>}
                         {colunasVisiveis.acoes && <td className="px-4 py-4 align-middle whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                            <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
+                            <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
                           </div>
                         </td>}
                       </tr>
@@ -608,7 +622,7 @@ export function JornadasIndex() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-label-sm text-outline">Atualizado {formatDateTime(jornada.atualizado_em)}</span>
                       <div className="flex items-center gap-1 shrink-0">
-                        <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
+                        <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
                       </div>
                     </div>
                   </div>
@@ -636,11 +650,13 @@ export function JornadasIndex() {
   )
 }
 
-function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, onDuplicar, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
+function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, testandoId, onTestar, onDuplicar, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
   jornada: Jornada
   navigate: (path: string) => void
   excluindoId: string | null
   duplicandoId: string | null
+  testandoId: string | null
+  onTestar: (jornada: Jornada) => void
   onDuplicar: (jornada: Jornada) => void
   onExcluir: (jornada: Jornada) => void
   podeEscrever: boolean
@@ -654,6 +670,12 @@ function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, onDuplic
       {/* F05: resultados ficam visíveis a qualquer papel com JORNADAS:VISUALIZAR (a própria listagem já exige). */}
       <button onClick={() => navigate(`/jornadas/${jornada.id}/resultados`)} title="Ver resultados" aria-label={`Ver resultados de ${jornada.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
         <span className="material-symbols-outlined text-[18px]">query_stats</span>
+      </button>
+      {/* E03: mesma permissão do preview-token no backend (JORNADAS:VISUALIZAR) — a listagem já a exige. */}
+      <button onClick={() => onTestar(jornada)} disabled={testandoId !== null} title="Testar na aplicação" aria-label={`Testar ${jornada.titulo} na aplicação`} className={`${btnCls} disabled:opacity-40`}>
+        <span className={`material-symbols-outlined text-[18px] ${testandoId === jornada.id ? 'animate-spin' : ''}`}>
+          {testandoId === jornada.id ? 'progress_activity' : 'visibility'}
+        </span>
       </button>
       {podeEscrever && (
         <button onClick={() => navigate(`/jornadas/${jornada.id}/editar`)} title="Editar" aria-label={`Editar ${jornada.titulo}`} className={btnCls}>
