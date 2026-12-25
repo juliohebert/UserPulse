@@ -57,6 +57,16 @@ function CentralAjudaLazy() {
   )
 }
 
+const JornadaResultadosPage = lazy(() => import('./pages/jornadas/Resultados').then(modulo => ({ default: modulo.JornadaResultados })))
+
+function JornadaResultadosLazy() {
+  return (
+    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
+      <JornadaResultadosPage />
+    </Suspense>
+  )
+}
+
 function CampanhaFormLazy() {
   return (
     <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando editor...</div>}>
@@ -138,6 +148,7 @@ export default function App() {
 
             <Route element={<RequireAcessoModulo modulo="JORNADAS" nivel="VISUALIZAR" />}>
               <Route path="jornadas" element={<JornadasIndex />} />
+              <Route path="jornadas/:id/resultados" element={<JornadaResultadosLazy />} />
               <Route path="jornadas/central-ajuda" element={<CentralAjudaLazy />} />
             </Route>
             <Route element={<RequireAcessoModulo modulo="JORNADAS" nivel="GERENCIAR" />}>

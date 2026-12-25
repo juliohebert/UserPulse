@@ -6,6 +6,7 @@ import prisma from '../lib/prisma'
 import { checarLimiteJornadasAtivas, deveChecarLimiteCadastro, motivoBloqueioAtivacao, motivoBloqueioEscrita, motivoRecursoNaoPermitido, planoEfetivoParaLimite } from '../lib/tenantGuards'
 import { normalizarDominio } from '../lib/dominio'
 import { validarBooleanosEstritos, validarUrlExternaHttps } from '../lib/validacao'
+import { buscarResultadosJornada } from '../lib/jornadaResultados'
 import { motivoSistemaJornadaInvalido, referenciaCompativelComSistema } from '../lib/jornadaConclusao'
 
 const TIPOS_ETAPA = ['tour', 'campanha', 'link']
@@ -341,6 +342,18 @@ export async function buscarPorId(req: Request, res: Response) {
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar jornada.' })
+  }
+}
+
+// JORNADA-F05: resultados acumulados (usuários distintos, sem PII). Tenant validado em buscarResultadosJornada.
+export async function buscarResultados(req: Request, res: Response) {
+  try {
+    const resultados = await buscarResultadosJornada(req.adminUser!.tenant_id, String(req.params.id))
+    if (!resultados) return res.status(404).json({ erro: 'Jornada não encontrada.' })
+    res.json(resultados)
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao buscar resultados da jornada.' })
   }
 }
 

@@ -744,6 +744,34 @@ export interface BlocoJornada {
   progresso?: { concluido: boolean; etapas_concluidas: number; etapas_total: number }
 }
 
+// JORNADA-F05 — espelha server/src/lib/jornadaResultados.ts (ResultadosJornada). Só contagens de usuários distintos.
+export interface JornadaResultadosPacote {
+  bloco_id: string
+  titulo: string
+  ordem: number
+  ativo: boolean
+  iniciaram: number
+  concluiram: number
+  iniciaram_e_concluiram: number
+  ainda_nao_concluiram: number
+  taxa_conclusao: number | null
+}
+
+export interface JornadaResultados {
+  jornada: { id: string, titulo: string, ativo: boolean }
+  usuarios: {
+    abriram: number
+    iniciaram: number
+    concluiram: number
+    iniciaram_e_concluiram: number
+    ainda_nao_concluiram: number
+    concluiram_sem_inicio_registrado: number
+    taxa_conclusao: number | null
+  }
+  pacotes: JornadaResultadosPacote[]
+  pacotes_removidos: { iniciaram: number, concluiram: number, iniciaram_e_concluiram: number, ainda_nao_concluiram: number } | null
+}
+
 export interface Jornada {
   id: string
   slug: string
