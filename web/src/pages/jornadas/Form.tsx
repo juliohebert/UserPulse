@@ -19,6 +19,7 @@ interface FormState {
   ativo: boolean
   permitir_refazer: boolean
   permitir_pacotes_fora_ordem: boolean
+  feedback_habilitado: boolean
   segmentar_cliente_ids: string[]
   segmentar_unidade_ids: string[]
   segmentar_perfis: string[]
@@ -40,6 +41,7 @@ const EMPTY: FormState = {
   ativo: false,
   permitir_refazer: false,
   permitir_pacotes_fora_ordem: true,
+  feedback_habilitado: false,
   segmentar_cliente_ids: [],
   segmentar_unidade_ids: [],
   segmentar_perfis: [],
@@ -244,6 +246,7 @@ export function JornadaForm() {
           ativo: j.ativo,
           permitir_refazer: j.permitir_refazer ?? false,
           permitir_pacotes_fora_ordem: j.permitir_pacotes_fora_ordem ?? true,
+          feedback_habilitado: j.feedback_habilitado ?? false,
           segmentar_cliente_ids: j.segmentar_cliente_ids ?? [],
           segmentar_unidade_ids: j.segmentar_unidade_ids ?? [],
           segmentar_perfis: j.segmentar_perfis ?? [],
@@ -346,6 +349,7 @@ export function JornadaForm() {
         ativo: form.ativo,
         permitir_refazer: form.permitir_refazer,
         permitir_pacotes_fora_ordem: form.permitir_pacotes_fora_ordem,
+        feedback_habilitado: form.feedback_habilitado,
         segmentar_cliente_ids: form.segmentar_cliente_ids,
         segmentar_unidade_ids: form.segmentar_unidade_ids,
         segmentar_perfis: form.segmentar_perfis,
@@ -974,6 +978,7 @@ function PainelJornada({ form, slug, isEdit, segmentos, sistemas, sistemaVincula
       <SwitchRow checked={form.ativo} onChange={v => onSet('ativo', v)} title={form.ativo ? 'Jornada ativa' : 'Jornada inativa'} desc="Jornadas inativas não aparecem para os usuários." />
       <SwitchRow checked={form.permitir_refazer} onChange={v => onSet('permitir_refazer', v)} title="Permitir refazer etapas" desc="Etapas concluídas continuam acessíveis para o usuário final." />
       <SwitchRow checked={form.permitir_pacotes_fora_ordem} onChange={v => onSet('permitir_pacotes_fora_ordem', v)} title="Liberar pacotes fora de ordem" desc="Se desligado, o usuário precisa concluir o pacote anterior." />
+      <SwitchRow checked={form.feedback_habilitado} onChange={v => onSet('feedback_habilitado', v)} title="Pedir avaliação ao concluir" desc="Opcional para o usuário: 3 opções (não ajudou, ajudou, muito útil), sem texto livre. Uma resposta por usuário nesta jornada." />
       <button type="button" onClick={onOpenSegmentacao} className="flex w-full items-center justify-between rounded-2xl border border-outline-variant bg-surface-container-low/60 p-3 text-left transition-colors hover:border-primary">
         <span>
           <span className="block text-body-md font-bold text-on-surface">Público e segmentação</span>

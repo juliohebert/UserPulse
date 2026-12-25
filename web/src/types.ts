@@ -770,6 +770,9 @@ export interface JornadaResultados {
   }
   pacotes: JornadaResultadosPacote[]
   pacotes_removidos: { iniciaram: number, concluiram: number, iniciaram_e_concluiram: number, ainda_nao_concluiram: number } | null
+  // JORNADA-E04: avaliação opcional ao concluir (fora do funil). Só agregados, sem usuários. Opcional: servidor antigo
+  // (rollback) não envia o campo e a página esconde o bloco.
+  feedback?: { habilitado: boolean, total: number, por_valor: Array<{ valor: 'nao_ajudou' | 'ajudou' | 'muito_util', rotulo: string, total: number }> }
 }
 
 export interface Jornada {
@@ -780,6 +783,8 @@ export interface Jornada {
   ativo: boolean
   permitir_refazer: boolean
   permitir_pacotes_fora_ordem: boolean
+  // JORNADA-E04: avaliação opcional ao concluir (3 opções, sem texto). Desligada por padrão.
+  feedback_habilitado?: boolean // ausente em servidor antigo (rollback) = desligado
   segmentar_cliente_ids: string[]
   segmentar_unidade_ids: string[]
   segmentar_perfis: string[]

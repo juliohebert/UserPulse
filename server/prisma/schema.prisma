@@ -1236,6 +1236,8 @@ model Jornada {
   // JORNADA-F04: NULL = todos os sistemas (legado, inalterado). Preenchido = só aparece/aceita evento para esse Sistema
   // ATIVO (soft-delete do sistema mantém o vínculo; nunca vira global). FK composta garante o mesmo tenant.
   sistema_id                  String?
+  // JORNADA-E04: avaliação opcional (3 opções, sem texto) ao concluir. DESLIGADA por padrão; opt-in por jornada.
+  feedback_habilitado         Boolean  @default(false)
   criado_em                   DateTime @default(now())
   atualizado_em               DateTime @updatedAt
 

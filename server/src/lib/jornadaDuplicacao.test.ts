@@ -4,7 +4,7 @@ import { blocosParaValidacao, dadosJornadaCopia, tituloCopiaJornada, type Jornad
 
 // JORNADA-E02 — regras de negócio da cópia (sem banco). Tenant, limite, slug e atomicidade são validados no PG descartável.
 const ORIGINAL: JornadaOriginal = {
-  titulo: ' Onboarding ', descricao: 'Desc', permitir_refazer: true, permitir_pacotes_fora_ordem: false,
+  titulo: ' Onboarding ', descricao: 'Desc', permitir_refazer: true, permitir_pacotes_fora_ordem: false, feedback_habilitado: true,
   segmentar_cliente_ids: ['c1'], segmentar_unidade_ids: ['u1'], segmentar_perfis: ['p'], segmentar_usuario_tipos: ['t'], segmentar_estados: ['SP'],
   segmentar_dominios: ['a.com'], sistema_id: 'sis-1',
   blocos: [
@@ -24,7 +24,7 @@ describe('duplicação de jornada', () => {
     const d = dadosJornadaCopia(ORIGINAL, 'tenantA', 'copia-de-onboarding')
     assert.equal(d.ativo, false)
     assert.equal(d.tenant_id, 'tenantA'); assert.equal(d.slug, 'copia-de-onboarding'); assert.equal(d.titulo, 'Cópia de Onboarding')
-    assert.equal(d.sistema_id, 'sis-1'); assert.equal(d.permitir_refazer, true); assert.equal(d.permitir_pacotes_fora_ordem, false)
+    assert.equal(d.sistema_id, 'sis-1'); assert.equal(d.permitir_refazer, true); assert.equal(d.permitir_pacotes_fora_ordem, false); assert.equal(d.feedback_habilitado, true)
     assert.deepEqual(d.segmentar_dominios, ['a.com']); assert.deepEqual(d.segmentar_estados, ['SP'])
   })
 

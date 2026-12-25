@@ -7,6 +7,10 @@ import { verificarTokenPreviewJornada } from '../../lib/jornadaPreviewToken'
 import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
 import {
+  TIPO_FEEDBACK_JORNADA, VALORES_FEEDBACK_JORNADA, valorFeedbackDoContexto, registrarFeedbackJornada, usuarioIdFeedback,
+  filtroEventosProgressoJornada, estadoFeedbackPorJornada,
+} from '../../lib/jornadaFeedback'
+import {
   chaveEventoJornada, contextoEventoJornadaCorresponde, sincronizarConclusoesJornadaEmTransacao,
   filtroSistemaJornada, referenciaCompativelComSistema, sistemaInformado,
 } from '../../lib/jornadaConclusao'
@@ -40,6 +44,7 @@ const TIPOS_EVENTO_JORNADA = [
   'bloco_aberto', 'bloco_iniciado', 'bloco_concluido',
   'etapa_aberta', 'etapa_concluida', 'etapa_pulada',
   'jornada_concluida',
+  TIPO_FEEDBACK_JORNADA,
 ]
 
 export async function buscarJornadas(req: Request, res: Response) {
@@ -121,13 +126,13 @@ export async function buscarJornadas(req: Request, res: Response) {
     const uidStr = String(usuario_id)
     const jornadaIds = elegiveis.map(j => j.id)
 
+    // E04: nenhuma jornada com feedback → consulta idêntica à antiga. Com opt-in, a MESMA consulta (sem N+1) também traz
+    // jornada_concluida/feedback_jornada, só das jornadas habilitadas.
+    const habilitadasIds = elegiveis.filter(j => j.feedback_habilitado).map(j => j.id)
     const eventos = await prisma.eventoJornada.findMany({
-      where: {
-        usuario_id: uidStr,
-        jornada_id: { in: jornadaIds },
-        tipo_evento: { in: ['etapa_concluida', 'etapa_pulada'] },
-      },
+      where: filtroEventosProgressoJornada(uidStr, jornadaIds, habilitadasIds),
     })
+    const feedbackPorJornada = habilitadasIds.length > 0 ? estadoFeedbackPorJornada(eventos, habilitadasIds) : null
 
     const statusPorEtapa = new Map<string, 'concluida' | 'pulada'>()
     for (const ev of eventos) {
@@ -167,6 +172,7 @@ export async function buscarJornadas(req: Request, res: Response) {
           blocos_concluidos: blocosComStatus.filter(b => b.progresso.concluido).length,
           blocos_total: blocosComStatus.length,
         },
+        ...(feedbackPorJornada?.has(j.id) && { feedback: feedbackPorJornada.get(j.id) }),
       }
     })
 
@@ -228,11 +234,29 @@ export async function registrarEventoJornada(req: Request, res: Response) {
 
     const bloco = bloco_id ? await prisma.blocoJornada.findFirst({ where: { id: String(bloco_id), jornada_id, ativo: true } }) : null
     const etapa = etapa_id ? await prisma.etapaJornada.findFirst({ where: { id: String(etapa_id), ativo: true, bloco: { jornada_id, ativo: true } } }) : null
-    const nivelJornada = ['jornada_aberta', 'jornada_iniciada', 'jornada_concluida'].includes(String(tipo_evento))
+    const nivelJornada = ['jornada_aberta', 'jornada_iniciada', 'jornada_concluida', TIPO_FEEDBACK_JORNADA].includes(String(tipo_evento))
     const nivelBloco = ['bloco_aberto', 'bloco_iniciado', 'bloco_concluido'].includes(String(tipo_evento))
     const nivelEtapa = ['etapa_aberta', 'etapa_concluida', 'etapa_pulada'].includes(String(tipo_evento))
     if ((nivelJornada && (bloco_id || etapa_id)) || (nivelBloco && (!bloco_id || etapa_id)) || (nivelEtapa && (!bloco_id || !etapa_id)) || (!nivelJornada && !nivelBloco && !nivelEtapa)) {
       return res.status(400).json({ erro: 'IDs não correspondem ao nível do evento.' })
+    }
+    // E04: feedback da Jornada tem contrato próprio — chave derivada no servidor (chave_idempotencia/execucao do cliente
+    // são ignoradas), contexto em allowlist estrita, opt-in e conclusão autoritativa. Jornada já validada acima
+    // (tenant, ativa, escopo de sistema); preview nunca chega aqui (o widget não envia eventos em modo teste).
+    if (tipo_evento === TIPO_FEEDBACK_JORNADA) {
+      if (!jornada.feedback_habilitado) return res.status(403).json({ erro: 'Esta jornada não coleta avaliações.' })
+      const usuarioId = usuarioIdFeedback(usuario_id)
+      if (!usuarioId) return res.status(400).json({ erro: 'usuario_id é obrigatório para avaliar a Jornada.' })
+      const valor = valorFeedbackDoContexto(contexto)
+      if (!valor) return res.status(400).json({ erro: `contexto inválido. Use { feedback_valor: ${VALORES_FEEDBACK_JORNADA.join(' | ')} }.` })
+      const resultado = await registrarFeedbackJornada(prisma, { jornadaId: String(jornada_id), usuarioId, valor })
+      if (resultado.status === 409) {
+        return res.status(409).json({
+          erro: resultado.erro, codigo: resultado.codigo,
+          ...(resultado.codigo === 'feedback_ja_registrado' && { feedback_valor: resultado.valorAnterior }),
+        })
+      }
+      return res.status(resultado.status).json({ ok: true, deduplicado: resultado.deduplicado, feedback_valor: resultado.valor })
     }
     if (bloco_id && !bloco) return res.status(404).json({ erro: 'Pacote não encontrado.' })
     if (etapa_id && (!etapa || etapa.bloco_id !== bloco_id)) return res.status(404).json({ erro: 'Etapa não encontrada.' })
