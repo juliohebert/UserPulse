@@ -14,6 +14,8 @@ router.get('/:id', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), jornadas.busca
 router.get('/:id/resultados', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), jornadas.buscarResultados)
 router.post('/:id/preview-token', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), jornadas.emitirTokenPreview)
 router.put('/:id', requireEscritaConteudo('JORNADAS'), jornadas.atualizar)
+// E02: copia inativa (mesmo guard de criação/edição — ADMIN+EDITOR; hard-delete continua só ADMIN).
+router.post('/:id/duplicar', requireEscritaConteudo('JORNADAS'), jornadas.duplicar)
 // Exclusão de verdade (hard delete, ver controller) — reservada a ADMIN.
 router.delete('/:id', requireExclusaoOuImportacaoConteudo('JORNADAS'), jornadas.remover)
 

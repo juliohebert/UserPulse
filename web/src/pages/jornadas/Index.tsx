@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { get, del } from '../../services/api'
+import { get, del, post } from '../../services/api'
 import type { Jornada } from '../../types'
 import { formatDateTime } from '../../utils/campanha'
 import { Pagination } from '../../components/ui/Pagination'
@@ -152,6 +152,7 @@ export function JornadasIndex() {
   const [filterAtivo, setFilterAtivo] = useState<FiltroStatus>(FILTRO_STATUS_PADRAO)
   const [filterEtapas, setFilterEtapas] = useState<FiltroEtapas>('todas')
   const [excluindoId, setExcluindoId] = useState<string | null>(null)
+  const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
   const [jornadaExcluir, setJornadaExcluir] = useState<Jornada | null>(null)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const colunasRef = useRef<HTMLDivElement | null>(null)
@@ -260,6 +261,21 @@ export function JornadasIndex() {
   const alternarColuna = (key: ColumnKey) => {
     if (key === 'jornada') return
     setColunasVisiveis(prev => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  // E02: cria a cópia (sempre inativa) e leva à edição dela — mesmo fluxo de Campanhas. Ao voltar, a listagem recarrega.
+  const duplicarJornada = async (jornada: Jornada) => {
+    if (duplicandoId) return
+    setDuplicandoId(jornada.id)
+    setMensagem(null)
+    try {
+      const copia = await post<Jornada>(`/jornadas/${jornada.id}/duplicar`, {})
+      navigate(`/jornadas/${copia.id}/editar`)
+    } catch (e) {
+      setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível duplicar a jornada. Tente novamente.' })
+    } finally {
+      setDuplicandoId(null)
+    }
   }
 
   const excluirJornada = async () => {
@@ -553,7 +569,7 @@ export function JornadasIndex() {
                         {colunasVisiveis.atualizado && <td className="px-4 py-4 align-middle text-body-md text-on-surface-variant whitespace-nowrap hidden lg:table-cell">{formatDateTime(jornada.atualizado_em)}</td>}
                         {colunasVisiveis.acoes && <td className="px-4 py-4 align-middle whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                            <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
+                            <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
                           </div>
                         </td>}
                       </tr>
@@ -592,7 +608,7 @@ export function JornadasIndex() {
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-label-sm text-outline">Atualizado {formatDateTime(jornada.atualizado_em)}</span>
                       <div className="flex items-center gap-1 shrink-0">
-                        <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
+                        <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
                       </div>
                     </div>
                   </div>
@@ -620,10 +636,12 @@ export function JornadasIndex() {
   )
 }
 
-function JornadaActions({ jornada, navigate, excluindoId, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
+function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, onDuplicar, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
   jornada: Jornada
   navigate: (path: string) => void
   excluindoId: string | null
+  duplicandoId: string | null
+  onDuplicar: (jornada: Jornada) => void
   onExcluir: (jornada: Jornada) => void
   podeEscrever: boolean
   podeExcluir: boolean
@@ -640,6 +658,13 @@ function JornadaActions({ jornada, navigate, excluindoId, onExcluir, podeEscreve
       {podeEscrever && (
         <button onClick={() => navigate(`/jornadas/${jornada.id}/editar`)} title="Editar" aria-label={`Editar ${jornada.titulo}`} className={btnCls}>
           <span className="material-symbols-outlined text-[18px]">edit</span>
+        </button>
+      )}
+      {podeEscrever && (
+        <button onClick={() => onDuplicar(jornada)} disabled={duplicandoId !== null} title="Duplicar" aria-label={`Duplicar ${jornada.titulo}`} className={`${btnCls} disabled:opacity-40`}>
+          <span className={`material-symbols-outlined text-[18px] ${duplicandoId === jornada.id ? 'animate-spin' : ''}`}>
+            {duplicandoId === jornada.id ? 'progress_activity' : 'content_copy'}
+          </span>
         </button>
       )}
       {podeExcluir && (

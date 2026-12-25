@@ -3,10 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { assinarTokenPreviewJornada, verificarTokenPreviewJornada, JORNADA_PREVIEW_TTL_SEGUNDOS } from '../lib/jornadaPreviewToken'
 import prisma from '../lib/prisma'
-import { checarLimiteJornadasAtivas, deveChecarLimiteCadastro, motivoBloqueioAtivacao, motivoBloqueioEscrita, motivoRecursoNaoPermitido, planoEfetivoParaLimite } from '../lib/tenantGuards'
+import { checarLimiteJornadasAtivas, deveChecarLimiteCadastro, motivoBloqueioAtivacao, motivoBloqueioEscrita, motivoRecursoNaoPermitido, planoEfetivoParaLimite, type TenantComPlano } from '../lib/tenantGuards'
 import { normalizarDominio } from '../lib/dominio'
 import { validarBooleanosEstritos, validarUrlExternaHttps } from '../lib/validacao'
 import { buscarResultadosJornada } from '../lib/jornadaResultados'
+import { adquirirLockTenant, OPCOES_TRANSACAO } from '../lib/campanhaCadastro'
+import { blocosParaValidacao, dadosJornadaCopia, tituloCopiaJornada } from '../lib/jornadaDuplicacao'
 import { motivoSistemaJornadaInvalido, referenciaCompativelComSistema } from '../lib/jornadaConclusao'
 
 const TIPOS_ETAPA = ['tour', 'campanha', 'link']
@@ -89,15 +91,42 @@ function gerarSlugBase(titulo: string): string {
     .replace(/-+/g, '-')
 }
 
-async function slugUnico(tenantId: string, base: string, ignorarId?: string): Promise<string> {
+async function slugUnico(tenantId: string, base: string, ignorarId?: string, db: Pick<Prisma.TransactionClient, 'jornada'> = prisma): Promise<string> {
   let slug = base
   let contador = 1
   while (true) {
-    const existente = await prisma.jornada.findFirst({
+    const existente = await db.jornada.findFirst({
       where: { tenant_id: tenantId, slug, ...(ignorarId ? { NOT: { id: ignorarId } } : {}) },
     })
     if (!existente) return slug
     slug = `${base}-${contador++}`
+  }
+}
+
+// E02 — cadastro de jornada (criar e duplicar) com a MESMA exclusão mútua por tenant das campanhas: lock → limite
+// (lido pela própria tx) → slug único (tx) → insert, tudo numa transação; UMA nova tentativa só se outra escrita
+// fora do lock tomar o slug. Estouro de fila/lock_timeout aborta tudo (500 genérico, nada gravado), como em campanhas.
+async function cadastrarJornadaNoLimite<T>(
+  tenantId: string,
+  tenant: TenantComPlano,
+  ativo: boolean,
+  titulo: string,
+  inserir: (tx: Prisma.TransactionClient, slug: string) => Promise<T>,
+): Promise<{ limite: string } | { jornada: T }> {
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      return await prisma.$transaction(async tx => {
+        await adquirirLockTenant(tx, tenantId)
+        if (deveChecarLimiteCadastro(ativo, tenant.plano)) {
+          const limite = await checarLimiteJornadasAtivas(tenantId, planoEfetivoParaLimite(tenant), undefined, tx)
+          if (limite) return { limite } as const
+        }
+        return { jornada: await inserir(tx, await slugUnico(tenantId, gerarSlugBase(titulo), undefined, tx)) } as const
+      }, OPCOES_TRANSACAO)
+    } catch (err) {
+      if (tentativa < 2 && err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') continue
+      throw err
+    }
   }
 }
 
@@ -421,16 +450,9 @@ export async function criar(req: Request, res: Response) {
       const bloqueioAtivacao = motivoBloqueioAtivacao(tenant)
       if (bloqueioAtivacao) return res.status(403).json({ erro: bloqueioAtivacao })
     }
-    // Fase 6D — em trial, o limite conta TOTAL cadastrado, então precisa
-    // checar mesmo criando com ativo:false (ver deveChecarLimiteCadastro).
-    if (deveChecarLimiteCadastro(ativoBool, tenant.plano)) {
-      const limite = await checarLimiteJornadasAtivas(tenantId, planoEfetivoParaLimite(tenant))
-      if (limite) return res.status(403).json({ erro: limite })
-    }
-
-    const slug = await slugUnico(tenantId, gerarSlugBase(titulo))
-
-    const jornada = await prisma.jornada.create({
+    // Fase 6D — em trial, o limite conta TOTAL cadastrado, então precisa checar mesmo criando com ativo:false.
+    // E02: limite + slug + insert agora na mesma transação, sob o lock por tenant (compartilhada com duplicar).
+    const cadastro = await cadastrarJornadaNoLimite(tenantId, tenant, ativoBool, titulo, (tx, slug) => tx.jornada.create({
       data: {
         tenant_id: tenantId,
         slug,
@@ -451,12 +473,60 @@ export async function criar(req: Request, res: Response) {
         },
       },
       include: INCLUDE_BLOCOS,
-    })
+    }))
+    if ('limite' in cadastro) return res.status(403).json({ erro: cadastro.limite })
 
-    res.status(201).json(jornada)
+    res.status(201).json(cadastro.jornada)
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao criar jornada.' })
+  }
+}
+
+// JORNADA-E02 — duplica a jornada do tenant como cópia INATIVA (regras de cópia em lib/jornadaDuplicacao). Revalida a
+// origem com as MESMAS regras da criação (sistema ativo, referências do mesmo sistema/tenant); se não puder copiar, 400
+// com o motivo. Limite, slug e insert: cadastrarJornadaNoLimite (mesma transação/lock de criar).
+
+export async function duplicar(req: Request, res: Response) {
+  try {
+    const tenantId = req.adminUser!.tenant_id
+    const tenant = req.adminUser!.tenant
+
+    const bloqueioEscrita = motivoBloqueioEscrita(tenant)
+    if (bloqueioEscrita) return res.status(403).json({ erro: bloqueioEscrita })
+    const bloqueioRecurso = motivoRecursoNaoPermitido(tenant.plano, 'permite_jornadas')
+    if (bloqueioRecurso) return res.status(403).json({ erro: bloqueioRecurso })
+
+    const original = await prisma.jornada.findFirst({
+      where: { id: req.params.id as string, tenant_id: tenantId },
+      include: {
+        sistema: SELECT_SISTEMA,
+        blocos: { orderBy: { ordem: 'asc' }, include: { etapas: { orderBy: { ordem: 'asc' } } } },
+      },
+    })
+    if (!original) return res.status(404).json({ erro: 'Jornada não encontrada.' })
+
+    const naoPodeCopiar = (motivo: string) => res.status(400).json({ erro: `Não foi possível duplicar: ${motivo}` })
+    const erroSistema = motivoSistemaJornadaInvalido({ solicitado: original.sistema_id, atualId: null, encontrado: original.sistema, temEventos: false })
+    if (erroSistema) return naoPodeCopiar(erroSistema)
+    // A cópia é um registro NOVO: validação completa de criação (inclui link https), sem propagar link legado inválido.
+    // A original não é alterada; corrija o link nela e duplique de novo.
+    const { erro: erroBlocos, lista } = validarBlocos(blocosParaValidacao(original))
+    if (erroBlocos) return naoPodeCopiar(`${erroBlocos} (corrija na jornada original antes de duplicar)`)
+    if (lista.length === 0) return naoPodeCopiar('a jornada não tem pacotes.')
+    const erroReferencias = await validarReferenciasConteudo(tenantId, lista, false, original.sistema?.identificador ?? null)
+    if (erroReferencias) return naoPodeCopiar(erroReferencias)
+
+    // Cópia nasce inativa: em trial conta no TOTAL (deveChecarLimiteCadastro(false, …)); planos pagos só contam ativas.
+    const cadastro = await cadastrarJornadaNoLimite(tenantId, tenant, false, tituloCopiaJornada(original.titulo), (tx, slug) => tx.jornada.create({
+      data: { ...dadosJornadaCopia(original, tenantId, slug), blocos: { create: lista.map((b, i) => montarDadosBloco(b, i)) } },
+      include: INCLUDE_BLOCOS,
+    }))
+    if ('limite' in cadastro) return res.status(403).json({ erro: cadastro.limite })
+    res.status(201).json(cadastro.jornada)
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao duplicar jornada.' })
   }
 }
 
