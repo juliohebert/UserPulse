@@ -2,13 +2,14 @@ import { Plano, Prisma, Tenant } from '@prisma/client'
 import prisma from './prisma'
 import { downgradeAgendamentoCompleto } from '../services/asaasClient'
 import { condicaoConvitePendente } from './convites'
+import { tenantIdDaCapacidade } from './onboardingInterno'
 
 // ─── Fase 2 do widget multi-tenant: resolução de tenant por public_key ──────
 // Usado só pelas rotas públicas do widget (widget.ts), nunca pelo admin
 // (que já resolve tenant via sessão em requireAdminAuth.ts).
 
 export type ResolucaoTenantPublico =
-  | { ok: true; tenantId: string; reguaFeedbackOptin: boolean }
+  | { ok: true; tenantId: string; reguaFeedbackOptin: boolean; interno?: boolean } // interno: só via capacidade do onboarding (SELF-03A)
   | { ok: false }
 
 // Decisão pura (sem banco) de se um tenant já resolvido pode atender uma
@@ -24,6 +25,13 @@ export function tenantPublicoPermiteAcesso(tenant: Pick<Tenant, 'status'> | null
   return tenant.status !== 'SUSPENDED' && tenant.status !== 'CANCELED'
 }
 
+// SELF-03A — decisão pura: o tenant marcado como onboarding interno NUNCA atende o caminho externo (public_key), com flag ligada
+// ou desligada; e o caminho interno só atende tenant marcado. Reaproveita o bloqueio SUSPENDED/CANCELED de sempre.
+export function decidirAcessoPublico(tenant: Pick<Tenant, 'status' | 'onboarding_interno'> | null, caminhoInterno: boolean): boolean {
+  if (!tenantPublicoPermiteAcesso(tenant)) return false
+  return (tenant!.onboarding_interno === true) === caminhoInterno
+}
+
 // Recebe a public_key enviada pelo widget (query string ou body, sempre uma
 // string opcional/não confiável — daí o `unknown`) e resolve pra um tenant_id
 // utilizável nas queries públicas. Nunca lança, nunca diferencia pro caller
@@ -36,11 +44,20 @@ export function tenantPublicoPermiteAcesso(tenant: Pick<Tenant, 'status'> | null
 // embed sem public_key enxergava campanhas do Quark). Agora public_key
 // ausente/inválida nunca resolve tenant nenhum.
 export async function resolverTenantPublico(publicKeyBruta: unknown): Promise<ResolucaoTenantPublico> {
+  // SELF-03A: caminho INTERNO — só o middleware autenticado de /api/onboarding/widget cria esta capacidade (objeto com símbolo
+  // privado, impossível via query/JSON). Resolve por id e exige o tenant marcado; o caminho externo abaixo não ganha consulta.
+  const tenantIdInterno = tenantIdDaCapacidade(publicKeyBruta)
+  if (tenantIdInterno) {
+    const interno = await prisma.tenant.findUnique({ where: { id: tenantIdInterno } })
+    if (!interno || !decidirAcessoPublico(interno, true)) return { ok: false }
+    return { ok: true, tenantId: interno.id, reguaFeedbackOptin: false, interno: true }
+  }
+
   const publicKey = typeof publicKeyBruta === 'string' ? publicKeyBruta.trim() : ''
   if (!publicKey) return { ok: false }
 
   const tenant = await prisma.tenant.findUnique({ where: { public_key: publicKey } })
-  if (!tenantPublicoPermiteAcesso(tenant)) return { ok: false }
+  if (!decidirAcessoPublico(tenant, false)) return { ok: false }
 
   return { ok: true, tenantId: tenant!.id, reguaFeedbackOptin: tenant!.regua_feedback_optin === true }
 }

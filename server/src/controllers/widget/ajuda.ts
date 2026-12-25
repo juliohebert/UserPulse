@@ -2,6 +2,7 @@ import type { Request, Response } from 'express'
 import { resolverTenantPublico } from '../../lib/tenantGuards'
 import prisma from '../../lib/prisma'
 import { centralAjudaDoSistema, centralAjudaHabilitada } from '../../lib/centralAjuda'
+import { tenantIdDaCapacidade } from '../../lib/onboardingInterno'
 import { decodificarCursor } from '../../lib/cursorPagina'
 import { ehTipo, listarCatalogoPublico } from '../../lib/conteudoAjuda'
 
@@ -16,8 +17,9 @@ const MAX = 200
 
 export async function buscarConteudosAjuda(req: Request, res: Response) {
   try {
-    if (!centralAjudaHabilitada()) return res.status(404).json(INDISPONIVEL)
     const { public_key, sistema, tipo, cursor } = req.query
+    // Global OFF = nenhuma consulta no caminho público; a capacidade interna (sem banco para checar) segue e é validada abaixo.
+    if (!centralAjudaHabilitada() && tenantIdDaCapacidade(public_key) === null) return res.status(404).json(INDISPONIVEL)
     if (typeof sistema !== 'string' || !sistema.trim() || sistema.length > MAX) return res.status(400).json({ erro: 'sistema é obrigatório.' })
     if (!ehTipo(tipo)) return res.status(400).json({ erro: 'tipo deve ser DOCUMENTACAO ou NOVIDADE.' })
     const c = decodificarCursor(cursor)
@@ -27,7 +29,7 @@ export async function buscarConteudosAjuda(req: Request, res: Response) {
     if (!tenant.ok) return res.status(404).json(INDISPONIVEL)
     // Só tenant + Sistema (ativo + opt-in próprio): sem consulta de aparência.
     const sistemaConfig = await prisma.sistema.findFirst({ where: { tenant_id: tenant.tenantId, identificador: sistema.trim() }, select: { id: true, ativo: true, central_ajuda: true } })
-    if (!sistemaConfig || !centralAjudaDoSistema(sistemaConfig)) return res.status(404).json(INDISPONIVEL)
+    if (!sistemaConfig || !centralAjudaDoSistema(sistemaConfig, tenant.interno === true)) return res.status(404).json(INDISPONIVEL)
 
     res.json(await listarCatalogoPublico(tenant.tenantId, sistemaConfig.id, tipo, c))
   } catch (err) {
