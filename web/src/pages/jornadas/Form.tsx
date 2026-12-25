@@ -642,6 +642,13 @@ function tituloPainel(selecionado: Selecionado, blocos: BlocoFormState[]): strin
   return 'Informações da jornada'
 }
 
+type AbaCentralPrevia = 'JORNADAS' | 'DOCUMENTACAO' | 'NOVIDADE'
+const ABAS_CENTRAL_PREVIA: Array<{ id: AbaCentralPrevia; rotulo: string }> = [
+  { id: 'JORNADAS', rotulo: 'Jornadas' },
+  { id: 'DOCUMENTACAO', rotulo: 'Documentações' },
+  { id: 'NOVIDADE', rotulo: 'Novidades' },
+]
+
 function JornadaProdutoPreview({
   form,
   blocos,
@@ -683,6 +690,10 @@ function JornadaProdutoPreview({
   onMoveEtapa: (blocoIndex: number, etapaIndex: number, dir: -1 | 1) => void
   onRemoveEtapa: (blocoIndex: number, etapaIndex: number) => void
 }) {
+  const [aba, setAba] = useState<AbaCentralPrevia>('JORNADAS')
+  // Qualquer seleção/adição de pacote ou etapa (inclusive vinda do cabeçalho ou do painel de edição) volta à aba Jornadas.
+  const selecionadoTipo = selecionado.tipo
+  useEffect(() => { setAba('JORNADAS') }, [selecionadoTipo, blocoAbertoIndex, blocos.length])
   const blocoAberto = blocoAbertoIndex == null ? null : blocos[blocoAbertoIndex]
   const blocosAtivos = blocos.filter(b => b.ativo).length
   const descricao = form.descricao.trim()
@@ -729,7 +740,41 @@ function JornadaProdutoPreview({
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-[14px] overflow-y-auto px-4 py-[14px]">
-              {blocoAberto ? (
+              {/* Mesmos rótulos das abas da Central real (widget.js CENTRAL_ABAS). Só visual: estado local, sem fetch nem dados de catálogo. */}
+              <div role="tablist" aria-label="Seções da Central de ajuda" className="flex shrink-0 flex-wrap gap-1.5">
+                {ABAS_CENTRAL_PREVIA.map((a, i) => {
+                  const sel = aba === a.id
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      role="tab"
+                      id={`previa-aba-${a.id}`}
+                      aria-selected={sel}
+                      aria-controls="previa-aba-painel"
+                      tabIndex={sel ? 0 : -1}
+                      onClick={() => setAba(a.id)}
+                      onKeyDown={e => {
+                        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+                        e.preventDefault()
+                        const prox = ABAS_CENTRAL_PREVIA[(i + (e.key === 'ArrowRight' ? 1 : ABAS_CENTRAL_PREVIA.length - 1)) % ABAS_CENTRAL_PREVIA.length]
+                        setAba(prox.id)
+                        document.getElementById(`previa-aba-${prox.id}`)?.focus()
+                      }}
+                      className={`min-h-9 rounded-full border px-3 text-[12px] font-extrabold transition-colors ${sel ? 'border-[#0058be] bg-[#eff4ff] text-[#0058be]' : 'border-[#e0e2ef] text-[#727785] hover:bg-[#f1f3fa]'}`}
+                    >
+                      {a.rotulo}
+                    </button>
+                  )
+                })}
+              </div>
+              <div id="previa-aba-painel" role="tabpanel" aria-labelledby={`previa-aba-${aba}`} className="flex min-h-0 flex-col gap-[14px]">
+              {aba !== 'JORNADAS' ? (
+                <div className="rounded-[14px] border border-dashed border-[#e0e2ef] bg-[#f8f9ff] p-4 text-[12.5px] leading-[1.45] text-[#424754]">
+                  <p className="m-0 font-extrabold text-[#0b1c30]">{aba === 'DOCUMENTACAO' ? 'Documentações' : 'Novidades'} são gerenciadas por sistema</p>
+                  <p className="m-0 mt-1">O catálogo desta aba é cadastrado em Jornadas → Central de Ajuda, por sistema, e não faz parte desta jornada. Esta prévia não carrega nem edita esse conteúdo.</p>
+                </div>
+              ) : blocoAberto ? (
                 <PreviewEtapasPacote
                   bloco={blocoAberto}
                   blocoIndex={blocoAbertoIndex!}
@@ -799,6 +844,8 @@ function JornadaProdutoPreview({
                   </div>
                 </>
               )}
+              </div>
+              <p className="m-0 shrink-0 text-[11px] leading-[1.4] text-[#8a90a3]">Prévia da Central de ajuda quando habilitada para o sistema; não indica que a Central esteja ativada.</p>
             </div>
 
             <div className="border-t border-[#e0e2ef] bg-white px-4 py-3 text-[11px] font-bold text-[#727785]">
