@@ -18,6 +18,21 @@ export function urlPermitidaNosDominios(url: URL, dominios: string[]): boolean {
   return dominios.some(dominio => hostname === dominio.trim().toLowerCase().replace(/^https?:\/\//, '').split(/[/:]/)[0].replace(/\.$/, ''))
 }
 
+// Regra única do preview hospedado (Form e listagem): só http/https e, se a jornada restringe domínios, apenas eles.
+export function validarUrlPreviewJornada(alvo: string, dominios: string[]): { url: URL } | { erro: string } {
+  let url: URL
+  try {
+    url = new URL(alvo)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocolo')
+  } catch {
+    return { erro: 'Informe uma URL HTTP ou HTTPS válida para a aplicação-alvo.' }
+  }
+  if (!urlPermitidaNosDominios(url, dominios)) {
+    return { erro: `A URL precisa usar um dos domínios configurados nesta Jornada: ${dominios.join(', ')}.` }
+  }
+  return { url }
+}
+
 export function urlComTokenPreviewJornada(alvo: URL, token: string): URL {
   const url = new URL(alvo.toString())
   const fragmento = url.hash.replace(/^#/, '')

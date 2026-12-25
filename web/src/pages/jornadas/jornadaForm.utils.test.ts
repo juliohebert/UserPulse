@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, urlComTokenPreviewJornada, urlPermitidaNosDominios } from './jornadaForm.utils'
+import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, urlComTokenPreviewJornada, urlPermitidaNosDominios, validarUrlPreviewJornada } from './jornadaForm.utils'
 import type { Campanha, TourGuiado } from '../../types'
 
 const tour = (patch: Partial<TourGuiado>): TourGuiado => ({
@@ -20,6 +20,14 @@ describe('utilitários do formulário de Jornada', () => {
     assert.equal(urlPermitidaNosDominios(new URL('https://app.exemplo.com/tela'), ['app.exemplo.com']), true)
     assert.equal(urlPermitidaNosDominios(new URL('https://outro.exemplo.com'), ['app.exemplo.com']), false)
     assert.equal(urlPermitidaNosDominios(new URL('https://qualquer.test'), []), true)
+  })
+
+  test('valida a URL do preview: só http/https e domínios da jornada', () => {
+    assert.ok('url' in validarUrlPreviewJornada('https://app.exemplo.com/x', ['app.exemplo.com']))
+    assert.ok('erro' in validarUrlPreviewJornada('javascript:alert(1)', []))
+    assert.ok('erro' in validarUrlPreviewJornada('texto solto', []))
+    const fora = validarUrlPreviewJornada('https://outro.com', ['app.exemplo.com'])
+    assert.ok('erro' in fora && fora.erro.includes('app.exemplo.com'))
   })
 
   test('não inventa qualidade sem dados de seletores', () => {

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
-import type { Campanha, Jornada, JornadaPreviewTokenResposta, Sistema, TipoEtapaJornada, TourGuiado } from '../../types'
+import type { Campanha, Jornada, Sistema, TipoEtapaJornada, TourGuiado } from '../../types'
 import { LoadingSpinner, EmptyState } from '../../components/ui/EmptyState'
 import { Select } from '../../components/ui/Select'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
@@ -10,7 +10,8 @@ import { Button } from '../../components/ui/Button'
 import { useAuth } from '../../hooks/useAuth'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
-import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, urlComTokenPreviewJornada, urlPermitidaNosDominios } from './jornadaForm.utils'
+import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour } from './jornadaForm.utils'
+import { abrirPreviewJornada } from './abrirPreviewJornada'
 
 interface FormState {
   titulo: string
@@ -401,38 +402,7 @@ export function JornadaForm() {
       setError('Salve as alterações da Jornada antes de testar. O preview sempre usa a última versão salva.')
       return
     }
-    const alvo = window.prompt('URL da aplicação onde o widget está instalado:')
-    if (!alvo) return
-    let url: URL
-    try {
-      url = new URL(alvo)
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocolo')
-    } catch {
-      setError('Informe uma URL HTTP ou HTTPS válida para a aplicação-alvo.')
-      return
-    }
-    if (!urlPermitidaNosDominios(url, form.segmentar_dominios)) {
-      setError(`A URL precisa usar um dos domínios configurados nesta Jornada: ${form.segmentar_dominios.join(', ')}.`)
-      return
-    }
-    const abaPreview = window.open('about:blank', '_blank')
-    if (!abaPreview) {
-      setError('O navegador bloqueou a nova aba. Permita pop-ups para o UserPulse e tente novamente.')
-      return
-    }
-    abaPreview.opener = null
-    abaPreview.document.title = 'Preparando preview da Jornada...'
-    setGerandoPreview(true)
-    setError(null)
-    try {
-      const resposta = await post<JornadaPreviewTokenResposta>(`/jornadas/${id}/preview-token`, {})
-      abaPreview.location.replace(urlComTokenPreviewJornada(url, resposta.token).toString())
-    } catch (e) {
-      abaPreview.close()
-      setError(e instanceof Error ? e.message : 'Não foi possível iniciar o teste da Jornada.')
-    } finally {
-      setGerandoPreview(false)
-    }
+    await abrirPreviewJornada({ jornadaId: id, dominios: form.segmentar_dominios, setErro: setError, setGerando: setGerandoPreview })
   }
 
   const criarTourInline = async (onCreated: (tour: TourGuiado) => void) => {
