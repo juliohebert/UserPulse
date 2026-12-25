@@ -30,6 +30,8 @@ function tenantPublico(t: Tenant & { plano: Plano | null }) {
     // nada sozinho, só resolve qual tenant o widget está falando), então
     // expor em /auth/me é seguro; tenant_id (UUID técnico) nunca é exposto.
     public_key: t.public_key,
+    // SELF-05A: só um boolean (sem dados extras) para o front esconder Minha Assinatura no tenant interno.
+    onboarding_interno: t.onboarding_interno,
     status: t.status,
     trial_fim: t.trial_fim,
     // licenca_fim entra aqui pela primeira vez — precisa junto com status

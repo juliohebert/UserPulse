@@ -1,9 +1,10 @@
 import { Request, Response } from 'express'
 import bcrypt from 'bcryptjs'
-import { AdminRole, Prisma, TenantStatus } from '@prisma/client'
+import { AdminRole, Plano, Prisma, TenantStatus } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { checarLimiteUsuariosAdmin, planoEfetivoParaLimite } from '../lib/tenantGuards'
 import { validarBooleanosEstritos } from '../lib/validacao'
+import { MENSAGEM_TENANT_INTERNO } from '../middleware/bloquearTenantInterno'
 
 // Mesmo custo de hash usado em prisma/seedAdmin.ts — sem lib compartilhada de
 // bcrypt no projeto ainda, duplicar essa constante é o padrão já existente.
@@ -240,6 +241,81 @@ export async function criar(req: Request, res: Response) {
   }
 }
 
+// ─── SELF-05A: provisionamento do tenant DEDICADO de onboarding interno ─────────────────────────────────────────────
+// Ação explícita e separada (SUPER_ADMIN via router): cria SOMENTE um tenant novo, com valores FIXOS no servidor — o body só
+// traz os dados do admin inicial (admin_nome/admin_email/admin_password). Nunca marca nem altera tenant existente; criar() e
+// atualizar() seguem sem aceitar onboarding_interno. Sem envio de mensagem/credencial: a senha é a informada pelo SUPER_ADMIN
+// e o primeiro login força a troca (senha_temporaria), mesmo fluxo de criar().
+export const ONBOARDING_TENANT = { nome: 'UserPulse', slug: 'userpulse-onboarding', planoSlug: 'interno-quark' } as const
+export const ONBOARDING_SISTEMA = { nome: 'Painel UserPulse', slug: 'painel-userpulse', identificador: 'painel-userpulse' } as const
+
+export type PlanoParaOnboarding = Pick<Plano, 'interno' | 'ativo' | 'permite_tours' | 'permite_jornadas' | 'limite_campanhas_ativas' | 'limite_tours_ativos' | 'limite_jornadas_ativas' | 'limite_eventos_mes' | 'limite_usuarios_admin'>
+
+// Só o plano interno, ativo, sem nenhum limite e com tours/jornadas habilitados serve — nunca um plano comercial.
+export function planoServeParaOnboarding(plano: PlanoParaOnboarding | null | undefined): boolean {
+  return Boolean(plano)
+    && plano!.interno === true && plano!.ativo === true
+    && plano!.permite_tours === true && plano!.permite_jornadas === true
+    && plano!.limite_campanhas_ativas === null && plano!.limite_tours_ativos === null && plano!.limite_jornadas_ativas === null
+    && plano!.limite_eventos_mes === null && plano!.limite_usuarios_admin === null
+}
+
+// Dados fixos do tenant (sem trial/licença/Asaas; marca só aqui). Nada vem do body.
+export function dadosTenantOnboarding(planoId: string) {
+  return { nome: ONBOARDING_TENANT.nome, slug: ONBOARDING_TENANT.slug, plano_id: planoId, status: 'ACTIVE' as TenantStatus, onboarding_interno: true }
+}
+
+export function dadosSistemaOnboarding(tenantId: string) {
+  return { tenant_id: tenantId, ...ONBOARDING_SISTEMA, ativo: true, central_ajuda: true }
+}
+
+class ProvisionamentoConflito extends Error {}
+
+export async function provisionarOnboardingInterno(req: Request, res: Response) {
+  try {
+    const body = (req.body ?? {}) as TenantBody
+    const adminValidado = await validarAdminInicial({ admin_nome: body.admin_nome, admin_email: body.admin_email, admin_password: body.admin_password })
+    if (!adminValidado.ok) { res.status(400).json({ erro: adminValidado.erro }); return }
+    if (!adminValidado.data) { res.status(400).json({ erro: 'admin_nome, admin_email e admin_password são obrigatórios.' }); return }
+    const adminInicial = adminValidado.data
+
+    const plano = await prisma.plano.findUnique({ where: { slug: ONBOARDING_TENANT.planoSlug } })
+    if (!plano || !planoServeParaOnboarding(plano)) {
+      res.status(422).json({ erro: 'O plano interno ilimitado (interno-quark) não existe ou não atende aos requisitos.' })
+      return
+    }
+
+    const criado = await prisma.$transaction(async tx => {
+      // Já existe tenant marcado ou com o slug fixo → nada é alterado. A corrida entre duas chamadas é fechada pelo
+      // unique do slug (P2002 abaixo) — sem upsert.
+      const existente = await tx.tenant.findFirst({
+        where: { OR: [{ onboarding_interno: true }, { slug: ONBOARDING_TENANT.slug }] }, select: { id: true },
+      })
+      if (existente) throw new ProvisionamentoConflito()
+      const tenant = await tx.tenant.create({ data: dadosTenantOnboarding(plano.id) })
+      await tx.sistema.create({ data: dadosSistemaOnboarding(tenant.id) })
+      await tx.adminUser.create({
+        data: {
+          nome: adminInicial.nome, email: adminInicial.email, password_hash: adminInicial.password_hash,
+          role: 'ADMIN', tenant_id: tenant.id, ativo: true, senha_temporaria: true,
+        },
+      })
+      return tx.tenant.findUniqueOrThrow({ where: { id: tenant.id }, include: { plano: true, _count: { select: { admins: true } } } })
+    })
+    res.status(201).json(criado)
+  } catch (err) {
+    if (err instanceof ProvisionamentoConflito) { res.status(409).json({ erro: 'O tenant de onboarding interno já foi provisionado.' }); return }
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+      const target = Array.isArray(err.meta?.target) ? (err.meta.target as string[]) : []
+      if (target.includes('email')) { res.status(400).json({ erro: 'E-mail do administrador já cadastrado.' }); return }
+      res.status(409).json({ erro: 'O tenant de onboarding interno já foi provisionado.' })
+      return
+    }
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao provisionar o tenant de onboarding interno.' })
+  }
+}
+
 export async function atualizar(req: Request, res: Response) {
   try {
     const id = req.params.id as string
@@ -248,6 +324,8 @@ export async function atualizar(req: Request, res: Response) {
 
     const existente = await prisma.tenant.findUnique({ where: { id } })
     if (!existente) { res.status(404).json({ erro: 'Tenant não encontrado.' }); return }
+    // Tenant dedicado de onboarding interno: sem edição comercial (plano/slug/status/trial/licença). Só acessos e a flag de ambiente.
+    if (existente.onboarding_interno) { res.status(403).json({ erro: MENSAGEM_TENANT_INTERNO }); return }
 
     if (validado.data.plano_id) {
       const plano = await prisma.plano.findUnique({ where: { id: validado.data.plano_id } })

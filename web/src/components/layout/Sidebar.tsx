@@ -174,7 +174,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
     // Minha Assinatura fica de propósito fora do módulo CONFIGURACOES (regra
     // fechada da Fase 4) — continua na regra antiga de billing, não
     // personalizável.
-    ...(podeEscreverConfiguracao(user?.role) ? [ITEM_MINHA_ASSINATURA] : []),
+    ...(podeEscreverConfiguracao(user?.role) && !user?.tenant.onboarding_interno ? [ITEM_MINHA_ASSINATURA] : []),
     ...(user?.role === 'ADMIN' ? [ITEM_USUARIOS] : []),
     ...(user?.role === 'SUPER_ADMIN' ? [{ icon: 'admin_panel_settings', label: 'Gestão SaaS', to: '/admin/tenants' }] : []),
   ]
