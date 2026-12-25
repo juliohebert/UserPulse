@@ -6,6 +6,9 @@ import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { Button } from '../../components/ui/Button'
 import { Pagination } from '../../components/ui/Pagination'
+import { Select } from '../../components/ui/Select'
+import { DesignStatusBadge } from '../../components/ui/DesignStatusBadge'
+import type { DesignStatusBadgeVariant } from '../../components/ui/DesignStatusBadge'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { ReguaResultados } from './ReguaResultados'
 
@@ -25,6 +28,7 @@ interface Lista { itens: Regra[]; total: number; pagina: number; limite: number;
 const POR_PAGINA = 10
 const ROTULO_STATUS: Record<Status, string> = { RASCUNHO: 'Rascunho', ATIVA: 'Ativa', PAUSADA: 'Pausada' }
 const ROTULO_CANAL: Record<Canal, string> = { IN_APP: 'In-app (no sistema)', EMAIL: 'E-mail', WHATSAPP: 'WhatsApp' }
+const VARIANTE_STATUS: Record<Status, DesignStatusBadgeVariant> = { RASCUNHO: 'promo', ATIVA: 'success', PAUSADA: 'neutral' }
 const CHAVE_CAPACIDADE: Record<Canal, keyof Capacidades> = { IN_APP: 'in_app_ativavel', EMAIL: 'email_ativavel', WHATSAPP: 'whatsapp_ativavel' }
 const ROTULO_PUBLICO = { SEM_OBSERVACAO: 'Só quem não deixou comentário', TODOS_DA_FAIXA: 'Todos da faixa' }
 
@@ -35,6 +39,9 @@ const FORM_NOVO: Form = {
 }
 
 const CAMPO = 'h-10 w-full rounded-xl border border-outline-variant bg-surface-bright px-3 text-body-md text-on-surface focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20'
+
+// Mesmo visual pill do Select compartilhado (usado só no select nativo de Situação).
+const CAMPO_PILL = 'h-11 w-full rounded-full border border-[#ced0d4] bg-surface-bright px-4 text-body-md text-on-surface focus:border-2 focus:border-primary focus:outline-none disabled:cursor-not-allowed disabled:opacity-60'
 
 function Campo({ rotulo, dica, children }: { rotulo: string; dica?: string; children: ReactNode }) {
   return (
@@ -120,15 +127,19 @@ export function ReguaFeedbackPage() {
   const num = (v: string) => (v === '' ? NaN : Number(v))
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-5 px-4 py-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+    <div className="w-full px-4 py-5 lg:px-margin-desktop">
+      <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm">
+      <header className="flex flex-col justify-between gap-3 border-b border-outline-variant/30 px-5 py-4 sm:flex-row sm:items-center">
         <div className="min-w-0">
-          <h1 className="text-headline-md font-semibold text-on-surface">Régua pós-feedback</h1>
-          <p className="mt-1 text-body-md text-on-surface-variant">Defina o acompanhamento de respostas NPS (ex.: notas de 0 a 6) para pedir um comentário adicional.</p>
+          <h3 className="text-title-lg font-bold text-on-surface">Régua pós-feedback</h3>
+          <p className="text-label-md text-on-surface-variant">Defina o acompanhamento de respostas NPS (ex.: notas de 0 a 6) para pedir um comentário adicional.</p>
         </div>
-        {podeEscrever && !form && <Button disabled={ocupado} onClick={() => { setForm(FORM_NOVO); setAviso(null) }}>Nova regra</Button>}
+        {podeEscrever && !form && (
+          <Button variant="gradient" size="lg" className="shrink-0" disabled={ocupado} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>} onClick={() => { setForm(FORM_NOVO); setAviso(null) }}>Nova regra</Button>
+        )}
       </header>
 
+      <div className="space-y-5 p-5">
       <div className="rounded-2xl border border-outline-variant bg-surface px-4 py-3 text-body-md text-on-surface-variant" role="note">
         {caps && algumAtivavel ? (
           <>
@@ -158,16 +169,14 @@ export function ReguaFeedbackPage() {
           <h2 className="text-title-md font-semibold text-on-surface">{form.id ? 'Editar regra' : 'Nova regra (criada como rascunho)'}</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <Campo rotulo="Campanha NPS" dica={form.id ? 'A campanha não pode ser alterada.' : 'Só campanhas NPS com feedback habilitado.'}>
-              <select className={CAMPO} value={form.campanha_id} disabled={!!form.id} onChange={e => set('campanha_id', e.target.value)}>
-                <option value="">Selecione…</option>
-                {(form.id && !elegiveis.some(c => c.id === form.campanha_id) ? [{ id: form.campanha_id, nome_interno: nomeCampanha.get(form.campanha_id) ?? form.campanha_id }] : elegiveis)
-                  .map(c => <option key={c.id} value={c.id}>{c.nome_interno}</option>)}
-              </select>
+              <Select ariaLabel="Campanha NPS" value={form.campanha_id} disabled={!!form.id} onChange={v => set('campanha_id', v)}
+                options={[{ value: '', label: 'Selecione…' },
+                  ...(form.id && !elegiveis.some(c => c.id === form.campanha_id) ? [{ id: form.campanha_id, nome_interno: nomeCampanha.get(form.campanha_id) ?? form.campanha_id }] : elegiveis)
+                    .map(c => ({ value: c.id, label: c.nome_interno }))]} />
             </Campo>
             <Campo rotulo="Quem recebe">
-              <select className={CAMPO} value={form.publico} onChange={e => set('publico', e.target.value as Form['publico'])}>
-                {Object.entries(ROTULO_PUBLICO).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-              </select>
+              <Select ariaLabel="Quem recebe" value={form.publico} onChange={v => set('publico', v as Form['publico'])}
+                options={Object.entries(ROTULO_PUBLICO).map(([v, t]) => ({ value: v, label: t }))} />
             </Campo>
             <Campo rotulo="Nota mínima (0–10)"><input className={CAMPO} type="number" min={0} max={10} value={Number.isNaN(form.nota_min) ? '' : form.nota_min} onChange={e => set('nota_min', num(e.target.value))} /></Campo>
             <Campo rotulo="Nota máxima (0–10)"><input className={CAMPO} type="number" min={0} max={10} value={Number.isNaN(form.nota_max) ? '' : form.nota_max} onChange={e => set('nota_max', num(e.target.value))} /></Campo>
@@ -177,12 +186,12 @@ export function ReguaFeedbackPage() {
               </Campo>
             </div>
             <Campo rotulo="Canal" dica="Um canal por regra. Canais indisponíveis só podem ficar como rascunho ou pausados.">
-              <select className={CAMPO} value={form.canal} onChange={e => set('canal', e.target.value as Canal)}>
-                {(Object.keys(ROTULO_CANAL) as Canal[]).map(c => <option key={c} value={c}>{ROTULO_CANAL[c]}{ativavel(c) ? '' : ' — indisponível para ativação'}</option>)}
-              </select>
+              <Select ariaLabel="Canal" value={form.canal} onChange={v => set('canal', v as Canal)}
+                options={(Object.keys(ROTULO_CANAL) as Canal[]).map(c => ({ value: c, label: `${ROTULO_CANAL[c]}${ativavel(c) ? '' : ' — indisponível para ativação'}` }))} />
             </Campo>
             <Campo rotulo="Situação" dica={!form.id ? 'Novas regras sempre começam como rascunho.' : !ativavel(form.canal) ? 'Ativar não está disponível para este canal/ambiente.' : undefined}>
-              <select className={CAMPO} value={form.status} disabled={!form.id} onChange={e => set('status', e.target.value as Status)}>
+              {/* Select nativo: o Select compartilhado não suporta opção desabilitada (ATIVA indisponível, inclusive legado). */}
+              <select aria-label="Situação" className={CAMPO_PILL} value={form.status} disabled={!form.id} onChange={e => set('status', e.target.value as Status)}>
                 <option value="RASCUNHO">Rascunho</option>
                 <option value="PAUSADA">Pausada</option>
                 <option value="ATIVA" disabled={!ativavel(form.canal)}>Ativa{ativavel(form.canal) ? '' : ' (indisponível)'}</option>
@@ -200,8 +209,8 @@ export function ReguaFeedbackPage() {
             </div>
           )}
           <div className="flex flex-wrap gap-2">
-            <Button onClick={salvar} disabled={ocupado || (!form.id && !form.campanha_id)}>{ocupado ? 'Salvando…' : 'Salvar'}</Button>
             <Button variant="ghost" disabled={ocupado} onClick={() => { setForm(null); setAviso(null) }}>Cancelar</Button>
+            <Button size="md" variant="gradient" onClick={salvar} disabled={ocupado || (!form.id && !form.campanha_id)}>{ocupado ? 'Salvando…' : form.id ? 'Salvar alterações' : 'Salvar como rascunho'}</Button>
           </div>
         </section>
       )}
@@ -227,25 +236,23 @@ export function ReguaFeedbackPage() {
                     <p className="truncate text-body-md font-semibold text-on-surface">{nomeCampanha.get(r.campanha_id) ?? 'Campanha'}</p>
                     <p className="text-label-md text-on-surface-variant">Notas {r.nota_min}–{r.nota_max} · {ROTULO_PUBLICO[r.publico]} · {ROTULO_CANAL[r.canal]}</p>
                   </div>
-                  <span className="rounded-full border border-outline-variant px-2.5 py-1 text-label-md font-bold text-on-surface">{ROTULO_STATUS[r.status]}</span>
+                  <DesignStatusBadge variant={VARIANTE_STATUS[r.status]}>{ROTULO_STATUS[r.status]}</DesignStatusBadge>
                 </div>
                 <p className="mt-2 break-words text-body-md text-on-surface-variant">{r.mensagem}</p>
                 <p className="mt-1 text-label-md text-outline">Após {r.atraso_minutos} min · válida por {r.validade_horas} h · {r.max_tentativas} tentativa(s) · prioridade {r.prioridade}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   <Button size="sm" variant="secondary" onClick={() => setResultadosId(r.id)}>Resultados</Button>
+                  {podeEscrever && <Button size="sm" variant="secondary" disabled={ocupado} onClick={() => { setForm(r); setAviso(null); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Editar</Button>}
+                  {podeEscrever && r.status !== 'PAUSADA' && <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => pausar(r)}>Pausar</Button>}
                 </div>
-                {podeEscrever && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    <Button size="sm" variant="secondary" disabled={ocupado} onClick={() => { setForm(r); setAviso(null); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Editar</Button>
-                    {r.status !== 'PAUSADA' && <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => pausar(r)}>Pausar</Button>}
-                  </div>
-                )}
               </li>
             ))}
           </ul>
           <Pagination page={pagina} total={lista.total} perPage={POR_PAGINA} onChange={p => { if (!ocupado) setPagina(p) }} />
         </>
       )}
+      </div>
+      </div>
     </div>
   )
 }

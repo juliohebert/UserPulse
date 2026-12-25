@@ -62,7 +62,7 @@ export function ReguaResultados({ regraId, nome, onFechar }: { regraId: string; 
   return (
     <section className="space-y-4 rounded-3xl border border-outline-variant bg-surface p-4 sm:p-6" aria-label="Resultados da regra">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <h2 className="min-w-0 truncate text-title-md font-semibold text-on-surface">Resultados — {nome}</h2>
+        <h3 className="min-w-0 truncate text-title-lg font-bold text-on-surface">Resultados — {nome}</h3>
         <div className="flex gap-2">
           <Button size="sm" variant="secondary" onClick={() => setRecarga(n => n + 1)}>Atualizar</Button>
           <Button size="sm" variant="ghost" onClick={onFechar}>Fechar</Button>
@@ -88,7 +88,7 @@ export function ReguaResultados({ regraId, nome, onFechar }: { regraId: string; 
       )}
 
       <div className="space-y-2">
-        <h3 className="text-body-md font-semibold text-on-surface">Respostas</h3>
+        <h4 className="text-body-md font-bold text-on-surface">Respostas</h4>
         {erroLista && <ErrorState message={erroLista} onRetry={() => buscarPagina(itens.length ? cursor : null)} />}
         {!erroLista && !carregando && itens.length === 0 && <p className="text-body-md text-on-surface-variant">Nenhuma resposta ainda.</p>}
         <ul className="space-y-2">
