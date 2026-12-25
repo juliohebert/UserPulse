@@ -281,10 +281,11 @@ describe('coordenação evento → conclusão de jornada: status, corpo, operaç
 })
 
 const GOLDEN: Record<string, string> = {
-  registrarEvento: '9193e66871d5542007e7a3d4f747523ded722b55cf7307cf496598a575b242e2',
-  registrarConfirmacao: 'cd36dad18daafe7fdb8294068385a6e29a396f7af0224e4fada4f2ce3d1a56f5',
-  registrarFeedback: '0273e8dd1f71f4057053a9bbccdc6de7d3dbfbf97b9761d6988c1010794d1c47',
-  registrarEventoTour: '5cb908166d9af806f2da17a40ac1bd77e6409705ae864d5880df06e5acecd450',
-  registrarEventoJornada: '9abc7dba0ea67f3d7c7122886b63f01fff261c8a1e163db31effe5b4b0ddd000',
+  // JORNADA-F04: só o `where` de escopo por sistema (sistema_id/OR) mudou; status, corpo e sequência de operações idênticos.
+  registrarEvento: '0d2fb2ea85b3a864b1081a5a5acdcfec7802dbab96b5f95da5230683c36ad648',
+  registrarConfirmacao: '42f2df1d2987702377f8ba52e962f80b6fc4b5fbea129d3a78de501e629d758d',
+  registrarFeedback: 'af5b34be0ae03d211d2b96b921d95eef3b43221e02a4ff63b9d700d4ab102259',
+  registrarEventoTour: '738b159c1a73f3513d4730d5375fce3a233012ddf812fa29c3ce69277dd95a24',
+  registrarEventoJornada: 'feab2f0e0525166108972ccfb0da57bd3c9dc0b2a2ed006e45b55f32a5393688',
 }
 const GOLDEN_PURAS = 'a94e3b622d8c848cc733a4e8dbf35ebfb6aff98c8ebae3e100c549aa10e43025'

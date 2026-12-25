@@ -327,9 +327,10 @@ describe('endpoints públicos do widget: status, corpo e consultas Prisma idênt
 const GOLDEN: Record<string, string> = {
   buscarCampanha: '2aeed9b9e7ec5301d4a02450ad5cb3e8d2dfa4add1e3643470cc40f71c42a0b2',
   buscarCandidatas: 'd7d4c3aecb3f585266a63267775dc8e2876a28d200bf9d8aac5f301143587e50',
-  registrarEvento: 'd76728d8c3449b26fd20f82083edb6f4225295ec4456ce43b62f293e00498dd8',
+  // JORNADA-F04: em registrarEvento/registrarFeedback/buscarJornadas só o `where` de escopo por sistema mudou.
+  registrarEvento: '76c4923826daffb39bb9c2aa57a8c0f04c3c8a008f664817783c8ee10fddfde0',
   registrarConfirmacao: 'f1779be37f373cf1d96283d8c518cbbf3bfd8361b2024e3ccbc4d791e8604ec7',
-  registrarFeedback: '0c5e8e767ae2bf31949b954b72275de2d72e8f968a5dca29333abebb2d9127ba',
+  registrarFeedback: '613baf6449f778b0401389ad3ad1a13a716c31165b0480da9570cf84e502a001',
   registrarUtilidadeDestaque: 'cef9f26c05f516fecd43728b37ffac3b6297a643e71375a58529b44036791514',
   registrarConclusaoEvento: '0c34acef096abbc4bd9f1f7ba063bcdf9ada6b146d398d44e487c096cc51501d',
   // EVT-01: o where do findFirst de dedup ganhou perfil/usuario_tipo/estado (hash anterior: 92850ad5…); status e corpo idênticos.
@@ -337,6 +338,6 @@ const GOLDEN: Record<string, string> = {
   buscarTour: '79f6b8f2564f9682c729c5111aa30966c78c7ca7827cb76e6465c09d83a3832f',
   buscarTourCandidatos: '4c94e4c627fb0fc6c71f10356ad93caff8c4a5a9953cfb8c16f9c035f576b1c9',
   buscarAparencia: '13bdb1867ec188ce48b7be27474023ca060f92486b56c48f31d960db817cbdba',
-  buscarJornadas: '0b0053ddf34509e1b61d4aaddc9c096fbcaf84a9e341132c45335effd839a7a9',
+  buscarJornadas: 'ca3efb04c7f8c69bf66d891ff73db7c49ec65180d9e27cd14b8d6d95b2e1d472',
 }
 const GOLDEN_PURAS = '8241eb2c3e354eec811bdbfa42faf31179f5df5deed73945380a0f02911db5f9'

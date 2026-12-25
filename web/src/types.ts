@@ -760,6 +760,9 @@ export interface Jornada {
   // Hostnames puros (sem protocolo/porta/path) — mesmo sistema rodando em
   // múltiplos domínios/subdomínios. Vazio = todos.
   segmentar_dominios: string[]
+  // JORNADA-F04: null = todos os sistemas (legado). `sistema` vem junto no GET admin (sem N+1).
+  sistema_id: string | null
+  sistema?: { id: string; nome: string; identificador: string; ativo: boolean } | null
   criado_em: string
   atualizado_em: string
   blocos?: BlocoJornada[]

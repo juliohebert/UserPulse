@@ -114,6 +114,12 @@ function compararJornadas(a: Jornada, b: Jornada, key: SortKey, direction: SortD
   return direction === 'asc' ? resultado : -resultado
 }
 
+// F04: vem do include do GET admin (sem N+1). Sistema inativo é sinalizado: a jornada não é exibida nem recebe eventos.
+function rotuloSistema(j: Jornada): string {
+  if (!j.sistema) return 'Todos os sistemas'
+  return j.sistema.ativo ? `Sistema: ${j.sistema.nome}` : `Sistema inativo: ${j.sistema.nome} (jornada não exibida)`
+}
+
 function StatusBadge({ ativo }: { ativo: boolean }) {
   return (
     <span className={`inline-flex items-center gap-1.5 text-label-md font-bold ${ativo ? 'text-tertiary' : 'text-error'}`}>
@@ -534,6 +540,7 @@ export function JornadasIndex() {
                           {jornada.descricao && (
                             <p className="text-label-sm text-on-surface-variant truncate max-w-xs">{jornada.descricao}</p>
                           )}
+                          <p className={`text-label-sm truncate max-w-xs ${jornada.sistema && !jornada.sistema.ativo ? 'text-error' : 'text-outline'}`}>{rotuloSistema(jornada)}</p>
                         </td>}
                         {colunasVisiveis.status && <td className="px-4 py-4 align-middle text-center whitespace-nowrap">
                           <div className="flex items-center justify-center gap-2.5">
@@ -573,6 +580,7 @@ export function JornadasIndex() {
                     {jornada.descricao && (
                       <p className="text-label-sm text-on-surface-variant truncate mb-2">{jornada.descricao}</p>
                     )}
+                    <p className={`text-label-sm truncate mb-2 ${jornada.sistema && !jornada.sistema.ativo ? 'text-error' : 'text-outline'}`}>{rotuloSistema(jornada)}</p>
                     <div className="flex flex-wrap items-center gap-2 mb-3">
                       <div className="flex items-center gap-2">
                         <StatusBadge ativo={jornada.ativo} />

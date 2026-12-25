@@ -245,6 +245,7 @@ describe('handlers públicos de Tour: status, corpo, operações Prisma (ordem) 
 const GOLDEN: Record<string, string> = {
   buscarTourCandidatos: '9e0d3bd053e4a1545b870b917ab46f5b63837941f796dfc60d57daf683d79e69',
   buscarTour: 'd2362c7f2f01784b63251a0aafbb4236f11af01325273051c2bfe7ebac43677c',
-  registrarEventoTour: '127b99b565907ac0784a1e5b04cf24d85063ea529832de65a353c0ef6babf12b',
+  // JORNADA-F04: só o `where` de escopo por sistema mudou.
+  registrarEventoTour: 'e83c3976fcf6f2662dc7faea11f1f8a59aafa1b3d78ad89f1a6b7506e6a63ab7',
 }
 const GOLDEN_PURAS = 'bcaa551b7fecea03e46521176de4ba1e42de19e3d83239b2b144246b2e131da4'

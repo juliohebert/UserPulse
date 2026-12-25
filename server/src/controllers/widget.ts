@@ -173,7 +173,7 @@ export async function registrarEvento(req: Request, res: Response) {
       })
       const deveConcluir = tipo_evento === 'clique_cta' && usuario_id
       const conclusao = deveConcluir
-        ? await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto)
+        ? await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto, { sistemaCampanha: campanha.sistema, sistemaInformado: sistema })
         : { aplicada: false }
       if ('erro' in conclusao && conclusao.erro) throw new Error(conclusao.erro)
       return { evento, conclusao: conclusao.aplicada, progresso: conclusao.progresso }
@@ -234,7 +234,8 @@ export async function registrarConfirmacao(req: Request, res: Response) {
           contexto: contexto ?? null,
         },
       })
-      const conclusao = await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto)
+      // /confirmacao não envia sistema: fallback explícito pelo sistema da própria campanha (sem exigir cliente novo).
+      const conclusao = await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto, { sistemaCampanha: campanha.sistema, usarSistemaDaCampanha: true })
       if (conclusao.erro) throw new Error(conclusao.erro)
       return { confirmacao, conclusao: conclusao.aplicada, progresso: conclusao.progresso }
     })
@@ -420,7 +421,7 @@ export async function registrarFeedback(req: Request, res: Response) {
           contexto: contextoGravado ?? null,
         },
       })
-      const conclusao = await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto)
+      const conclusao = await concluirEtapaCampanhaEmTransacao(tx, resolucao.tenantId, campanha_id, String(usuario_id), contexto, { sistemaCampanha: campanha.sistema, sistemaInformado: sistema })
       if (conclusao.erro) throw new Error(conclusao.erro)
       // REG-04: enqueue da régua no MESMO tx (flag off = retorno imediato). QA/always-show e Jornada ficam de fora.
       if (aplicaGuardaHistorico) await enfileirarReguaPosFeedback(tx, resolucao.tenantId, feedback)

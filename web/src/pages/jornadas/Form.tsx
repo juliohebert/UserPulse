@@ -29,6 +29,8 @@ interface FormState {
   // tenant (ver sistemasDominiosUnificados em JornadaForm), não de um único
   // sistema como em Campanha/Tour.
   segmentar_dominios: string[]
+  // F04: '' = Todos os sistemas (null na API); senão id de um Sistema do tenant.
+  sistema_id: string
 }
 
 const EMPTY: FormState = {
@@ -43,6 +45,7 @@ const EMPTY: FormState = {
   segmentar_usuario_tipos: [],
   segmentar_estados: [],
   segmentar_dominios: [],
+  sistema_id: '',
 }
 
 interface EtapaFormState {
@@ -223,6 +226,8 @@ export function JornadaForm() {
     get<Sistema[]>('/sistemas?ativo=true').then(setSistemasConfig).catch(() => {})
   }, [])
   const catalogoDominios = Array.from(new Set(sistemasConfig.flatMap(s => s.dominios)))
+  // F04: sistema já vinculado (pode estar inativo e, então, fora do catálogo ativo acima).
+  const [sistemaVinculado, setSistemaVinculado] = useState<Jornada['sistema']>(null)
 
   useEffect(() => {
     get<Jornada[]>('/jornadas').then(setTodasJornadas).catch(() => {}).finally(() => setCarregandoLimite(false))
@@ -244,8 +249,10 @@ export function JornadaForm() {
           segmentar_usuario_tipos: j.segmentar_usuario_tipos ?? [],
           segmentar_estados: j.segmentar_estados ?? [],
           segmentar_dominios: j.segmentar_dominios ?? [],
+          sistema_id: j.sistema_id ?? '',
         }
         const proximosBlocos = blocosDaJornada(j)
+        setSistemaVinculado(j.sistema ?? null)
         setForm(proximoForm)
         setSlug(j.slug)
         setBlocos(proximosBlocos)
@@ -344,6 +351,7 @@ export function JornadaForm() {
         segmentar_usuario_tipos: form.segmentar_usuario_tipos,
         segmentar_estados: form.segmentar_estados,
         segmentar_dominios: form.segmentar_dominios,
+        sistema_id: form.sistema_id || null,
         blocos: blocos.map(b => ({
           id: b.id,
           titulo: b.titulo.trim(),
@@ -467,6 +475,10 @@ export function JornadaForm() {
     }
   }
 
+  // F04: identificador do sistema escolhido ('' = todos → referências livres); vem do catálogo ativo ou do vínculo atual.
+  const identificadorSistema = form.sistema_id
+    ? (sistemasConfig.find(s => s.id === form.sistema_id) ?? (sistemaVinculado?.id === form.sistema_id ? sistemaVinculado : null))?.identificador ?? null
+    : null
   const pendencias = [...pendenciasJornada(form, blocos), ...avisosQualidadeReferencias(blocos, tours, campanhas)]
   const segmentos = totalSegmentos(form)
   const selecionadoExiste = selecionado.tipo === 'bloco'
@@ -588,7 +600,7 @@ export function JornadaForm() {
               </div>
               <div className="p-4">
                 {selecaoAtual.tipo === 'jornada' && (
-                  <PainelJornada form={form} slug={slug} isEdit={isEdit} segmentos={segmentos} onSet={set} onOpenSegmentacao={() => setSelecionado({ tipo: 'segmentacao' })} />
+                  <PainelJornada form={form} slug={slug} isEdit={isEdit} segmentos={segmentos} sistemas={sistemasConfig} sistemaVinculado={sistemaVinculado} onSet={set} onOpenSegmentacao={() => setSelecionado({ tipo: 'segmentacao' })} />
                 )}
                 {selecaoAtual.tipo === 'segmentacao' && <PainelSegmentacao form={form} onSet={set} catalogoDominios={catalogoDominios} />}
                 {selecaoAtual.tipo === 'bloco' && blocos[selecaoAtual.blocoIndex] && (
@@ -606,6 +618,7 @@ export function JornadaForm() {
                     etapaIndex={selecaoAtual.etapaIndex}
                     tours={tours}
                     campanhas={campanhas}
+                    identificadorSistema={identificadorSistema}
                     podeGerenciarTours={podeGerenciarTours}
                     criandoTour={criandoTourInline}
                     erroCriacaoTour={erroTourInline}
@@ -958,7 +971,14 @@ function PreviewEtapasPacote({ bloco, blocoIndex, selecionado, onVoltar, onEdita
   )
 }
 
-function PainelJornada({ form, slug, isEdit, segmentos, onSet, onOpenSegmentacao }: { form: FormState; slug: string; isEdit: boolean; segmentos: number; onSet: (key: keyof FormState, value: string | boolean | string[]) => void; onOpenSegmentacao: () => void }) {
+function PainelJornada({ form, slug, isEdit, segmentos, sistemas, sistemaVinculado, onSet, onOpenSegmentacao }: { form: FormState; slug: string; isEdit: boolean; segmentos: number; sistemas: Sistema[]; sistemaVinculado: Jornada['sistema']; onSet: (key: keyof FormState, value: string | boolean | string[]) => void; onOpenSegmentacao: () => void }) {
+  // Catálogo ativo + (se já vinculado a um sistema que ficou inativo) o próprio vínculo, sinalizado, para não "virar global".
+  const vinculadoInativo = sistemaVinculado && !sistemaVinculado.ativo && form.sistema_id === sistemaVinculado.id
+  const opcoesSistema = [
+    { value: '', label: 'Todos os sistemas' },
+    ...sistemas.map(s => ({ value: s.id, label: s.nome })),
+    ...(sistemaVinculado && !sistemas.some(s => s.id === sistemaVinculado.id) ? [{ value: sistemaVinculado.id, label: `${sistemaVinculado.nome} (inativo)` }] : []),
+  ]
   return (
     <div className="space-y-4">
       <div>
@@ -969,6 +989,17 @@ function PainelJornada({ form, slug, isEdit, segmentos, onSet, onOpenSegmentacao
       <div>
         <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Descrição</label>
         <textarea rows={4} value={form.descricao} onChange={e => onSet('descricao', e.target.value)} placeholder="Texto de apresentação exibido na central de onboarding." className={textarea} />
+      </div>
+      <div>
+        <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Sistema</label>
+        <Select ariaLabel="Sistema da jornada" value={form.sistema_id} options={opcoesSistema} onChange={v => onSet('sistema_id', v)} />
+        <p className={`mt-1 text-label-sm ${vinculadoInativo ? 'text-error' : 'text-outline'}`}>
+          {vinculadoInativo
+            ? 'Sistema inativo: esta jornada não é exibida nem recebe eventos até o sistema ser reativado.'
+            : form.sistema_id
+              ? 'Tours e campanhas das etapas precisam ser deste sistema. Trocar o sistema só é possível com a jornada inativa e sem eventos.'
+              : 'Todos os sistemas: referências livres (comportamento atual). Trocar o sistema depois só é possível com a jornada inativa e sem eventos.'}
+        </p>
       </div>
       <SwitchRow checked={form.ativo} onChange={v => onSet('ativo', v)} title={form.ativo ? 'Jornada ativa' : 'Jornada inativa'} desc="Jornadas inativas não aparecem para os usuários." />
       <SwitchRow checked={form.permitir_refazer} onChange={v => onSet('permitir_refazer', v)} title="Permitir refazer etapas" desc="Etapas concluídas continuam acessíveis para o usuário final." />
@@ -1074,7 +1105,21 @@ function PainelBloco({ bloco, index, onPatch, onAddEtapa }: { bloco: BlocoFormSt
   )
 }
 
-function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours, campanhas, podeGerenciarTours, criandoTour, erroCriacaoTour, onCriarTour, onPatch }: { etapa: EtapaFormState; blocoIndex: number; etapaIndex: number; tours: TourGuiado[] | null; campanhas: Campanha[] | null; podeGerenciarTours: boolean; criandoTour: boolean; erroCriacaoTour: string | null; onCriarTour: () => void; onPatch: (patch: Partial<EtapaFormState>) => void }) {
+function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanhas: todasCampanhas, identificadorSistema, podeGerenciarTours, criandoTour, erroCriacaoTour, onCriarTour, onPatch }: { etapa: EtapaFormState; blocoIndex: number; etapaIndex: number; tours: TourGuiado[] | null; campanhas: Campanha[] | null; identificadorSistema: string | null; podeGerenciarTours: boolean; criandoTour: boolean; erroCriacaoTour: string | null; onCriarTour: () => void; onPatch: (patch: Partial<EtapaFormState>) => void }) {
+  // F04: jornada de um sistema só oferece tours/campanhas desse sistema. A seleção atual incompatível continua visível
+  // (não é apagada); o aviso orienta e o servidor recusa o salvamento. "Todos os sistemas" = referências livres.
+  const compativel = (sistema: string) => !identificadorSistema || sistema === identificadorSistema
+  const tours = todosTours && todosTours.filter(t => compativel(t.sistema) || t.id === etapa.tour_id)
+  const campanhas = todasCampanhas && todasCampanhas.filter(c => compativel(c.sistema) || c.id === etapa.campanha_id)
+  const tourIncompativel = Boolean(etapa.tour_id && todosTours?.some(t => t.id === etapa.tour_id && !compativel(t.sistema)))
+  const campanhaIncompativel = Boolean(etapa.campanha_id && todasCampanhas?.some(c => c.id === etapa.campanha_id && !compativel(c.sistema)))
+  const avisoSistema = (incompativel: boolean) => (
+    <p className={`mt-1 text-label-sm ${incompativel ? 'text-error' : 'text-outline'}`}>
+      {incompativel
+        ? `A seleção atual é de outro sistema e não pode ser salva nesta jornada (sistema: ${identificadorSistema}). Escolha uma opção compatível.`
+        : identificadorSistema ? `Mostrando só conteúdos do sistema "${identificadorSistema}".` : 'Todos os sistemas: referências livres.'}
+    </p>
+  )
   return (
     <div className="space-y-4">
       <p className="text-label-md font-bold text-primary">Pacote {blocoIndex + 1} · Etapa {etapaIndex + 1}</p>
@@ -1096,6 +1141,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours, campanhas, podeGere
            <Select size="sm" value={etapa.tour_id} onChange={v => onPatch({ tour_id: v })} placeholder="Selecione um tour existente" options={tours?.map(t => ({ value: t.id, label: `${t.titulo} · ${resumoQualidadeTour(t)}` })) ?? (etapa.tour_id ? [{ value: etapa.tour_id, label: 'Tour atual (catálogo indisponível)' }] : [])} />
            {podeGerenciarTours ? <button type="button" disabled={criandoTour} onClick={onCriarTour} className="mt-2 min-h-11 text-label-md font-bold text-primary hover:underline disabled:opacity-50">{criandoTour ? 'Criando rascunho...' : '+ Criar Tour exclusivo desta Jornada'}</button> : <p className="mt-2 text-label-sm text-on-surface-variant">Você não tem permissão para criar Tours inline.</p>}
            {erroCriacaoTour && <p className="mt-1 rounded-lg bg-error-container p-2 text-label-sm text-on-error-container">{erroCriacaoTour}</p>}
+          {tours !== null && avisoSistema(tourIncompativel)}
           {tours === null && <p className="mt-1 text-label-sm text-outline">O catálogo de Tours não está disponível. A referência atual será preservada e validada pelo servidor.</p>}
           {tours?.length === 0 && <p className="mt-1 text-label-sm text-outline">Nenhum tour guiado cadastrado ainda.</p>}
         </div>
@@ -1104,6 +1150,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours, campanhas, podeGere
         <div>
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Campanha <span className="text-error">*</span></label>
           <Select size="sm" value={etapa.campanha_id} onChange={v => onPatch({ campanha_id: v })} placeholder="Selecione uma campanha existente" options={campanhas?.map(c => ({ value: c.id, label: `${c.nome_interno} — ${c.titulo}${c.status === 'RASCUNHO' ? ' (rascunho)' : c.status === 'INATIVA' ? ' (inativa)' : ''}` })) ?? (etapa.campanha_id ? [{ value: etapa.campanha_id, label: 'Campanha atual (catálogo indisponível)' }] : [])} />
+          {campanhas !== null && avisoSistema(campanhaIncompativel)}
           {campanhas === null && <p className="mt-1 text-label-sm text-outline">O catálogo de Campanhas não está disponível. A referência atual será preservada e validada pelo servidor.</p>}
           {campanhas?.length === 0 && <p className="mt-1 text-label-sm text-outline">Nenhuma campanha cadastrada ainda.</p>}
         </div>

@@ -18,6 +18,65 @@ export interface ProgressoConclusaoJornada {
   jornada_concluida: boolean
 }
 
+// ─── JORNADA-F04: escopo por Sistema ────────────────────────────────────────────────────────────────────────────────
+// Jornada.sistema_id NULL = todos os sistemas (legado). Preenchida: só vale para esse Sistema ATIVO (soft-delete mantém o
+// vínculo, nunca vira global). Sistema omitido/desconhecido só enxerga globais, nunca a escopada. Filtro relacional
+// (sem consulta extra) reutilizado por listagem pública, evento direto, conclusão de tour e de campanha.
+
+export function sistemaInformado(valor: unknown): string | null {
+  return typeof valor === 'string' && valor.trim() ? valor.trim() : null
+}
+
+export function filtroSistemaJornada(valor: unknown): Prisma.JornadaWhereInput {
+  const identificador = sistemaInformado(valor)
+  if (!identificador) return { sistema_id: null }
+  return { OR: [{ sistema_id: null }, { sistema: { is: { ativo: true, identificador } } }] }
+}
+
+// Tour/Campanha referenciado por etapa de jornada escopada precisa ser do mesmo sistema (identificador).
+// `identificadorJornada` null = jornada global: qualquer referência vale (comportamento legado).
+export function referenciaCompativelComSistema(identificadorJornada: string | null, sistemaReferencia: string | null | undefined): boolean {
+  return !identificadorJornada || identificadorJornada === sistemaReferencia
+}
+
+// Validação de escrita do vínculo (admin). `solicitado`: valor recebido (null = todos); `atualId`: vínculo persistido;
+// `encontrado`: Sistema do MESMO tenant com esse id (ou null); `temEventos`: jornada já tem histórico.
+export function motivoSistemaJornadaInvalido(input: {
+  solicitado: unknown
+  atualId: string | null
+  encontrado: { ativo: boolean } | null
+  temEventos: boolean
+  jornadaAtiva?: boolean // ativa (já ou nesta requisição) não troca de sistema: só inativa e sem eventos
+}): string | null {
+  const { solicitado, atualId, encontrado, temEventos, jornadaAtiva } = input
+  if (solicitado !== null && (typeof solicitado !== 'string' || !solicitado.trim())) return 'sistema_id deve ser o id de um sistema ou null (todos os sistemas).'
+  const novoId = solicitado === null ? null : String(solicitado)
+  if (novoId !== null && !encontrado) return 'Sistema não encontrado.'
+  if (novoId === atualId) return null
+  if (jornadaAtiva) return 'Para trocar o sistema, a jornada precisa estar inativa.'
+  if (temEventos) return 'Esta jornada já possui eventos registrados; o sistema não pode ser alterado para preservar o histórico.'
+  if (novoId !== null && !encontrado!.ativo) return 'Sistema inativo não pode ser vinculado a uma jornada.'
+  return null
+}
+
+// Escopo de sistema da conclusão por Campanha. `sistemaCampanha`: sistema da PRÓPRIA campanha (já lida pelo handler).
+// `sistemaInformado`: identidade enviada pelo cliente (CTA/feedback). `usarSistemaDaCampanha`: caminho que não envia
+// sistema (/confirmacao) — fallback explícito pelo sistema da campanha, sem exigir cliente novo.
+export interface EscopoSistemaConclusao {
+  sistemaCampanha?: string | null
+  sistemaInformado?: unknown
+  usarSistemaDaCampanha?: boolean
+}
+
+// Identificador usado no filtro de jornada; null = só jornadas globais (escopada nunca conclui). Com identidade informada,
+// ela precisa coincidir com a da campanha; omitida/divergente nunca habilita jornada escopada.
+export function sistemaEfetivoConclusao(escopo?: EscopoSistemaConclusao): string | null {
+  const daCampanha = sistemaInformado(escopo?.sistemaCampanha)
+  if (!daCampanha) return null
+  if (escopo?.usarSistemaDaCampanha) return daCampanha
+  return sistemaInformado(escopo?.sistemaInformado) === daCampanha ? daCampanha : null
+}
+
 export function calcularConclusoesJornada(
   blocos: Array<{ id: string; ativo: boolean; obrigatorio: boolean; etapas: Array<{ id: string; obrigatoria: boolean }> }>,
   etapasConcluidas: ReadonlySet<string>,
@@ -89,17 +148,20 @@ export async function concluirEtapaCampanhaEmTransacao(
   campanhaId: string,
   usuarioId: string,
   contexto: unknown,
+  escopo?: EscopoSistemaConclusao,
 ): Promise<{ aplicada: boolean; erro?: string; progresso?: ProgressoConclusaoJornada }> {
   const jornada = extrairContextoCampanhaJornada(contexto)
   if (!jornada) return { aplicada: false }
 
+  // F04: sem consulta extra — o chamador já leu a campanha (do tenant) e passa o sistema dela em `escopo`.
+  const identificadorEscopo = sistemaEfetivoConclusao(escopo)
   const etapa = await tx.etapaJornada.findFirst({
     where: {
       id: jornada.etapa_id,
       bloco_id: jornada.bloco_id,
       campanha_id: campanhaId,
       tipo: 'campanha',
-      bloco: { jornada_id: jornada.jornada_id, jornada: { tenant_id: tenantId, ativo: true }, ativo: true },
+      bloco: { jornada_id: jornada.jornada_id, jornada: { tenant_id: tenantId, ativo: true, ...filtroSistemaJornada(identificadorEscopo) }, ativo: true },
     },
     select: { id: true, bloco_id: true },
   })
