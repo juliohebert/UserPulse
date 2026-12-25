@@ -65,7 +65,7 @@ function NavItem({ icon, label, to, collapsed, onClick }: LinkItem & { collapsed
               {icon}
             </span>
           </span>
-          <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 md:max-w-0 md:opacity-0 md:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
+          <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
             {label}
           </span>
         </>
@@ -85,7 +85,7 @@ function NavAction({ icon, label, collapsed, active, onClick }: { icon: string; 
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
         <span className="material-symbols-outlined text-[21px]" style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}>{icon}</span>
       </span>
-      <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 md:max-w-0 md:opacity-0 md:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
+      <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
         {label}
       </span>
     </button>
@@ -179,7 +179,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
 
   if (emConfiguracoes) {
     return (
-      <aside className={`fixed left-4 top-3 bottom-3 z-50 flex overflow-hidden rounded-3xl border border-outline-variant bg-white shadow-panel transition-[transform,width] duration-200 ${collapsed ? 'md:w-16' : 'md:w-[264px]'} ${mobileOpen ? 'translate-x-0' : '-translate-x-[calc(100%+2rem)] md:translate-x-0'}`}>
+      <aside className={`fixed left-4 top-3 bottom-3 z-50 flex overflow-hidden rounded-3xl border border-outline-variant bg-white shadow-panel transition-[transform,width] duration-200 ${collapsed ? 'lg:w-16' : 'lg:w-[264px]'} ${mobileOpen ? 'translate-x-0' : '-translate-x-[calc(100%+2rem)] lg:translate-x-0'}`}>
         <div className="flex w-16 flex-col items-center px-2.5 py-4">
           <div className="mb-7 flex h-10 items-center justify-center">
             {collapsed ? (
@@ -217,7 +217,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
           </button>
         </div>
 
-        <div className={`${collapsed ? 'hidden md:hidden' : 'flex'} w-[200px] flex-col border-l border-outline-variant bg-surface px-3 py-4`}>
+        <div className={`${collapsed ? 'hidden lg:hidden' : 'flex'} w-[200px] flex-col border-l border-outline-variant bg-surface px-3 py-4`}>
           <div className="mb-4 flex items-center justify-between gap-2 px-1">
             <div className="min-w-0">
               <p className="truncate text-title-md font-bold text-on-surface">Configurações</p>
@@ -231,7 +231,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
               }}
               title="Recolher sidebar"
               aria-label="Recolher sidebar"
-              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface md:flex"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex"
             >
               <span className="material-symbols-outlined text-[20px]">left_panel_close</span>
             </button>
@@ -276,9 +276,9 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
 
   return (
     <aside
-      className={`fixed left-4 top-3 bottom-3 w-[264px] ${collapsed ? 'md:w-16' : 'md:w-[264px]'} bg-white border border-outline-variant flex flex-col px-2.5 py-4 z-50 shadow-panel overflow-hidden rounded-3xl transition-transform duration-200 ${mobileOpen ? 'translate-x-0' : '-translate-x-[calc(100%+2rem)] md:translate-x-0'}`}
+      className={`fixed left-4 top-3 bottom-3 w-[264px] ${collapsed ? 'lg:w-16' : 'lg:w-[264px]'} bg-white border border-outline-variant flex flex-col px-2.5 py-4 z-50 shadow-panel overflow-hidden rounded-3xl transition-transform duration-200 ${mobileOpen ? 'translate-x-0' : '-translate-x-[calc(100%+2rem)] lg:translate-x-0'}`}
     >
-      <div className={`mb-7 flex h-10 items-center ${collapsed ? 'justify-center' : 'justify-center md:justify-between md:px-1'}`}>
+      <div className={`mb-7 flex h-10 items-center ${collapsed ? 'justify-center' : 'justify-center lg:justify-between lg:px-1'}`}>
         <div className="flex h-10 min-w-0 items-center gap-3">
           {collapsed ? (
             <button
@@ -296,7 +296,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
               <span className="material-symbols-outlined ms-fill text-[18px]">pulse_alert</span>
             </div>
           )}
-          <div className={`overflow-hidden ${collapsed ? 'hidden' : 'block max-w-[180px] opacity-100'}`}>
+          <div className={`overflow-hidden ${collapsed ? 'lg:hidden' : 'block max-w-[180px] opacity-100'}`}>
             <h1 className="text-title-md font-bold text-on-surface leading-tight whitespace-nowrap">UserPulse</h1>
             <p className="text-label-md font-medium text-outline whitespace-nowrap truncate max-w-[170px]" title={user?.tenant.nome}>{user?.tenant.nome ?? 'UserPulse'}</p>
           </div>
@@ -305,7 +305,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
           onClick={onToggle}
           title="Recolher sidebar"
           aria-label="Recolher sidebar"
-          className={`p-2 rounded-full text-on-surface-variant hover:bg-surface transition-colors shrink-0 ${collapsed ? 'hidden' : 'hidden md:flex'}`}
+          className={`p-2 rounded-full text-on-surface-variant hover:bg-surface transition-colors shrink-0 ${collapsed ? 'hidden' : 'hidden lg:flex'}`}
         >
           <span className="material-symbols-outlined text-[20px]">left_panel_close</span>
         </button>
@@ -335,7 +335,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
       `}</style>
 
       <div className="mt-auto space-y-2 pt-4">
-        <div className={`rounded-[1.5rem] border border-outline-variant/45 bg-surface p-3 shadow-sm ${collapsed ? 'flex items-center gap-3 md:hidden' : 'flex items-center gap-3'}`}>
+        <div className={`rounded-[1.5rem] border border-outline-variant/45 bg-surface p-3 shadow-sm ${collapsed ? 'flex items-center gap-3 lg:hidden' : 'flex items-center gap-3'}`}>
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
             <span className="material-symbols-outlined ms-fill text-[18px]">auto_awesome</span>
           </div>
@@ -354,7 +354,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
             <span className="material-symbols-outlined text-[21px]">logout</span>
           </span>
-          <span className={`text-body-md overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 md:max-w-0 md:opacity-0 md:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>Sair</span>
+          <span className={`text-body-md overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>Sair</span>
         </button>
       </div>
     </aside>

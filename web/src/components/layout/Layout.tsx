@@ -30,7 +30,7 @@ export function Layout() {
           type="button"
           aria-label="Fechar menu"
           onClick={() => setSidebarMobileAberta(false)}
-          className="fixed inset-0 z-40 bg-[#0a1317]/45 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-40 bg-[#0a1317]/45 backdrop-blur-sm lg:hidden"
         />
       )}
       <Sidebar
@@ -41,7 +41,7 @@ export function Layout() {
         onCloseMobile={() => setSidebarMobileAberta(false)}
       />
       <Topbar collapsed={collapsed} onOpenMobileSidebar={() => setSidebarMobileAberta(true)} />
-      <main className={`ml-0 ${collapsed ? 'md:ml-24' : submoduloAberto ? 'md:ml-[296px]' : 'md:ml-[296px]'} pt-16 min-h-screen transition-[margin-left] duration-200`}>
+      <main className={`ml-0 ${collapsed ? 'lg:ml-24' : submoduloAberto ? 'lg:ml-[296px]' : 'lg:ml-[296px]'} pt-16 min-h-screen transition-[margin-left] duration-200`}>
         <AvisoComercial />
         <ModalContratacaoBloqueio />
         <Outlet />
