@@ -27,6 +27,15 @@ test('HELP-06: opt-in é do Sistema — só cadastrado, ativo e com central_ajud
   assert.equal(centralAjudaDoSistema({ ativo: true, central_ajuda: true }), false)
 })
 
+test('SELF-03A: contexto interno dispensa só o rollout GLOBAL; opt-in e sistema ativo continuam obrigatórios; padrão = público', () => {
+  delete process.env.CENTRAL_AJUDA_ENABLED // global OFF
+  assert.equal(centralAjudaDoSistema({ ativo: true, central_ajuda: true }, true), true)
+  assert.equal(centralAjudaDoSistema({ ativo: true, central_ajuda: true }), false) // público/cliente: global OFF → sem Central
+  assert.equal(centralAjudaDoSistema({ ativo: true, central_ajuda: true }, false), false)
+  for (const s of [{ ativo: false, central_ajuda: true }, { ativo: true, central_ajuda: false }, null, undefined]) assert.equal(centralAjudaDoSistema(s, true), false)
+  assert.equal(centralAjudaExposta(false, true), false); assert.equal(centralAjudaExposta(undefined, true), false)
+})
+
 test('HELP-06: configuração exige booleano estrito; ligar exige sistema ativo, desligar sempre pode', () => {
   for (const corpo of [undefined, null, [], {}, { central_ajuda: 'true' }, { central_ajuda: 1 }, { central_ajuda: null }]) assert.ok('erro' in validarOptInCentral(corpo, true), JSON.stringify(corpo))
   assert.deepEqual(validarOptInCentral({ central_ajuda: true }, true), { valor: true })

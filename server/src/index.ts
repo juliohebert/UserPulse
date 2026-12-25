@@ -24,6 +24,7 @@ import usuariosRouter from './routes/usuarios'
 import { requireAdminAuth } from './middleware/requireAdminAuth'
 import { requireSuperAdmin } from './middleware/requireSuperAdmin'
 import { requireAcessoOperacional } from './middleware/requireAcessoOperacional'
+import onboardingWidgetRouter from './routes/onboardingWidget'
 import { getSessionSecret } from './lib/auth'
 import { middlewareMetricasWidgetSeAtivo } from './lib/metricasWidget'
 import { resolverWidgetVersion, lerWidgetVersionDoArquivo, injetarVersaoNoLoader } from './lib/widgetVersion'
@@ -150,6 +151,8 @@ app.use('/api/ajuda/conteudos', corsAdmin, requireAdminAuth, requireAcessoOperac
 app.use('/api/ajuda', corsAdmin, requireAdminAuth, requireAcessoOperacional, centralAjudaConfigRouter)
 app.use('/api/aparencia-widget', corsAdmin, requireAdminAuth, requireAcessoOperacional, aparenciaWidgetRouter)
 app.use('/api/widget', corsWidget, widgetRouter)
+// SELF-03A — onboarding interno: same-origin (SEM CORS), cookie existente, flag default OFF (404). Contexto/identidade só do servidor.
+app.use('/api/onboarding/widget', requireAdminAuth, requireAcessoOperacional, onboardingWidgetRouter)
 app.use('/api/dashboard', corsAdmin, requireAdminAuth, requireAcessoOperacional, dashboardRouter)
 // Fase 5 — "Minha assinatura" self-service. Guard de papel (ADMIN-only)
 // fica dentro do router, em cada rota (ver routes/billing.ts) — igual ao

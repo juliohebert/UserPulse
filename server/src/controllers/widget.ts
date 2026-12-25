@@ -740,7 +740,7 @@ export async function buscarAparencia(req: Request, res: Response) {
       cor_principal: aparencia?.cor_principal ?? null,
       logo_url: aparencia?.logo_url ?? null,
       ...(reguaInAppExposta(resolucao.reguaFeedbackOptin) ? { regua_feedback: true } : {}),
-      ...(centralAjudaDoSistema(sistemaConfig) ? { central_ajuda: true } : {}),
+      ...(centralAjudaDoSistema(sistemaConfig, resolucao.interno === true) ? { central_ajuda: true } : {}),
     })
   } catch {
     res.json({ cor_principal: null, logo_url: null })

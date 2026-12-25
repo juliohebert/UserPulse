@@ -5,11 +5,17 @@
  */
 export const centralAjudaHabilitada = (): boolean => process.env.CENTRAL_AJUDA_ENABLED === 'true'
 
-export const centralAjudaExposta = (optIn: boolean | null | undefined): boolean => centralAjudaHabilitada() && optIn === true
+/**
+ * `contextoInterno` (SELF-03A) = true SÓ quando o tenant foi resolvido pela capacidade interna (criada apenas pelo middleware
+ * autenticado de /api/onboarding/widget, com a flag do onboarding ligada): dispensa o rollout GLOBAL, mas segue exigindo opt-in.
+ * Nunca é derivado de entrada do cliente; o caminho público (public_key) sempre chama com false.
+ */
+export const centralAjudaExposta = (optIn: boolean | null | undefined, contextoInterno = false): boolean =>
+  (contextoInterno || centralAjudaHabilitada()) && optIn === true
 
 /** A Central só existe para sistema CADASTRADO, ATIVO (soft delete = ativo:false) e com opt-in próprio. Nunca herda aparência. */
-export const centralAjudaDoSistema = (sistema: { ativo: boolean; central_ajuda: boolean } | null | undefined): boolean =>
-  sistema?.ativo === true && centralAjudaExposta(sistema.central_ajuda)
+export const centralAjudaDoSistema = (sistema: { ativo: boolean; central_ajuda: boolean } | null | undefined, contextoInterno = false): boolean =>
+  sistema?.ativo === true && centralAjudaExposta(sistema.central_ajuda, contextoInterno)
 
 /** Regra do endpoint de configuração: só booleano estrito; ligar exige sistema ativo (desligar é sempre permitido). */
 export function validarOptInCentral(corpo: unknown, sistemaAtivo: boolean): { erro: string } | { valor: boolean } {

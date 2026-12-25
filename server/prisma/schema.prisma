@@ -116,6 +116,9 @@ model Tenant {
   public_key                 String       @unique @default(uuid())
   status                     TenantStatus @default(TRIAL)
   regua_feedback_optin       Boolean      @default(false) // opt-in sticky da régua in-app: ligado na 1ª ativação IN_APP sob a flag global
+  // SELF-03A: marca o tenant DEDICADO ao onboarding interno do painel. Sua public_key NUNCA resolve nas rotas públicas
+  // (/api/widget/*); o conteúdo só é servido pelo prefixo autenticado /api/onboarding/widget. Nunca setado por API pública/admin.
+  onboarding_interno         Boolean      @default(false)
   trial_inicio               DateTime?
   trial_fim                  DateTime?
   // Controle de licença PAGA — tudo ajustado manualmente pelo super admin no
