@@ -190,7 +190,7 @@ export function JornadaForm() {
   const [error, setError] = useState<string | null>(null)
   const [successMsg, setSuccessMsg] = useState<string | null>(null)
   const [selecionado, setSelecionado] = useState<Selecionado>({ tipo: 'jornada' })
-  const [previewAberto, setPreviewAberto] = useState(false)
+  const [previewAberto, setPreviewAberto] = useState(true) // aberta por padrão: a composição (pacotes/etapas) fica visível sem rolar
   const [previewBlocoIndex, setPreviewBlocoIndex] = useState<number | null>(null)
   const [gerandoPreview, setGerandoPreview] = useState(false)
   const [criandoTourInline, setCriandoTourInline] = useState(false)
@@ -265,6 +265,7 @@ export function JornadaForm() {
     const novoIndex = blocos.length
     setBlocos(prev => [...prev, { ...BLOCO_VAZIO, etapas: [{ ...ETAPA_VAZIA }] }])
     setSelecionado({ tipo: 'bloco', blocoIndex: novoIndex })
+    setPreviewBlocoIndex(novoIndex) // abre o novo pacote na prévia (mesmo estado usado ao clicar num pacote)
     setPreviewAberto(true)
   }
 
@@ -492,7 +493,8 @@ export function JornadaForm() {
               {isEdit && slug && <p className="mt-1 text-label-sm text-outline">Slug: {slug}</p>}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:justify-end">
+              <Button type="button" onClick={addBloco} variant="secondary" disabled={submitting} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>Adicionar pacote</Button>
               <Button type="button" onClick={() => navigate('/jornadas')} variant="ghost" disabled={submitting}>Cancelar</Button>
               <Button form="jornada-form" type="submit" disabled={submitting} size="md" variant="gradient">
                 {submitting ? 'Salvando...' : isEdit ? 'Salvar alterações' : 'Salvar como rascunho'}
@@ -522,17 +524,19 @@ export function JornadaForm() {
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
                   <div>
                   <p className="text-label-md font-bold uppercase tracking-wide text-primary">Prévia no produto</p>
-                  <h3 className="mt-1 text-title-lg font-bold text-on-surface">Monte a sidebar que o usuário verá</h3>
-                  <p className="mt-1 text-body-md text-on-surface-variant">Edite direto na prévia quando fizer sentido. Para ajustes detalhados, selecione um item e use o painel à esquerda.</p>
+                  <h3 className="mt-1 text-title-lg font-bold text-on-surface">Monte o painel de ajuda que o usuário verá</h3>
+                  <p className="mt-1 text-body-md text-on-surface-variant">Edite direto na prévia quando fizer sentido. Para ajustes detalhados, selecione um item e use o painel de edição.</p>
                   </div>
-                  <Button
-                    type="button"
-                    onClick={abrirPreviewHospedado}
-                    variant="secondary"
-                    iconLeft={<span className="material-symbols-outlined text-[18px]">visibility</span>}
-                  >
-                    {gerandoPreview ? 'Gerando teste...' : 'Testar na aplicação'}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      onClick={abrirPreviewHospedado}
+                      variant="secondary"
+                      iconLeft={<span className="material-symbols-outlined text-[18px]">visibility</span>}
+                    >
+                      {gerandoPreview ? 'Gerando teste...' : 'Testar na aplicação'}
+                    </Button>
+                  </div>
                 </div>
               </div>
 
@@ -563,6 +567,22 @@ export function JornadaForm() {
             <aside className="order-1 xl:sticky xl:top-5 xl:order-1 xl:self-start">
               <div className="overflow-hidden rounded-[28px] border border-outline-variant bg-surface shadow-sm">
               <div className="border-b border-outline-variant/50 bg-surface-container-low/50 p-4">
+                {selecaoAtual.tipo !== 'jornada' && (
+                  <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-label-md font-bold">
+                    <button type="button" onClick={() => setSelecionado({ tipo: 'jornada' })} className="inline-flex items-center gap-1 text-primary hover:underline">
+                      <span className="material-symbols-outlined text-[16px]">arrow_back</span>
+                      Informações da jornada
+                    </button>
+                    {selecaoAtual.tipo === 'etapa' && blocos[selecaoAtual.blocoIndex] && (
+                      <>
+                        <span className="text-outline">/</span>
+                        <button type="button" onClick={() => setSelecionado({ tipo: 'bloco', blocoIndex: selecaoAtual.blocoIndex })} className="truncate text-primary hover:underline">
+                          {blocos[selecaoAtual.blocoIndex].titulo || `Pacote ${selecaoAtual.blocoIndex + 1}`}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
                 <p className="text-label-md font-bold uppercase tracking-wide text-primary">Painel de edição</p>
                 <h3 className="mt-1 text-title-md font-bold text-on-surface">{tituloPainel(selecaoAtual, blocos)}</h3>
               </div>
@@ -670,7 +690,7 @@ function JornadaProdutoPreview({
   return (
     <div className="mt-3 overflow-hidden rounded-[24px] border border-outline-variant bg-[#f5f7fb]">
       <div className="relative min-h-[600px] overflow-hidden bg-[radial-gradient(circle_at_top_left,rgba(0,100,224,.10),transparent_32%),linear-gradient(135deg,#f8faff,#eef2f8)] p-4">
-        <div className="absolute left-4 top-4 z-10 rounded-full border border-white/70 bg-white/80 px-3 py-1 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#727785] shadow-sm backdrop-blur">
+        <div className={`${aberto ? 'hidden' : ''} absolute left-4 top-4 z-10 rounded-full border border-white/70 bg-white/80 px-3 py-1 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#727785] shadow-sm backdrop-blur`}>
           Simulação do produto
         </div>
         <div className="max-w-[620px] space-y-4 pr-0 lg:pr-[380px]">
