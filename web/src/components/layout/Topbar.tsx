@@ -18,6 +18,10 @@ const opcoesNovo: { label: string; description: string; icon: string; to: string
   { label: 'Campanha', description: 'Criar comunicado, melhoria ou pesquisa.', icon: 'campaign', to: '/campanhas/nova', modulo: 'CAMPANHAS' },
   { label: 'Jornada', description: 'Criar uma trilha de etapas guiadas.', icon: 'route', to: '/jornadas/novo', modulo: 'JORNADAS' },
   { label: 'Tour', description: 'Criar um passo a passo dentro do produto.', icon: 'map', to: '/tours/novo', modulo: 'TOURS' },
+  // Atalhos de uso único (?novo=...): a página de destino valida permissão/estado e limpa o parâmetro.
+  { label: 'Régua pós-feedback', description: 'Criar uma regra de acompanhamento (rascunho).', icon: 'tune', to: '/regua-feedback?novo=1', modulo: 'CAMPANHAS' },
+  { label: 'Documentação', description: 'Criar documentação na Central de Ajuda.', icon: 'menu_book', to: '/jornadas/central-ajuda?novo=DOCUMENTACAO', modulo: 'JORNADAS' },
+  { label: 'Novidade', description: 'Criar novidade na Central de Ajuda.', icon: 'new_releases', to: '/jornadas/central-ajuda?novo=NOVIDADE', modulo: 'JORNADAS' },
 ]
 
 type ResultadoBusca = {
@@ -284,7 +288,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
               <span>Novo</span>
             </button>
             {novoAberto && (
-              <div className="absolute right-0 z-50 mt-2 w-72 origin-top-right overflow-hidden rounded-3xl border border-outline-variant bg-surface p-2 shadow-panel animate-[novo-menu-in_240ms_cubic-bezier(0.16,1,0.3,1)]" role="menu">
+              <div className="fixed inset-x-3 top-[68px] z-50 max-h-[calc(100dvh-80px)] overflow-y-auto overscroll-contain sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-72 sm:max-h-[calc(100dvh-96px)] origin-top-right rounded-3xl border border-outline-variant bg-surface p-2 shadow-panel animate-[novo-menu-in_240ms_cubic-bezier(0.16,1,0.3,1)]" role="menu">
                 {opcoesNovoDisponiveis.map((opcao, index) => (
                   <button
                     key={opcao.to}

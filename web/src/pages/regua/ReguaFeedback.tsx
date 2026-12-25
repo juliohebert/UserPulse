@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
 import type { Campanha } from '../../types'
 import { useAuth } from '../../hooks/useAuth'
@@ -55,6 +56,7 @@ function Campo({ rotulo, dica, children }: { rotulo: string; dica?: string; chil
 
 export function ReguaFeedbackPage() {
   const { user } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
   const podeEscrever = podeGerenciarModulo(user, 'CAMPANHAS')
   const [lista, setLista] = useState<Lista | null>(null)
   const [campanhas, setCampanhas] = useState<Campanha[]>([])
@@ -123,6 +125,16 @@ export function ReguaFeedbackPage() {
     } finally { setOcupado(false) }
   }
 
+  const abrirNovaRegra = useCallback(() => { setForm(FORM_NOVO); setAviso(null) }, []) // rascunho local: nada é salvo/ativado aqui
+
+  // Atalho "+ Novo" da Topbar (?novo=1): intenção de uso único. Abre o mesmo formulário de "Nova regra" só se
+  // houver permissão e nada em edição/mutação; em qualquer caso limpa o parâmetro (replace).
+  useEffect(() => {
+    if (searchParams.get('novo') === null) return
+    if (searchParams.get('novo') === '1' && podeEscrever && !form && !ocupado) abrirNovaRegra()
+    setSearchParams(prev => { const p = new URLSearchParams(prev); p.delete('novo'); return p }, { replace: true })
+  }, [searchParams, setSearchParams, podeEscrever, form, ocupado, abrirNovaRegra])
+
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm(f => (f ? { ...f, [k]: v } : f))
   const num = (v: string) => (v === '' ? NaN : Number(v))
 
@@ -135,7 +147,7 @@ export function ReguaFeedbackPage() {
           <p className="text-label-md text-on-surface-variant">Defina o acompanhamento de respostas NPS (ex.: notas de 0 a 6) para pedir um comentário adicional.</p>
         </div>
         {podeEscrever && !form && (
-          <Button variant="gradient" size="lg" className="shrink-0" disabled={ocupado} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>} onClick={() => { setForm(FORM_NOVO); setAviso(null) }}>Nova regra</Button>
+          <Button variant="gradient" size="lg" className="shrink-0" disabled={ocupado} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>} onClick={abrirNovaRegra}>Nova regra</Button>
         )}
       </header>
 

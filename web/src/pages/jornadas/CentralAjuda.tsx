@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
 import type { ConteudoAjuda, Sistema, StatusConteudoAjuda, TipoConteudoAjuda } from '../../types'
 import { formatDateTime } from '../../utils/campanha'
@@ -47,6 +47,7 @@ const campo = 'w-full rounded-xl border border-outline-variant bg-surface-bright
 export function CentralAjudaPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const podeEditar = podeGerenciarModulo(user, 'JORNADAS') // criar/editar/publicar/arquivar (ADMIN e EDITOR)
   // Opt-in = configuração do sistema: teto ADMIN + permissão CONFIGURACOES GERENCIAR (espelha os guards do backend).
   const podeAtivar = podeAtivarCentralAjuda(user)
@@ -69,10 +70,12 @@ export function CentralAjudaPage() {
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const [confirmar, setConfirmar] = useState<Confirmacao | null>(null)
   const [erroConfirmar, setErroConfirmar] = useState<string | null>(null)
+  const [intencao, setIntencao] = useState<TipoConteudoAjuda | null>(null) // atalho "+ Novo" aguardando escolha explícita de sistema ativo
   const geracao = useRef(0) // invalida respostas de mutações iniciadas para um sistema que já não está selecionado
   const emAcao = useRef(false) // guarda síncrona contra duplo clique (o estado `salvando` só atualiza no próximo render)
 
   const sistema = sistemas.find(s => s.id === sistemaId) ?? null
+
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -105,6 +108,26 @@ export function CentralAjudaPage() {
   const reiniciarLista = useCallback(() => { setCursor(null); setPagina(1); setDados(null) }, [])
   const trocarSistema = (id: string) => { geracao.current++; setSistemaId(id); setForm(null); setMensagem(null); reiniciarLista() }
   const recarregar = () => setRecarga(n => n + 1)
+
+  // Abre o formulário LOCAL de novo conteúdo (nada é salvo/publicado). Só reinicia a lista/troca a aba se o tipo mudar.
+  const abrirNovoConteudo = useCallback((t: TipoConteudoAjuda) => {
+    if (t !== tipo) { reiniciarLista(); setTipo(t) }
+    setMensagem(null); setForm(FORM_VAZIO(t)); setIntencao(null)
+  }, [tipo, reiniciarLista])
+
+  // Atalho "+ Novo" da Topbar (?novo=DOCUMENTACAO|NOVIDADE): intenção de uso único, sempre limpa da URL (replace). Nunca escolhe
+  // sistema: sem sistema ativo já selecionado fica pendente (com orientação) até a escolha explícita. Sem permissão, valor
+  // inválido, edição/ação em curso ou modal aberto apenas descarta a intenção.
+  useEffect(() => {
+    const valor = searchParams.get('novo')
+    if (valor === null) return
+    const t = TIPOS.find(x => x.value === valor)?.value
+    if (t && podeEditar && !form && !salvando && confirmar === null) {
+      if (sistema?.ativo) abrirNovoConteudo(t)
+      else setIntencao(t)
+    }
+    setSearchParams(prev => { const p = new URLSearchParams(prev); p.delete('novo'); return p }, { replace: true })
+  }, [searchParams, setSearchParams, podeEditar, form, salvando, confirmar, sistema, abrirNovoConteudo])
 
   const executar = async (acao: () => Promise<unknown>, sucesso: string) => {
     if (emAcao.current) return // duplo clique / ação já em andamento
@@ -182,6 +205,12 @@ export function CentralAjudaPage() {
             A Central de Ajuda está <strong>desativada globalmente</strong> neste ambiente: mesmo com a opção ligada no sistema, o widget continua no modo atual até o rollout ser habilitado.
           </div>
         )}
+        {intencao && podeEditar && (
+          <div role="status" className="mx-5 mt-3 flex items-start gap-2 rounded-xl border border-primary/40 bg-primary/10 p-3 text-body-md text-on-surface">
+            <span className="material-symbols-outlined text-[18px]">info</span>
+            <span>Para criar {intencao === 'DOCUMENTACAO' ? 'uma documentação' : 'uma novidade'}, selecione um <strong>sistema ativo</strong> abaixo. O conteúdo é criado como rascunho e só é publicado após confirmação.</span>
+          </div>
+        )}
         {mensagem && (
           <div role="status" className={`mx-5 mt-3 flex items-center justify-between gap-2 rounded-xl p-3 text-body-md ${mensagem.tipo === 'sucesso' ? 'bg-tertiary/10 text-tertiary' : 'bg-error-container text-on-error-container'}`}>
             <span>{mensagem.texto}</span>
@@ -196,7 +225,12 @@ export function CentralAjudaPage() {
             <div className="grid gap-3 md:grid-cols-[minmax(0,320px)_1fr] md:items-end">
               <div className="block">
                 <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Sistema (obrigatório)</span>
-                <Select ariaLabel="Sistema (obrigatório)" value={sistemaId} disabled={salvando} onChange={trocarSistema}
+                <Select ariaLabel="Sistema (obrigatório)" value={sistemaId} disabled={salvando}
+                  onChange={id => {
+                    trocarSistema(id)
+                    // Escolha explícita de sistema ATIVO + atalho pendente: abre o formulário local do tipo pedido.
+                    if (intencao && podeEditar && sistemas.find(s => s.id === id)?.ativo) abrirNovoConteudo(intencao)
+                  }}
                   options={[{ value: '', label: 'Selecione um sistema…' }, ...sistemas.map(s => ({ value: s.id, label: `${s.nome}${s.ativo ? '' : ' (inativo)'}` }))]} />
               </div>
               {sistema && (
@@ -231,7 +265,7 @@ export function CentralAjudaPage() {
               <div role="tablist" aria-label="Tipo de conteúdo" className="flex flex-wrap gap-2">
                 {TIPOS.map(t => (
                   <button key={t.value} type="button" role="tab" aria-selected={tipo === t.value} disabled={salvando}
-                    onClick={() => { setTipo(t.value); reiniciarLista(); setForm(null) }}
+                    onClick={() => { setTipo(t.value); reiniciarLista(); setForm(null); setIntencao(null) }}
                     className={`rounded-full border px-4 py-1.5 text-label-md font-bold ${tipo === t.value ? 'border-primary bg-primary/10 text-primary' : 'border-outline-variant text-on-surface-variant'}`}>
                     {t.label}
                   </button>
@@ -243,7 +277,7 @@ export function CentralAjudaPage() {
                     onChange={v => { setStatus(v as '' | StatusConteudoAjuda); reiniciarLista() }} />
                 </div>
                 {podeEditar && sistema?.ativo && (
-                  <Button variant="gradient" size="lg" disabled={salvando} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>} onClick={() => { setMensagem(null); setForm(FORM_VAZIO(tipo)) }}>Novo conteúdo</Button>
+                  <Button variant="gradient" size="lg" disabled={salvando} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>} onClick={() => abrirNovoConteudo(tipo)}>Novo conteúdo</Button>
                 )}
               </div>
             </div>
