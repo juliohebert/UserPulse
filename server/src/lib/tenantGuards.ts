@@ -213,14 +213,14 @@ export async function checarLimiteToursAtivos(tenantId: string, plano: Plano | n
 // Fase 6A (fundação do trial) — mesmo padrão de checarLimiteCampanhasAtivas/
 // checarLimiteToursAtivos acima, agora pra jornadas (antes só tinham o gate
 // booleano permite_jornadas, sem nenhuma contagem de ativas simultâneas).
-export async function checarLimiteJornadasAtivas(tenantId: string, plano: Plano | null, excluirId?: string): Promise<string | null> {
+export async function checarLimiteJornadasAtivas(tenantId: string, plano: Plano | null, excluirId?: string, db: Pick<Prisma.TransactionClient, 'jornada'> = prisma): Promise<string | null> {
   if (!plano?.limite_jornadas_ativas) return null
   const excluir = excluirId ? { id: { not: excluirId } } : {}
   if (plano.eh_plano_trial) {
-    const total = await prisma.jornada.count({ where: { tenant_id: tenantId, ...excluir } })
+    const total = await db.jornada.count({ where: { tenant_id: tenantId, ...excluir } })
     return motivoLimiteTrialAtingido(plano.limite_jornadas_ativas, total, 'jornada')
   }
-  const total = await prisma.jornada.count({ where: { tenant_id: tenantId, ativo: true, ...excluir } })
+  const total = await db.jornada.count({ where: { tenant_id: tenantId, ativo: true, ...excluir } })
   return motivoLimiteAtivosAtingido(plano.limite_jornadas_ativas, total, 'jornada(s) ativa(s)')
 }
 

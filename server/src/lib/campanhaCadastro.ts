@@ -16,7 +16,7 @@ import { gerarSlugBase, slugUnico } from './campanhaSlug'
 // Prefixo do lock mantido como na BUG-001 para que instâncias antigas e novas, durante um deploy gradual, ainda
 // se excluam mutuamente.
 const PREFIXO_LOCK = 'campanha_duplicar:'
-const OPCOES_TRANSACAO = {
+export const OPCOES_TRANSACAO = {
   isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
   maxWait: 10_000,
   timeout: 15_000,
