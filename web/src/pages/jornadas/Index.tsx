@@ -6,6 +6,7 @@ import { formatDateTime } from '../../utils/campanha'
 import { Pagination } from '../../components/ui/Pagination'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
+import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
@@ -322,33 +323,20 @@ export function JornadasIndex() {
         )}
 
         <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-visible">
-          <div className="px-5 py-4 border-b border-outline-variant/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="text-title-lg font-bold text-on-surface">Jornadas</h3>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Button onClick={() => navigate('/jornadas/central-ajuda')} variant="secondary" size="lg" iconLeft={<span className="material-symbols-outlined text-[18px]">help</span>}>
-              Central de Ajuda
-            </Button>
-            {podeEscrever && (
-              <Button
-                onClick={() => {
-                  // Fase 6E — trial no limite: nem navega pro formulário, só
-                  // avisa (mesma mensagem do backend). Continua permitido
-                  // editar/desativar/excluir jornadas existentes.
-                  if (limiteJornadas.atingido) { setMensagem({ tipo: 'erro', texto: limiteJornadas.mensagem! }); return }
-                  navigate('/jornadas/novo')
-                }}
-                variant="gradient"
-                size="lg"
-                className="shrink-0"
-                iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}
-              >
-                Nova Jornada
-              </Button>
-            )}
-            </div>
-          </div>
+          <ListPageHeader
+            title="Jornadas"
+            secondaryActions={[{ label: 'Central de Ajuda', icon: 'help', onClick: () => navigate('/jornadas/central-ajuda') }]}
+            primaryAction={podeEscrever ? {
+              label: 'Nova Jornada',
+              onClick: () => {
+                // Fase 6E — trial no limite: nem navega pro formulário, só
+                // avisa (mesma mensagem do backend). Continua permitido
+                // editar/desativar/excluir jornadas existentes.
+                if (limiteJornadas.atingido) { setMensagem({ tipo: 'erro', texto: limiteJornadas.mensagem! }); return }
+                navigate('/jornadas/novo')
+              },
+            } : undefined}
+          />
 
           {!loading && !error && (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">

@@ -5,7 +5,7 @@ import type { TourDependenciaJornada, TourExportEnvelope, TourGuiado, TourGuiado
 import { downloadJson } from '../../utils/tour'
 import { Pagination } from '../../components/ui/Pagination'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
-import { Button } from '../../components/ui/Button'
+import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
@@ -430,55 +430,34 @@ export function ToursIndex() {
         )}
 
         <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-visible">
-          <div className="px-5 py-4 border-b border-outline-variant/30 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-            <div className="min-w-0">
-              <h3 className="text-title-lg font-bold text-on-surface">Tours Guiados</h3>
-            </div>
-            <div className="flex flex-col sm:flex-row gap-2 w-full xl:w-auto shrink-0">
-              <Button
-                variant="ghost"
-                onClick={() => navigate('/tours/guia')}
-                fullWidthMobile
-                iconLeft={<span className="material-symbols-outlined text-[18px]">menu_book</span>}
-              >
-                Guia de Uso
-              </Button>
-              {podeExcluirOuImportar && (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    // Fase 6E — trial no limite: importar também cria um tour
-                    // novo (mesmo bloqueio do backend em tours.ts importar()),
-                    // então nem abre o modal, só avisa.
-                    if (limiteTours.atingido) { setMensagem({ tipo: 'erro', texto: limiteTours.mensagem! }); return }
-                    setImportarViaGravador(false)
-                    setModalImportarAberto(true)
-                  }}
-                  fullWidthMobile
-                  iconLeft={<span className="material-symbols-outlined text-[18px]">upload_file</span>}
-                >
-                  Importar JSON
-                </Button>
-              )}
-              {podeEscrever && (
-                <Button
-                  onClick={() => {
-                    // Fase 6E — trial no limite: nem navega pro formulário,
-                    // só avisa (mesma mensagem do backend). Continua
-                    // permitido editar/excluir tours existentes.
-                    if (limiteTours.atingido) { setMensagem({ tipo: 'erro', texto: limiteTours.mensagem! }); return }
-                    navigate('/tours/novo')
-                  }}
-                  variant="gradient"
-                  size="lg"
-                  fullWidthMobile
-                  iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}
-                >
-                  Novo Tour Guiado
-                </Button>
-              )}
-            </div>
-          </div>
+          <ListPageHeader
+            title="Tours Guiados"
+            secondaryActions={[
+              { label: 'Guia de Uso', icon: 'menu_book', onClick: () => navigate('/tours/guia') },
+              ...(podeExcluirOuImportar ? [{
+                label: 'Importar JSON',
+                icon: 'upload_file',
+                onClick: () => {
+                  // Fase 6E — trial no limite: importar também cria um tour
+                  // novo (mesmo bloqueio do backend em tours.ts importar()),
+                  // então nem abre o modal, só avisa.
+                  if (limiteTours.atingido) { setMensagem({ tipo: 'erro', texto: limiteTours.mensagem! }); return }
+                  setImportarViaGravador(false)
+                  setModalImportarAberto(true)
+                },
+              }] : []),
+            ]}
+            primaryAction={podeEscrever ? {
+              label: 'Novo Tour Guiado',
+              onClick: () => {
+                // Fase 6E — trial no limite: nem navega pro formulário,
+                // só avisa (mesma mensagem do backend). Continua
+                // permitido editar/excluir tours existentes.
+                if (limiteTours.atingido) { setMensagem({ tipo: 'erro', texto: limiteTours.mensagem! }); return }
+                navigate('/tours/novo')
+              },
+            } : undefined}
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
             <MetricCard label="Total de tours" value={resumo.total.toLocaleString('pt-BR')} icon="map" />

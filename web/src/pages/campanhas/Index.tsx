@@ -11,6 +11,7 @@ import { TypeBadge } from '../../components/ui/TypeBadge'
 import { Pagination } from '../../components/ui/Pagination'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
+import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { StatusBadge } from '../../components/ui/StatusBadge'
@@ -537,42 +538,23 @@ export function CampanhasIndex() {
     <section className="px-4 lg:px-margin-desktop py-5 overflow-x-hidden">
       {/* Listagem — tabela no desktop/tablet largo, cards no mobile */}
       <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-visible">
-        <div className="px-5 py-4 border-b border-outline-variant/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="min-w-0">
-              <h3 className="text-title-lg font-bold text-on-surface">Campanhas</h3>
-            </div>
-          </div>
-          {podeEscrever && (
-            <div className="flex shrink-0 items-center gap-2">
-              {gruposConcorrentes.length > 0 && (
-                <Button
-                  onClick={() => setReordenarAberto(true)}
-                  variant="ghost"
-                  size="lg"
-                  iconLeft={<span className="material-symbols-outlined text-[18px]">swap_vert</span>}
-                >
-                  Reordenar prioridade
-                </Button>
-              )}
-              <Button
-                onClick={() => {
-                  // Fase 6E — trial no limite: nem navega pro formulário, só
-                  // avisa (mesma mensagem do backend). Continua permitido
-                  // editar/desativar/excluir campanhas existentes — só a
-                  // criação de uma nova é impedida aqui.
-                  if (limiteCampanhas.atingido) { alert(limiteCampanhas.mensagem!); return }
-                  navigate('/campanhas/nova')
-                }}
-                variant="gradient"
-                size="lg"
-                iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}
-              >
-                Nova Campanha
-              </Button>
-            </div>
-          )}
-        </div>
+        <ListPageHeader
+          title="Campanhas"
+          secondaryActions={podeEscrever && gruposConcorrentes.length > 0
+            ? [{ label: 'Reordenar prioridade', icon: 'swap_vert', onClick: () => setReordenarAberto(true) }]
+            : []}
+          primaryAction={podeEscrever ? {
+            label: 'Nova Campanha',
+            onClick: () => {
+              // Fase 6E — trial no limite: nem navega pro formulário, só
+              // avisa (mesma mensagem do backend). Continua permitido
+              // editar/desativar/excluir campanhas existentes — só a
+              // criação de uma nova é impedida aqui.
+              if (limiteCampanhas.atingido) { alert(limiteCampanhas.mensagem!); return }
+              navigate('/campanhas/nova')
+            },
+          } : undefined}
+        />
 
         {!loading && !error && (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
