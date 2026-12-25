@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { requireEscritaConfiguracao } from '../middleware/requireEscritaTenant'
+import { bloquearBillingTenantInterno } from '../middleware/bloquearTenantInterno'
 import * as billing from '../controllers/billing'
 
 // Fase 5 — pagamento self-service. Tenant sempre resolvido por
@@ -14,6 +15,10 @@ import * as billing from '../controllers/billing'
 // sensível o bastante pra restringir a leitura também (regra explícita da
 // tarefa: "somente ADMIN do próprio tenant").
 const router = Router()
+
+// O tenant dedicado de onboarding interno nunca é cobrado: bloqueio de TODAS as rotas (inclusive leitura), antes de qualquer
+// operação externa ou escrita no banco.
+router.use(bloquearBillingTenantInterno)
 
 router.get('/situacao', requireEscritaConfiguracao, billing.obterSituacao)
 // Fase 6B — planos comerciais contratáveis (nunca o interno, nunca o de

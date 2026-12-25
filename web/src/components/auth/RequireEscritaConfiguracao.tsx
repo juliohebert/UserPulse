@@ -13,8 +13,18 @@ import { podeEscreverConfiguracao } from '../../utils/permissions'
 // ADMIN/SUPER_ADMIN, sem personalização), mesmo comportamento de sempre. Só
 // UX: o backend (requireEscritaConfiguracao em routes/billing.ts) já
 // bloqueia com 403 mesmo que alguém contorne esta tela.
-export function RequireEscritaConfiguracao() {
+export function RequireEscritaConfiguracao({ bloquearInterno = false }: { bloquearInterno?: boolean } = {}) {
   const { user } = useAuth()
+
+  // SELF-05A: só a rota financeira (Minha Assinatura) passa bloquearInterno; /usuarios e demais usos do guard não mudam.
+  // O backend também bloqueia (403 em /api/billing).
+  if (bloquearInterno && user?.tenant.onboarding_interno) {
+    return (
+      <div className="px-4 lg:px-margin-desktop py-10">
+        <EmptyState icon="lock" title="Indisponível" description="Este cliente não possui assinatura." />
+      </div>
+    )
+  }
 
   if (!podeEscreverConfiguracao(user?.role)) {
     return (

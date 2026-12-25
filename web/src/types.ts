@@ -896,6 +896,8 @@ export interface TenantResumo {
   // tela de Integração). Não é segredo, mas nunca confundir com o id (UUID
   // técnico) nem com codigo (uso comercial/suporte).
   public_key: string
+  // SELF-05A: tenant dedicado de onboarding interno (sem cobrança/Minha Assinatura).
+  onboarding_interno?: boolean
   status: TenantStatus
   trial_fim: string | null
   licenca_fim: string | null
@@ -1073,6 +1075,8 @@ export interface PermissoesUsuario {
 export interface TenantAdminItem {
   id: string
   codigo: number
+  // SELF-05A: tenant dedicado de onboarding interno (só para o badge "Interno"; nunca editável pela UI).
+  onboarding_interno: boolean
   nome: string
   slug: string
   public_key: string

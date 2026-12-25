@@ -336,6 +336,8 @@ export function AdminTenantsIndex() {
   const [error, setError] = useState<string | null>(null)
 
   const [showForm, setShowForm] = useState(false)
+  // SELF-05A: mesmo modal de cadastro, em modo "provisionar cliente UserPulse" (só o admin inicial; resto é fixo no servidor).
+  const [modoInterno, setModoInterno] = useState(false)
   const [editando, setEditando] = useState<TenantAdminItem | null>(null)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
   const [saving, setSaving] = useState(false)
@@ -467,6 +469,14 @@ export function AdminTenantsIndex() {
     setShowForm(true)
   }
 
+  const abrirProvisionarInterno = () => {
+    setEditando(null)
+    setForm(EMPTY_FORM)
+    setFormError(null)
+    setModoInterno(true)
+    setShowForm(true)
+  }
+
   const abrirEditar = (tenant: TenantAdminItem) => {
     setEditando(tenant)
     setForm({
@@ -492,6 +502,7 @@ export function AdminTenantsIndex() {
 
   const fecharForm = () => {
     setShowForm(false)
+    setModoInterno(false)
     setEditando(null)
     setFormError(null)
   }
@@ -519,6 +530,16 @@ export function AdminTenantsIndex() {
     setSaving(true)
     setFormError(null)
     try {
+      if (modoInterno) {
+        await post('/admin/tenants/onboarding-interno', {
+          admin_nome: form.admin_nome.trim(),
+          admin_email: form.admin_email.trim(),
+          admin_password: form.admin_password,
+        })
+        fecharForm()
+        load()
+        return
+      }
       const payload = {
         nome: form.nome.trim(),
         slug: form.slug.trim(),
@@ -1071,15 +1092,23 @@ export function AdminTenantsIndex() {
             Clientes do UserPulse — venda, teste grátis e liberação de acesso.
           </p>
         </div>
-        <Button
-          onClick={abrirNovo}
-          variant="gradient"
-          size="lg"
-          className="shrink-0"
-          iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}
-        >
-          Novo Cliente
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* SELF-05A: some depois que o tenant dedicado existe (o servidor também recusa duplicata). */}
+          {!loading && !error && !tenants.some(t => t.onboarding_interno) && (
+            <Button onClick={abrirProvisionarInterno} variant="ghost" size="lg">
+              Provisionar cliente UserPulse
+            </Button>
+          )}
+          <Button
+            onClick={abrirNovo}
+            variant="gradient"
+            size="lg"
+            className="shrink-0"
+            iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}
+          >
+            Novo Cliente
+          </Button>
+        </div>
       </div>
 
       {/* Filtros — tudo client-side em cima da lista já carregada (painel
@@ -1141,6 +1170,7 @@ export function AdminTenantsIndex() {
                   <td className="px-4 py-3 font-mono text-[13px] text-outline">#{tenant.codigo}</td>
                   <td className="px-4 py-3 font-semibold text-on-surface">
                     {tenant.nome}
+                    {tenant.onboarding_interno && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-[11px] font-bold text-primary">Interno</span>}
                     <div className="text-[11px] text-on-surface-variant font-normal">{tenant._count.admins} admin(s)</div>
                   </td>
                   <td className="px-4 py-3 text-on-surface-variant">{tenant.slug}</td>
@@ -1164,6 +1194,8 @@ export function AdminTenantsIndex() {
                   <td className="px-4 py-3 text-on-surface-variant whitespace-nowrap">{formatDateTime(tenant.criado_em)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-0.5 flex-nowrap">
+                      {/* Tenant interno: sem edição comercial, cobrança Asaas nem mudança de status (só Acessos). */}
+                      {!tenant.onboarding_interno && (
                       <button
                         onClick={() => abrirEditar(tenant)}
                         title="Editar"
@@ -1172,6 +1204,7 @@ export function AdminTenantsIndex() {
                       >
                         <span className="material-symbols-outlined text-[18px]">edit</span>
                       </button>
+                      )}
                       <button
                         onClick={() => abrirAcessos(tenant)}
                         title="Acessos"
@@ -1180,6 +1213,7 @@ export function AdminTenantsIndex() {
                       >
                         <span className="material-symbols-outlined text-[18px]">group</span>
                       </button>
+                      {!tenant.onboarding_interno && (<>
                       <button
                         onClick={() => abrirAsaas(tenant)}
                         title="Cobrança Asaas"
@@ -1221,6 +1255,7 @@ export function AdminTenantsIndex() {
                           <span className="material-symbols-outlined text-[18px]">cancel</span>
                         </button>
                       )}
+                      </>)}
                     </div>
                   </td>
                 </tr>
@@ -1237,7 +1272,7 @@ export function AdminTenantsIndex() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
-              <h3 className="text-title-md font-bold text-on-surface">{editando ? 'Editar Cliente' : 'Novo Cliente'}</h3>
+              <h3 className="text-title-md font-bold text-on-surface">{editando ? 'Editar Cliente' : modoInterno ? 'Provisionar cliente UserPulse' : 'Novo Cliente'}</h3>
               <button onClick={fecharForm} title="Fechar" aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
                 <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
@@ -1254,6 +1289,13 @@ export function AdminTenantsIndex() {
                   </div>
                 )}
 
+                {modoInterno && (
+                  <p className="text-[12px] text-on-surface-variant bg-surface-container-low rounded-xl px-3 py-2">
+                    Cria o cliente dedicado “UserPulse” (plano interno ilimitado, ativo, sem trial/cobrança) com o sistema “Painel UserPulse”.
+                    Só o administrador inicial é informado; nada é alterado em clientes existentes e nenhuma mensagem é enviada.
+                  </p>
+                )}
+                {!modoInterno && (<>
                 <div className="rounded-xl border border-outline-variant/60 p-4 space-y-4">
                   <h4 className={`${sectionHeader} flex items-center gap-1.5`}>
                     <span className="material-symbols-outlined text-[15px]">badge</span>
@@ -1334,6 +1376,7 @@ export function AdminTenantsIndex() {
                     />
                   </div>
                 </div>
+                </>)}
 
                 {!editando && (
                   <div className="rounded-xl border border-outline-variant/60 bg-primary/5 p-4 space-y-4">
@@ -1354,6 +1397,8 @@ export function AdminTenantsIndex() {
                         <label className="block text-label-md text-on-surface-variant mb-1.5">Senha temporária <span className="text-error">*</span></label>
                         <input
                           required
+                          type="password"
+                          autoComplete="new-password"
                           minLength={8}
                           value={form.admin_password}
                           onChange={e => set('admin_password', e.target.value)}
@@ -1365,6 +1410,8 @@ export function AdminTenantsIndex() {
                         <label className="block text-label-md text-on-surface-variant mb-1.5">Confirmar senha <span className="text-error">*</span></label>
                         <input
                           required
+                          type="password"
+                          autoComplete="new-password"
                           minLength={8}
                           value={form.admin_password_confirm}
                           onChange={e => set('admin_password_confirm', e.target.value)}
@@ -1384,7 +1431,7 @@ export function AdminTenantsIndex() {
                   Cancelar
                 </Button>
                 <Button type="submit" disabled={saving} size="md">
-                  {saving ? 'Salvando…' : editando ? 'Salvar' : 'Criar'}
+                  {saving ? 'Salvando…' : editando ? 'Salvar' : modoInterno ? 'Provisionar' : 'Criar'}
                 </Button>
               </div>
             </form>

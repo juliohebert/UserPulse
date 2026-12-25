@@ -183,7 +183,7 @@ export default function App() {
                 (ADMIN/SUPER_ADMIN, sem personalização), a mesma regra já
                 aplicada no backend (requireEscritaConfiguracao em
                 routes/billing.ts, nunca tocado pela Fase 1/2/4). */}
-            <Route element={<RequireEscritaConfiguracao />}>
+            <Route element={<RequireEscritaConfiguracao bloquearInterno />}>
               <Route path="minha-assinatura" element={<MinhaAssinatura />} />
             </Route>
 
