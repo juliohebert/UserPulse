@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  aplicarContextoOnboarding, criarCapacidadeInterna, derivarUsuarioOnboarding, escolherContextoOnboarding,
+  contextoDocumentoConfere, contextoDocumentoOnboarding, aplicarContextoOnboarding, criarCapacidadeInterna, derivarUsuarioOnboarding, escolherContextoOnboarding,
   escopoExecucao, onboardingInternoHabilitado, origemPermitida, sanitizarContextoEvento, sistemaOnboardingConfigurado, tenantIdDaCapacidade,
 } from './onboardingInterno'
 import { decidirAcessoPublico } from './tenantGuards'
@@ -47,6 +47,20 @@ test('contexto: exige exatamente 1 tenant marcado, não suspenso, com sistema co
   assert.equal(escolherContextoOnboarding([linha({ sistemas: [{ identificador: 'painel', ativo: false }] })], 'painel'), null)
   assert.equal(escolherContextoOnboarding([linha({ sistemas: [] })], 'painel'), null)
   assert.equal(escolherContextoOnboarding([linha()], null), null)
+})
+
+test('contexto do documento: SHA-256(tenant\\0user) em hex; ausente/divergente/malformado rejeitados', () => {
+  const ok = contextoDocumentoOnboarding('t1', 'u1')
+  assert.match(ok, /^[0-9a-f]{64}$/)
+  assert.equal(contextoDocumentoConfere(ok, 't1', 'u1'), true)
+  assert.equal(contextoDocumentoConfere(undefined, 't1', 'u1'), false)
+  assert.equal(contextoDocumentoConfere('', 't1', 'u1'), false)
+  assert.equal(contextoDocumentoConfere(ok.toUpperCase(), 't1', 'u1'), false)
+  assert.equal(contextoDocumentoConfere(ok, 't1', 'u2'), false)
+  assert.equal(contextoDocumentoConfere(ok, 't2', 'u1'), false)
+  assert.equal(contextoDocumentoConfere(['x'], 't1', 'u1'), false)
+  // separador evita colisão ("a"+"bc" ≠ "ab"+"c")
+  assert.notEqual(contextoDocumentoOnboarding('a', 'bc'), contextoDocumentoOnboarding('ab', 'c'))
 })
 
 test('identidade: determinística, por tenant+admin, opaca e dependente do segredo', () => {

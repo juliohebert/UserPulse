@@ -4,6 +4,7 @@ import { useAuth } from '../../hooks/useAuth'
 import type { Campanha, Jornada, ModuloPainel, TourGuiadoListaPaginada } from '../../types'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { get } from '../../services/api'
+import { abrirAjudaInterna } from '../../services/onboardingRuntime'
 
 interface Props {
   collapsed: boolean
@@ -51,6 +52,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
   const [buscaLoading, setBuscaLoading] = useState(false)
   const [resultadosBusca, setResultadosBusca] = useState<ResultadoBusca[]>([])
   const [contaAberta, setContaAberta] = useState(false)
+  const [ajuda, setAjuda] = useState<'idle' | 'carregando' | 'indisponivel' | 'erro'>('idle')
   const novoRef = useRef<HTMLDivElement>(null)
   const buscaRef = useRef<HTMLFormElement>(null)
   const contaRef = useRef<HTMLDivElement>(null)
@@ -207,6 +209,21 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
     navigate(to)
   }
 
+  // Ajuda interna: nada é carregado/consultado antes do clique. Sem flag no /auth/me: se o servidor/flag estiver
+  // desligado, o widget responde 'indisponivel' e mostramos o aviso (nunca prometemos abertura).
+  const abrirAjuda = async () => {
+    if (ajuda === 'carregando' || !user) return
+    setAjuda('carregando')
+    const resultado = await abrirAjudaInterna(user.tenant.id, user.id)
+    setAjuda(resultado === 'aberto' ? 'idle' : resultado)
+  }
+
+  useEffect(() => {
+    if (ajuda !== 'indisponivel' && ajuda !== 'erro') return
+    const t = window.setTimeout(() => setAjuda('idle'), 6000) // aviso pontual, sem polling
+    return () => window.clearTimeout(t)
+  }, [ajuda])
+
   const sair = async () => {
     setContaAberta(false)
     await logout()
@@ -215,17 +232,17 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 h-16 bg-white border-b border-outline-variant flex justify-between items-center px-4 lg:pr-8 ${collapsed ? 'lg:pl-32' : 'lg:pl-[324px]'} z-40 transition-[padding-left] duration-200`}
+      className={`fixed inset-x-0 top-0 h-16 bg-white border-b border-outline-variant flex justify-between items-center px-3 sm:px-4 lg:pr-8 ${collapsed ? 'lg:pl-32' : 'lg:pl-[324px]'} z-40 transition-[padding-left] duration-200`}
     >
       <button
         type="button"
         onClick={onOpenMobileSidebar}
         aria-label="Abrir menu"
-        className="mr-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant active:bg-surface-container lg:hidden"
+        className="mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant active:bg-surface-container sm:mr-3 lg:hidden"
       >
         <span className="material-symbols-outlined text-[24px] leading-none">menu</span>
       </button>
-      <form ref={buscaRef} onSubmit={handleSearch} className="relative flex items-center flex-1 max-w-lg">
+      <form ref={buscaRef} onSubmit={handleSearch} className="relative flex min-w-0 items-center flex-1 max-w-lg">
         <div className="relative w-full">
           <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-[20px]">
             search
@@ -274,18 +291,20 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
         )}
       </form>
 
-      <div className="flex items-center gap-1.5 sm:gap-2 ml-3 sm:ml-5">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-2 ml-2 sm:ml-5">
         {opcoesNovoDisponiveis.length > 0 && (
           <div className="relative" ref={novoRef}>
             <button
               type="button"
               onClick={() => setNovoAberto(v => !v)}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-primary px-[30px] text-label-md font-bold tracking-[-0.14px] text-on-primary transition-colors active:bg-[#0457cb] active:scale-[0.98]"
+              data-onb="topbar-novo"
+              aria-label="Novo"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-primary px-3 text-label-md font-bold tracking-[-0.14px] text-on-primary transition-colors active:bg-[#0457cb] active:scale-[0.98] sm:px-[30px]"
               aria-haspopup="menu"
               aria-expanded={novoAberto}
             >
               <span className={`material-symbols-outlined text-[18px] transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${novoAberto ? 'rotate-45 scale-110' : 'rotate-0 scale-100'}`}>add</span>
-              <span>Novo</span>
+              <span className="hidden min-[390px]:inline">Novo</span>
             </button>
             {novoAberto && (
               <div className="fixed inset-x-3 top-[68px] z-50 max-h-[calc(100dvh-80px)] overflow-y-auto overscroll-contain sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-72 sm:max-h-[calc(100dvh-96px)] origin-top-right rounded-3xl border border-outline-variant bg-surface p-2 shadow-panel animate-[novo-menu-in_240ms_cubic-bezier(0.16,1,0.3,1)]" role="menu">
@@ -294,6 +313,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
                     key={opcao.to}
                     type="button"
                     role="menuitem"
+                    data-onb={`novo-${opcao.to.split('?')[0].slice(1).replace(/\//g, '-')}`}
                     onClick={() => navegarParaCriacao(opcao.to)}
                     className="flex w-full items-start gap-3 rounded-2xl px-3 py-3 text-left opacity-0 transition-colors hover:bg-surface-container-low animate-[novo-item-in_260ms_cubic-bezier(0.16,1,0.3,1)_forwards]"
                     style={{ animationDelay: `${index * 45 + 60}ms` }}
@@ -311,13 +331,31 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
             )}
           </div>
         )}
-        <button type="button" title="Notificações" aria-label="Notificações" className="relative flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface">
+        <button type="button" title="Notificações" aria-label="Notificações" className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface">
           <span className="material-symbols-outlined">notifications</span>
           <span className="absolute top-2 right-2 w-2 h-2 bg-error rounded-full border-2 border-surface" />
         </button>
-        <button type="button" title="Ajuda" aria-label="Ajuda" className="hidden h-10 w-10 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface sm:flex">
-          <span className="material-symbols-outlined">help_outline</span>
-        </button>
+        <div className="relative">
+          <button
+            type="button"
+            title="Ajuda"
+            aria-label="Ajuda"
+            data-onb="topbar-ajuda"
+            onClick={abrirAjuda}
+            disabled={ajuda === 'carregando'}
+            aria-busy={ajuda === 'carregando'}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-70"
+          >
+            <span className={`material-symbols-outlined ${ajuda === 'carregando' ? 'animate-spin' : ''}`}>{ajuda === 'carregando' ? 'progress_activity' : 'help_outline'}</span>
+          </button>
+          {(ajuda === 'indisponivel' || ajuda === 'erro') && (
+            <div role="status" className="fixed inset-x-3 top-[68px] z-50 rounded-3xl border border-outline-variant bg-surface p-4 text-body-md text-on-surface shadow-panel sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
+              {ajuda === 'indisponivel'
+                ? 'A Ajuda não está disponível no momento.'
+                : 'Não foi possível carregar a Ajuda. Tente novamente.'}
+            </div>
+          )}
+        </div>
 
         <div className="hidden sm:block h-8 w-px bg-outline-variant mx-1" />
 
@@ -327,7 +365,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
             onClick={() => setContaAberta(v => !v)}
             aria-haspopup="menu"
             aria-expanded={contaAberta}
-              className="flex items-center gap-2.5 rounded-full px-2 py-1.5 transition-colors hover:bg-surface-container-low"
+              className="flex items-center gap-2.5 rounded-full px-0.5 py-1.5 transition-colors hover:bg-surface-container-low sm:px-2"
           >
             <div className="hidden md:block text-right">
               <p className="text-label-md font-bold text-on-surface">{user?.nome ?? 'Admin'}</p>

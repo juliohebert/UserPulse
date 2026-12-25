@@ -3,7 +3,7 @@ import prisma from '../lib/prisma'
 import { getSessionSecret } from '../lib/auth'
 import { tenantPublicoPermiteAcesso } from '../lib/tenantGuards'
 import {
-  aplicarContextoOnboarding, derivarUsuarioOnboarding, escolherContextoOnboarding, onboardingInternoHabilitado,
+  contextoDocumentoConfere, HEADER_CONTEXTO_ONBOARDING, aplicarContextoOnboarding, derivarUsuarioOnboarding, escolherContextoOnboarding, onboardingInternoHabilitado,
   origemPermitida, sistemaOnboardingConfigurado,
 } from '../lib/onboardingInterno'
 
@@ -17,6 +17,8 @@ export async function onboardingContexto(req: Request, res: Response, next: Next
     const admin = req.adminUser!
     // requireAcessoOperacional cobre trial vencido/inadimplência; suspenso/cancelado só bloqueia escrita lá — aqui bloqueia tudo.
     if (!tenantPublicoPermiteAcesso(admin.tenant)) { res.status(404).json({ erro: 'Indisponível.' }); return }
+    // Bind do documento ao login atual: ausente/divergente = 409 ANTES de consultar qualquer contexto (aba antiga, cookie novo).
+    if (!contextoDocumentoConfere(req.get(HEADER_CONTEXTO_ONBOARDING), admin.tenant_id, admin.id)) { res.status(409).json({ erro: 'Contexto inválido.', codigo: 'ONBOARDING_CONTEXTO_INVALIDO' }); return }
     const sistema = sistemaOnboardingConfigurado(process.env)
     if (!sistema) { res.status(404).json({ erro: 'Indisponível.' }); return }
     const tenants = await prisma.tenant.findMany({

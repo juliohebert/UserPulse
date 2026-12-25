@@ -44,6 +44,7 @@ function NavItem({ icon, label, to, collapsed, onClick }: LinkItem & { collapsed
   return (
     <NavLink
       to={to}
+      data-onb={`nav-${to === '/' ? 'dashboard' : to.slice(1).replace(/\//g, '-')}`}
       end={to === '/'}
       title={label}
       onClick={onClick}
@@ -96,6 +97,7 @@ function RailLink({ item, active, onClick }: { item: LinkItem; active: boolean; 
   return (
     <NavLink
       to={item.to}
+      data-onb={`nav-${item.to === '/' ? 'dashboard' : item.to.slice(1).replace(/\//g, '-')}`}
       end={item.to === '/'}
       title={item.label}
       onClick={onClick}
