@@ -3694,9 +3694,11 @@
     });
 
     state.root.addEventListener('click', function (event) {
-      event.preventDefault();
-      event.stopPropagation();
       var target = event.target;
+      // O checkbox de confirmação de leitura (input e seu label, inclusive o click sintetizado pelo teclado/label)
+      // precisa do comportamento nativo para marcar; o resto do widget continua com preventDefault incondicional.
+      if (!(target instanceof Element && target.closest('label.up-confirm-check'))) event.preventDefault();
+      event.stopPropagation();
       if (!(target instanceof Element)) return;
 
       if (target.closest('[data-up-toggle]')) {
@@ -7595,9 +7597,12 @@
     // Tour iniciado por uma etapa de Jornada — só agora, com o tour realmente
     // concluído (não ao meramente iniciar), a etapa é marcada concluída. Ver
     // jornadaEtapaClicar e a declaração de jornadaContexto em tourState.
+    // jornadaContexto NÃO é zerado aqui: o feedback da tela final ('feedback_tour', origem jornada) ainda precisa do
+    // vínculo jornada/pacote/etapa/execução. A limpeza é só em finalizarTour() (fechar/auto-fechar/novo tour) e
+    // iniciarTour() sobrescreve; a conclusão não duplica (tourConcluir() é guardada por `concluindo` e
+    // jornadaMarcarConcluida() só conta a primeira conclusão).
     if (jornadaCapturada) {
       var jc = jornadaCapturada;
-      tourState.jornadaContexto = null;
       var jornadaC = jornadaEncontrar(jc.jornadaId);
       var blocoC = jornadaEncontrarBloco(jornadaC, jc.blocoId);
       var etapaC = jornadaEncontrarEtapa(blocoC, jc.etapaId);
@@ -7660,8 +7665,8 @@
     if (!preservarContinuacao) tourLimparContinuacao();
     // Tour encerrado por qualquer motivo que não seja tourConcluir() (pulado,
     // fechado, abandonado por navegação genuína) — nunca marca a etapa da
-    // Jornada como concluída (tourConcluir() já consome e zera isso sozinho
-    // quando o tour termina de verdade).
+    // Jornada como concluída. É também a única limpeza do contexto após tourConcluir() (a tela final de
+    // feedback ainda o usa até aqui).
     tourState.jornadaContexto = null;
     if (tourState.preview) {
       tourState.preview = false;
