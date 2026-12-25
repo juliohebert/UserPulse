@@ -228,11 +228,12 @@ export function JornadasIndex() {
   const limiteJornadas = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_jornadas_ativas, jornadas.length, 'jornada')
   const clearFilters = () => {
     setBusca('')
-    setFilterAtivo(FILTRO_STATUS_PADRAO)
+    setFilterAtivo('todos') // igual a campanhas: "Limpar" remove também o status (o padrão Ativas só vale na entrada)
     setFilterEtapas('todas')
     setPage(1)
   }
-  const totalFiltrosAtivos = [filterAtivo !== FILTRO_STATUS_PADRAO, filterEtapas !== 'todas'].filter(Boolean).length
+  // O filtro de status conta sempre que restringe a lista (inclusive o padrão Ativas), para nunca ficar oculto.
+  const totalFiltrosAtivos = [filterAtivo !== 'todos', filterEtapas !== 'todas'].filter(Boolean).length
   const hasFilters = Boolean(busca || totalFiltrosAtivos > 0)
   const totalColunasSelecionadas = TABLE_COLUMNS.filter(col => colunasVisiveis[col.key]).length
 
@@ -454,8 +455,8 @@ export function JornadasIndex() {
           {!loading && !error && hasFilters && (
             <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-outline-variant/30 bg-surface-container-low/30">
               {busca && <FilterChip label={busca} onRemove={() => { setBusca(''); setPage(1) }} />}
-              {filterAtivo !== FILTRO_STATUS_PADRAO && (
-                <FilterChip label={filterAtivo === 'ativos' ? 'Ativas' : 'Inativas'} onRemove={() => { setFilterAtivo(FILTRO_STATUS_PADRAO); setPage(1) }} />
+              {filterAtivo !== 'todos' && (
+                <FilterChip label={STATUS_FILTRO.find(s => s.value === filterAtivo)?.label ?? filterAtivo} onRemove={() => { setFilterAtivo('todos'); setPage(1) }} />
               )}
               {filterEtapas !== 'todas' && (
                 <FilterChip label={filterEtapas === 'com' ? 'Com etapas' : 'Sem etapas'} onRemove={() => { setFilterEtapas('todas'); setPage(1) }} />
@@ -474,9 +475,11 @@ export function JornadasIndex() {
             <EmptyState
               icon="route"
               title={jornadas.length === 0 ? 'Nenhuma jornada criada ainda' : 'Nenhuma jornada encontrada'}
-              description={jornadas.length === 0 ? 'Crie a primeira jornada para guiar o onboarding dos seus usuários.' : 'Ajuste os filtros para ver outras jornadas.'}
+              description={jornadas.length === 0 ? 'Crie a primeira jornada para guiar o onboarding dos seus usuários.' : hasFilters ? 'Nenhuma jornada corresponde aos filtros ativos. Remova ou limpe os filtros para ver as demais.' : 'Ajuste os filtros para ver outras jornadas.'}
               action={
-                jornadas.length === 0 && podeEscrever ? (
+                jornadas.length > 0 && hasFilters ? (
+                  <Button variant="secondary" size="md" onClick={clearFilters}>Limpar filtros</Button>
+                ) : jornadas.length === 0 && podeEscrever ? (
                   <Button
                     onClick={() => navigate('/jornadas/novo')}
                     variant="gradient"
