@@ -530,14 +530,14 @@ export function JornadasIndex() {
 
           {!loading && !error && filtered.length > 0 && (
             <>
-              <div className="hidden md:block overflow-x-auto">
+              <div className="hidden lg:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-surface-container-low/50 border-b border-outline-variant/40">
                       {TABLE_COLUMNS.filter(col => colunasVisiveis[col.key]).map(col => {
                         const active = sort?.key === col.sortKey
                         const align = col.key === 'acoes' ? ' text-right' : col.key === 'status' || col.key === 'etapas' ? ' text-center' : ''
-                        const visibility = col.key === 'atualizado' ? ' hidden lg:table-cell' : ''
+                        const visibility = col.key === 'atualizado' ? ' hidden xl:table-cell' : ''
                         return (
                           <th key={col.key} className={`px-4 py-3 text-[11px] text-on-surface-variant font-bold uppercase tracking-wide whitespace-nowrap${align}${visibility}`}>
                             {col.sortKey ? (
@@ -580,7 +580,7 @@ export function JornadasIndex() {
                         {colunasVisiveis.etapas && <td className="px-4 py-4 align-middle text-body-md font-bold text-center text-on-surface whitespace-nowrap">
                           {jornada._count?.etapas ?? 0} etapa(s)
                         </td>}
-                        {colunasVisiveis.atualizado && <td className="px-4 py-4 align-middle text-body-md text-on-surface-variant whitespace-nowrap hidden lg:table-cell">{formatDateTime(jornada.atualizado_em)}</td>}
+                        {colunasVisiveis.atualizado && <td className="px-4 py-4 align-middle text-body-md text-on-surface-variant whitespace-nowrap hidden xl:table-cell">{formatDateTime(jornada.atualizado_em)}</td>}
                         {colunasVisiveis.acoes && <td className="px-4 py-4 align-middle whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
                             <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
@@ -592,7 +592,7 @@ export function JornadasIndex() {
                 </table>
               </div>
 
-              <div className="md:hidden divide-y divide-outline-variant/20">
+              <div className="lg:hidden divide-y divide-outline-variant/20">
                 {paginated.map(jornada => (
                   <div key={jornada.id} className={`p-4 ${!jornada.ativo ? 'opacity-60' : ''}`}>
                     <div className="flex items-start justify-between gap-3 mb-1.5">
@@ -619,9 +619,9 @@ export function JornadasIndex() {
                         · {jornada._count?.etapas ?? 0} etapa(s)
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-label-sm text-outline">Atualizado {formatDateTime(jornada.atualizado_em)}</span>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex flex-wrap items-center justify-end gap-1">
                         <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
                       </div>
                     </div>
@@ -663,7 +663,7 @@ function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, testando
   podeExcluir: boolean
   size?: 'md' | 'lg'
 }) {
-  const btnPad = size === 'lg' ? 'p-2' : 'p-1.5'
+  const btnPad = size === 'lg' ? 'h-10 w-10 inline-flex items-center justify-center' : 'p-1.5' // cards (touch): alvo ≥ 40px
   const btnCls = `${btnPad} rounded-full text-on-surface-variant hover:bg-surface-container-high transition-colors`
   return (
     <>

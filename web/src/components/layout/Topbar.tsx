@@ -211,13 +211,13 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
 
   return (
     <header
-      className={`fixed inset-x-0 top-0 h-16 bg-white border-b border-outline-variant flex justify-between items-center px-4 md:pr-8 ${collapsed ? 'md:pl-32' : 'md:pl-[324px]'} z-40 transition-[padding-left] duration-200`}
+      className={`fixed inset-x-0 top-0 h-16 bg-white border-b border-outline-variant flex justify-between items-center px-4 lg:pr-8 ${collapsed ? 'lg:pl-32' : 'lg:pl-[324px]'} z-40 transition-[padding-left] duration-200`}
     >
       <button
         type="button"
         onClick={onOpenMobileSidebar}
         aria-label="Abrir menu"
-        className="mr-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant active:bg-surface-container md:hidden"
+        className="mr-3 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant active:bg-surface-container lg:hidden"
       >
         <span className="material-symbols-outlined text-[24px] leading-none">menu</span>
       </button>
