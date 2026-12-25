@@ -6,6 +6,9 @@ import { formatDateTime } from '../../utils/campanha'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { Select } from '../../components/ui/Select'
+import { DesignStatusBadge } from '../../components/ui/DesignStatusBadge'
+import type { DesignStatusBadgeVariant } from '../../components/ui/DesignStatusBadge'
 import { useAuth } from '../../hooks/useAuth'
 import { podeAtivarCentralAjuda, podeGerenciarModulo } from '../../utils/permissions'
 
@@ -23,6 +26,7 @@ const STATUS: Array<{ value: '' | StatusConteudoAjuda; label: string }> = [
   { value: 'ARQUIVADO', label: 'Arquivado' },
 ]
 const ROTULO_STATUS: Record<StatusConteudoAjuda, string> = { RASCUNHO: 'Rascunho', PUBLICADO: 'Publicado', ARQUIVADO: 'Arquivado' }
+const VARIANTE_STATUS: Record<StatusConteudoAjuda, DesignStatusBadgeVariant> = { RASCUNHO: 'promo', PUBLICADO: 'success', ARQUIVADO: 'neutral' }
 
 interface Pagina { itens: ConteudoAjuda[]; proximo_cursor: string | null }
 interface Formulario { id: string | null; tipo: TipoConteudoAjuda; titulo: string; resumo: string; categoria: string; url: string; publicado: boolean }
@@ -190,13 +194,11 @@ export function CentralAjudaPage() {
           {erroSistemas && <ErrorState message={erroSistemas} onRetry={() => setRecargaSis(n => n + 1)} />}
           {!carregandoSistemas && !erroSistemas && (
             <div className="grid gap-3 md:grid-cols-[minmax(0,320px)_1fr] md:items-end">
-              <label className="block">
+              <div className="block">
                 <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Sistema (obrigatório)</span>
-                <select value={sistemaId} disabled={salvando} onChange={e => trocarSistema(e.target.value)} className={campo}>
-                  <option value="">Selecione um sistema…</option>
-                  {sistemas.map(s => <option key={s.id} value={s.id}>{s.nome}{s.ativo ? '' : ' (inativo)'}</option>)}
-                </select>
-              </label>
+                <Select ariaLabel="Sistema (obrigatório)" value={sistemaId} disabled={salvando} onChange={trocarSistema}
+                  options={[{ value: '', label: 'Selecione um sistema…' }, ...sistemas.map(s => ({ value: s.id, label: `${s.nome}${s.ativo ? '' : ' (inativo)'}` }))]} />
+              </div>
               {sistema && (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className={`inline-flex items-center gap-1.5 text-label-md font-bold ${sistema.central_ajuda ? 'text-tertiary' : 'text-on-surface-variant'}`}>
@@ -226,7 +228,7 @@ export function CentralAjudaPage() {
         {sistemaId && (
           <div className="p-5">
             <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div role="tablist" aria-label="Tipo de conteúdo" className="flex gap-2">
+              <div role="tablist" aria-label="Tipo de conteúdo" className="flex flex-wrap gap-2">
                 {TIPOS.map(t => (
                   <button key={t.value} type="button" role="tab" aria-selected={tipo === t.value} disabled={salvando}
                     onClick={() => { setTipo(t.value); reiniciarLista(); setForm(null) }}
@@ -235,11 +237,14 @@ export function CentralAjudaPage() {
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-2">
-                <select aria-label="Filtrar por status" value={status} disabled={salvando} onChange={e => { setStatus(e.target.value as '' | StatusConteudoAjuda); reiniciarLista() }} className={`${campo} !w-auto`}>
-                  {STATUS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                </select>
-                {podeEditar && sistema?.ativo && <Button size="sm" disabled={salvando} onClick={() => { setMensagem(null); setForm(FORM_VAZIO(tipo)) }}>Novo conteúdo</Button>}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="w-full min-w-0 sm:w-48">
+                  <Select size="sm" ariaLabel="Filtrar por status" value={status} disabled={salvando} options={STATUS}
+                    onChange={v => { setStatus(v as '' | StatusConteudoAjuda); reiniciarLista() }} />
+                </div>
+                {podeEditar && sistema?.ativo && (
+                  <Button variant="gradient" size="lg" disabled={salvando} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>} onClick={() => { setMensagem(null); setForm(FORM_VAZIO(tipo)) }}>Novo conteúdo</Button>
+                )}
               </div>
             </div>
 
@@ -262,9 +267,9 @@ export function CentralAjudaPage() {
                     Link HTTPS {form.tipo === 'DOCUMENTACAO' ? '(obrigatório)' : '(opcional)'}</span>
                     <input className={campo} inputMode="url" placeholder="https://" value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} /></label>
                 </div>
-                <div className="mt-4 flex gap-2">
-                  <Button size="sm" onClick={salvar} disabled={salvando || !form.titulo.trim() || !form.resumo.trim() || (form.tipo === 'DOCUMENTACAO' && !form.url.trim())}>{salvando ? 'Salvando…' : 'Salvar'}</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setForm(null)} disabled={salvando}>Cancelar</Button>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button variant="ghost" onClick={() => setForm(null)} disabled={salvando}>Cancelar</Button>
+                  <Button size="md" variant="gradient" onClick={salvar} disabled={salvando || !form.titulo.trim() || !form.resumo.trim() || (form.tipo === 'DOCUMENTACAO' && !form.url.trim())}>{salvando ? 'Salvando…' : form.id ? 'Salvar alterações' : 'Salvar como rascunho'}</Button>
                 </div>
               </div>
             )}
@@ -279,8 +284,10 @@ export function CentralAjudaPage() {
                 {dados.itens.map(c => (
                   <li key={c.id} className="flex flex-col gap-2 py-4 md:flex-row md:items-start md:justify-between">
                     <div className="min-w-0">
-                      <p className="text-body-md font-bold text-on-surface">{c.titulo}
-                        <span className={`ml-2 text-label-md ${c.status === 'PUBLICADO' ? 'text-tertiary' : c.status === 'ARQUIVADO' ? 'text-error' : 'text-on-surface-variant'}`}>{ROTULO_STATUS[c.status]}</span></p>
+                      <div className="mb-1 flex flex-wrap items-center gap-2">
+                        <p className="text-body-md font-bold text-on-surface">{c.titulo}</p>
+                        <DesignStatusBadge variant={VARIANTE_STATUS[c.status]}>{ROTULO_STATUS[c.status]}</DesignStatusBadge>
+                      </div>
                       {c.categoria && <p className="text-label-md text-on-surface-variant">{c.categoria}</p>}
                       <p className="whitespace-pre-line text-body-md text-on-surface-variant">{c.resumo}</p>
                       {urlSegura(c.url) && <a href={urlSegura(c.url)!} target="_blank" rel="noopener noreferrer" className="break-all text-label-md font-bold text-primary hover:underline">{urlSegura(c.url)}</a>}
@@ -289,7 +296,7 @@ export function CentralAjudaPage() {
                     </div>
                     {podeEditar && (
                       <div className="flex shrink-0 flex-wrap gap-2">
-                        {c.status !== 'ARQUIVADO' && <Button size="sm" variant="ghost" disabled={salvando} onClick={() => { setMensagem(null); setForm({ id: c.id, tipo: c.tipo, titulo: c.titulo, resumo: c.resumo, categoria: c.categoria ?? '', url: c.url ?? '', publicado: c.status === 'PUBLICADO' }) }}>Editar</Button>}
+                        {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando} onClick={() => { setMensagem(null); setForm({ id: c.id, tipo: c.tipo, titulo: c.titulo, resumo: c.resumo, categoria: c.categoria ?? '', url: c.url ?? '', publicado: c.status === 'PUBLICADO' }) }}>Editar</Button>}
                         {c.status !== 'PUBLICADO' && sistema?.ativo && (
                           <Button size="sm" disabled={salvando} onClick={() => { setErroConfirmar(null); setConfirmar({ tipo: 'publicar', sistemaId: c.sistema_id, id: c.id, titulo: c.titulo, reativar: c.status === 'ARQUIVADO' }) }}>
                             {c.status === 'ARQUIVADO' ? 'Reativar' : 'Publicar'}
