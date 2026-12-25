@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { encerrarRuntimeInterno, limparArmazenamentoInterno, ouvirSessaoInvalida } from '../services/onboardingRuntime'
 import { get, post, setUnauthorizedHandler, setForbiddenHandler } from '../services/api'
 import type { AdminUser } from '../types'
 import { criarRefreshUnico } from '../utils/refreshUnico'
@@ -36,7 +37,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Qualquer 401 de rota admin (sessão expirou, cookie foi limpo em outra
     // aba etc.) derruba o usuário local — RequireAuth reage disso navegando
     // pra /login. Registrado uma vez, pro app inteiro (não só pra este effect).
-    setUnauthorizedHandler(() => setUser(null))
+    // Runtime de onboarding interno (se carregado) para por segurança: limpa o namespace e recarrega a rota atual.
+    setUnauthorizedHandler(() => { setUser(null); encerrarRuntimeInterno() })
+    ouvirSessaoInvalida() // 401/409 das chamadas do próprio widget interno também encerram o runtime
 
     // Fase 6 de permissões personalizadas — 403 de qualquer rota admin
     // (autorização, não autenticação) dispara uma revalidação de /auth/me,
@@ -67,6 +70,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  // Troca de conta/tenant sem logout (ex.: sessão trocada em outra aba, revalidada por /auth/me ou 403): o runtime interno
+  // carregado pertence à identidade anterior → limpa o namespace e recarrega a rota atual (a sessão nova é preservada).
+  // Primeiro login (null → usuário) só limpa o namespace. Refresh com a MESMA identidade não faz nada (sem loop).
+  const identidade = user ? `${user.id}:${user.tenant.id}` : null
+  const identidadeAnterior = useRef<string | null>(null)
+  useEffect(() => {
+    const anterior = identidadeAnterior.current
+    identidadeAnterior.current = identidade
+    if (identidade && anterior !== identidade) {
+      if (anterior) encerrarRuntimeInterno()
+      else limparArmazenamentoInterno()
+    }
+  }, [identidade])
+
   const login = async (email: string, senha: string) => {
     const logado = await post<AdminUser>('/auth/login', { email, senha })
     setUser(logado)
@@ -77,6 +94,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // "sair" precisa funcionar mesmo com a sessão já inválida no servidor.
     await post('/auth/logout', {}).catch(() => {})
     setUser(null)
+    // Runtime interno carregado: limpa o namespace e recarrega o documento no login (sem destroy parcial do widget).
+    encerrarRuntimeInterno('/login')
     // ModalContratacaoBloqueio.tsx grava "fechada" em sessionStorage por
     // tenant+usuário — limpa aqui pra reabrir normalmente após login de
     // outro usuário/tenant na mesma aba, sem precisar saber qual era o

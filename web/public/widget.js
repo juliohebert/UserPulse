@@ -266,7 +266,7 @@
   }
 
   function reguaDefinirCapacidade(aparenciaReal, config) {
-    if (!aparenciaReal || aparenciaReal.regua_feedback !== true) return;
+    if (modoInterno || !aparenciaReal || aparenciaReal.regua_feedback !== true) return;
     if (config && state.config !== config) return;
     reguaState.capaz = true;
     reguaState.chave = reguaChave(state.config);
@@ -276,7 +276,7 @@
   // Chamado ao fim do callback de tourRetomarSeHouver, depois de iniciar as coletas de campanha/tour: a aparência pode
   // resolver ANTES disso e a régua nunca disputa com a retomada nem com a avaliação inicial.
   function reguaAvaliacaoInicialIniciada(config) {
-    if (config && state.config !== config) return;
+    if (modoInterno || (config && state.config !== config)) return;
     reguaState.avaliacaoInicial = true;
     reguaAoOciar();
   }
@@ -623,15 +623,37 @@
     if (aparenciaReal && aparenciaReal.central_ajuda === true && !jornadaState.modoTeste) {
       centralState.modo = 'central';
       centralReavaliar();
+    } else if (modoInterno) {
+      centralState.modo = 'indisponivel'; // flag off/401/falha: nunca cai no legado nem busca jornadas
     } else {
       centralState.modo = 'legado';
       avaliarJornadasParaBotao(state.config);
     }
     if (quer) abrirCentral(); // clique explícito feito durante a espera, agora com o modo conhecido
+    var aguardando = centralAguardando;
+    centralAguardando = [];
+    aguardando.forEach(function (retomar) { retomar(); });
+  }
+
+  // Modo interno: abre a Central e informa o resultado ('aberto' | 'indisponivel') — o app mostra o aviso ao usuário.
+  // Espera a decisão limitada de init (timeout único, sem polling); nunca cai no legado.
+  var centralAguardando = [];
+  function centralInternoAbrir() {
+    return new Promise(function (resolve) {
+      var tentar = function () {
+        if (!modoInterno) { resolve('indisponivel'); return; }
+        if (centralState.modo === 'central') { abrirCentral(); resolve('aberto'); return; }
+        if (centralState.modo === 'pendente') { centralAguardando.push(tentar); return; }
+        resolve('indisponivel');
+      };
+      tentar();
+    });
   }
 
   // API pública opcional. Modo central: abre o painel de jornadas (fetch só aqui), sem tour automático. Senão = legado.
   function abrirCentral() {
+    if (modoInterno && centralState.modo === 'pendente') { centralState.intencao = true; return; } // interno: clique rápido vira intenção
+    if (modoInterno && centralState.modo !== 'central') return; // interno: só abre com central_ajuda confirmado
     if (centralState.modo === 'central') abrirJornadasDepoisGatilho();
     else abrirJornadasPublico();
   }
@@ -737,8 +759,100 @@
       .replace(/'/g, '&#039;');
   }
 
+  // ── Modo interno (onboarding do próprio painel UserPulse) ──────────────────
+  // Só existe quando o host pede `modo_interno: true` E o script foi servido da
+  // MESMA origem da página. Nunca há fallback para a API pública: pedido
+  // interno com origem diferente = bloqueado (init não faz nada). Sem
+  // public_key/token/URL arbitrária: o prefixo e as 7 rotas abaixo são fixos e
+  // o servidor (cookie de sessão same-origin) deriva identidade e tenant.
+  // Clientes externos nunca passam `modo_interno` e seguem o fluxo original.
+  var INTERNO_PREFIXO = '/api/onboarding/widget';
+  var INTERNO_ROTAS = ['/tour', '/tour/candidatas', '/tour/evento', '/jornadas', '/jornada/evento', '/ajuda/conteudos', '/aparencia'];
+  var INTERNO_NS_ARMAZENAMENTO = 'userpulse:interno:';
+  // usuario_id técnico: só satisfaz o contrato local das funções de jornada; o servidor o descarta e usa a identidade da sessão.
+  var INTERNO_USUARIO_TECNICO = 'onboarding';
+  var modoInterno = false;
+  // Fixado no 1º init aplicado: depois disso o documento nunca troca interno↔externo (evita chamada assíncrona antiga mudar rota/storage).
+  var modoFixado = null;
+
+  // 'externo' (padrão) | 'interno' | 'bloqueado' (pedido interno sem origem confiável).
+  function modoInternoDecidir(solicitado, origemScript, origemPagina) {
+    if (solicitado !== true) return 'externo';
+    return origemScript && origemScript === origemPagina ? 'interno' : 'bloqueado';
+  }
+
+  // '/api/widget/<rota>[?query]' → '/api/onboarding/widget/<rota>[?query]' só para as 7 rotas permitidas; senão null.
+  function modoInternoCaminho(path) {
+    var m = /^\/api\/widget(\/[a-z/]+)(\?.*)?$/.exec(String(path));
+    if (!m || INTERNO_ROTAS.indexOf(m[1]) === -1) return null;
+    return INTERNO_PREFIXO + m[1] + (m[2] || '');
+  }
+
+  // Chave de storage isolada no modo interno (nunca lê/escreve chaves públicas dos clientes).
+  function armazenamentoChave(chave) {
+    return modoInterno ? INTERNO_NS_ARMAZENAMENTO + chave : chave;
+  }
+
+  // Interno: nunca localStorage (não sobrevive à aba nem vaza entre logins); externo: localStorage como sempre.
+  function armazenamentoPersistente() {
+    return modoInterno ? window.sessionStorage : window.localStorage;
+  }
+
+  // Frontend chama no logout/troca de identidade: remove só o namespace interno (nunca chaves dos clientes).
+  function limparArmazenamentoInterno() {
+    try {
+      [window.sessionStorage, window.localStorage].forEach(function (area) {
+        var alvo = [];
+        for (var i = 0; i < area.length; i++) {
+          var k = area.key(i);
+          if (k && k.indexOf(INTERNO_NS_ARMAZENAMENTO) === 0) alvo.push(k);
+        }
+        alvo.forEach(function (k) { area.removeItem(k); });
+      });
+    } catch (_e) { /* storage indisponível */ }
+  }
+
+  // Contexto do DOCUMENTO (digest opaco calculado pelo painel a partir da sessão que ele já tem). Vai só no header das
+  // chamadas internas; o servidor recalcula e rejeita ausente/divergente (aba antiga com cookie de outro login).
+  // Não é token nem autorização — cookie + guards continuam obrigatórios.
+  var INTERNO_HEADER_CONTEXTO = 'X-UserPulse-Onboarding-Context';
+  var internoContextoDocumento = '';
+
+  function contextoDocumentoValido(valor) {
+    return typeof valor === 'string' && /^[0-9a-f]{64}$/.test(valor) ? valor : '';
+  }
+
+  // Wrapper fino dos 7 caminhos internos. Externo: repassa os MESMOS argumentos ao fetch, sem tocar em nada.
+  function fetchApi(url, opts) {
+    if (!modoInterno) return opts === undefined ? fetch(url) : fetch(url, opts);
+    var init = Object.assign({}, opts || {});
+    var headers = Object.assign({}, init.headers || {});
+    headers[INTERNO_HEADER_CONTEXTO] = internoContextoDocumento;
+    init.headers = headers;
+    // Sem digest válido: falha fechada antes de qualquer requisição.
+    if (!internoContextoDocumento) return Promise.reject(new Error('userpulse: contexto do documento ausente'));
+    var avisar = function (status) {
+      try { window.dispatchEvent(new window.CustomEvent('userpulse:interno:sessao-invalida', { detail: { status: status } })); } catch (_e) { /* sem CustomEvent */ }
+    };
+    return fetch(url, init).then(function (response) {
+      // Encerra só em 401 (sessão) ou 409 com codigo ONBOARDING_CONTEXTO_INVALIDO (cookie de outro login). 409 de regra de
+      // negócio NÃO encerra. clone() preserva o corpo para o chamador.
+      if (response && response.status === 401) avisar(401);
+      else if (response && response.status === 409 && typeof response.clone === 'function') {
+        response.clone().json().then(function (corpo) {
+          if (corpo && corpo.codigo === 'ONBOARDING_CONTEXTO_INVALIDO') avisar(409);
+        }, function () { /* corpo não JSON */ });
+      }
+      return response;
+    });
+  }
+
   function apiUrl(path) {
-    return scriptOrigin + path;
+    if (!modoInterno) return scriptOrigin + path;
+    var interno = modoInternoCaminho(path);
+    // Fail closed: caminho fora da allowlist nunca chega ao fetch.
+    if (interno === null) throw new Error('userpulse: rota bloqueada no modo interno');
+    return window.location.origin + interno;
   }
 
   // campanhaParam/configParam (opcionais) — os 4 call sites de
@@ -800,6 +914,7 @@
       var jornadaContexto = state.campanhaJornadaContexto;
       if (!campanha || !config) return;
       if (runtimeEmPreview()) return Promise.resolve(null);
+      if (modoInterno) return Promise.resolve(null); // modo interno: sem eventos de campanha
       var conteudoItemId = opcoes && opcoes.conteudo_item_id ? opcoes.conteudo_item_id : undefined;
       var contextoCapturado = contextoCampanhaAtual(config, campanha, jornadaContexto);
       return fetch(apiUrl('/api/widget/evento'), {
@@ -3880,6 +3995,8 @@
   function initConfigEfetivaIgual(a, b) {
     if (!a || !b) return false;
     return a.public_key === b.public_key
+      && Boolean(a.modo_interno) === Boolean(b.modo_interno)
+      && a.contexto_documento === b.contexto_documento
       && a.slug === b.slug
       && a.sistema === b.sistema
       && a.tela === b.tela
@@ -3944,6 +4061,19 @@
     };
     // HELP-03: só presente quando informado (o formato legado da config não muda). Mera referência de elemento do host.
     if (typeof c.help_selector === 'string' && c.help_selector.trim()) normalizada.help_selector = c.help_selector.trim();
+    // Modo interno (só presente quando pedido — formato legado inalterado): ignora qualquer identidade/chave/contexto do host;
+    // o servidor deriva tudo da sessão. usuario_id técnico só satisfaz as funções de jornada.
+    if (c.modo_interno === true) {
+      normalizada.modo_interno = true;
+      normalizada.contexto_documento = contextoDocumentoValido(c.contexto_documento);
+      normalizada.public_key = '';
+      normalizada.slug = '';
+      normalizada.usuario_id = INTERNO_USUARIO_TECNICO;
+      normalizada.usuario_nome = '';
+      normalizada.usuario_email = '';
+      normalizada.contexto = null;
+      normalizada.contextProvider = null;
+    }
     return normalizada;
   }
 
@@ -3974,6 +4104,7 @@
   }
 
   function fetchCampaign(config) {
+    if (modoInterno) return Promise.resolve(null); // modo interno: sem campanhas
     var params = new URLSearchParams();
     if (config.slug) {
       params.set('slug', config.slug);
@@ -4010,6 +4141,7 @@
   }
 
   function fetchCandidatas(sistema, tela, gatilho, eventoNome, usuario_id, contexto) {
+    if (modoInterno) return Promise.resolve([]); // modo interno: sem campanhas
     var params = new URLSearchParams();
     params.set('sistema', sistema);
     if (tela) params.set('tela', tela);
@@ -4421,6 +4553,16 @@
   }
 
   function init(config) {
+    // Modo interno pedido sem origem confiável (script ≠ página): fail closed — nada roda, nunca cai na API pública.
+    var decisaoModo = modoInternoDecidir(config && config.modo_interno, scriptOrigin, window.location.origin);
+    if (decisaoModo === 'bloqueado') {
+      debugLog('init() ignorado — modo_interno exige script servido da mesma origem da página', {});
+      return;
+    }
+    if (modoFixado !== null && modoFixado !== decisaoModo) {
+      debugLog('init() ignorado — o modo (interno/externo) não muda no mesmo documento', {});
+      return;
+    }
     // ── Re-init redundante (idempotência) ────────────────────────────────
     // SPAs (bootstrap remontado numa troca de rota) e loaders re-injetados
     // chamam init() de novo com a MESMA config efetiva. Sem este guard, a 2ª
@@ -4477,6 +4619,9 @@
     // ser substituído. evaluateCampaignsToken++ invalida qualquer
     // evaluateCampaigns() (de um updateContext() anterior) ainda em voo —
     // a resposta dela nunca pode agir sobre o contexto deste init() novo.
+    modoFixado = decisaoModo;
+    modoInterno = decisaoModo === 'interno';
+    if (modoInterno) internoContextoDocumento = contextoDocumentoValido(config && config.contexto_documento);
     destaqueElementoDesmontarTodos();
     if (tourState.ativo) finalizarTour('reinit_config_alterada', false, true);
     if (jornadaState.aberto) {
@@ -4498,7 +4643,7 @@
     document.body.style.overflow = state.bodyOverflow || '';
 
     var normalized = normalizeConfig(config || {});
-    if (Object.keys(pendingContext).length) {
+    if (Object.keys(pendingContext).length && !modoInterno) {
       normalized.contexto = Object.assign({}, normalized.contexto || {}, canonizarContexto(pendingContext));
       pendingContext = {};
     }
@@ -4508,7 +4653,7 @@
     jornadaState.modoTeste = false;
     jornadaState.jornadas = [];
     jornadaState.execucoes = {};
-    var previewJornadaAtivo = iniciarPreviewJornadaSeNecessario();
+    var previewJornadaAtivo = modoInterno ? false : iniciarPreviewJornadaSeNecessario();
     debugLog('Widget carregado / init()', {
       config: debugSanitizar(normalized),
       url: debugStatusUrl(),
@@ -4518,11 +4663,11 @@
     // servidor) — funciona hoje, mas deixará de existir quando public_key
     // virar obrigatória para tenants novos. Só um aviso de debug (nunca
     // bloqueia o init) — visível só com window.UserPulse.debug(true).
-    if (!normalized.public_key) {
+    if (!normalized.public_key && !modoInterno) {
       debugLog('public_key ausente em init() — usando fallback temporário pro tenant Quark. Defina { public_key: "..." } antes que isso deixe de funcionar.', {});
     }
     var previewTourAtivo = false;
-    if (!previewJornadaAtivo) {
+    if (!previewJornadaAtivo && !modoInterno) {
       iniciarGravadorSeNecessario();
       previewTourAtivo = iniciarPreviewSeNecessario();
     }
@@ -4682,6 +4827,8 @@
     // retomada estar decidida (tourState.ativo já correto de um jeito ou de
     // outro).
     tourRetomarSeHouver(function () {
+      // Modo interno: nenhuma campanha, tour automático nem régua; a Central carrega sob demanda (clique), sem polling.
+      if (modoInterno) return;
       if (normalized.slug) {
         resolveContexto(); // atualiza normalized.contexto via provider, se existir
         fetchCampaign(normalized)
@@ -4766,7 +4913,7 @@
 
   function track(eventoNome, metadataOpcional) {
     if (!state.config || !eventoNome) return;
-    if (runtimeEmPreview()) return;
+    if (runtimeEmPreview() || modoInterno) return; // modo interno: sem telemetria/POST /eventos
     var config = state.config;
     if (!config.sistema) return;
 
@@ -4864,7 +5011,7 @@
   function evaluateUrlCampaigns() {
     var config = state.config;
     if (!config || !config.sistema) return;
-    if (runtimeEmPreview()) return;
+    if (runtimeEmPreview() || modoInterno) return;
     if (state.open || presentationState.ativo) return;
 
     var contextoUrl = resolveContexto();
@@ -4966,7 +5113,7 @@
   function evaluateCampaigns() {
     var config = state.config;
     if (!config || !config.sistema) return;
-    if (runtimeEmPreview()) return;
+    if (runtimeEmPreview() || modoInterno) return;
     if (state.open || presentationState.ativo) return;
     var contexto = resolveContexto();
     var meuToken = ++evaluateCampaignsToken;
@@ -5046,7 +5193,7 @@
   //   UserPulse.init({ ..., contextProvider: function() { return { cliente_id: getCurrentClient() } } })
   // A segmentação por cliente/unidade depende do contexto atualizado pelo sistema integrado.
   function updateContext(novoContexto) {
-    if (!novoContexto || typeof novoContexto !== 'object') return;
+    if (!novoContexto || typeof novoContexto !== 'object' || modoInterno) return; // modo interno: contexto do host é ignorado
     novoContexto = canonizarContexto(novoContexto);
     if (!state.config) {
       pendingContext = Object.assign({}, pendingContext, novoContexto);
@@ -5426,7 +5573,7 @@
     var params = new URLSearchParams();
     params.set('slug', slug);
     appendPublicKey(params);
-    return fetch(apiUrl('/api/widget/tour?' + params.toString()), {
+    return fetchApi(apiUrl('/api/widget/tour?' + params.toString()), {
       headers: { Accept: 'application/json' },
     }).then(function (response) {
       if (!response.ok) return null;
@@ -5443,7 +5590,7 @@
     var params = new URLSearchParams();
     params.set('sistema', sistema);
     appendPublicKey(params);
-    return fetch(apiUrl('/api/widget/aparencia?' + params.toString()), {
+    return fetchApi(apiUrl('/api/widget/aparencia?' + params.toString()), {
       headers: { Accept: 'application/json' },
     }).then(function (response) {
       if (!response.ok) return null;
@@ -5463,7 +5610,7 @@
 
   function lerAparenciaCache(sistema) {
     try {
-      var raw = window.localStorage.getItem(APARENCIA_CACHE_PREFIX + sistema);
+      var raw = armazenamentoPersistente().getItem(armazenamentoChave(APARENCIA_CACHE_PREFIX + sistema));
       if (!raw) return null;
       var parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return null;
@@ -5475,7 +5622,7 @@
 
   function salvarAparenciaCache(sistema, aparencia) {
     try {
-      window.localStorage.setItem(APARENCIA_CACHE_PREFIX + sistema, JSON.stringify({
+      armazenamentoPersistente().setItem(armazenamentoChave(APARENCIA_CACHE_PREFIX + sistema), JSON.stringify({
         cor_principal: (aparencia && aparencia.cor_principal) || null,
         logo_url: (aparencia && aparencia.logo_url) || null,
       }));
@@ -5612,7 +5759,7 @@
     if (usuario_id) params.set('usuario_id', usuario_id);
     appendContexto(params, contexto);
     appendPublicKey(params);
-    return fetch(apiUrl('/api/widget/tour/candidatas?' + params.toString()), {
+    return fetchApi(apiUrl('/api/widget/tour/candidatas?' + params.toString()), {
       headers: { Accept: 'application/json' },
     }).then(function (response) {
       if (!response.ok) return [];
@@ -5626,7 +5773,7 @@
   // O localStorage só entra como fallback quando NÃO há usuario_id (o servidor
   // não tem como identificar o usuário para fazer esse dedupe).
   function tourShownKey(tour) {
-    return 'userpulse:tour:' + tour.id;
+    return armazenamentoChave('userpulse:tour:' + tour.id);
   }
 
   function tourSessaoShownKey(tour) {
@@ -5638,7 +5785,7 @@
       var frequencia = tour.frequencia || 'uma_vez_por_usuario';
       if (frequencia === 'sempre') return false;
       if (frequencia === 'uma_vez_por_sessao') return window.sessionStorage.getItem(tourSessaoShownKey(tour)) === '1';
-      var bruto = window.localStorage.getItem(tourShownKey(tour));
+      var bruto = armazenamentoPersistente().getItem(tourShownKey(tour));
       if (!bruto) return false;
       if (bruto === '1') return true;
       var registro = JSON.parse(bruto);
@@ -5665,10 +5812,10 @@
       }
       var chave = tourShownKey(tour);
       var registro = {};
-      try { registro = JSON.parse(window.localStorage.getItem(chave) || '{}'); } catch (_e) {}
+      try { registro = JSON.parse(armazenamentoPersistente().getItem(chave) || '{}'); } catch (_e) {}
       if (!registro.iniciadoEm) registro.iniciadoEm = Date.now();
       registro.status = status || registro.status || 'iniciado';
-      window.localStorage.setItem(chave, JSON.stringify(registro));
+      armazenamentoPersistente().setItem(chave, JSON.stringify(registro));
     } catch (_err) {}
   }
 
@@ -5688,7 +5835,7 @@
     var contexto = contextoExtra
       ? Object.assign({}, config.contexto || {}, contextoExtra)
       : (config.contexto || undefined);
-    return fetch(apiUrl('/api/widget/tour/evento'), {
+    return fetchApi(apiUrl('/api/widget/tour/evento'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -6725,6 +6872,9 @@
   // pra ser lida de fato quando o reload de fato interrompeu o JS no meio.
   var TOUR_RESUME_STORAGE_KEY = 'userpulse:tour_resume:v1';
   var TOUR_PREVIEW_RESUME_STORAGE_KEY = 'userpulse:tour_preview_resume:v1';
+  function tourChaveRetomada(preview) {
+    return armazenamentoChave(preview ? TOUR_PREVIEW_RESUME_STORAGE_KEY : TOUR_RESUME_STORAGE_KEY);
+  }
   // Generoso o bastante pra cobrir uma navegação/carregamento lento de SPA,
   // mas curto o bastante pra nunca retomar algo que o usuário claramente já
   // abandonou (aba fechada e reaberta bem depois, por exemplo).
@@ -6756,7 +6906,7 @@
     if (jornadaState && jornadaState.modoTeste) return;
     try {
       var modo = tourModoAtual();
-      var storageKey = tourState.preview ? TOUR_PREVIEW_RESUME_STORAGE_KEY : TOUR_RESUME_STORAGE_KEY;
+      var storageKey = tourChaveRetomada(tourState.preview);
       window.sessionStorage.setItem(storageKey, JSON.stringify({
         v: 1,
         modo: modo,
@@ -6780,7 +6930,7 @@
 
   function tourLimparContinuacao() {
     try {
-      window.sessionStorage.removeItem(tourState.preview ? TOUR_PREVIEW_RESUME_STORAGE_KEY : TOUR_RESUME_STORAGE_KEY);
+      window.sessionStorage.removeItem(tourChaveRetomada(tourState.preview));
     } catch (_e) {}
   }
 
@@ -6799,7 +6949,7 @@
   function tourContinuacaoValidaParaSpa() {
     if (!tourState.ativo || !tourState.tour) return null;
     var bruto;
-    try { bruto = window.sessionStorage.getItem(tourState.preview ? TOUR_PREVIEW_RESUME_STORAGE_KEY : TOUR_RESUME_STORAGE_KEY); } catch (_e) { return null; }
+    try { bruto = window.sessionStorage.getItem(tourChaveRetomada(tourState.preview)); } catch (_e) { return null; }
     if (!bruto) return null;
     var dados;
     try { dados = JSON.parse(bruto); } catch (_e) { return null; }
@@ -6875,11 +7025,11 @@
   function tourRetomarSeHouver(callback) {
     var bruto;
     var usarPreview = false;
-    var storageKeyRetomada = TOUR_RESUME_STORAGE_KEY;
+    var storageKeyRetomada = tourChaveRetomada(false);
     try {
       var paramsRetomada = new URLSearchParams(window.location.search || '');
-      usarPreview = recorderState.ativo || paramsRetomada.get('userpulse_preview') === '1' || paramsRetomada.get('userpulse_recorder') === '1';
-      storageKeyRetomada = usarPreview ? TOUR_PREVIEW_RESUME_STORAGE_KEY : TOUR_RESUME_STORAGE_KEY;
+      usarPreview = !modoInterno && (recorderState.ativo || paramsRetomada.get('userpulse_preview') === '1' || paramsRetomada.get('userpulse_recorder') === '1');
+      storageKeyRetomada = tourChaveRetomada(usarPreview);
       bruto = window.sessionStorage.getItem(storageKeyRetomada);
     } catch (_e) { callback(); return; }
     if (!bruto) { callback(); return; }
@@ -7851,6 +8001,7 @@
   var tourAvaliacaoToken = 0;
 
   function avaliarTourAutomatico(config, gatilhoSolicitado, eventoNome) {
+    if (modoInterno) return Promise.resolve(false); // modo interno: sem tour automático (tour só por ação explícita na Central)
     var tokenAvaliacao = ++tourAvaliacaoToken;
     // Central de ajuda aberta não pode ser coberta por um tour automático —
     // o usuário abriu ela de propósito, então não compete por cima.
@@ -11748,7 +11899,7 @@
 
   function jornadaExecucaoStorageKey(jornadaId) {
     var config = state.config || {};
-    return JORNADA_EXECUCAO_STORAGE_PREFIX + (config.public_key || config.sistema || 'default') + ':' + (config.usuario_id || 'anonimo') + ':' + jornadaId;
+    return armazenamentoChave(JORNADA_EXECUCAO_STORAGE_PREFIX) + (config.public_key || config.sistema || 'default') + ':' + (config.usuario_id || 'anonimo') + ':' + jornadaId;
   }
 
   function jornadaLerExecucao(jornadaId) {
@@ -11846,7 +11997,7 @@
     appendPublicKey(params);
     var opcoes = { headers: { Accept: 'application/json' } };
     if (signal) opcoes.signal = signal; // só o clique da Central nova passa signal
-    return fetch(apiUrl('/api/widget/jornadas?' + params.toString()), opcoes).then(function (response) {
+    return fetchApi(apiUrl('/api/widget/jornadas?' + params.toString()), opcoes).then(function (response) {
       if (!response.ok) return [];
       return response.json();
     });
@@ -11887,7 +12038,7 @@
       ? Object.assign({}, config.contexto || {}, contextoExtra)
       : (config.contexto || undefined);
     var execucaoCapturada = jornadaGarantirExecucao(jornadaId);
-    return fetch(apiUrl('/api/widget/jornada/evento'), {
+    return fetchApi(apiUrl('/api/widget/jornada/evento'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -12128,7 +12279,7 @@
       renderJornadaPainel();
     };
     // Sem chave de idempotência/execução/contexto do host: o servidor deriva a chave e só aceita { feedback_valor }.
-    fetch(apiUrl('/api/widget/jornada/evento'), {
+    fetchApi(apiUrl('/api/widget/jornada/evento'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -12319,7 +12470,7 @@
     appendPublicKey(params);
     var opcoes = { headers: { Accept: 'application/json' } };
     if (signal) opcoes.signal = signal;
-    return fetch(apiUrl('/api/widget/ajuda/conteudos?' + params.toString()), opcoes).then(function (response) {
+    return fetchApi(apiUrl('/api/widget/ajuda/conteudos?' + params.toString()), opcoes).then(function (response) {
       if (!response.ok) throw new Error('http');
       return response.json();
     });
@@ -12665,6 +12816,8 @@
     // Link inválido (legado): não abre, não registra abertura/conclusão e não avança a etapa.
     var urlLink = etapa.tipo === 'link' ? urlExternaHttpsSegura(etapa.url) : null;
     if (etapa.tipo === 'link' && !urlLink) { jornadaMostrarAvisoIndisponivel('Este link está indisponível.'); return; }
+    // Modo interno: etapa de campanha indisponível ANTES de qualquer evento (nenhuma rota pública, nada registrado).
+    if (modoInterno && etapa.tipo === 'campanha') { jornadaMostrarAvisoIndisponivel('Esta etapa está indisponível.'); return; }
     var contextoExtra = refazendo ? { refazer: true } : (revendoTour ? { rever: true } : undefined);
 
     if (!jornada._iniciadaRegistrada) {
@@ -12804,6 +12957,7 @@
 
   function renderJornadaFab(mostrar) {
     var existente = document.getElementById(JORNADA_FAB_ID);
+    if (modoInterno) { if (existente) existente.remove(); return; } // modo interno: o (?) do app abre a Central; sem botão flutuante extra
     if (centralIconeAtivo()) { if (existente) existente.remove(); return; } // HELP-03: ícone do host no lugar do FAB
     if (centralState.icone) centralRemoverIcone(); // host removeu o header: cai no FAB
     var podeExibir = mostrar && jornadaPodeAbrirCentral();
@@ -12861,6 +13015,7 @@
   // "Central de ajuda" no host, ou o botão flutuante "Ajuda"):
   //   window.UserPulse.abrirJornadas()
   function abrirJornadasPublico() {
+    if (modoInterno && centralState.modo !== 'central' && centralState.modo !== 'pendente') return; // interno: sem legado
     if (centralState.modo === 'central') { abrirCentral(); return; } // Central nova: sem gatilho botao_ajuda/tour automático
     if (centralState.modo === 'pendente') { centralState.intencao = true; return; } // espera a decisão limitada (1 intenção, sem tour antes)
     var config = state.config;
@@ -13042,6 +13197,7 @@
   window.UserPulse.updateContext = updateContext;
   window.UserPulse.iniciarTour = iniciarTourPublico;
   window.UserPulse.abrirJornadas = abrirJornadasPublico;
+  window.UserPulse.abrirCentralInterno = centralInternoAbrir; // só funciona após init({ modo_interno: true }); senão 'indisponivel'
   window.UserPulse.abrirCentral = abrirCentral;
   window.UserPulse.debug = debugAtivar;
   window.UserPulse.debugState = debugSnapshot;
@@ -13118,6 +13274,10 @@
   //     produção sem abrir esse atalho — ver
   //     server/src/widgetTourFeedback.test.ts.
   window.UserPulse._internal = {
+    modoInternoDecidir: modoInternoDecidir,
+    modoInternoCaminho: modoInternoCaminho,
+    limparArmazenamentoInterno: limparArmazenamentoInterno,
+    modoInternoGetTestSnapshot: function () { return { ativo: modoInterno, chaveArmazenamento: armazenamentoChave('k') }; },
     presentationEnfileirar: presentationEnfileirar,
     presentationAssumirFoco: presentationAssumirFoco,
     presentationLiberar: presentationLiberar,

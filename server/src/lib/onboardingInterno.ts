@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { chaveEventoJornada } from './jornadaConclusao'
 import { TIPO_FEEDBACK_JORNADA } from './jornadaFeedback'
 
@@ -41,6 +41,20 @@ export function sistemaOnboardingConfigurado(env: NodeJS.ProcessEnv): string | n
 export function derivarUsuarioOnboarding(segredoSessao: string, tenantId: string, adminId: string): string {
   const chave = createHmac('sha256', segredoSessao).update('userpulse:onboarding-interno:v1').digest()
   return 'ob_' + createHmac('sha256', chave).update(`${tenantId}\0${adminId}`).digest('hex').slice(0, 32)
+}
+
+// Bind de contexto do DOCUMENTO: SHA-256(tenant.id + "\0" + user.id) em hex. O painel calcula o mesmo valor (WebCrypto) com a
+// identidade da sessão que já tem e envia em X-UserPulse-Onboarding-Context; o servidor recalcula de req.adminUser e rejeita
+// ausente/divergente (aba antiga com cookie de outro login). NÃO é token nem autorização: cookie + guards seguem obrigatórios.
+export const HEADER_CONTEXTO_ONBOARDING = 'x-userpulse-onboarding-context'
+export function contextoDocumentoOnboarding(tenantId: string, adminId: string): string {
+  return createHash('sha256').update(`${tenantId}\0${adminId}`).digest('hex')
+}
+export function contextoDocumentoConfere(recebido: unknown, tenantId: string, adminId: string): boolean {
+  if (typeof recebido !== 'string' || recebido.length !== 64) return false
+  const esperado = Buffer.from(contextoDocumentoOnboarding(tenantId, adminId))
+  const dado = Buffer.from(recebido)
+  return dado.length === esperado.length && timingSafeEqual(dado, esperado)
 }
 
 // Proteção CSRF/origin (cookie é SameSite=Lax; isto é defesa em profundidade). Escrita autenticada por cookie EXIGE Origin:
