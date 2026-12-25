@@ -6,6 +6,7 @@ import prisma from '../lib/prisma'
 import { checarLimiteJornadasAtivas, deveChecarLimiteCadastro, motivoBloqueioAtivacao, motivoBloqueioEscrita, motivoRecursoNaoPermitido, planoEfetivoParaLimite } from '../lib/tenantGuards'
 import { normalizarDominio } from '../lib/dominio'
 import { validarBooleanosEstritos, validarUrlExternaHttps } from '../lib/validacao'
+import { motivoSistemaJornadaInvalido, referenciaCompativelComSistema } from '../lib/jornadaConclusao'
 
 const TIPOS_ETAPA = ['tour', 'campanha', 'link']
 
@@ -175,15 +176,22 @@ function validarBlocos(blocos: unknown, validarUrl = true): { erro: string | nul
   return { erro: null, lista: resultado }
 }
 
-async function validarReferenciasConteudo(tenantId: string, blocos: BlocoValidado[], validarExecucao = false): Promise<string | null> {
+// F04: Sistema do MESMO tenant (a FK composta reforça no banco). Só consulta quando há id textual.
+async function buscarSistemaDoTenant(tenantId: string, id: unknown) {
+  if (typeof id !== 'string' || !id.trim()) return null
+  return prisma.sistema.findFirst({ where: { id, tenant_id: tenantId }, select: { id: true, ativo: true, identificador: true } })
+}
+
+// `identificadorSistema`: identificador do Sistema da jornada (null = global → referências livres, como antes).
+async function validarReferenciasConteudo(tenantId: string, blocos: BlocoValidado[], validarExecucao = false, identificadorSistema: string | null = null): Promise<string | null> {
   const tours = [...new Set(blocos.flatMap(b => b.etapas.filter(e => e.tipo === 'tour' && e.tour_id).map(e => e.tour_id as string)))]
   const campanhas = [...new Set(blocos.flatMap(b => b.etapas.filter(e => e.tipo === 'campanha' && e.campanha_id).map(e => e.campanha_id as string)))]
   const [toursEncontrados, campanhasEncontradas] = await Promise.all([
-    tours.length ? prisma.tourGuiado.findMany({ where: { tenant_id: tenantId, id: { in: tours } }, select: { id: true, permite_jornada: true, passos: { select: { seletor: true } } } }) : [],
+    tours.length ? prisma.tourGuiado.findMany({ where: { tenant_id: tenantId, id: { in: tours } }, select: { id: true, sistema: true, permite_jornada: true, passos: { select: { seletor: true } } } }) : [],
     campanhas.length ? prisma.campanha.findMany({
       where: { tenant_id: tenantId, id: { in: campanhas } },
       select: {
-        id: true, ativo: true, status: true, feedback_habilitado: true,
+        id: true, sistema: true, ativo: true, status: true, feedback_habilitado: true,
         exige_confirmacao_leitura: true, url_botao: true,
         conteudos: { select: { url_botao: true } },
         destaques: { where: { ativo: true }, select: { url_botao: true } },
@@ -194,6 +202,11 @@ async function validarReferenciasConteudo(tenantId: string, blocos: BlocoValidad
   const idsCampanhas = new Set(campanhasEncontradas.filter(c => campanhas.includes(c.id)).map(c => c.id))
   for (const [bi, bloco] of blocos.entries()) for (const [ei, etapa] of bloco.etapas.entries()) {
     const tour = etapa.tipo === 'tour' ? toursEncontrados.find(t => t.id === etapa.tour_id) : null
+    if (tour && !referenciaCompativelComSistema(identificadorSistema, tour.sistema)) return `Pacote ${bi + 1}, etapa ${ei + 1}: o Tour pertence a outro sistema diferente do da jornada.`
+    if (etapa.tipo === 'campanha') {
+      const camp = campanhasEncontradas.find(c => c.id === etapa.campanha_id)
+      if (camp && !referenciaCompativelComSistema(identificadorSistema, camp.sistema)) return `Pacote ${bi + 1}, etapa ${ei + 1}: a Campanha pertence a outro sistema diferente do da jornada.`
+    }
     if (etapa.tipo === 'tour' && (!idsTours.has(etapa.tour_id!) || !tour?.permite_jornada || (validarExecucao && (tour.passos.length === 0 || tour.passos.some(p => !p.seletor.trim()))))) return `Pacote ${bi + 1}, etapa ${ei + 1}: Tour não disponível ou sem seletores válidos.`
     const campanha = etapa.tipo === 'campanha' ? campanhasEncontradas.find(c => c.id === etapa.campanha_id) : null
     if (etapa.tipo === 'campanha' && (!idsCampanhas.has(etapa.campanha_id!) || (validarExecucao && (!campanha || !campanha.ativo || campanha.status !== 'ATIVA' || !campanhaExecutavelEmJornada(campanha))))) return `Pacote ${bi + 1}, etapa ${ei + 1}: Campanha não está ativa, não foi encontrada ou não possui ação de conclusão.`
@@ -256,7 +269,10 @@ function montarDadosBloco(b: BlocoValidado, ordem: number) {
 
 // Inclui só campos básicos do Tour/Campanha referenciado.
 // — o suficiente pro admin mostrar "aponta para: X" sem trazer o cadastro inteiro.
+const ERRO_SISTEMA_CONCORRENCIA = 'SISTEMA_JORNADA_CONCORRENCIA'
+const SELECT_SISTEMA ={ select: { id: true, nome: true, identificador: true, ativo: true } }
 const INCLUDE_BLOCOS = {
+  sistema: SELECT_SISTEMA,
   blocos: {
     orderBy: { ordem: 'asc' as const },
     include: {
@@ -293,6 +309,7 @@ export async function listar(req: Request, res: Response) {
       where,
       orderBy: { criado_em: 'desc' },
       include: {
+        sistema: SELECT_SISTEMA, // mesma query (join), sem N+1
         blocos: { select: { _count: { select: { etapas: true } } } },
       },
     })
@@ -366,6 +383,12 @@ export async function criar(req: Request, res: Response) {
     }
     const ativoBool = ativo !== undefined ? ativo : false
 
+    // F04: sistema opcional (omitido/null = todos os sistemas, como as jornadas legadas).
+    const sistemaSolicitado = req.body.sistema_id === undefined ? null : req.body.sistema_id
+    const sistemaEncontrado = await buscarSistemaDoTenant(tenantId, sistemaSolicitado)
+    const erroSistema = motivoSistemaJornadaInvalido({ solicitado: sistemaSolicitado, atualId: null, encontrado: sistemaEncontrado, temEventos: false })
+    if (erroSistema) return res.status(400).json({ erro: erroSistema })
+
     const { erro: erroBlocos, lista: listaBlocos } = validarBlocos(blocos)
     if (erroBlocos) return res.status(400).json({ erro: erroBlocos })
     const erroIds = idsDuplicados(listaBlocos)
@@ -375,7 +398,7 @@ export async function criar(req: Request, res: Response) {
     if (listaBlocos.length === 0) {
       return res.status(400).json({ erro: 'A jornada precisa ter pelo menos um pacote.' })
     }
-    const erroReferencias = await validarReferenciasConteudo(tenantId, listaBlocos, ativoBool)
+    const erroReferencias = await validarReferenciasConteudo(tenantId, listaBlocos, ativoBool, sistemaEncontrado?.identificador ?? null)
     if (erroReferencias) return res.status(400).json({ erro: erroReferencias })
     if (ativoBool && !listaBlocos.some(b => b.ativo !== false && b.etapas.some(e => e.ativo !== false))) {
       return res.status(400).json({ erro: 'Jornada ativa precisa de pelo menos um pacote e uma etapa ativos.' })
@@ -409,6 +432,7 @@ export async function criar(req: Request, res: Response) {
         segmentar_usuario_tipos: Array.isArray(segmentar_usuario_tipos) ? segmentar_usuario_tipos : [],
         segmentar_estados: Array.isArray(segmentar_estados) ? segmentar_estados : [],
         segmentar_dominios: parseDominios(segmentar_dominios),
+        sistema_id: sistemaEncontrado?.id ?? null,
         blocos: {
           create: listaBlocos.map((b, i) => montarDadosBloco(b, i)),
         },
@@ -446,6 +470,20 @@ export async function atualizar(req: Request, res: Response) {
       return res.status(400).json({ erro: 'titulo não pode ficar vazio.' })
     }
 
+    // F04: vínculo de sistema. Omitido = mantém; null = todos; id = sistema ATIVO do tenant. Com histórico de eventos o
+    // vínculo não muda (os dados não são movidos); manter o mesmo valor é sempre permitido.
+    const sistemaEnviado = req.body.sistema_id !== undefined
+    const sistemaMudou = sistemaEnviado && req.body.sistema_id !== existente.sistema_id
+    const sistemaEncontrado = await buscarSistemaDoTenant(req.adminUser!.tenant_id, sistemaEnviado ? req.body.sistema_id : existente.sistema_id)
+    if (sistemaEnviado) {
+      const temEventos = sistemaMudou ? Boolean(await prisma.eventoJornada.findFirst({ where: { jornada_id: id }, select: { id: true } })) : false
+      // Trocar o vínculo só com a jornada inativa (hoje e depois desta requisição) e sem eventos.
+      const jornadaAtiva = existente.ativo || ativo === true
+      const erroSistema = motivoSistemaJornadaInvalido({ solicitado: req.body.sistema_id, atualId: existente.sistema_id, encontrado: sistemaEncontrado, temEventos, jornadaAtiva })
+      if (erroSistema) return res.status(sistemaMudou && (temEventos || jornadaAtiva) ? 409 : 400).json({ erro: erroSistema })
+    }
+    const identificadorSistema = sistemaEncontrado?.identificador ?? null
+
     // Só checa bloqueio quando a requisição está de fato LIGANDO a jornada
     // (false -> true) — mesmo raciocínio de campanhas.ts/tours.ts atualizar().
     const ativandoAgora = ativo === true && !existente.ativo
@@ -472,7 +510,7 @@ export async function atualizar(req: Request, res: Response) {
       listaBlocos = lista
       const erroIds = idsDuplicados(listaBlocos)
       if (erroIds) return res.status(400).json({ erro: erroIds })
-      const erroReferencias = await validarReferenciasConteudo(req.adminUser!.tenant_id, listaBlocos, ativo !== undefined ? ativo : existente.ativo)
+      const erroReferencias = await validarReferenciasConteudo(req.adminUser!.tenant_id, listaBlocos, ativo !== undefined ? ativo : existente.ativo, identificadorSistema)
       if (erroReferencias) return res.status(400).json({ erro: erroReferencias })
     }
 
@@ -490,13 +528,29 @@ export async function atualizar(req: Request, res: Response) {
       if (validacao.erro) return res.status(400).json({ erro: validacao.erro })
       if (validacao.lista.length === 0) return res.status(400).json({ erro: 'A jornada precisa ter pelo menos um pacote.' })
        if (!validacao.lista.some(b => b.ativo !== false && b.etapas.some(e => e.ativo !== false))) return res.status(400).json({ erro: 'Jornada ativa precisa de pelo menos um pacote e uma etapa ativos.' })
-      const erroReferencias = await validarReferenciasConteudo(req.adminUser!.tenant_id, validacao.lista, true)
+      const erroReferencias = await validarReferenciasConteudo(req.adminUser!.tenant_id, validacao.lista, true, identificadorSistema)
+      if (erroReferencias) return res.status(400).json({ erro: erroReferencias })
+    } else if (sistemaMudou && !listaBlocos) {
+      // Trocou o sistema sem reenviar os pacotes: as referências persistidas precisam ser do novo sistema.
+      const persistidos = await prisma.blocoJornada.findMany({ where: { jornada_id: id }, orderBy: { ordem: 'asc' }, include: { etapas: { orderBy: { ordem: 'asc' } } } })
+      const validacao = validarBlocos(persistidos, false)
+      if (validacao.erro) return res.status(400).json({ erro: validacao.erro })
+      const erroReferencias = await validarReferenciasConteudo(req.adminUser!.tenant_id, validacao.lista, false, identificadorSistema)
       if (erroReferencias) return res.status(400).json({ erro: erroReferencias })
     }
 
     // Slug é gerado só no POST e nunca muda depois — estável pra não quebrar
     // referências/URLs internas e debug, mesmo que o título seja editado.
     const jornada = await prisma.$transaction(async tx => {
+      if (sistemaMudou) {
+        // Guarda atômica ANTES de mexer em pacotes/etapas: perde a corrida se a jornada ficou ativa, ganhou evento ou o
+        // vínculo mudou entre a validação e aqui (sem lock; relacional `eventos: { none }`).
+        const guarda = await tx.jornada.updateMany({
+          where: { id, tenant_id: req.adminUser!.tenant_id, sistema_id: existente.sistema_id, ativo: false, eventos: { none: {} } },
+          data: { sistema_id: sistemaEncontrado?.id ?? null },
+        })
+        if (guarda.count === 0) throw new Error(ERRO_SISTEMA_CONCORRENCIA)
+      }
       if (listaBlocos) {
         const atuais = await tx.blocoJornada.findMany({ where: { jornada_id: id }, include: { etapas: true } })
         const idsBlocosAtuais = new Set(atuais.map(b => b.id))
@@ -543,6 +597,7 @@ export async function atualizar(req: Request, res: Response) {
           ...(segmentar_usuario_tipos !== undefined && { segmentar_usuario_tipos: Array.isArray(segmentar_usuario_tipos) ? segmentar_usuario_tipos : [] }),
           ...(segmentar_estados !== undefined && { segmentar_estados: Array.isArray(segmentar_estados) ? segmentar_estados : [] }),
           ...(segmentar_dominios !== undefined && { segmentar_dominios: parseDominios(segmentar_dominios) }),
+          ...(sistemaEnviado && { sistema_id: sistemaEncontrado?.id ?? null }),
         },
         include: INCLUDE_BLOCOS,
       })
@@ -552,6 +607,9 @@ export async function atualizar(req: Request, res: Response) {
   } catch (err) {
     if (err instanceof Error && (err.message.includes('não pertence') || err.message.includes('não correspond'))) {
       return res.status(400).json({ erro: err.message })
+    }
+    if (err instanceof Error && err.message === ERRO_SISTEMA_CONCORRENCIA) {
+      return res.status(409).json({ erro: 'A jornada mudou (ativada ou com eventos). Recarregue e tente novamente; o sistema só troca com a jornada inativa e sem eventos.' })
     }
     console.error(err)
     res.status(500).json({ erro: 'Erro ao atualizar jornada.' })

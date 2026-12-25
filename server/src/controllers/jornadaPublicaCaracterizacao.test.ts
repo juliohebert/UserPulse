@@ -224,6 +224,7 @@ describe('handlers públicos de Jornada: status, corpo, operações Prisma (orde
 })
 
 const GOLDEN: Record<string, string> = {
-  buscarJornadas: '3208a7f1b73fc538331ae9764168589d556f5240dd63dde6dcef517bf60447a8',
+  // JORNADA-F04: só o `where` de escopo por sistema mudou.
+  buscarJornadas: 'c6db2dbe012bf848d8b437ea2f44fe23801ed1cd5385dfd778713bb9f7fa0903',
   buscarPreviewJornada: '3ffbf14638b2ff2492588814f341896486b76ca95b8fad9e0aabe4af3a45f482',
 }

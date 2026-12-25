@@ -72,7 +72,7 @@ describe('Campanha como etapa de Jornada e preview', () => {
     const helper = FONTE_JORNADA_CONCLUSAO.slice(inicio)
     assert.match(helper, /bloco_id: jornada\.bloco_id/)
     assert.match(helper, /campanha_id: campanhaId/)
-    assert.match(helper, /bloco: \{ jornada_id: jornada\.jornada_id, jornada: \{ tenant_id: tenantId, ativo: true \}/)
+    assert.match(helper, /bloco: \{ jornada_id: jornada\.jornada_id, jornada: \{ tenant_id: tenantId, ativo: true, \.\.\.filtroSistemaJornada\(identificadorEscopo\) \}/)
     assert.match(helper, /upsert\(/)
   })
 

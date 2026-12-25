@@ -8,6 +8,7 @@ import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
 import {
   chaveEventoJornada, contextoEventoJornadaCorresponde, sincronizarConclusoesJornadaEmTransacao,
+  filtroSistemaJornada, referenciaCompativelComSistema, sistemaInformado,
 } from '../../lib/jornadaConclusao'
 
 // Endpoints públicos de Jornada do widget (GET /api/widget/jornadas e /jornadas/preview,
@@ -29,9 +30,9 @@ function campanhaPublicaExecutavel(campanha: {
 }
 
 // ─── Jornadas (Onboarding Guiado) ───────────────────────────────────────────
-// Diferente de campanhas/tours, Jornada não tem sistema/tela/gatilho — é uma
-// central/checklist que o usuário abre manualmente (window.UserPulse.abrirJornadas()),
-// nunca disparada automaticamente. Elegibilidade é só ativo + segmentação.
+// Diferente de campanhas/tours, Jornada não tem tela/gatilho — é uma central/checklist que o usuário abre
+// manualmente (window.UserPulse.abrirJornadas()), nunca disparada automaticamente. Elegibilidade: ativo + segmentação +
+// escopo de Sistema opcional (F04: sistema_id NULL = todos os sistemas; escopada só com o sistema ATIVO informado).
 // Estrutura: Jornada -> BlocoJornada ("Pacote" na UI/widget) -> EtapaJornada.
 
 const TIPOS_EVENTO_JORNADA = [
@@ -43,7 +44,7 @@ const TIPOS_EVENTO_JORNADA = [
 
 export async function buscarJornadas(req: Request, res: Response) {
   try {
-    const { public_key, usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio } = req.query
+    const { public_key, usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema } = req.query
 
     // Antes da Fase 2, esta rota devolvia TODAS as jornadas ativas de TODOS os
     // tenants (Jornada não tem campo "sistema" — nunca teve filtro nenhum de
@@ -52,7 +53,8 @@ export async function buscarJornadas(req: Request, res: Response) {
     if (!resolucao.ok) return res.json([])
 
     const jornadas = await prisma.jornada.findMany({
-      where: { tenant_id: resolucao.tenantId, ativo: true },
+      // F04: sistema informado (ativo, mesmo tenant pela FK) + globais; omitido/desconhecido só devolve globais.
+      where: { tenant_id: resolucao.tenantId, ativo: true, ...filtroSistemaJornada(sistema) },
       orderBy: { criado_em: 'desc' },
       include: {
         blocos: {
@@ -92,8 +94,10 @@ export async function buscarJornadas(req: Request, res: Response) {
       blocos: j.blocos.filter(b => b.ativo).map(b => ({
         ...b,
         etapas: b.etapas.filter(e => {
-          if (e.tipo === 'tour') return Boolean(e.tour && e.tour.passos.length > 0 && e.tour.passos.every(p => p.seletor.trim()))
-          if (e.tipo === 'campanha') return Boolean(e.campanha && campanhaPublicaExecutavel(e.campanha))
+          // F04: em jornada escopada, referência que passou a ser de outro sistema deixa de ser executável.
+          const sistemaJornada = j.sistema_id ? sistemaInformado(sistema) : null
+          if (e.tipo === 'tour') return Boolean(e.tour && referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && e.tour.passos.length > 0 && e.tour.passos.every(p => p.seletor.trim()))
+          if (e.tipo === 'campanha') return Boolean(e.campanha && referenciaCompativelComSistema(sistemaJornada, e.campanha.sistema) && campanhaPublicaExecutavel(e.campanha))
           return e.tipo === 'link' && Boolean(e.url?.trim())
         }),
       })).filter(b => b.etapas.length > 0),
@@ -216,7 +220,8 @@ export async function registrarEventoJornada(req: Request, res: Response) {
     const resolucao = await resolverTenantPublico(public_key)
     if (!resolucao.ok) return res.status(404).json({ erro: 'Jornada não encontrada.' })
 
-    const jornada = await prisma.jornada.findUnique({ where: { id: jornada_id } })
+    // F04: where único estendido com o filtro de sistema (jornada escopada só aceita evento do sistema ativo informado).
+    const jornada = await prisma.jornada.findUnique({ where: { id: jornada_id, ...filtroSistemaJornada(sistema) } })
     if (!jornada || jornada.tenant_id !== resolucao.tenantId || !jornada.ativo) {
       return res.status(404).json({ erro: 'Jornada não encontrada.' })
     }

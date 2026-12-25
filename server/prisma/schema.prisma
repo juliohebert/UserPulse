@@ -276,6 +276,7 @@ model Sistema {
   telas      TelaCatalogo[]
   aparencias AparenciaWidget[]
   conteudosAjuda ConteudoAjuda[]
+  jornadas       Jornada[]
 
   // Alvo da FK composta de ConteudoAjuda (sistema_id, tenant_id): o banco garante que o conteúdo só aponta para sistema
   // do MESMO tenant (mesmo padrão de regua_regras_id_tenant_key).
@@ -1232,10 +1233,14 @@ model Jornada {
   // o mesmo cenário de multi-URL (ex.: QuarkClinic) ainda se aplica: um
   // domínio pode não querer expor a central de ajuda inteira.
   segmentar_dominios          String[] @default([])
+  // JORNADA-F04: NULL = todos os sistemas (legado, inalterado). Preenchido = só aparece/aceita evento para esse Sistema
+  // ATIVO (soft-delete do sistema mantém o vínculo; nunca vira global). FK composta garante o mesmo tenant.
+  sistema_id                  String?
   criado_em                   DateTime @default(now())
   atualizado_em               DateTime @updatedAt
 
   tenant  Tenant          @relation(fields: [tenant_id], references: [id])
+  sistema Sistema?        @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id], onDelete: Restrict, onUpdate: Cascade)
   blocos  BlocoJornada[]
   eventos EventoJornada[]
 

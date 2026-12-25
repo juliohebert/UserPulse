@@ -5,7 +5,7 @@ import { resolverTenantPublico } from '../../lib/tenantGuards'
 import { FREQUENCIAS_TOUR, validarContextoExecucaoTour, chaveEventoTour, contextoEventoTourCorresponde } from '../../lib/tourContracts'
 import { ocultarTenantId } from '../../lib/respostaPublica'
 import { isAlwaysShowUser } from '../../lib/usuarioValidacao'
-import { contextoEventoJornadaCorresponde, sincronizarConclusoesJornadaEmTransacao } from '../../lib/jornadaConclusao'
+import { contextoEventoJornadaCorresponde, filtroSistemaJornada, sincronizarConclusoesJornadaEmTransacao, sistemaEfetivoConclusao } from '../../lib/jornadaConclusao'
 
 // Endpoints públicos de Tour do widget (GET /api/widget/tour e /tours/candidatos,
 // POST /api/widget/tour/evento). Extraídos de controllers/widget.ts na REF-004
@@ -136,7 +136,9 @@ export async function registrarEventoTour(req: Request, res: Response) {
       const etapa = await prisma.etapaJornada.findFirst({
         where: {
           id: String(etapa_id), bloco_id: String(bloco_id), ativo: true,
-          bloco: { jornada_id: String(jornada_id), ativo: true, jornada: { tenant_id: resolucao.tenantId, ativo: true } },
+          // F04: jornada escopada só aceita quando o sistema informado coincide com o do próprio Tour (e o sistema está ativo);
+          // omitido/divergente só alcança jornadas globais (iguais a antes).
+          bloco: { jornada_id: String(jornada_id), ativo: true, jornada: { tenant_id: resolucao.tenantId, ativo: true, ...filtroSistemaJornada(sistemaEfetivoConclusao({ sistemaCampanha: tour.sistema, sistemaInformado: sistema })) } },
         },
       })
       if (!etapa || etapa.tour_id !== tour.id) return res.status(404).json({ erro: 'Contexto de Jornada não encontrado.' })
