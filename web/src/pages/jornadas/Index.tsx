@@ -629,11 +629,14 @@ function JornadaActions({ jornada, navigate, excluindoId, onExcluir, podeEscreve
   podeExcluir: boolean
   size?: 'md' | 'lg'
 }) {
-  if (!podeEscrever && !podeExcluir) return null
   const btnPad = size === 'lg' ? 'p-2' : 'p-1.5'
   const btnCls = `${btnPad} rounded-full text-on-surface-variant hover:bg-surface-container-high transition-colors`
   return (
     <>
+      {/* F05: resultados ficam visíveis a qualquer papel com JORNADAS:VISUALIZAR (a própria listagem já exige). */}
+      <button onClick={() => navigate(`/jornadas/${jornada.id}/resultados`)} title="Ver resultados" aria-label={`Ver resultados de ${jornada.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
+        <span className="material-symbols-outlined text-[18px]">query_stats</span>
+      </button>
       {podeEscrever && (
         <button onClick={() => navigate(`/jornadas/${jornada.id}/editar`)} title="Editar" aria-label={`Editar ${jornada.titulo}`} className={btnCls}>
           <span className="material-symbols-outlined text-[18px]">edit</span>
