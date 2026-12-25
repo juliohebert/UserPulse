@@ -6290,9 +6290,7 @@
     spotlight.style.left = (rect.left - 4) + 'px';
     spotlight.style.width = (rect.width + 8) + 'px';
     spotlight.style.height = (rect.height + 8) + 'px';
-    var pos = calcularPosicaoTooltip(rect, passo.tooltip_posicao || 'auto', 300, tooltipEl.offsetHeight || 200);
-    tooltipEl.style.top = pos.top + 'px';
-    tooltipEl.style.left = pos.left + 'px';
+    tourTooltipAplicar(tooltipEl, calcularPosicaoTooltip(rect, passo.tooltip_posicao || 'auto', 300, tooltipEl.scrollHeight || tooltipEl.offsetHeight || 200));
     return true;
   }
 
@@ -6313,6 +6311,16 @@
       bindInteracao(revalidado, passo);
     }
     var rectNovo = revalidado.getBoundingClientRect();
+    // Uma única recentralização por passo se, após o scroll (possivelmente
+    // ainda em voo), o alvo ficou atrás de header/elemento fixo do host.
+    // 'auto' cancela a animação smooth anterior.
+    if (!tourState.recentrou && tourAlvoObstruidoPeloHost(revalidado, rectNovo, true)) {
+      tourState.recentrou = true;
+      try {
+        revalidado.scrollIntoView({ block: 'center', behavior: 'auto' });
+        rectNovo = revalidado.getBoundingClientRect();
+      } catch (_e) {}
+    }
     // Mesmo elemento e posição/tamanho praticamente iguais ao último render
     // — nada mudou de verdade, então não desenha de novo (evita trabalho à
     // toa e, por consequência, gerar mais mutação de DOM sem necessidade).
@@ -6382,12 +6390,38 @@
   // DOM + input/change/keyup) pra continuar reposicionando se o layout ao
   // redor mudar um pouco depois (ex.: mais campos aparecendo). Scroll/resize
   // continuam cobertos à parte, sem esse limite, por bindTourReposHandlers.
+  // Visível ≠ clicável: o centro do alvo pode estar sob um header/overlay
+  // fixo do host. Ignora nós do próprio widget (overlay do passo anterior) e
+  // aceita o alvo, descendente ou ancestral. Sem elementsFromPoint → não
+  // obstruído (mantém o comportamento só-viewport). Checagem única, sem polling.
+  // somenteFixo: só conta se o obstáculo (ou ancestral) for position
+  // fixed/sticky — evita brigar com modal/overlay intencional do host.
+  function tourAlvoObstruidoPeloHost(el, rect, somenteFixo) {
+    if (typeof document.elementsFromPoint !== 'function') return false;
+    var pilha = document.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    if (!pilha) return false;
+    var meuRoot = tourState.root || document.getElementById(WIDGET_ID);
+    for (var i = 0; i < pilha.length; i++) {
+      var n = pilha[i];
+      if (meuRoot && (n === meuRoot || meuRoot.contains(n))) continue;
+      if (n === el || el.contains(n) || n.contains(el)) return false;
+      if (!somenteFixo) return true;
+      for (var a = n; a && a.nodeType === 1; a = a.parentElement) {
+        var pos = window.getComputedStyle(a).position;
+        if (pos === 'fixed' || pos === 'sticky') return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
   function tourIniciarVigiaPosicionamento(el) {
+    tourState.recentrou = false;
     try {
       var rectAtual = el.getBoundingClientRect();
       var dentroDaViewport = rectAtual.top >= 0 && rectAtual.left >= 0 &&
         rectAtual.bottom <= window.innerHeight && rectAtual.right <= window.innerWidth;
-      if (!dentroDaViewport) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (!dentroDaViewport || tourAlvoObstruidoPeloHost(el, rectAtual)) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     } catch (_e) {}
 
     tourAgendarVigiaCurta();
@@ -6429,9 +6463,16 @@
   // isso, pra nunca deixar o tooltip colado ou cortado na borda da tela.
   var TOUR_TOOLTIP_MARGEM_VIEWPORT = 12;
 
-  function clampPos(pos, w, h) {
-    var vw = window.innerWidth;
-    var vh = window.innerHeight;
+  // Viewport visual (respeita zoom/teclado no mobile) quando disponível.
+  function tourViewportDims() {
+    var vv = window.visualViewport;
+    return {
+      w: Math.min(window.innerWidth, vv && vv.width ? vv.width : window.innerWidth),
+      h: Math.min(window.innerHeight, vv && vv.height ? vv.height : window.innerHeight),
+    };
+  }
+
+  function clampPos(pos, w, h, vw, vh) {
     var m = TOUR_TOOLTIP_MARGEM_VIEWPORT;
     return {
       top: Math.min(Math.max(pos.top, m), Math.max(m, vh - h - m)),
@@ -6439,19 +6480,50 @@
     };
   }
 
+  function tourAreaSobreposta(a, b) {
+    var w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    var h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+
+  // Aplica a geometria calculada ao elemento do tooltip (posição, largura
+  // limitada ao viewport e rolagem interna se o conteúdo não couber).
+  function tourTooltipAplicar(el, pos) {
+    el.style.top = pos.top + 'px';
+    el.style.left = pos.left + 'px';
+    el.style.width = pos.width + 'px';
+    el.style.maxHeight = pos.maxHeight + 'px';
+    el.style.overflowY = 'auto';
+  }
+
   function calcularPosicaoTooltip(rect, posicaoDesejada, tooltipW, tooltipH) {
+    var d = tourViewportDims();
+    return tourPosicaoTooltipCalcular(rect, posicaoDesejada, tooltipW, tooltipH, d.w, d.h);
+  }
+
+  // Regra pura (sem DOM): largura/altura limitadas ao viewport com margem,
+  // posição preferida → alternativas que não cobrem o alvo, clamp X/Y.
+  function tourPosicaoTooltipCalcular(rect, posicaoDesejada, tooltipW, tooltipH, vw, vh) {
     var margin = 16; // distância do tooltip até a borda do elemento (não confundir com a margem de viewport acima)
-    var vw = window.innerWidth;
-    var vh = window.innerHeight;
     var m = TOUR_TOOLTIP_MARGEM_VIEWPORT;
+    tooltipW = Math.max(0, Math.min(tooltipW, vw - 2 * m));
+    var maxHeight = Math.max(0, vh - 2 * m);
+    tooltipH = Math.min(tooltipH, maxHeight);
     var positions = {
       top: { top: rect.top - tooltipH - margin, left: rect.left + rect.width / 2 - tooltipW / 2 },
       bottom: { top: rect.bottom + margin, left: rect.left + rect.width / 2 - tooltipW / 2 },
       left: { top: rect.top + rect.height / 2 - tooltipH / 2, left: rect.left - tooltipW - margin },
       right: { top: rect.top + rect.height / 2 - tooltipH / 2, left: rect.right + margin },
     };
-    function fits(pos) {
-      return pos.top >= m && pos.left >= m && pos.top + tooltipH <= vh - m && pos.left + tooltipW <= vw - m;
+    // Só o eixo principal decide se a posição "cabe": o eixo transversal é
+    // corrigido pelo clamp sem nunca invadir o alvo (ex.: bottom/top em tela
+    // estreita deslocam só em X).
+    function fits(chave, pos) {
+      if (chave === 'top' || chave === 'bottom') return pos.top >= m && pos.top + tooltipH <= vh - m;
+      return pos.left >= m && pos.left + tooltipW <= vw - m;
+    }
+    function resultado(clampada) {
+      return { top: clampada.top, left: clampada.left, width: tooltipW, maxHeight: maxHeight };
     }
     // Ordem de fallback pedida: cada posição preferida tenta primeiro seu
     // "oposto" (mesmo eixo), depois as duas do outro eixo.
@@ -6463,7 +6535,7 @@
     else ordem = ['bottom', 'top', 'right', 'left']; // 'auto'
 
     for (var i = 0; i < ordem.length; i++) {
-      if (fits(positions[ordem[i]])) return clampPos(positions[ordem[i]], tooltipW, tooltipH);
+      if (fits(ordem[i], positions[ordem[i]])) return resultado(clampPos(positions[ordem[i]], tooltipW, tooltipH, vw, vh));
     }
 
     // Nenhuma das 4 posições coube sem cortar (ex.: elemento num canto da
@@ -6471,18 +6543,25 @@
     // clamp que pode empurrar o tooltip longe do elemento, escolhe entre as 4
     // a que exige o MENOR ajuste pra caber — fica o mais próximo possível do
     // elemento em vez de "pular" pra um canto qualquer da tela.
+    // Prioriza cobrir o mínimo possível do alvo (interativo), depois o menor ajuste.
     var melhor = null;
+    var menorSobre = Infinity;
     var menorAjuste = Infinity;
     for (var j = 0; j < ordem.length; j++) {
       var candidata = positions[ordem[j]];
-      var clampada = clampPos(candidata, tooltipW, tooltipH);
+      var clampada = clampPos(candidata, tooltipW, tooltipH, vw, vh);
+      var sobre = tourAreaSobreposta(
+        { top: clampada.top, left: clampada.left, right: clampada.left + tooltipW, bottom: clampada.top + tooltipH },
+        rect
+      );
       var ajuste = Math.abs(clampada.top - candidata.top) + Math.abs(clampada.left - candidata.left);
-      if (ajuste < menorAjuste) {
+      if (sobre < menorSobre || (sobre === menorSobre && ajuste < menorAjuste)) {
+        menorSobre = sobre;
         menorAjuste = ajuste;
         melhor = clampada;
       }
     }
-    return melhor;
+    return resultado(melhor);
   }
 
   // Ações dedicadas (Tentar novamente / Pular este passo / Encerrar tour) em
@@ -6751,7 +6830,7 @@
 
     root.innerHTML = [
       '<div class="up-tour-spotlight" style="top:' + (rect.top - 4) + 'px;left:' + (rect.left - 4) + 'px;width:' + (rect.width + 8) + 'px;height:' + (rect.height + 8) + 'px"></div>',
-      '<div class="up-tour-tooltip" id="up-tour-tooltip-el" style="top:' + pos.top + 'px;left:' + pos.left + 'px">',
+      '<div class="up-tour-tooltip" id="up-tour-tooltip-el" style="top:' + pos.top + 'px;left:' + pos.left + 'px;width:' + pos.width + 'px;max-height:' + pos.maxHeight + 'px;overflow-y:auto">',
       '<button type="button" class="up-tour-close" data-up-tour-skip="true" aria-label="Pular tour">' + icon('close') + '</button>',
       '<p class="up-tour-progress">Passo ' + (tourState.indice + 1) + ' de ' + total + '</p>',
       '<p class="up-tour-title">' + escapeHtml(passo.titulo) + '</p>',
@@ -6775,8 +6854,7 @@
       var realH = tooltipEl.offsetHeight;
       if (Math.abs(realH - tooltipH) > 4) {
         var pos2 = calcularPosicaoTooltip(rect, passo.tooltip_posicao || 'auto', tooltipW, realH);
-        tooltipEl.style.top = pos2.top + 'px';
-        tooltipEl.style.left = pos2.left + 'px';
+        tourTooltipAplicar(tooltipEl, pos2);
       }
     }
   }
@@ -13274,6 +13352,7 @@
   //     produção sem abrir esse atalho — ver
   //     server/src/widgetTourFeedback.test.ts.
   window.UserPulse._internal = {
+    tourPosicaoTooltipCalcular: tourPosicaoTooltipCalcular,
     modoInternoDecidir: modoInternoDecidir,
     modoInternoCaminho: modoInternoCaminho,
     limparArmazenamentoInterno: limparArmazenamentoInterno,
