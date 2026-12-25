@@ -411,13 +411,13 @@ export async function criar(req: Request, res: Response) {
     const bloqueioRecurso = motivoRecursoNaoPermitido(tenant.plano, 'permite_jornadas')
     if (bloqueioRecurso) return res.status(403).json({ erro: bloqueioRecurso })
 
-    const { titulo, descricao, ativo, permitir_refazer, permitir_pacotes_fora_ordem, blocos } = req.body
+    const { titulo, descricao, ativo, permitir_refazer, permitir_pacotes_fora_ordem, feedback_habilitado, blocos } = req.body
     const {
       segmentar_cliente_ids, segmentar_unidade_ids, segmentar_perfis,
       segmentar_usuario_tipos, segmentar_estados, segmentar_dominios,
     } = req.body
 
-    const erroBooleanos = validarBooleanosEstritos(req.body, ['ativo', 'permitir_refazer', 'permitir_pacotes_fora_ordem'])
+    const erroBooleanos = validarBooleanosEstritos(req.body, ['ativo', 'permitir_refazer', 'permitir_pacotes_fora_ordem', 'feedback_habilitado'])
     if (erroBooleanos) return res.status(400).json({ erro: erroBooleanos })
 
     if (!titulo?.trim()) {
@@ -461,6 +461,7 @@ export async function criar(req: Request, res: Response) {
         ativo: ativoBool,
         permitir_refazer: permitir_refazer !== undefined ? permitir_refazer : false,
         permitir_pacotes_fora_ordem: permitir_pacotes_fora_ordem !== undefined ? permitir_pacotes_fora_ordem : true,
+        feedback_habilitado: feedback_habilitado === true,
         segmentar_cliente_ids: Array.isArray(segmentar_cliente_ids) ? segmentar_cliente_ids : [],
         segmentar_unidade_ids: Array.isArray(segmentar_unidade_ids) ? segmentar_unidade_ids : [],
         segmentar_perfis: Array.isArray(segmentar_perfis) ? segmentar_perfis : [],
@@ -540,13 +541,13 @@ export async function atualizar(req: Request, res: Response) {
     const existente = await prisma.jornada.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id } })
     if (!existente) return res.status(404).json({ erro: 'Jornada não encontrada.' })
 
-    const { titulo, descricao, ativo, permitir_refazer, permitir_pacotes_fora_ordem, blocos } = req.body
+    const { titulo, descricao, ativo, permitir_refazer, permitir_pacotes_fora_ordem, feedback_habilitado, blocos } = req.body
     const {
       segmentar_cliente_ids, segmentar_unidade_ids, segmentar_perfis,
       segmentar_usuario_tipos, segmentar_estados, segmentar_dominios,
     } = req.body
 
-    const erroBooleanos = validarBooleanosEstritos(req.body, ['ativo', 'permitir_refazer', 'permitir_pacotes_fora_ordem'])
+    const erroBooleanos = validarBooleanosEstritos(req.body, ['ativo', 'permitir_refazer', 'permitir_pacotes_fora_ordem', 'feedback_habilitado'])
     if (erroBooleanos) return res.status(400).json({ erro: erroBooleanos })
 
     if (titulo !== undefined && !titulo?.trim()) {
@@ -674,6 +675,7 @@ export async function atualizar(req: Request, res: Response) {
           ...(ativo !== undefined && { ativo }),
           ...(permitir_refazer !== undefined && { permitir_refazer }),
           ...(permitir_pacotes_fora_ordem !== undefined && { permitir_pacotes_fora_ordem }),
+          ...(feedback_habilitado !== undefined && { feedback_habilitado }),
           ...(segmentar_cliente_ids !== undefined && { segmentar_cliente_ids: Array.isArray(segmentar_cliente_ids) ? segmentar_cliente_ids : [] }),
           ...(segmentar_unidade_ids !== undefined && { segmentar_unidade_ids: Array.isArray(segmentar_unidade_ids) ? segmentar_unidade_ids : [] }),
           ...(segmentar_perfis !== undefined && { segmentar_perfis: Array.isArray(segmentar_perfis) ? segmentar_perfis : [] }),

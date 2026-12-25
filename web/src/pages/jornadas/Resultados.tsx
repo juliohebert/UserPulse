@@ -83,6 +83,28 @@ export function JornadaResultados() {
                 </div>
               )}
 
+              {/* Servidor antigo (rollback) não envia `feedback`: o bloco simplesmente não aparece. */}
+              {dados.feedback && (
+                <div className="rounded-2xl border border-outline-variant/30">
+                  <div className="px-4 py-3 border-b border-outline-variant/30">
+                    <h4 className="text-title-md font-bold text-on-surface">Avaliações ao concluir</h4>
+                    <p className="text-label-md text-on-surface-variant">Opcional para o usuário; uma resposta por usuário, sem texto livre.</p>
+                  </div>
+                  {dados.feedback.total === 0 ? (
+                    <p className="p-4 text-body-md text-on-surface-variant">
+                      {dados.feedback.habilitado ? 'Ainda não há avaliações para esta jornada.' : 'A avaliação está desligada nesta jornada e ainda não há respostas. Ative em “Pedir avaliação ao concluir” no editor.'}
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-4 p-4 min-[420px]:grid-cols-2 lg:grid-cols-4">
+                      <Kpi icon="reviews" label="Avaliações" value={fmt(dados.feedback.total)} sub={dados.feedback.habilitado ? undefined : 'Coleta desligada hoje'} />
+                      {dados.feedback.por_valor.map(item => (
+                        <Kpi key={item.valor} icon={item.valor === 'nao_ajudou' ? 'sentiment_dissatisfied' : item.valor === 'ajudou' ? 'sentiment_satisfied' : 'sentiment_very_satisfied'} label={item.rotulo} value={fmt(item.total)} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="rounded-2xl border border-outline-variant/30">
                 <div className="px-4 py-3 border-b border-outline-variant/30">
                   <h4 className="text-title-md font-bold text-on-surface">Por pacote</h4>

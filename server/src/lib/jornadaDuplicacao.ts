@@ -38,6 +38,7 @@ export interface JornadaOriginal {
   descricao: string | null
   permitir_refazer: boolean
   permitir_pacotes_fora_ordem: boolean
+  feedback_habilitado: boolean
   segmentar_cliente_ids: string[]
   segmentar_unidade_ids: string[]
   segmentar_perfis: string[]
@@ -81,6 +82,7 @@ export function dadosJornadaCopia(original: JornadaOriginal, tenantId: string, s
     ativo: false as const, // SEMPRE inativa: ativar é decisão explícita (limite, referências executáveis e bloqueios do tenant)
     permitir_refazer: original.permitir_refazer,
     permitir_pacotes_fora_ordem: original.permitir_pacotes_fora_ordem,
+    feedback_habilitado: original.feedback_habilitado, // só a configuração; respostas (EventoJornada) nunca são copiadas
     segmentar_cliente_ids: [...original.segmentar_cliente_ids],
     segmentar_unidade_ids: [...original.segmentar_unidade_ids],
     segmentar_perfis: [...original.segmentar_perfis],

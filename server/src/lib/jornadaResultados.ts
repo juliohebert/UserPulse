@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import prisma from './prisma'
+import { TIPO_FEEDBACK_JORNADA, resumirFeedbackJornada, type ResumoFeedbackJornada } from './jornadaFeedback'
 
 // JORNADA-F05 — resultados acumulados por Jornada (sem filtro de período). Só contagens de usuários DISTINTOS
 // (usuario_id), nunca a lista de usuários/contexto. "Ainda não concluíram" = iniciaram e não concluíram
@@ -44,6 +45,9 @@ export interface ResultadosJornada {
   // Eventos de pacotes que já foram excluídos (bloco_id nulo no histórico): preservados, sem título.
   pacotes_removidos: { iniciaram: number, concluiram: number, iniciaram_e_concluiram: number, ainda_nao_concluiram: number } | null
 }
+
+// E04: avaliação opcional ao concluir; fora do funil. `habilitado` informa se a coleta está ligada hoje (histórico fica visível).
+export interface ResultadosJornadaComFeedback extends ResultadosJornada { feedback: { habilitado: boolean } & ResumoFeedbackJornada }
 
 /** Taxa em % (1 casa) = quem iniciou E concluiu / quem iniciou; null se ninguém iniciou. */
 export function taxaConclusao(iniciaramEConcluiram: number, iniciaram: number): number | null {
@@ -100,14 +104,14 @@ const num = (v: unknown) => Number(v ?? 0)
  * Retorna null se a jornada não existir NESTE tenant. As agregações também reaplicam o tenant via join em `jornadas`.
  * Usa o índice existente eventos_jornada(jornada_id).
  */
-export async function buscarResultadosJornada(tenantId: string, jornadaId: string): Promise<ResultadosJornada | null> {
+export async function buscarResultadosJornada(tenantId: string, jornadaId: string): Promise<ResultadosJornadaComFeedback | null> {
   const jornada = await prisma.jornada.findFirst({
     where: { id: jornadaId, tenant_id: tenantId },
-    select: { id: true, titulo: true, ativo: true, blocos: { select: { id: true, titulo: true, ordem: true, ativo: true } } },
+    select: { id: true, titulo: true, ativo: true, feedback_habilitado: true, blocos: { select: { id: true, titulo: true, ordem: true, ativo: true } } },
   })
   if (!jornada) return null
 
-  const [geral, porBloco] = await Promise.all([
+  const [geral, porBloco, porFeedback] = await Promise.all([
     prisma.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
       WITH u AS (
         SELECT e.usuario_id,
@@ -144,10 +148,17 @@ export async function buscarResultadosJornada(tenantId: string, jornadaId: strin
              COUNT(*) FILTER (WHERE concluido) AS concluiram,
              COUNT(*) FILTER (WHERE iniciado AND concluido) AS iniciaram_e_concluiram
       FROM u GROUP BY bloco_id`),
+    // E04: uma consulta fixa (distribuição por valor, sem usuário/contexto bruto). Tipo próprio, então não altera o funil acima.
+    prisma.$queryRaw<Array<Record<string, unknown>>>(Prisma.sql`
+      SELECT e.contexto->>'feedback_valor' AS valor, COUNT(*) AS total
+      FROM eventos_jornada e
+      JOIN jornadas j ON j.id = e.jornada_id
+      WHERE e.jornada_id = ${jornada.id} AND j.tenant_id = ${tenantId} AND e.tipo_evento = ${TIPO_FEEDBACK_JORNADA}
+      GROUP BY 1`),
   ])
 
   const g = geral[0]
-  return montarResultadosJornada(
+  const base = montarResultadosJornada(
     g ? {
       abriram: num(g.abriram), iniciaram: num(g.iniciaram), concluiram: num(g.concluiram),
       iniciaram_e_concluiram: num(g.iniciaram_e_concluiram), concluiram_sem_inicio: num(g.concluiram_sem_inicio),
@@ -159,4 +170,6 @@ export async function buscarResultadosJornada(tenantId: string, jornadaId: strin
     jornada.blocos,
     { id: jornada.id, titulo: jornada.titulo, ativo: jornada.ativo },
   )
+  const feedback = resumirFeedbackJornada(porFeedback.map(l => ({ valor: l.valor, total: num(l.total) })))
+  return { ...base, feedback: { habilitado: jornada.feedback_habilitado, ...feedback } }
 }

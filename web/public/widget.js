@@ -1636,6 +1636,10 @@
       '.up-jorn-jornada + .up-jorn-jornada{margin-top:18px;padding-top:18px;border-top:1px solid #e0e2ef}',
       '.up-jorn-jornada-concluida{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12px;font-weight:800;color:#006947}',
       '.up-jorn-jornada-concluida svg{width:14px;height:14px;fill:currentColor}',
+      '.up-jorn-feedback{margin:0 0 12px}',
+      '.up-jorn-feedback-texto{margin:0 0 6px;font-size:12px;font-weight:700;color:#424754}',
+      '.up-jorn-feedback-opcoes{display:flex;gap:8px}',
+      '.up-jorn-feedback-opcoes .up-tour-feedback-btn:disabled{opacity:.5;cursor:default;transform:none}',
       '.up-jorn-pacotes{display:flex;flex-direction:column;gap:8px}',
       '.up-jorn-pacote{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px;border:1px solid #e0e2ef;border-radius:12px;background:#fff;cursor:pointer;text-align:left;width:100%;font-family:inherit;transition:border-color .15s ease,background .15s ease}',
       '.up-jorn-pacote:hover{border-color:#0058be;background:#f6f9ff}',
@@ -12075,6 +12079,85 @@
     );
   }
 
+  // E04: avaliação opcional da Jornada, no próprio card (sem popup, não bloqueia nada). Só existe `jornada.feedback` quando
+  // o servidor devolveu o sinal autoritativo (opt-in + usuário identificado) ou confirmou a conclusão nesta sessão; o
+  // preview (modo teste) nunca mostra nem envia. Mesmos 3 valores/emojis do feedback de tour.
+  function renderJornadaFeedbackHtml(jornada) {
+    var fb = jornada.feedback;
+    if (!fb || jornadaState.modoTeste) return '';
+    if (fb.valor || fb.respondida) {
+      return '<div class="up-jorn-feedback"><p class="up-jorn-feedback-texto">Obrigado pela avaliação!</p></div>';
+    }
+    if (!fb.pode_avaliar) return '';
+    var dis = fb.enviando ? ' disabled' : '';
+    var erroHtml = fb.erro ? '<p class="up-jorn-feedback-texto" role="alert" style="color:#ba1a1a">' + escapeHtml(fb.erro) + '</p>' : '';
+    var attrs = ' data-up-jorn-jornada="' + escapeHtml(jornada.id) + '"' + dis;
+    return (
+      '<div class="up-jorn-feedback">' +
+        '<p class="up-jorn-feedback-texto">Essa jornada foi útil pra você?</p>' +
+        '<div class="up-jorn-feedback-opcoes">' +
+          '<button type="button" class="up-tour-feedback-btn" data-up-jorn-feedback="nao_ajudou" aria-label="Não ajudou"' + attrs + '>😕</button>' +
+          '<button type="button" class="up-tour-feedback-btn" data-up-jorn-feedback="ajudou" aria-label="Ajudou"' + attrs + '>🙂</button>' +
+          '<button type="button" class="up-tour-feedback-btn" data-up-jorn-feedback="muito_util" aria-label="Muito útil"' + attrs + '>🤩</button>' +
+        '</div>' + erroHtml +
+      '</div>'
+    );
+  }
+
+  function enviarFeedbackJornada(jornadaId, valor) {
+    var config = state.config;
+    var jornada = jornadaEncontrar(jornadaId);
+    if (!config || !jornada || jornadaState.modoTeste || !config.usuario_id) return;
+    var fb = jornada.feedback;
+    if (!fb || !fb.pode_avaliar || fb.enviando || ['nao_ajudou', 'ajudou', 'muito_util'].indexOf(valor) === -1) return;
+    fb.enviando = true;
+    fb.erro = '';
+    renderJornadaPainel();
+    var usuarioCapturado = config.usuario_id;
+    var publicKeyCapturada = config.public_key;
+    // Resposta tardia só vale se ainda é o mesmo usuário/contexto e a mesma jornada carregada (um novo init/refetch
+    // troca o objeto): nunca re-renderiza nem grava estado de outra identidade.
+    var aindaValido = function () {
+      return state.config && state.config.usuario_id === usuarioCapturado && state.config.public_key === publicKeyCapturada && jornadaEncontrar(jornadaId) === jornada;
+    };
+    var falhar = function () {
+      if (!aindaValido()) return;
+      fb.enviando = false;
+      fb.erro = 'Não foi possível enviar sua avaliação. Tente novamente.';
+      renderJornadaPainel();
+    };
+    // Sem chave de idempotência/execução/contexto do host: o servidor deriva a chave e só aceita { feedback_valor }.
+    fetch(apiUrl('/api/widget/jornada/evento'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        public_key: publicKeyCapturada || undefined,
+        jornada_id: jornadaId,
+        tipo_evento: 'feedback_jornada',
+        usuario_id: usuarioCapturado,
+        sistema: config.sistema || undefined,
+        contexto: { feedback_valor: valor },
+      }),
+    }).then(function (response) {
+      return response.json().catch(function () { return null; }).then(function (dados) {
+        if (!aindaValido()) return;
+        var valoresOk = ['nao_ajudou', 'ajudou', 'muito_util'];
+        if (response.ok) {
+          jornada.feedback = { pode_avaliar: false, valor: valor, respondida: true }; // 201 (novo) ou 200 (repetida igual)
+        } else if (response.status === 409 && dados && dados.codigo === 'feedback_ja_registrado') {
+          // Já havia voto: mostra o valor autoritativo anterior (se válido) e não reoferece.
+          jornada.feedback = { pode_avaliar: false, valor: valoresOk.indexOf(dados.feedback_valor) !== -1 ? dados.feedback_valor : null, respondida: true };
+        } else if (response.status === 409 && dados && dados.codigo === 'jornada_nao_concluida') {
+          jornada.feedback = { pode_avaliar: false, valor: null }; // conclusão não confirmada: some a oferta, sem agradecer
+        } else {
+          fb.enviando = false;
+          fb.erro = 'Não foi possível enviar sua avaliação. Tente novamente.';
+        }
+        renderJornadaPainel();
+      });
+    }).catch(falhar);
+  }
+
   function renderJornadaCardHtml(jornada) {
     var blocos = jornada.blocos || [];
     var progresso = jornada.progresso || { concluida: false, blocos_concluidos: 0, blocos_total: blocos.length };
@@ -12088,6 +12171,7 @@
         (progresso.concluida
           ? '<p class="up-jorn-jornada-concluida">' + icon('check') + ' Jornada concluída</p>'
           : '<p class="up-jorn-progresso-texto" style="margin-bottom:8px">' + progresso.blocos_concluidos + ' de ' + progresso.blocos_total + ' pacotes concluídos</p>') +
+        renderJornadaFeedbackHtml(jornada) +
         '<div class="up-jorn-pacotes">' + pacotesHtml + '</div>' +
       '</div>'
     );
@@ -12484,8 +12568,9 @@
     if (primeiraConclusao && bloco.progresso) {
       bloco.progresso.etapas_concluidas = Math.min(bloco.progresso.etapas_concluidas + 1, bloco.progresso.etapas_total);
     }
-    renderJornadaPainel();
+    // Estado autoritativo (pacote/jornada concluídos, sinal de avaliação) ANTES de renderizar: uma única renderização.
     jornadaChecarConclusaoBloco(jornada, bloco, respostaAutoritativa);
+    renderJornadaPainel();
   }
 
   // Bloco (Pacote) concluído: todas as suas etapas obrigatórias concluídas.
@@ -12506,6 +12591,15 @@
     if (respostaAutoritativa && respostaAutoritativa.jornada_concluida) {
       jornada._concluidaRegistrada = true;
       if (jornada.progresso) jornada.progresso.concluida = true;
+      // E04: a resposta autoritativa confirma que o servidor gravou jornada_concluida → libera a avaliação opcional
+      // (só jornadas com opt-in, usuário identificado e fora do preview).
+      // O GET já traz { pode_avaliar:false, valor:null } antes da conclusão: atualiza o sinal mesmo com o objeto existente,
+      // mas nunca reoferece quem já votou (valor/respondida).
+      if (jornada.feedback_habilitado === true && !jornadaState.modoTeste && state.config && state.config.usuario_id) {
+        var fbAtual = jornada.feedback;
+        if (!fbAtual) jornada.feedback = { pode_avaliar: true, valor: null };
+        else if (!fbAtual.valor && !fbAtual.respondida) fbAtual.pode_avaliar = true;
+      }
     }
   }
 
@@ -12520,6 +12614,12 @@
     if (e.target.closest('[data-up-central-retry]')) {
       var catRetry = centralAbas.cat[centralAbas.aba];
       if (catRetry && catRetry.estado === 'erro') centralCarregarCatalogo(centralAbas.aba, catRetry.alvo.cursor, catRetry.alvo.indice);
+      return;
+    }
+
+    var feedbackJornada = e.target.closest('[data-up-jorn-feedback]');
+    if (feedbackJornada) {
+      if (!feedbackJornada.disabled) enviarFeedbackJornada(feedbackJornada.getAttribute('data-up-jorn-jornada'), feedbackJornada.getAttribute('data-up-jorn-feedback'));
       return;
     }
 
