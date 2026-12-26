@@ -4,6 +4,7 @@ import { get, del, post, put } from '../../services/api'
 import type { Campanha, StatusCampanha } from '../../types'
 import { getStatus, rotaEditarCampanha } from '../../utils/campanha'
 import { useAuth } from '../../hooks/useAuth'
+import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { TypeBadge } from '../../components/ui/TypeBadge'
@@ -28,6 +29,15 @@ type ColumnKey = SortKey | 'acoes'
 type FiltroStatus = 'todas' | StatusCampanha
 type FiltroRespostas = 'todas' | 'com' | 'sem'
 const FILTRO_STATUS_PADRAO: FiltroStatus = 'ativa'
+const LISTA_PADRAO = {
+  busca: '',
+  status: FILTRO_STATUS_PADRAO as FiltroStatus,
+  tipo: '',
+  sistema: '',
+  respostas: 'todas' as FiltroRespostas,
+  sort: null as { key: SortKey; direction: SortDirection } | null,
+  page: 1,
+}
 
 const TIPOS = ['comunicado', 'melhoria', 'pesquisa']
 const STATUS_FILTRO: Array<{ value: FiltroStatus; label: string }> = [
@@ -140,7 +150,7 @@ function CampanhaCard({
   status: StatusCampanha
   active: boolean
   duplicating: boolean
-  navigate: ReturnType<typeof useNavigate>
+  navigate: (to: string) => void
   onOpen: (c: Campanha) => void
   onDuplicar: (c: Campanha) => void
   onInativar: (id: string) => void
@@ -276,7 +286,14 @@ export function CampanhasIndex() {
   const [campanhas, setCampanhas] = useState<Campanha[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [page, setPage] = useState(1)
+  const [lista, atualizarLista, origem] = useMemoriaLista(LISTA_PADRAO)
+  const { busca: buscaNome, status: filtroStatus, tipo: filtroTipo, sistema: filtroSistema, respostas: filtroRespostas, sort, page } = lista
+  const setPage = (page: number) => atualizarLista({ page })
+  const setBuscaNome = (busca: string) => atualizarLista({ busca })
+  const setFiltroStatus = (status: FiltroStatus) => atualizarLista({ status })
+  const setFiltroTipo = (tipo: string) => atualizarLista({ tipo })
+  const setFiltroSistema = (sistema: string) => atualizarLista({ sistema })
+  const setFiltroRespostas = (respostas: FiltroRespostas) => atualizarLista({ respostas })
 
   const [quickView, setQuickView] = useState<Campanha | null>(null)
   const [campanhaInativar, setCampanhaInativar] = useState<Campanha | null>(null)
@@ -287,20 +304,16 @@ export function CampanhasIndex() {
   const [encerrandoId, setEncerrandoId] = useState<string | null>(null)
   const [erroEncerramento, setErroEncerramento] = useState<string | null>(null)
   const [reordenarAberto, setReordenarAberto] = useState(false)
-  const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection } | null>(null)
   const [buscaAberta, setBuscaAberta] = useState(false)
-  const [buscaNome, setBuscaNome] = useState('')
   const [colunasAberto, setColunasAberto] = useState(false)
   const [colunasVisiveis, setColunasVisiveis] = useState(COLUNAS_INICIAIS)
   const [filtrosAberto, setFiltrosAberto] = useState(false)
-  const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>(FILTRO_STATUS_PADRAO)
-  const [filtroTipo, setFiltroTipo] = useState('')
-  const [filtroSistema, setFiltroSistema] = useState('')
-  const [filtroRespostas, setFiltroRespostas] = useState<FiltroRespostas>('todas')
   const colunasRef = useRef<HTMLDivElement | null>(null)
   const filtrosRef = useRef<HTMLDivElement | null>(null)
 
   const navigate = useNavigate()
+  // Toda saída da listagem leva a referência dela, para o cadastro poder voltar ao mesmo estado.
+  const abrir = (to: string) => navigate(to, origem)
 
   const load = () => {
     setLoading(true)
@@ -367,7 +380,11 @@ export function CampanhasIndex() {
   const campanhasOrdenadas = sort
     ? [...campanhasFiltradas].sort((a, b) => compararCampanhas(a, b, sort.key, sort.direction))
     : campanhasFiltradas
-  const paginated = campanhasOrdenadas.slice((page - 1) * PER_PAGE, page * PER_PAGE)
+  // Página além do fim (item desativado, lista menor no retorno): corrige só depois de carregar com sucesso.
+  const ultimaPagina = Math.max(1, Math.ceil(campanhasFiltradas.length / PER_PAGE))
+  const pagina = !loading && !error ? Math.min(page, ultimaPagina) : page
+  useEffect(() => { if (pagina !== page) setPage(pagina) }, [pagina, page])
+  const paginated = campanhasOrdenadas.slice((pagina - 1) * PER_PAGE, pagina * PER_PAGE)
   const totalRespostas = campanhas.reduce((total, c) => total + (c._count?.feedbacks ?? 0), 0)
   const mediaRespostas = campanhas.length > 0 ? totalRespostas / campanhas.length : 0
   const totalAtivas = campanhas.filter(c => getStatus(c) === 'ativa').length
@@ -385,11 +402,7 @@ export function CampanhasIndex() {
   ].filter(Boolean).length
 
   const ordenarPor = (key: SortKey) => {
-    setSort(prev => {
-      if (prev?.key === key) return { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
-      return { key, direction: 'asc' }
-    })
-    setPage(1)
+    atualizarLista({ sort: { key, direction: sort?.key === key && sort.direction === 'asc' ? 'desc' : 'asc' }, page: 1 })
   }
 
   const abrirBusca = () => {
@@ -426,7 +439,7 @@ export function CampanhasIndex() {
     try {
       const copia = await post<Campanha>(`/campanhas/${c.id}/duplicar`, {})
       setCampanhas(prev => [{ ...copia, _count: copia._count ?? { feedbacks: 0 } }, ...prev])
-      navigate(rotaEditarCampanha(copia))
+      abrir(rotaEditarCampanha(copia))
     } catch (e) {
       alert(e instanceof Error ? e.message : 'Não foi possível duplicar a campanha. Tente novamente.')
     } finally {
@@ -527,7 +540,7 @@ export function CampanhasIndex() {
               // editar/desativar/excluir campanhas existentes — só a
               // criação de uma nova é impedida aqui.
               if (limiteCampanhas.atingido) { alert(limiteCampanhas.mensagem!); return }
-              navigate('/campanhas/nova')
+              abrir('/campanhas/nova')
             },
           } : undefined}
         />
@@ -574,14 +587,15 @@ export function CampanhasIndex() {
                   </button>
                 </div>
               ) : buscaNome ? (
-                <button
-                  type="button"
-                  onClick={abrirBusca}
-                  className="inline-flex h-9 max-w-[260px] items-center gap-2 rounded-xl border border-outline-variant bg-surface-bright px-3 text-label-md font-bold text-on-surface transition-colors hover:border-primary/50 hover:text-primary"
-                >
-                  <span className="material-symbols-outlined text-[18px]">search</span>
-                  <span className="truncate">{buscaNome}</span>
-                </button>
+                <div className="inline-flex h-9 max-w-[260px] items-center rounded-xl border border-outline-variant bg-surface-bright pr-1 text-label-md font-bold text-on-surface">
+                  <button type="button" onClick={abrirBusca} className="flex h-full min-w-0 items-center gap-2 pl-3 pr-2 transition-colors hover:text-primary">
+                    <span className="material-symbols-outlined text-[18px]">search</span>
+                    <span className="truncate">{buscaNome}</span>
+                  </button>
+                  <button type="button" onClick={limparBusca} aria-label="Limpar busca" className="shrink-0 rounded-lg p-1 text-outline transition-colors hover:text-on-surface">
+                    <span className="material-symbols-outlined text-[18px]">close</span>
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -727,11 +741,22 @@ export function CampanhasIndex() {
             <EmptyState
               icon="campaign"
               title={campanhas.length === 0 ? 'Nenhuma campanha ainda' : 'Nenhuma campanha encontrada'}
-              description={campanhas.length === 0 ? 'Crie sua primeira campanha para começar.' : 'Ajuste a busca para ver outras campanhas.'}
+              description={campanhas.length === 0
+                ? 'Crie sua primeira campanha para começar.'
+                : totalFiltrosAtivos === 0
+                  ? 'Ajuste a busca para ver outras campanhas.'
+                  : termoBusca
+                    ? 'Ajuste a busca ou limpe os filtros para ver outras campanhas.'
+                    : 'Limpe os filtros para ver outras campanhas.'}
               action={
+                campanhas.length > 0 && totalFiltrosAtivos > 0 ? (
+                  <Button onClick={limparFiltros} variant="ghost" size="md">
+                    Limpar filtros
+                  </Button>
+                ) :
                 campanhas.length === 0 && podeEscrever ? (
                   <Button
-                    onClick={() => navigate('/campanhas/nova')}
+                    onClick={() => abrir('/campanhas/nova')}
                     variant="gradient"
                     size="md"
                   >
@@ -870,7 +895,7 @@ export function CampanhasIndex() {
                               <div className="flex items-center justify-end gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
                               <TooltipIconButton
                                 label="Prévia e teste de elegibilidade"
-                                onClick={() => navigate(`/campanhas/${c.id}/preview`)}
+                                onClick={() => abrir(`/campanhas/${c.id}/preview`)}
                                 ariaLabel={`Abrir prévia e teste de elegibilidade de ${c.nome_interno}`}
                                 className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary-fixed rounded-full transition-all"
                               >
@@ -878,7 +903,7 @@ export function CampanhasIndex() {
                               </TooltipIconButton>
                               <TooltipIconButton
                                 label="Ver dashboard"
-                                onClick={() => navigate(`/campanhas/${c.id}/dashboard`)}
+                                onClick={() => abrir(`/campanhas/${c.id}/dashboard`)}
                                 ariaLabel={`Abrir dashboard de ${c.nome_interno}`}
                                 className="p-2 text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed rounded-full transition-all"
                               >
@@ -887,7 +912,7 @@ export function CampanhasIndex() {
                               {podeEscrever && (
                                 <TooltipIconButton
                                   label="Editar"
-                                  onClick={() => navigate(rotaEditarCampanha(c))}
+                                  onClick={() => abrir(rotaEditarCampanha(c))}
                                   ariaLabel={`Editar ${c.nome_interno}`}
                                   className="p-2 text-on-surface-variant hover:text-primary hover:bg-surface-container-high rounded-full transition-all"
                                 >
@@ -969,7 +994,7 @@ export function CampanhasIndex() {
                     status={status}
                     active={quickView?.id === c.id}
                     duplicating={duplicandoId === c.id}
-                    navigate={navigate}
+                    navigate={abrir}
                     onOpen={setQuickView}
                     onDuplicar={duplicarCampanha}
                     onInativar={solicitarInativacao}
@@ -981,7 +1006,7 @@ export function CampanhasIndex() {
               })}
             </div>
 
-              <Pagination page={page} total={campanhasFiltradas.length} perPage={PER_PAGE} onChange={setPage} />
+              <Pagination page={pagina} total={campanhasFiltradas.length} perPage={PER_PAGE} onChange={setPage} />
             </>
           )}
         </div>
@@ -991,6 +1016,7 @@ export function CampanhasIndex() {
       {quickView && (
         <CampanhaQuickView
           campanha={quickView}
+          onAbrir={abrir}
           onClose={() => setQuickView(null)}
         />
       )}

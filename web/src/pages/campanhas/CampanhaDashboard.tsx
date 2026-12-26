@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, useParams } from 'react-router-dom'
 import { get, getBlob } from '../../services/api'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import type { AvaliacaoDestaqueItem, DashboardData, DesempenhoConteudoItem, DesempenhoDestaqueItem, EventoCampanha, EvolucaoNps, EvolucaoNpsGranularidade, EvolucaoNpsPonto, Feedback, NpsPorPerfilItem } from '../../types'
 import { formatDateTime, getStatus, rotaEditarCampanha } from '../../utils/campanha'
 import { TypeBadge } from '../../components/ui/TypeBadge'
@@ -215,6 +216,7 @@ function getCellValue(f: Feedback, colId: string): string {
 export function CampanhaDashboard() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -660,7 +662,7 @@ export function CampanhaDashboard() {
       <div className="mx-auto mb-6 flex max-w-[1480px] flex-col justify-between gap-5 sm:flex-row sm:items-start">
         <div className="min-w-0">
           <nav className="mb-2.5 flex gap-2 text-[12px] font-bold text-[#98a2b3]">
-            <button onClick={() => navigate('/campanhas')} className="hover:text-primary transition-colors">Campanhas</button>
+            <button onClick={() => navigate('/campanhas', retornoLista)} className="hover:text-primary transition-colors">Campanhas</button>
             <span>/</span>
             <span className="text-on-surface">Dashboard</span>
           </nav>
@@ -677,14 +679,14 @@ export function CampanhaDashboard() {
         </div>
         <div className="flex shrink-0 flex-wrap gap-2.5">
           <button
-            onClick={() => navigate(`/campanhas/${id}/preview`)}
+            onClick={() => navigate(`/campanhas/${id}/preview`, retornoLista)}
             className="flex h-[42px] items-center gap-2 rounded-xl border border-[#e7ebf2] bg-white px-4 text-[13px] font-bold text-[#344054] shadow-sm transition-colors hover:border-primary/40"
           >
             <span className="material-symbols-outlined text-[18px]">visibility</span>
             Preview
           </button>
           <button
-            onClick={() => navigate(data ? rotaEditarCampanha(data.campanha) : `/campanhas/${id}/editar`)}
+            onClick={() => navigate(data ? rotaEditarCampanha(data.campanha) : `/campanhas/${id}/editar`, retornoLista)}
             className="flex h-[42px] items-center gap-2 rounded-xl border border-primary bg-primary px-[18px] text-[13px] font-bold text-white shadow-sm transition-opacity hover:opacity-90"
           >
             <span className="material-symbols-outlined text-[18px]">edit</span>

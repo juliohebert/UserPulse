@@ -1,4 +1,3 @@
-import { useNavigate } from 'react-router-dom'
 import type { Campanha } from '../../types'
 import { getStatus, formatDate, rotaEditarCampanha } from '../../utils/campanha'
 import { TypeBadge } from '../../components/ui/TypeBadge'
@@ -12,10 +11,10 @@ import { FORMATO_DESTAQUE_ELEMENTO } from './campanhaForm.utils'
 interface Props {
   campanha: Campanha
   onClose: () => void
+  onAbrir: (to: string) => void
 }
 
-export function CampanhaQuickView({ campanha, onClose }: Props) {
-  const navigate = useNavigate()
+export function CampanhaQuickView({ campanha, onClose, onAbrir }: Props) {
   const { user } = useAuth()
   const podeEscrever = podeGerenciarModulo(user, 'CAMPANHAS')
   const status = getStatus(campanha)
@@ -40,7 +39,7 @@ export function CampanhaQuickView({ campanha, onClose }: Props) {
           <div className="flex items-center gap-1 shrink-0">
             {podeEscrever && (
               <button
-                onClick={() => navigate(rotaEditarCampanha(campanha))}
+                onClick={() => onAbrir(rotaEditarCampanha(campanha))}
                 title="Editar"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-outline-variant text-label-md text-on-surface-variant hover:bg-surface-container-high transition-colors"
               >
@@ -49,7 +48,7 @@ export function CampanhaQuickView({ campanha, onClose }: Props) {
               </button>
             )}
             <button
-              onClick={() => navigate(`/campanhas/${campanha.id}/preview`)}
+              onClick={() => onAbrir(`/campanhas/${campanha.id}/preview`)}
               title="Prévia e teste de elegibilidade"
               aria-label="Prévia e teste de elegibilidade"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary text-label-md font-bold hover:opacity-90 transition-opacity"
@@ -175,7 +174,7 @@ export function CampanhaQuickView({ campanha, onClose }: Props) {
                   </span>
                   {feedbackCount > 0 && (
                     <button
-                      onClick={() => navigate(`/campanhas/${campanha.id}/dashboard`)}
+                      onClick={() => onAbrir(`/campanhas/${campanha.id}/dashboard`)}
                       className="text-label-md text-primary hover:underline ml-1"
                     >
                       Ver dashboard →

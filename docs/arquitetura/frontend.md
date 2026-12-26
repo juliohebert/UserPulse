@@ -67,6 +67,20 @@ Validação confirmada pelo mentor (DASH-01), anterior aos ajustes de total desc
 
 Evidência informada pelo mentor na revisão final (não executada pelo executor): 355 testes web e build aprovados (regras em `web/src/utils/buscaGlobal.test.ts`). Chrome com dados fictícios em 390, 820 e 1366 sem overflow; 1 chamada por módulo autorizado; `onlyTours` e nenhum módulo; jornada abre edição para admin e resultados para viewer; Enter com termo antigo bloqueado e request abortada; Enter vazio; erro parcial 500; espaço e limpar/repetir termo; painel com scroll e 10 resultados em 390x390; downgrade e nova identidade/tenant após 403 descartam dados antigos. Esse descarte ocorre quando o `AuthContext` é revalidado (403 → `/auth/me`): troca de sessão em outra aba não é detectada instantaneamente, antes da revalidação.
 
+## Estado da listagem no retorno (UXR-03A, só Campanhas)
+
+`web/src/utils/memoriaListas.ts` e `web/src/hooks/useMemoriaLista.ts`. Decisão do PO: busca, filtros, ordem e página sobrevivem à ida ao cadastro; entrada pelo menu abre o padrão.
+
+- Só em memória, por entrada do histórico (`location.key`); nada de busca/filtros em URL, storage ou `history.state`. Reload abre o padrão.
+- Limite de `LIMITE_ESTADOS` (50) entradas salvas mais recentemente; entrada descartada abre o padrão.
+- A origem não é inferida pelo pathname. Os links e handlers da listagem (inclusive cards e QuickView) passam a referência opaca `state.retornoLista`; edição, prévia, dashboard e salvar a repassam (`useRetornoLista`). Menu, "+ Novo", busca global e Dashboard são entradas novas, mesmo partindo do editor ou da própria lista: não levam referência. Link novo dentro do fluxo precisa repassá-la.
+- Voltar/avançar do navegador restaura a entrada. "Ver outras campanhas" e o breadcrumb do dashboard da campanha restauram só com referência válida; sem ela, abrem o padrão.
+- Gravação exige o mesmo escopo em que o estado foi montado. Descarte no logout e na mudança de usuário, tenant, papel, nível em Campanhas ou bloqueio comercial de leitura (mesma limitação de revalidação da busca global).
+- Página além do fim é corrigida após carga sem erro. Estado vazio oferece "Limpar filtros" (mesma ação do painel: status Todas, mantém a busca).
+- Colunas visíveis não são lembradas. Jornadas e Tours não usam o mecanismo; para incluir, usar os hooks e revisar `escopoListas` (hoje ligado a CAMPANHAS).
+
+Testes: `web/src/utils/memoriaListas.test.ts` (escritos, não executados pelo executor; sem build ou navegador).
+
 ## Componentes e responsividade
 
 Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwind e padrões da página antes de criar variantes/dependências. `DESIGN.md` descreve comércio Meta/e-commerce, não especifica o painel; direção visual é do PO.
