@@ -8,6 +8,7 @@
  */
 import { createHmac } from 'node:crypto'
 import express, { type Express, type NextFunction, type Request, type Response } from 'express'
+import type { ServicoConexoesMcp } from './services/mcpConexoesService'
 import { carregarConfigMcpProprio, type ConfigMcpProprio } from './services/mcpRemotoConfig'
 
 const ROTAS_OAUTH = /^\/oidc\/(auth(\/[A-Za-z0-9_-]+)?|token|jwks|\.well-known\/openid-configuration)$/
@@ -26,7 +27,7 @@ async function criarRouterMcpRemoto(cfg: ConfigMcpProprio) {
   // Carregados só com a flag ligada: desligado, o boot não depende destes módulos.
   const [
     { createLocalJWKSet }, { default: prisma }, adapter, providerMod, grantService, piloto, interacao, fachada, repositorio,
-    handlerMod, validador, rate, concorrencia, metadata,
+    handlerMod, validador, rate, concorrencia, metadata, conexoesMod,
   ] = await Promise.all([
     import('jose'),
     import('./lib/prisma'),
@@ -42,15 +43,17 @@ async function criarRouterMcpRemoto(cfg: ConfigMcpProprio) {
     import('./mcp/rateLimiter'),
     import('./mcp/limitadorConcorrencia'),
     import('./mcp/metadataRecurso'),
+    import('./services/mcpConexoesService'),
   ])
 
+  const armazenamento = new adapter.ArmazenamentoOidc(prisma, cfg.chaveMestra)
   const provider = await providerMod.criarProviderOidcRemoto({
     issuer: cfg.issuer,
     recurso: cfg.recurso,
     cliente: { clientId: cfg.clientId, redirectUri: cfg.redirectUri },
     jwks: { keys: [cfg.jwkPrivada] },
     cookieKeys: [cfg.cookieKey],
-    adapter: adapter.criarAdapterOidcPrisma(new adapter.ArmazenamentoOidc(prisma, cfg.chaveMestra)),
+    adapter: adapter.criarAdapterOidcPrisma(armazenamento),
   })
   // Seguro só porque os cabeçalhos x-forwarded-* são sobrescritos abaixo antes de chegar ao provider.
   provider.proxy = true
@@ -115,7 +118,10 @@ async function criarRouterMcpRemoto(cfg: ConfigMcpProprio) {
     elegivel: (admin) => admin.tenant_id === cfg.tenantId,
   }))
   router.use((_req, res) => { res.status(404).json({ erro: 'nao_encontrado' }) })
-  return router
+  const conexoes = conexoesMod.criarServicoConexoesMcp({
+    armazenamento, oidc, tenantId: cfg.tenantId, carregarAdmin: piloto.carregadorAdminPilotoMcp(prisma),
+  })
+  return { router, conexoes }
 }
 
 /** Guarda de Host + descarte de cabeçalhos de encaminhamento; o esquema vem só da configuração. */
@@ -126,8 +132,9 @@ export function fixarOrigemConfigurada(req: Pick<Request, 'headers'>, host: stri
   return true
 }
 
-export function montarMcpRemoto(app: Express, env: NodeJS.ProcessEnv = process.env): void {
-  if (env.MCP_REMOTE_ENABLED !== 'true') return
+/** Devolve o serviço de conexões do painel; `null` com o MCP desligado ou mal configurado. */
+export function montarMcpRemoto(app: Express, env: NodeJS.ProcessEnv = process.env): Promise<ServicoConexoesMcp | null> | null {
+  if (env.MCP_REMOTE_ENABLED !== 'true') return null
   let cfg: ReturnType<typeof carregarConfigMcpProprio>
   try {
     cfg = carregarConfigMcpProprio(env)
@@ -139,10 +146,10 @@ export function montarMcpRemoto(app: Express, env: NodeJS.ProcessEnv = process.e
       res.setHeader('cache-control', 'no-store')
       res.status(503).json({ erro: 'indisponivel' })
     })
-    return
+    return null
   }
-  if (!cfg.habilitado) return
-  const router = criarRouterMcpRemoto(cfg).catch((erro: unknown) => {
+  if (!cfg.habilitado) return null
+  const montagem = criarRouterMcpRemoto(cfg).catch((erro: unknown) => {
     console.error('[mcp] montagem falhou:', erro instanceof Error ? erro.name : 'desconhecido')
     return null
   })
@@ -150,9 +157,10 @@ export function montarMcpRemoto(app: Express, env: NodeJS.ProcessEnv = process.e
     if (!ehRotaMcpRemoto(req.path)) return next()
     if (!fixarOrigemConfigurada(req, cfg.host)) { res.status(403).json({ erro: 'host_invalido' }); return }
     res.setHeader('cache-control', 'no-store')
-    void router.then((r) => {
-      if (!r) { res.status(503).json({ erro: 'indisponivel' }); return }
-      r(req, res, next)
+    void montagem.then((m) => {
+      if (!m) { res.status(503).json({ erro: 'indisponivel' }); return }
+      m.router(req, res, next)
     }).catch(next)
   })
+  return montagem.then((m) => m?.conexoes ?? null)
 }

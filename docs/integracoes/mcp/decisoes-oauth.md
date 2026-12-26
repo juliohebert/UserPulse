@@ -125,7 +125,22 @@ Atualiza, só para este modo, as afirmações anteriores de “nada montado”, 
 - Custo por chamada de tool: uma leitura do Grant, uma do AdminUser (elegibilidade) e outra do AdminUser na fachada, sem cache entre requisições. Unificar exigiria mudar o contrato entre handler e fachada; adiado.
 - Perda de papel/permissão/acesso bloqueia sem revogar: restaurado o acesso dentro das 24 h, o Grant volta a valer.
 - Proxy: `trust proxy` global inalterado. O Host deve ser o do issuer; `x-forwarded-*` é descartado e o esquema é `https` por configuração. **Premissa não comprovada:** a borda termina TLS, preserva o Host e não expõe HTTP direto. Sem IP confiável, o limite pré-autenticação é global (um abusivo pode esgotar o limite de todos).
-- Pendências: etapa B (listar/revogar e índice por conta), etapa C (tela de consentimento e retorno do login), prova com o CLI real, limpeza de artefatos expirados e rotação de chaves.
+- Pendências: etapa C (tela de consentimento e retorno do login), prova com o CLI real, limpeza de artefatos expirados e rotação de chaves.
+
+### Nota REMOTO-01B (conexões próprias; API para a UI da etapa C)
+
+API same-origin em `/api/mcp` (cookie de sessão, sem CORS, `cache-control: no-store`). Usuário e tenant vêm só da sessão.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/mcp/disponibilidade` | `{ disponivel }`: MCP ligado, montado e tenant do piloto. Não informa configuração. |
+| `GET /api/mcp/conexoes?limite=&cursor=` | `{ itens: [{ id, cliente, escopos, criada_em, expira_em, estado, revogavel }], proximo_cursor }`. `limite` 1–50 (padrão 20). Página pode vir menor que o limite; seguir `proximo_cursor` até `null`. 404 se indisponível; 400 em parâmetro inválido. |
+| `DELETE /api/mcp/conexoes/:id` | 204; 404 para alheia, expirada ou inexistente. Exige `Origin` do próprio host (403). |
+
+- `estado`: `ativa`; `bloqueada` (acesso atual não permite; volta se restaurado); `invalidada` (anterior à troca/reset de senha). Expiradas não são listadas.
+- Listar exige tenant piloto, sem exigir papel. Revogar exige só ser dono, sem bloqueio operacional. Usuário inativo não tem sessão e não revoga; com a flag desligada a API fica indisponível e os Grants não expirados voltam a valer se ela for religada nas 24 h.
+- Schema: migration `20261002120000_add_mcp_oidc_account_hash` (coluna nullable + índice; só Grant novo; sem backfill). HMAC com chave derivada da mestra em domínio próprio. **Aplicar antes de rodar qualquer código OIDC desta versão**, inclusive o modo local, pois o adapter grava a coluna.
+- Faltam na etapa C: tela, consentimento, retorno do login e como exibir as instruções de conexão (URL, client_id, porta).
 
 ## 7. Critérios por modo (não declaração de homologação remota)
 

@@ -55,6 +55,7 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
   let ORIGEM = ''; let ISSUER = ''; let RECURSO = ''; let REDIRECT = ''
   let cookieDe: (id: string) => string
   let cfgA: any // serviço de revogação na instância A
+  let chaveMestra: Buffer
   let privJwk: any
   let falhaStore = false
   /** Checagem do piloto remoto (REMOTO-01A): ausente por padrão, ligada só no teste dela. */
@@ -148,7 +149,7 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
     const par: any = generateKeyPairSync('rsa', { modulusLength: 2048 })
     privJwk = par.privateKey.export({ format: 'jwk' }); const pub: any = par.publicKey.export({ format: 'jwk' })
     Object.assign(privJwk, { kid: 'k-p07d', use: 'sig', alg: 'RS256' }); Object.assign(pub, { kid: 'k-p07d', use: 'sig', alg: 'RS256' })
-    const mestra = randomBytes(32); const cookieKeys = [randomBytes(32).toString('hex')]
+    const mestra = randomBytes(32); chaveMestra = mestra; const cookieKeys = [randomBytes(32).toString('hex')]
     const montar = (db: any) => criarProviderOidcLocal({
       issuer: ISSUER, recurso: RECURSO, cliente: { clientId: CLIENT, redirectUri: REDIRECT }, jwks: { keys: [privJwk] }, cookieKeys,
       adapter: criarAdapterOidcPrisma(new ArmazenamentoOidc(db, mestra)), diagnostico: (d) => { diags.push(d) },
@@ -276,6 +277,37 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
       await admin({ role: 'ADMIN', ativo: true, senha_temporaria: false, permissoes_personalizadas: false, senha_alterada_em: null })
       await tenant({ trial_fim: new Date(Date.now() + 86_400_000) })
     }
+  })
+
+  test('REMOTO-01B: listagem por account_hash isola contas, pagina, omite expirado e a revogação pelo dono vale na chamada seguinte', async () => {
+    const { ArmazenamentoOidc } = await import('../services/mcpOidcPrismaAdapter')
+    const { criarServicoConexoesMcp } = await import('../services/mcpConexoesService')
+    const { carregadorAdminPilotoMcp } = await import('../services/mcpRemotoElegibilidade')
+    await pA.$executeRaw`DELETE FROM "mcp_oidc_artefatos"`
+    const servico = criarServicoConexoesMcp({ armazenamento: new ArmazenamentoOidc(pB, chaveMestra), oidc: cfgA, tenantId: 'tP7dA', carregarAdmin: carregadorAdminPilotoMcp(pB) })
+    const t1 = await autorizar('aP7dA1'); const t2 = await autorizar('aP7dA1'); const alheio = await autorizar('aP7dA2'); await autorizar('aP7dB1')
+    assert.equal(await pA.mcpOidcArtefato.count({ where: { model_nome: 'Grant', account_hash: null } }), 0)
+    assert.equal(await pA.mcpOidcArtefato.count({ where: { model_nome: { not: 'Grant' }, account_hash: { not: null } } }), 0)
+
+    const p1 = await servico.listar('aP7dA1', { limite: 1 }); const p2 = await servico.listar('aP7dA1', { limite: 1, cursor: p1.proximo_cursor! })
+    assert.deepEqual([...p1.itens, ...p2.itens].map((i) => i.id).sort(), [claims(t1).grant_id, claims(t2).grant_id].sort())
+    assert.equal(p2.proximo_cursor, null)
+    assert.deepEqual((await servico.listar('aP7dB1')).itens, [], 'fora do tenant piloto')
+
+    assert.equal(await servico.revogar('aP7dA1', claims(alheio).grant_id), 'nao_encontrado')
+    await pA.adminUser.update({ where: { id: 'aP7dA1' }, data: { role: 'VIEWER' } })
+    try {
+      assert.equal((await servico.listar('aP7dA1')).itens[0].estado, 'bloqueada')
+      assert.equal(await servico.revogar('aP7dA1', claims(t1).grant_id), 'revogado')
+    } finally { await pA.adminUser.update({ where: { id: 'aP7dA1' }, data: { role: 'ADMIN' } }) }
+    assert.equal((await chamar(t1, 'listar_campanhas')).status, 401)
+    assert.equal((await chamar(t2, 'listar_campanhas')).status, 200)
+    assert.equal((await chamar(alheio, 'listar_campanhas')).status, 200)
+
+    // Expira os Grants restantes (criado_em recua junto por causa do CHECK).
+    await pA.$executeRaw`UPDATE "mcp_oidc_artefatos" SET "expira_em" = timezone('UTC', now()) - interval '1 minute', "criado_em" = timezone('UTC', now()) - interval '2 minutes' WHERE "model_nome" = 'Grant'`
+    assert.deepEqual((await servico.listar('aP7dA1')).itens, [])
+    assert.equal(await servico.revogar('aP7dA1', claims(t2).grant_id), 'nao_encontrado')
   })
 
   // P07e — OPCIONAL (MCP_PILOTO_CLAUDE=1; binário em MCP_PILOTO_CLAUDE_BIN, padrão `claude`): Claude Code REAL (subprocesso)

@@ -79,6 +79,7 @@ export function criarVinculoOidcProprio(config: Pick<ConfigOidcProprio, 'issuer'
 }
 
 export type ResultadoRevogacaoGrant = 'revogado' | 'nao_encontrado'
+export const MAX_ID_GRANT = 128
 
 /**
  * Revoga um Grant do PRÓPRIO ator (AdminUser da sessão UserPulse já validada pelo chamador) e do client estático.
@@ -93,7 +94,7 @@ export async function revogarGrantOidcProprio(
   grantId: string,
 ): Promise<ResultadoRevogacaoGrant> {
   exigirConfig(config)
-  if (typeof ator?.adminId !== 'string' || !ator.adminId || typeof grantId !== 'string' || !grantId || grantId.length > 128) return 'nao_encontrado'
+  if (typeof ator?.adminId !== 'string' || !ator.adminId || typeof grantId !== 'string' || !grantId || grantId.length > MAX_ID_GRANT) return 'nao_encontrado'
   const grant = await config.provider.Grant.find(grantId)
   if (!grant || grant.accountId !== ator.adminId || grant.clientId !== config.clientId) return 'nao_encontrado'
   await config.provider.Grant.adapter.destroy(grantId)

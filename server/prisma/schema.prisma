@@ -503,6 +503,7 @@ model McpOidcArtefato {
   grant_hash      String?
   uid_hash        String?
   user_code_hash  String?
+  account_hash    String?
   expira_em       DateTime
   consumido_em    DateTime?
   criado_em       DateTime @default(now())
@@ -512,6 +513,7 @@ model McpOidcArtefato {
   @@unique([model_nome, user_code_hash])
   @@index([grant_hash])
   @@index([expira_em])
+  @@index([account_hash, criado_em, id_hash])
   @@map("mcp_oidc_artefatos")
 }
 

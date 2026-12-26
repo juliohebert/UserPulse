@@ -33,6 +33,7 @@ import { iniciarSchedulerAlertasTrial } from './services/trialAlertasScheduler'
 import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
 import { iniciarSchedulerNotificacoes } from './services/notificacoesProdutorScheduler'
 import { montarMcpRemoto } from './mcpRemotoMontagem'
+import { criarRouterMcpConexoes } from './routes/mcpConexoes'
 
 dotenv.config()
 
@@ -99,7 +100,7 @@ const metricasWidget = middlewareMetricasWidgetSeAtivo(process.env)
 if (metricasWidget) app.use('/api/widget', metricasWidget)
 
 // MCP-REMOTO-01A — OFF por padrão (MCP_REMOTE_ENABLED); antes dos parsers e do catch-all, isolado das demais rotas.
-montarMcpRemoto(app)
+const conexoesMcp = montarMcpRemoto(app)
 
 app.use(express.json())
 app.use(cookieParser())
@@ -157,6 +158,8 @@ app.use('/api/jornadas', corsAdmin, requireAdminAuth, requireAcessoOperacional, 
 app.use('/api/ajuda/conteudos', corsAdmin, requireAdminAuth, requireAcessoOperacional, conteudosAjudaRouter)
 app.use('/api/ajuda', corsAdmin, requireAdminAuth, requireAcessoOperacional, centralAjudaConfigRouter)
 app.use('/api/aparencia-widget', corsAdmin, requireAdminAuth, requireAcessoOperacional, aparenciaWidgetRouter)
+// MCP-REMOTO-01B — conexões do próprio usuário: same-origin (SEM CORS) e sem bloqueio operacional (revogar é sempre possível).
+app.use('/api/mcp', requireAdminAuth, criarRouterMcpConexoes(conexoesMcp, { producao: process.env.NODE_ENV === 'production' }))
 app.use('/api/widget', corsWidget, widgetRouter)
 // SELF-03A — onboarding interno: same-origin (SEM CORS), cookie existente, flag default OFF (404). Contexto/identidade só do servidor.
 app.use('/api/onboarding/widget', requireAdminAuth, requireAcessoOperacional, onboardingWidgetRouter)
