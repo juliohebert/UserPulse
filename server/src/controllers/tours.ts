@@ -971,24 +971,51 @@ export function montarFunilPorExecucoes(
     legados.filter(evento => evento.tipo_evento === 'concluido').length,
   )
 
+  // Uma passada por execução; depois só os passos que ela visualizou são
+  // somados, em vez de reler todos os grupos para cada passo.
+  const indicesPorOrdem = new Map<number, number[]>()
+  passos.forEach((passo, indice) => {
+    const indices = indicesPorOrdem.get(passo.ordem)
+    if (indices) indices.push(indice)
+    else indicesPorOrdem.set(passo.ordem, [indice])
+  })
+  const totais = funilLegado.map(legado => ({
+    visualizacoes: legado.visualizacoes,
+    elemento_nao_encontrado: legado.elemento_nao_encontrado,
+    avancos_estimados: legado.avancos_estimados,
+    abandonos_estimados: legado.abandonos_estimados,
+  }))
+
+  for (const grupo of modernos.values()) {
+    const ordensVistas = new Set<number>()
+    const ordensNaoEncontradas = new Set<number | null>()
+    let ultimaOrdemVista = -Infinity
+    let concluiu = false
+    let pulou = false
+    for (const evento of grupo) {
+      if (evento.tipo_evento === 'passo_visualizado' && evento.passo_ordem != null) {
+        ordensVistas.add(evento.passo_ordem)
+        ultimaOrdemVista = Math.max(ultimaOrdemVista, evento.passo_ordem)
+      } else if (evento.tipo_evento === 'elemento_nao_encontrado') ordensNaoEncontradas.add(evento.passo_ordem)
+      else if (evento.tipo_evento === 'concluido') concluiu = true
+      else if (evento.tipo_evento === 'pulado') pulou = true
+    }
+    for (const ordem of ordensVistas) {
+      for (const indice of indicesPorOrdem.get(ordem) ?? []) {
+        const total = totais[indice]
+        const proximaOrdem = passos[indice + 1]?.ordem
+        total.visualizacoes++
+        if (ordensNaoEncontradas.has(ordem)) total.elemento_nao_encontrado++
+        if (proximaOrdem === undefined ? concluiu : ordensVistas.has(proximaOrdem)) total.avancos_estimados++
+        if (!concluiu && pulou && ultimaOrdemVista === ordem) total.abandonos_estimados++
+      }
+    }
+  }
+
   return passos.map((passo, indice) => {
     const legado = funilLegado[indice]
-    let visualizacoes = legado.visualizacoes
-    let elemento_nao_encontrado = legado.elemento_nao_encontrado
-    let avancos_estimados = legado.avancos_estimados
-    let abandonos_estimados = legado.abandonos_estimados
+    const { visualizacoes, elemento_nao_encontrado, avancos_estimados, abandonos_estimados } = totais[indice]
     const proximaOrdem = passos[indice + 1]?.ordem
-    for (const grupo of modernos.values()) {
-      const ordensVistas = new Set(grupo.filter(e => e.tipo_evento === 'passo_visualizado' && e.passo_ordem != null).map(e => e.passo_ordem as number))
-      if (!ordensVistas.has(passo.ordem)) continue
-      visualizacoes++
-      if (grupo.some(e => e.tipo_evento === 'elemento_nao_encontrado' && e.passo_ordem === passo.ordem)) elemento_nao_encontrado++
-      const concluiu = grupo.some(e => e.tipo_evento === 'concluido')
-      const avancou = proximaOrdem === undefined ? concluiu : ordensVistas.has(proximaOrdem)
-      if (avancou) avancos_estimados++
-      const ultimaOrdemVista = Math.max(...ordensVistas)
-      if (!concluiu && ultimaOrdemVista === passo.ordem && grupo.some(e => e.tipo_evento === 'pulado')) abandonos_estimados++
-    }
     const taxa_continuidade = visualizacoes > 0 ? Math.round((avancos_estimados / visualizacoes) * 1000) / 10 : null
     return {
       ...legado,

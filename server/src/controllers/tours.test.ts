@@ -60,6 +60,35 @@ test('funil agrupa visualizações por execução e conta abandono explícito no
   assert.equal(funil[1].visualizacoes, 1)
 })
 
+test('funil por execução: ordem não contígua, duplicatas, fim do tour e soma com legado', () => {
+  const eventos = ([
+    // a: eventos fora de ordem, pula no passo 5; "não encontrado" no 9 não foi visualizado
+    ['passo_visualizado', 5, 'a'], ['passo_visualizado', 0, 'a'],
+    ['elemento_nao_encontrado', 0, 'a'], ['elemento_nao_encontrado', 0, 'a'],
+    ['elemento_nao_encontrado', 9, 'a'], ['pulado', null, 'a'],
+    // b: conclusão prevalece sobre pulo; c: concluiu sem ver o próximo passo
+    ['passo_visualizado', 9, 'b'], ['concluido', null, 'b'], ['pulado', null, 'b'],
+    ['passo_visualizado', 5, 'c'], ['concluido', null, 'c'],
+    // legado conta cada evento, inclusive duplicado
+    ['passo_visualizado', 0, null], ['passo_visualizado', 0, null],
+    ['passo_visualizado', 9, ''], ['elemento_nao_encontrado', 9, null], ['concluido', null, null],
+  ] as Array<[string, number | null, string | null]>)
+    .map(([tipo_evento, passo_ordem, execucao_id], i) => ({ id: String(i), tipo_evento, passo_ordem, execucao_id }))
+
+  const funil = montarFunilPorExecucoes([
+    { ordem: 0, titulo: 'Primeiro' }, { ordem: 5, titulo: 'Segundo' }, { ordem: 9, titulo: 'Terceiro' },
+  ], eventos)
+
+  assert.deepEqual(funil.map(p => [
+    p.visualizacoes, p.elemento_nao_encontrado, p.proximo_passo_visualizacoes,
+    p.avancos_estimados, p.abandonos_estimados, p.taxa_continuidade, p.taxa_queda,
+  ]), [
+    [3, 1, 1, 1, 2, 33.3, 66.7],
+    [2, 0, 0, 0, 1, 0, 100],
+    [2, 1, null, 2, 0, 100, 0],
+  ])
+})
+
 // validarSegmentacaoRegras é a única peça de lógica de Segmentação de Tours
 // que vive no backend — decide o que criar()/atualizar()/importar() persistem
 // e quando cada um deles responde 400. Testada como função pura, sem HTTP nem
