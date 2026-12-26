@@ -54,6 +54,19 @@ Validação confirmada pelo mentor (DASH-01), anterior aos ajustes de total desc
 - Chrome com fixture e fonte existente local em 360, 375, 768, 1024, 1280 e 1440 px; visual aprovado.
 - Cenários: leitor, `onlyTours`, sem módulo, sem config, suspenso, trial vencido, vazio, retry independente, inativação e downgrade de permissão via 403 com resposta antiga atrasada descartada.
 
+## Busca global da Topbar (UXR-02)
+
+`web/src/components/layout/Topbar.tsx`, com regras em `web/src/utils/buscaGlobal.ts`.
+
+- Consulta só módulos com VISUALIZAR; o placeholder cita apenas esses. Sem nenhum, não há campo.
+- Resposta é vinculada a usuário, tenant, visibilidade/nível dos módulos e termo; só a da chave atual é exibida, clicada ou aberta por Enter. Trocar identidade ou permissão limpa termo e resultados. Espera de 250 ms; a busca anterior é abortada.
+- Destinos: campanha e tour abrem o dashboard; jornada abre edição com GERENCIAR e resultados com VISUALIZAR.
+- Enter carregando ou sem resultado não navega (não há mais desvio para `?busca=` das listagens).
+- Falha é informada por módulo, mantendo os resultados dos demais, e não aparece como vazio.
+- Limitações: campanhas e jornadas ainda baixam a lista completa do tenant a cada busca e filtram no navegador; até 5 por tipo e 12 no total. Escala exige busca paginada no servidor (outra tarefa, muda contrato).
+
+Evidência informada pelo mentor na revisão final (não executada pelo executor): 355 testes web e build aprovados (regras em `web/src/utils/buscaGlobal.test.ts`). Chrome com dados fictícios em 390, 820 e 1366 sem overflow; 1 chamada por módulo autorizado; `onlyTours` e nenhum módulo; jornada abre edição para admin e resultados para viewer; Enter com termo antigo bloqueado e request abortada; Enter vazio; erro parcial 500; espaço e limpar/repetir termo; painel com scroll e 10 resultados em 390x390; downgrade e nova identidade/tenant após 403 descartam dados antigos. Esse descarte ocorre quando o `AuthContext` é revalidado (403 → `/auth/me`): troca de sessão em outra aba não é detectada instantaneamente, antes da revalidação.
+
 ## Componentes e responsividade
 
 Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwind e padrões da página antes de criar variantes/dependências. `DESIGN.md` descreve comércio Meta/e-commerce, não especifica o painel; direção visual é do PO.

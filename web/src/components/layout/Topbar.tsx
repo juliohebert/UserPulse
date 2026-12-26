@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import type { Campanha, Jornada, ModuloPainel, TourGuiadoListaPaginada } from '../../types'
+import { chaveAcessoBusca, destinoBusca, tiposBusca, type TipoBusca } from '../../utils/buscaGlobal'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { get } from '../../services/api'
 import { abrirAjudaInterna } from '../../services/onboardingRuntime'
@@ -29,12 +30,15 @@ const opcoesNovo: { label: string; description: string; icon: string; to: string
 
 type ResultadoBusca = {
   id: string
-  tipo: 'campanha' | 'tour' | 'jornada'
   titulo: string
   subtitulo: string
   icon: string
   to: string
 }
+
+type RespostaBusca = { chave: string; resultados: ResultadoBusca[]; falhas: string[] }
+
+const NOME_BUSCA: Record<TipoBusca, string> = { campanha: 'Campanhas', tour: 'Tours', jornada: 'Jornadas' }
 
 const BUSCA_DEBOUNCE_MS = 250
 
@@ -51,17 +55,24 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
   const [search, setSearch] = useState('')
   const [novoAberto, setNovoAberto] = useState(false)
   const [buscaAberta, setBuscaAberta] = useState(false)
-  const [buscaLoading, setBuscaLoading] = useState(false)
-  const [resultadosBusca, setResultadosBusca] = useState<ResultadoBusca[]>([])
+  const [resposta, setResposta] = useState<RespostaBusca | null>(null)
   const [contaAberta, setContaAberta] = useState(false)
   const [ajuda, setAjuda] = useState<'idle' | 'carregando' | 'indisponivel' | 'erro'>('idle')
   const novoRef = useRef<HTMLDivElement>(null)
   const buscaRef = useRef<HTMLFormElement>(null)
   const contaRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
-  const location = useLocation()
   const { user, logout } = useAuth()
   const opcoesNovoDisponiveis = opcoesNovo.filter(o => podeGerenciarModulo(user, o.modulo))
+  const tipos = tiposBusca(user)
+  const acessoBusca = chaveAcessoBusca(user)
+  const [acessoAnterior, setAcessoAnterior] = useState(acessoBusca)
+  const termo = search.trim()
+  const chave = `${acessoBusca}|${termo}`
+  // Só a resposta da chave atual é exibida ou ativável; sem ela, há termo em carregamento.
+  const respostaAtual = termo && resposta?.chave === chave ? resposta : null
+  const nomes = tipos.map(tipo => NOME_BUSCA[tipo].toLowerCase())
+  const placeholderBusca = `Buscar ${nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} ou ${nomes[nomes.length - 1]}` : nomes[0]}...`
 
   useEffect(() => {
     if (!novoAberto) return
@@ -111,98 +122,91 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
     }
   }, [buscaAberta])
 
+  // Troca de identidade ou permissão: descarta termo e resposta já neste render.
+  if (acessoAnterior !== acessoBusca) {
+    setAcessoAnterior(acessoBusca)
+    setSearch('')
+    setBuscaAberta(false)
+    setResposta(null)
+  }
+
   useEffect(() => {
-    const termo = search.trim()
-    if (!termo) {
-      setResultadosBusca([])
-      setBuscaLoading(false)
-      return
-    }
+    if (!termo || tipos.length === 0) return
 
-    let cancelado = false
-    setBuscaLoading(true)
+    const controller = new AbortController()
+    const { signal } = controller
     const t = window.setTimeout(async () => {
-      try {
-        const [campanhas, tours, jornadas] = await Promise.all([
-          get<Campanha[]>('/campanhas').catch(() => []),
-          get<TourGuiadoListaPaginada>(`/tours?busca=${encodeURIComponent(termo)}&page=1&pageSize=5`).catch(() => null),
-          get<Jornada[]>('/jornadas').catch(() => []),
-        ])
-        if (cancelado) return
-
-        const q = termo.toLowerCase()
-        const campanhasFiltradas = campanhas
+      const q = termo.toLowerCase()
+      const consultas: Record<TipoBusca, () => Promise<ResultadoBusca[]>> = {
+        campanha: async () => (await get<Campanha[]>('/campanhas', { signal }))
           .filter(c => [c.nome_interno, c.titulo, c.subtitulo ?? '', c.slug, c.sistema, c.tela, c.tipo]
             .some(v => v.toLowerCase().includes(q)))
           .slice(0, 5)
           .map<ResultadoBusca>(c => ({
             id: `campanha-${c.id}`,
-            tipo: 'campanha',
             titulo: c.nome_interno,
             subtitulo: `Campanha · ${c.sistema} · ${c.tela}`,
             icon: 'campaign',
-            to: `/campanhas/${c.id}/dashboard`,
-          }))
-
-        const toursFiltrados = (tours?.items ?? []).slice(0, 5).map<ResultadoBusca>(t => ({
-          id: `tour-${t.id}`,
-          tipo: 'tour',
-          titulo: t.titulo,
-          subtitulo: `Tour · ${t.sistema} · ${t._count?.passos ?? 0} passo${(t._count?.passos ?? 0) === 1 ? '' : 's'}`,
-          icon: 'map',
-          to: `/tours/${t.id}/dashboard`,
-        }))
-
-        const jornadasFiltradas = jornadas
+            to: destinoBusca(user, 'campanha', c.id),
+          })),
+        tour: async () => (await get<TourGuiadoListaPaginada>(`/tours?busca=${encodeURIComponent(termo)}&page=1&pageSize=5`, { signal }))
+          .items
+          .slice(0, 5)
+          .map<ResultadoBusca>(t => ({
+            id: `tour-${t.id}`,
+            titulo: t.titulo,
+            subtitulo: `Tour · ${t.sistema} · ${t._count?.passos ?? 0} passo${(t._count?.passos ?? 0) === 1 ? '' : 's'}`,
+            icon: 'map',
+            to: destinoBusca(user, 'tour', t.id),
+          })),
+        jornada: async () => (await get<Jornada[]>('/jornadas', { signal }))
           .filter(j => `${j.titulo} ${j.slug}`.toLowerCase().includes(q))
           .slice(0, 5)
           .map<ResultadoBusca>(j => ({
             id: `jornada-${j.id}`,
-            tipo: 'jornada',
             titulo: j.titulo,
             subtitulo: `Jornada · ${j.slug}`,
             icon: 'route',
-            to: `/jornadas/${j.id}/editar`,
-          }))
-
-        setResultadosBusca([...campanhasFiltradas, ...toursFiltrados, ...jornadasFiltradas].slice(0, 12))
-      } catch {
-        if (!cancelado) setResultadosBusca([])
-      } finally {
-        if (!cancelado) setBuscaLoading(false)
+            to: destinoBusca(user, 'jornada', j.id),
+          })),
       }
+
+      // Falha isolada por módulo: null não vira "sem resultado".
+      const porTipo = await Promise.all(tipos.map(tipo => consultas[tipo]().catch(() => null)))
+      if (signal.aborted) return
+      setResposta({
+        chave,
+        resultados: porTipo.flatMap(r => r ?? []).slice(0, 12),
+        falhas: tipos.filter((_, i) => porTipo[i] === null).map(tipo => NOME_BUSCA[tipo]),
+      })
     }, BUSCA_DEBOUNCE_MS)
 
     return () => {
-      cancelado = true
+      controller.abort()
       window.clearTimeout(t)
     }
-  }, [search])
+    // `chave` já resume usuário, tenant, permissões e termo; um /auth/me sem mudança não refaz a busca.
+  }, [chave])
 
   const navegarBusca = (to: string) => {
     setBuscaAberta(false)
     setSearch('')
+    setResposta(null)
     navigate(to)
   }
 
+  const alterarBusca = (valor: string) => {
+    setSearch(valor)
+    setBuscaAberta(Boolean(valor.trim()))
+    if (valor.trim() !== termo) setResposta(null)
+  }
+
+  // Enter só abre resultado da chave atual; carregando ou vazio não navega.
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
-    const termo = search.trim()
     if (!termo) return
-    const primeiroResultado = resultadosBusca[0]
-    if (primeiroResultado) {
-      navegarBusca(primeiroResultado.to)
-      return
-    }
-
-    const destino = location.pathname.startsWith('/tours')
-      ? '/tours'
-      : location.pathname.startsWith('/jornadas')
-      ? '/jornadas'
-      : location.pathname.startsWith('/campanhas')
-      ? '/campanhas'
-      : null
-    if (destino) navegarBusca(`${destino}?busca=${encodeURIComponent(termo)}`)
+    const primeiroResultado = respostaAtual?.resultados[0]
+    if (primeiroResultado) navegarBusca(primeiroResultado.to)
     else setBuscaAberta(true)
   }
 
@@ -246,6 +250,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
           <span className="material-symbols-outlined text-[24px] leading-none">menu</span>
         </button>
       </Tooltip>
+      {tipos.length === 0 ? <div className="flex-1 max-w-lg" /> : (
       <form ref={buscaRef} onSubmit={handleSearch} className="relative flex min-w-0 items-center flex-1 max-w-lg">
         <div className="relative w-full">
           <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-[20px]">
@@ -253,16 +258,16 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
           </span>
           <input
             value={search}
-            onChange={e => { setSearch(e.target.value); setBuscaAberta(Boolean(e.target.value.trim())) }}
-            onFocus={() => setBuscaAberta(Boolean(search.trim()))}
+            onChange={e => alterarBusca(e.target.value)}
+            onFocus={() => setBuscaAberta(Boolean(termo))}
             className="h-10 w-full rounded-full border-0 bg-surface-container-low pl-10 pr-4 text-body-sm text-on-surface outline-none transition-colors placeholder:text-outline focus:ring-2 focus:ring-primary"
-            placeholder="Buscar campanhas, tours ou jornadas..."
+            placeholder={placeholderBusca}
             type="text"
           />
         </div>
-        {buscaAberta && search.trim() && (
-          <div className="absolute left-0 top-full z-50 mt-2 w-full overflow-hidden rounded-3xl border border-outline-variant bg-surface p-2 shadow-panel">
-            {buscaLoading && (
+        {buscaAberta && termo && (
+          <div className="fixed inset-x-3 top-[68px] z-50 max-h-[calc(100dvh-80px)] overflow-y-auto overscroll-contain sm:absolute sm:inset-x-auto sm:left-0 sm:top-full sm:mt-2 sm:w-full sm:max-h-[calc(100dvh-96px)] rounded-3xl border border-outline-variant bg-surface p-2 shadow-panel">
+            {!respostaAtual && (
               <div className="flex items-center gap-2 px-3 py-4 text-body-md text-on-surface-variant">
                 <span>Buscando</span>
                 <span className="flex items-center gap-1" aria-hidden="true">
@@ -272,10 +277,15 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
                 </span>
               </div>
             )}
-            {!buscaLoading && resultadosBusca.length === 0 && (
+            {respostaAtual && respostaAtual.falhas.length > 0 && (
+              <div role="alert" className="px-3 py-4 text-body-md text-error">
+                Não foi possível buscar em {respostaAtual.falhas.join(', ')}.
+              </div>
+            )}
+            {respostaAtual && respostaAtual.falhas.length === 0 && respostaAtual.resultados.length === 0 && (
               <div className="px-3 py-4 text-body-md text-on-surface-variant">Nenhum resultado encontrado.</div>
             )}
-            {!buscaLoading && resultadosBusca.map(resultado => (
+            {respostaAtual?.resultados.map(resultado => (
                 <button
                   key={resultado.id}
                   type="button"
@@ -294,6 +304,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
           </div>
         )}
       </form>
+      )}
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-2 ml-2 sm:ml-5">
         {opcoesNovoDisponiveis.length > 0 && (
