@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { useCadastroConfig } from '../hooks/useCadastroConfig'
 import { AuthLayout } from '../components/auth/AuthLayout'
+import { LoadingSpinner } from '../components/ui/EmptyState'
+import { destinoRetornoMcp } from '../utils/mcp'
 
 const field = 'w-full h-11 rounded-lg border border-[#ced0d4] bg-white px-3 text-body-md text-on-surface outline-none transition-colors focus:border-2 focus:border-primary'
 const card = 'bg-surface p-6 sm:p-8 rounded-3xl border border-outline-variant space-y-5'
@@ -28,6 +30,15 @@ export function LoginPage() {
   // em vez de um fallback provisório (ver configCarregando ali).
   const { config: cadastroConfig, carregando: carregandoConfig } = useCadastroConfig()
 
+  // Consentimento MCP: /interaction/:uid é servido pelo backend, então o retorno é uma navegação completa (nunca do
+  // router da SPA). Com senha temporária segue o fluxo normal (troca obrigatória) e a conexão é reiniciada depois.
+  const retornoMcp = destinoRetornoMcp(location.search)
+  const irParaServidor = !loading && user && !user.precisa_trocar_senha ? retornoMcp : null
+  useEffect(() => {
+    if (irParaServidor) window.location.replace(irParaServidor)
+  }, [irParaServidor])
+  if (irParaServidor) return <LoadingSpinner />
+
   // Já logado (ex.: voltou pra /login manualmente com sessão válida) — manda
   // direto pro painel em vez de mostrar o formulário à toa.
   if (!loading && user) {
@@ -42,6 +53,7 @@ export function LoginPage() {
     setEntrando(true)
     try {
       await login(email.trim(), senha)
+      if (retornoMcp) return // o efeito acima (ou o redirect de já logado) decide o destino
       const destino = (location.state as { from?: Location } | null)?.from
       navigate(destino ? `${destino.pathname}${destino.search}` : '/', { replace: true })
     } catch (e) {

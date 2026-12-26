@@ -114,6 +114,60 @@ Contrato do caminho externo, distinto do modo próprio local P07 descrito abaixo
 - Nota P07d (grant vivo + revogação imediata, só local, nada montado): modo próprio é OPT-IN. `criarValidadorToken({exigirGrantId:true})` exige `grant_id` em JWT já verificado (issuer/aud/typ/escopos como antes); o handler repassa `grantId`/`scopes` à porta `RevogacaoStore` só nesse modo (legado: argumentos idênticos). `services/mcpOidcGrantService.ts` (fora de `src/mcp`, `import type`): `criarRevogacaoOidcProprio` consulta `Provider.Grant.find` em TODA chamada (adapter P07b, sem cache; expira/revogado = ausente) e nega (401) se faltar grant, `accountId`≠sub, client≠estático, recurso exato sem escopo ou escopos do token ⊄ grant; falha de DB/integridade propaga → 503. `criarVinculoOidcProprio`: só issuer exato, `sub` = AdminUser.id; tenant/RBAC/atividade seguem na fachada a cada chamada (sem vínculo externo redundante). `revogarGrantOidcProprio(config, {adminId}, grantId)`: só grant do próprio ator e do client estático (outro = "não encontrado"); destrói o Grant antes de limpar AuthorizationCode/AccessToken; grant ids são aleatórios, então reautorizar não reativa token antigo. Limites: SEM rota/UI de revogação nem listagem (o serviço espera ator já validado; rota futura = requireAdminAuth + Origin/CSRF/vínculo de sessão, owner rebaixado ainda revoga); `jti`/`mcp_revogacoes` não são usados no modo próprio; token expira em 300 s de qualquer forma; cliente real (Claude/ChatGPT) = P07e.
 - Teste: `src/mcp/mcpOidcP07c.pgitest.test.ts` (PG descartável `mcp_p07c_descartavel`, fora do `npm test`) e `src/services/mcpOidcProviderLocal.test.ts` (validação de config, no `npm test`).
 
+### Nota REMOTO-01A (base backend do modo remoto; flag desligada, não publicado, não testado neste registro)
+
+Atualiza, só para este modo, as afirmações anteriores de “nada montado”, “só loopback” e TTL de 300 s. O modo local não muda.
+
+- Montagem única em `server/src/mcpRemotoMontagem.ts`, chamada por `index.ts` antes dos parsers. Sem `MCP_REMOTE_ENABLED=true` nada é registrado. Ligada com configuração inválida, o app sobe normalmente e só as rotas MCP respondem 503 genérico.
+- Variáveis: `MCP_OAUTH_ISSUER` (`https://<host>/oidc`), `MCP_OAUTH_AUDIENCE` (`https://<host>/mcp`), `MCP_OAUTH_CLIENT_ID`, `MCP_OAUTH_REDIRECT_URI` (loopback com porta fixa, comparada de forma exata), `MCP_PILOT_TENANT_ID` (um UUID), `MCP_OIDC_SIGNING_JWK` (RSA privada) e, cada uma com 32 bytes em hex e distintas, `MCP_OIDC_COOKIE_KEY`, `MCP_OIDC_CSRF_KEY`, `MCP_OIDC_MASTER_KEY`, `MCP_CURSOR_SECRET`. Sem JWKS remoto.
+- Access token 1 h, Grant 24 h, sem refresh/DCR/PAR/logout/DPoP. A cada chamada: Grant vivo, tenant piloto, `ADMIN` ativo sem senha temporária, acesso operacional, `CAMPANHAS:VISUALIZAR` e Grant posterior a `senha_alterada_em`.
+- **Nome de campanha só no piloto remoto** (aprovação do PO): a montagem liga `incluirNomeCampanha`; local/delegado não selecionam a coluna nem devolvem o campo. `nome` é `nome_interno`, texto livre que **pode conter PII digitada pelo time** e é entregue ao cliente MCP (e ao modelo usado por ele). A tela de consentimento (etapa C) deve avisar isso antes da autorização; até lá, não cadastrar dados pessoais no nome. O nome não é registrado em log. Observação, pessoa e contato continuam fora das respostas.
+- Custo por chamada de tool: uma leitura do Grant, uma do AdminUser (elegibilidade) e outra do AdminUser na fachada, sem cache entre requisições. Unificar exigiria mudar o contrato entre handler e fachada; adiado.
+- Perda de papel/permissão/acesso bloqueia sem revogar: restaurado o acesso dentro das 24 h, o Grant volta a valer.
+- Proxy: `trust proxy` global inalterado. O Host deve ser o do issuer; `x-forwarded-*` é descartado e o esquema é `https` por configuração. **Premissa não comprovada:** a borda termina TLS, preserva o Host e não expõe HTTP direto. Sem IP confiável, o limite pré-autenticação é global (um abusivo pode esgotar o limite de todos).
+- Pendências: etapa C (tela de consentimento e retorno do login), prova com o CLI real, limpeza de artefatos expirados e rotação de chaves.
+
+### Nota REMOTO-01B (conexões próprias; API para a UI da etapa C)
+
+API same-origin em `/api/mcp` (cookie de sessão, sem CORS, `cache-control: no-store`). Usuário e tenant vêm só da sessão.
+
+| Rota | Resposta |
+|---|---|
+| `GET /api/mcp/disponibilidade` | `{ disponivel }`: MCP ligado, montado e tenant do piloto. Não informa configuração. |
+| `GET /api/mcp/conexoes?limite=&cursor=` | `{ itens: [{ id, cliente, escopos, criada_em, expira_em, estado, revogavel }], proximo_cursor }`. `limite` 1–50 (padrão 20). Página pode vir menor que o limite; seguir `proximo_cursor` até `null`. 404 se indisponível; 400 em parâmetro inválido. |
+| `DELETE /api/mcp/conexoes/:id` | 204; 404 para alheia, expirada ou inexistente. Exige `Origin` do próprio host (403). |
+
+- `estado`: `ativa`; `bloqueada` (acesso atual não permite; volta se restaurado); `invalidada` (anterior à troca/reset de senha). Expiradas não são listadas.
+- Listar exige tenant piloto, sem exigir papel. Revogar exige só ser dono, sem bloqueio operacional. Usuário inativo não tem sessão e não revoga; com a flag desligada a API fica indisponível e os Grants não expirados voltam a valer se ela for religada nas 24 h.
+- Schema: migration `20261002120000_add_mcp_oidc_account_hash` (coluna nullable + índice; só Grant novo; sem backfill). HMAC com chave derivada da mestra em domínio próprio. **Aplicar antes de rodar qualquer código OIDC desta versão**, inclusive o modo local, pois o adapter grava a coluna.
+- A tela, o consentimento e o retorno do login ficaram para a etapa C (nota abaixo).
+
+### Nota REMOTO-01C (tela do painel, consentimento e retorno do login; flag desligada, não publicado, sem testes executados neste registro)
+
+- **Painel:** `/configuracoes/integracao/mcp`, para qualquer sessão autenticada com senha definitiva, fora do guard de `CONFIGURACOES` (quem foi rebaixado continua revogando) e sem abrir o submenu dessas configurações. Entradas em Integração e em Minha conta, visíveis só com o MCP disponível; cada uma consulta `disponibilidade` ao abrir a página, sem polling.
+- **Instruções:** `disponibilidade` passa a devolver `conexao: { url, client_id, porta, redirect_uri }` somente a quem pode autorizar (ADMIN ativo, tenant piloto, `CAMPANHAS:VISUALIZAR`, operacional, sem senha temporária). Só dados públicos; calculado com o admin da sessão, sem consultar Grants.
+- **Consentimento:** `GET /interaction/:uid` com `Accept: text/html` entrega tela renderizada no servidor, sem JavaScript; o formulário faz `POST` urlencoded para `/interaction/:uid/confirm`, com as mesmas checagens do contrato JSON (Origin, CSRF, sessão, uid, decisão única). Fica no servidor porque o cookie da interação só vale nesse caminho, reservado. O modo local e o JSON não mudam.
+- **Login:** sem sessão, o servidor redireciona para `/login?retorno=/interaction/<uid>`, montado a partir do uid validado; a SPA aceita somente esse formato exato e navega por completo. Com senha temporária o retorno é descartado: trocar a senha e reiniciar a conexão no cliente.
+- A CSP da tela libera `form-action` para a própria origem e a origem do callback configurado (o navegador a aplica também aos redirecionamentos do envio).
+- Pendências: navegador real (CSP, cookies, retorno e layout responsivo não exercitados), premissa do proxy, CLI real (descoberta, client_id, porta, caminho do callback, scopes, `resource`), limpeza de artefatos e rotação de chaves. Respostas 429/503 anteriores à interação continuam em JSON.
+
+### Nota REMOTO-01D (QA opt-in com o CLI real, **HTTP loopback**)
+
+**Execução informada pelo mentor (Claude Code 2.1.356):** `login --no-browser` com saída 0; PKCE S256, `client_id`, `state`, `resource` e redirect `http://localhost:PORTA/callback` exatos; o CLI pediu os 3 escopos **mais `offline_access`**; consentimento e troca do `code` sem segredo (HTTP 200). `mcp get` fez `server/discover` e `tools/list` autenticados (200), sem `initialize`. A primeira rodada parou na asserção que exigia `initialize`. Após ajustar o harness, a segunda execução passou (1/1): negociação `server/discover`, `tools/list` real, JWT com exatamente os três escopos de leitura, nenhum `RefreshToken`, isolamento e revogação imediata do mesmo token; a CLI recebeu 401 após revogação.
+
+Isso vale para o cliente em HTTP loopback com o provider local. **Não é prova do HTTPS no Render.**
+
+`server/src/mcp/mcpOidcCli.pgitest.test.ts`, fora do `npm test`. O Claude Code real faz `mcp add` (`--client-id`, `--callback-port`) e `mcp login --no-browser`; o harness só faz o papel do navegador (sessão UserPulse sintética e formulário com CSRF). HOME, configuração e cwd temporários; sem chamada de modelo; banco descartável (o mesmo do P07d; não rodar os dois ao mesmo tempo).
+
+```
+cd server
+MCP_QA_CLI=1 REF009_PG_URL='postgresql://USUARIO:SENHA@127.0.0.1:PORTA/mcp_p07d_descartavel' npx tsx --test src/mcp/mcpOidcCli.pgitest.test.ts
+```
+
+- Se passar, prova: URL gerada pelo cliente com PKCE S256 e redirect `http://localhost:PORTA/callback` exato, troca do code sem segredo, negociação (`server/discover` ou `initialize`) e `tools/list` autenticados pelo cliente, JWT só com os 3 escopos de leitura, nenhum `RefreshToken` no banco e revogação.
+- Os nomes e anotações das 3 tools e a identidade são conferidos pelo harness **com o token que o CLI obteve**. Listagem vista pelo usuário: `/mcp` numa sessão interativa (manual).
+- Não prova TLS, proxy, `mcpRemotoMontagem`, TTL de 1 h nem reconexão. Isso fica para prova manual após ativação controlada no Render: `mcp add` com URL, client_id e porta da tela; `mcp login`; `/mcp` lista as 3 tools; revogar na tela e confirmar a perda de acesso; `mcp logout` e `mcp remove`.
+
 ## 7. Critérios por modo (não declaração de homologação remota)
 
 - Token com `typ`, `iss`, `aud`, `exp`/`nbf`/`iat`, `client_id` ou `scope` inválidos → 401/403 (já coberto; manter).

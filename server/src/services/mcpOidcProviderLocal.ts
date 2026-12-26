@@ -51,8 +51,43 @@ export async function carregarOidcProvider(): Promise<any> {
   return (new Function('s', 'return import(s)') as (s: string) => Promise<any>)('oidc-provider')
 }
 
+export const TTL_ACCESS_TOKEN_REMOTO_S = 3600
+
+/**
+ * Modo remoto (MCP-REMOTO-01A): issuer/recurso HTTPS na mesma origem e redirect de cliente nativo em loopback com
+ * porta FIXA (o CLI escuta localmente). Falha fechada; nada de curinga, query ou fragmento.
+ */
+export function validarConfigProviderOidcRemoto(cfg: ConfigProviderOidcLocal): void {
+  let issuer: URL; let redirect: URL
+  try { issuer = new URL(cfg.issuer); redirect = new URL(cfg.cliente.redirectUri) } catch { throw new Error('URLs inválidas na configuração OIDC remota') }
+  if (issuer.protocol !== 'https:' || HOSTS_LOOPBACK.has(issuer.hostname) || cfg.issuer !== `${issuer.origin}/oidc`) throw new Error('issuer remoto deve ser exatamente https://<host público>/oidc')
+  if (cfg.recurso !== `${issuer.origin}/mcp`) throw new Error('recurso deve ser exatamente <origem>/mcp')
+  if (!ehLoopbackHttp(redirect) || !redirect.port || redirect.href !== cfg.cliente.redirectUri || redirect.username || redirect.password
+    || redirect.search || redirect.hash || /[?#*]/.test(cfg.cliente.redirectUri)) throw new Error('redirect_uri deve ser http em loopback, com porta fixa, sem query/fragmento/curinga')
+  if (!cfg.cliente.clientId || !/^[A-Za-z0-9._-]{3,64}$/.test(cfg.cliente.clientId)) throw new Error('client_id inválido')
+  if (!Array.isArray(cfg.jwks?.keys) || cfg.jwks.keys.length === 0 || cfg.jwks.keys.some((k) => !k.kid || !k.d || k.kty !== 'RSA')) throw new Error('jwks deve conter chaves RSA privadas com kid')
+  if (!Array.isArray(cfg.cookieKeys) || cfg.cookieKeys.length === 0 || cfg.cookieKeys.some((k) => typeof k !== 'string' || k.length < 32)) throw new Error('cookieKeys: ao menos 1 chave de 32+ caracteres')
+  if (typeof cfg.adapter !== 'function') throw new Error('adapter obrigatório (P07b)')
+}
+
 export async function criarProviderOidcLocal(cfg: ConfigProviderOidcLocal): Promise<any> {
   validarConfigProviderOidcLocal(cfg)
+  return construirProvider(cfg, TTL_ACCESS_TOKEN_S, {})
+}
+
+export async function criarProviderOidcRemoto(cfg: ConfigProviderOidcLocal): Promise<any> {
+  validarConfigProviderOidcRemoto(cfg)
+  const provider = await construirProvider(cfg, TTL_ACCESS_TOKEN_REMOTO_S, {
+    rpInitiatedLogout: { enabled: false },
+    pushedAuthorizationRequests: { enabled: false },
+    dPoP: { enabled: false },
+  })
+  // Para cliente `native` em loopback a biblioteca IGNORA a porta do redirect. Aqui a URI é exata.
+  provider.Client.prototype.redirectUriAllowed = (uri: string) => uri === cfg.cliente.redirectUri
+  return provider
+}
+
+async function construirProvider(cfg: ConfigProviderOidcLocal, ttlAccessToken: number, featuresExtras: Record<string, unknown>): Promise<any> {
   const mod = await carregarOidcProvider()
   const Provider = mod.default ?? mod.Provider
   const { Check } = mod.interactionPolicy
@@ -88,8 +123,9 @@ export async function criarProviderOidcLocal(cfg: ConfigProviderOidcLocal): Prom
     },
     extraTokenClaims: async (_ctx: unknown, token: any) => (token?.grantId ? { grant_id: token.grantId } : undefined),
     interactions: { policy, url: (_ctx: unknown, interaction: { uid: string }) => `/interaction/${interaction.uid}` },
-    ttl: { AccessToken: TTL_ACCESS_TOKEN_S, AuthorizationCode: 60, Grant: 86_400, Session: 3_600, Interaction: 600 },
+    ttl: { AccessToken: ttlAccessToken,AuthorizationCode: 60, Grant: 86_400, Session: 3_600, Interaction: 600 },
     features: {
+      ...featuresExtras,
       devInteractions: { enabled: false },
       userinfo: { enabled: false },
       resourceIndicators: {
@@ -98,7 +134,7 @@ export async function criarProviderOidcLocal(cfg: ConfigProviderOidcLocal): Prom
         useGrantedResource: () => true,
         getResourceServerInfo: (_ctx: unknown, indicador: string) => {
           if (indicador !== recurso) throw new mod.errors.InvalidTarget()
-          return { scope: escopos, audience: recurso, accessTokenFormat: 'jwt', accessTokenTTL: TTL_ACCESS_TOKEN_S, jwt: { sign: { alg: 'RS256' } } }
+          return { scope: escopos, audience: recurso, accessTokenFormat: 'jwt', accessTokenTTL: ttlAccessToken, jwt: { sign: { alg: 'RS256' } } }
         },
       },
     },

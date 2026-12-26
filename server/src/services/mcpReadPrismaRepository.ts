@@ -60,6 +60,7 @@ export class McpReadPrismaRepository implements McpReadRepository {
     status?: CampanhaStatusMcp
     take: number
     depoisDe?: { criadoEm: Date; id: string }
+    incluirNome?: true
   }): Promise<CampanhaMcpLinha[]> {
     const conditions: Prisma.CampanhaWhereInput[] = [{ tenant_id: args.tenantId }]
     if (args.status) conditions.push({ status: args.status })
@@ -77,6 +78,7 @@ export class McpReadPrismaRepository implements McpReadRepository {
       take: args.take,
       select: {
         id: true,
+        ...(args.incluirNome ? { nome_interno: true } : {}),
         status: true,
         data_inicio: true,
         data_fim: true,

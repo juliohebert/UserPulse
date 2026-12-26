@@ -67,6 +67,16 @@ function JornadaResultadosLazy() {
   )
 }
 
+const ConexoesMcpPage = lazy(() => import('./pages/ConexoesMcp').then(modulo => ({ default: modulo.ConexoesMcpPage })))
+
+function ConexoesMcpLazy() {
+  return (
+    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
+      <ConexoesMcpPage />
+    </Suspense>
+  )
+}
+
 function CampanhaFormLazy() {
   return (
     <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando editor...</div>}>
@@ -108,6 +118,9 @@ export default function App() {
                 de outra pessoa nem nada administrativo (ver MinhaConta.tsx,
                 reaproveita POST /auth/trocar-senha). */}
             <Route path="minha-conta" element={<MinhaContaPage />} />
+            {/* Conexões MCP do PRÓPRIO usuário — de propósito fora do guard de CONFIGURACOES: quem foi rebaixado
+                precisa continuar conseguindo revogar. A API decide o que cada um vê (ver routes/mcpConexoes.ts). */}
+            <Route path="configuracoes/integracao/mcp" element={<ConexoesMcpLazy />} />
 
             {/* Fase 4 de permissões personalizadas — cada módulo (Campanhas/
                 Tours/Jornadas/Configurações) tem seu próprio guard de

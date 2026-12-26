@@ -2,6 +2,8 @@
 
 > **Estado DOC-02, base `a983280`:** remoto desligado, sem montagem em `server/src/index.ts`, **não pronto para produção**. Persistência de vínculo/revogação e provider OAuth próprio local já existem; não há Authorization Server publicado nem homologação remota/Dots. Piloto local concluído segundo o mentor em 26/12/2026; origem da worktree e estado operacional em [docs/README.md](../../../docs/README.md#base-e-escopo). Sem execução de testes ou acesso a ambiente nesta revisão.
 
+> **REMOTO-01A:** existe composição remota opt-in em `../mcpRemotoMontagem.ts` (flag desligada, não publicada). Onde este README diz que não há montagem, vale a [nota REMOTO-01A](../../../docs/integracoes/mcp/decisoes-oauth.md). A tela remota de consentimento e o painel de conexões estão na nota REMOTO-01C do mesmo arquivo.
+
 ## Módulos e responsabilidades
 | Arquivo | Responsabilidade | Depende de |
 |---|---|---|

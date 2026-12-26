@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { RequisitosSenha, senhaAtendeTodasRegras } from '../components/auth/RequisitosSenha'
+import { LinkConexoesMcp } from '../components/ui/LinkConexoesMcp'
 import type { AdminRole } from '../types'
 
 const card = 'w-full bg-surface p-6 rounded-3xl border border-outline-variant'
@@ -77,6 +78,7 @@ export function MinhaContaPage() {
       </div>
 
       <section className="w-full px-4 lg:px-margin-desktop pt-0 pb-8 max-w-[1000px]">
+        <LinkConexoesMcp className="mb-4" />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {/* Perfil */}
           <div className={card}>

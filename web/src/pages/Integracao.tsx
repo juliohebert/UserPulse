@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
+import { LinkConexoesMcp } from '../components/ui/LinkConexoesMcp'
 
 const painel = 'rounded-[32px] border border-[#dee3e9] bg-white p-6 sm:p-8'
 const pill = 'inline-flex items-center rounded-[100px] border border-[#ced0d4] bg-white px-4 py-2 text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#1c1e21]'
@@ -191,6 +192,8 @@ export function IntegracaoPage() {
           </div>
         </div>
       </section>
+
+      <LinkConexoesMcp className="mx-4 mb-5 lg:mx-margin-desktop" />
 
       <section className="grid gap-5 px-4 pb-8 lg:px-margin-desktop xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-5">

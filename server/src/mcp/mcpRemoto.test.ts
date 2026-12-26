@@ -585,10 +585,11 @@ describe('12. Falha fechada sem configuração segura', () => {
     assert.throws(() => carregarConfigMcpRemoto({ ...ok, MCP_ALLOWED_HOSTS: '*' }))
     assert.throws(() => carregarConfigMcpRemoto({ ...ok, MCP_ALLOWED_ORIGINS: '*' }))
   })
-  test('o MCP remoto não está montado em index.ts nem em rotas existentes', async () => {
+  test('index.ts só monta o MCP remoto pela composição única, antes dos parsers', async () => {
     const { readFileSync } = await import('node:fs')
     const idx = readFileSync(new URL('../index.ts', `file://${__filename}`), 'utf8')
-    assert.doesNotMatch(idx, /mcp/i)
+    assert.doesNotMatch(idx, /from ['"]\.\/mcp\//)
+    assert.ok(idx.indexOf('montarMcpRemoto(app)') > 0 && idx.indexOf('montarMcpRemoto(app)') < idx.indexOf('app.use(express.json())'))
   })
   test('o adapter MCP não importa Prisma/DB (somente a fachada via porta)', async () => {
     const { readFileSync } = await import('node:fs')
@@ -840,7 +841,7 @@ describe('MCP-017: inatividade e ausência de acesso sem stores reais', () => {
   for (const campo of ['facade', 'validarToken', 'vinculos', 'revogacoes', 'limitadorConcorrencia']) {
     test(`handler não é criado sem ${campo}`, () => assert.throws(sem(campo), /exige/))
   }
-  test('nenhum arquivo fora de src/mcp importa o módulo MCP remoto (inativo)', async () => {
+  test('fora de src/mcp, só a composição única importa o módulo MCP remoto', async () => {
     const { readdirSync, readFileSync, statSync } = await import('node:fs')
     const { join } = await import('node:path')
     const raiz = join(__dirname, '..')
@@ -856,7 +857,9 @@ describe('MCP-017: inatividade e ausência de acesso sem stores reais', () => {
       }
     }
     varrer(raiz)
+    // A composição usa só import() dinâmico (carregado com a flag ligada); import estático continua proibido.
     assert.deepEqual(achados, [])
+    assert.match(readFileSync(join(raiz, 'mcpRemotoMontagem.ts'), 'utf8'), /import\('\.\/mcp\/httpHandler'\)/)
   })
   test('código de produção não contém autenticação simulada, fixture nem "bypass"', async () => {
     const { readdirSync, readFileSync } = await import('node:fs')
@@ -1122,9 +1125,8 @@ describe('MCP-020: isolamento de identidade entre requisições', () => {
 })
 
 describe('MCP-020: não montagem e compatibilidade (regressão)', () => {
-  test('index.ts continua sem MCP e o novo módulo de metadata não abre servidor', async () => {
+  test('o módulo de metadata não abre servidor', async () => {
     const { readFileSync } = await import('node:fs')
-    assert.doesNotMatch(readFileSync(`${__dirname}/../index.ts`, 'utf8'), /mcp/i)
     assert.doesNotMatch(readFileSync(`${__dirname}/metadataRecurso.ts`, 'utf8'), /createServer|\.listen\(|express/)
   })
 })
