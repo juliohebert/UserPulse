@@ -49,138 +49,148 @@ const TIPOS_EVENTO_JORNADA = [
 
 export async function buscarJornadas(req: Request, res: Response) {
   try {
-    const { public_key, usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema } = req.query
-
     // Antes da Fase 2, esta rota devolvia TODAS as jornadas ativas de TODOS os
     // tenants (Jornada não tem campo "sistema" — nunca teve filtro nenhum de
     // isolamento aqui). tenant_id via public_key fecha esse vazamento.
-    const resolucao = await resolverTenantPublico(public_key)
+    const resolucao = await resolverTenantPublico(req.query.public_key)
     if (!resolucao.ok) return res.json([])
 
-    const jornadas = await prisma.jornada.findMany({
-      // F04: sistema informado (ativo, mesmo tenant pela FK) + globais; omitido/desconhecido só devolve globais.
-      where: { tenant_id: resolucao.tenantId, ativo: true, ...filtroSistemaJornada(sistema) },
-      orderBy: { criado_em: 'desc' },
-      include: {
-        blocos: {
-          orderBy: { ordem: 'asc' },
-          include: {
-            etapas: {
-              where: { ativo: true },
-              orderBy: { ordem: 'asc' },
-              include: {
-                tour: { where: { permite_jornada: true }, include: { passos: { orderBy: { ordem: 'asc' } } } },
-                campanha: {
-                  where: { status: 'ATIVA', ativo: true },
-                  include: {
-                    regras: { orderBy: { ordem: 'asc' } },
-                    destaques: { where: { ativo: true }, orderBy: { ordem: 'asc' } },
-                    conteudos: { orderBy: { ordem: 'asc' } },
-                  },
+    res.json(await listarJornadasComProgresso(resolucao.tenantId, req.query))
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao buscar jornadas.' })
+  }
+}
+
+export type ConsultaJornadas = Partial<Record<
+  'usuario_id' | 'cliente_id' | 'unidade_id' | 'perfil' | 'usuario_tipo' | 'estado' | 'dominio' | 'sistema', unknown
+>>
+
+// Jornadas elegíveis (sistema + segmentação) com o progresso do usuário, já sem tenant_id. `tenantId` vem SEMPRE resolvido
+// pelo servidor; reaproveitada pela abertura inicial da Central interna.
+export async function listarJornadasComProgresso(tenantId: string, consulta: ConsultaJornadas) {
+  const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema } = consulta
+
+  const jornadas = await prisma.jornada.findMany({
+    // F04: sistema informado (ativo, mesmo tenant pela FK) + globais; omitido/desconhecido só devolve globais.
+    where: { tenant_id: tenantId, ativo: true, ...filtroSistemaJornada(sistema) },
+    orderBy: { criado_em: 'desc' },
+    include: {
+      blocos: {
+        orderBy: { ordem: 'asc' },
+        include: {
+          etapas: {
+            where: { ativo: true },
+            orderBy: { ordem: 'asc' },
+            include: {
+              tour: { where: { permite_jornada: true }, include: { passos: { orderBy: { ordem: 'asc' } } } },
+              campanha: {
+                where: { status: 'ATIVA', ativo: true },
+                include: {
+                  regras: { orderBy: { ordem: 'asc' } },
+                  destaques: { where: { ativo: true }, orderBy: { ordem: 'asc' } },
+                  conteudos: { orderBy: { ordem: 'asc' } },
                 },
               },
             },
           },
         },
       },
-    })
+    },
+  })
 
-    const ctx: SegCtx = {
-      cliente_id: cliente_id ? String(cliente_id) : undefined,
-      unidade_id: unidade_id ? String(unidade_id) : undefined,
-      perfil: perfil ? String(perfil) : undefined,
-      usuario_tipo: usuario_tipo ? String(usuario_tipo) : undefined,
-      estado: estado ? String(estado) : undefined,
-      dominio: dominio ? String(dominio) : undefined,
-    }
-
-    const publicaveis = jornadas.map(j => ({
-      ...j,
-      blocos: j.blocos.filter(b => b.ativo).map(b => ({
-        ...b,
-        etapas: b.etapas.filter(e => {
-          // F04: em jornada escopada, referência que passou a ser de outro sistema deixa de ser executável.
-          const sistemaJornada = j.sistema_id ? sistemaInformado(sistema) : null
-          if (e.tipo === 'tour') return Boolean(e.tour && referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && e.tour.passos.length > 0 && e.tour.passos.every(p => p.seletor.trim()))
-          if (e.tipo === 'campanha') return Boolean(e.campanha && referenciaCompativelComSistema(sistemaJornada, e.campanha.sistema) && campanhaPublicaExecutavel(e.campanha))
-          return e.tipo === 'link' && Boolean(e.url?.trim())
-        }),
-      })).filter(b => b.etapas.length > 0),
-    })).filter(j => j.blocos.length > 0)
-    const elegiveis = publicaveis.filter(j => passaSegmentacao(j, ctx))
-
-    // Sem usuario_id não há como calcular progresso — tudo volta pendente (o
-    // widget não registra eventos de progresso sem usuario_id).
-    if (!usuario_id || elegiveis.length === 0) {
-      return res.json(ocultarTenantId(elegiveis.map(j => ({
-        ...j,
-        blocos: j.blocos.map(b => ({
-          ...b,
-          etapas: b.etapas.map(e => ({ ...e, status: 'pendente' as const })),
-           progresso: { concluido: false, etapas_concluidas: 0, etapas_total: b.ativo ? b.etapas.length : 0 },
-        })),
-         progresso: { concluida: false, blocos_concluidos: 0, blocos_total: j.blocos.filter(b => b.ativo).length },
-      }))))
-    }
-
-    const uidStr = String(usuario_id)
-    const jornadaIds = elegiveis.map(j => j.id)
-
-    // E04: nenhuma jornada com feedback → consulta idêntica à antiga. Com opt-in, a MESMA consulta (sem N+1) também traz
-    // jornada_concluida/feedback_jornada, só das jornadas habilitadas.
-    const habilitadasIds = elegiveis.filter(j => j.feedback_habilitado).map(j => j.id)
-    const eventos = await prisma.eventoJornada.findMany({
-      where: filtroEventosProgressoJornada(uidStr, jornadaIds, habilitadasIds),
-    })
-    const feedbackPorJornada = habilitadasIds.length > 0 ? estadoFeedbackPorJornada(eventos, habilitadasIds) : null
-
-    const statusPorEtapa = new Map<string, 'concluida' | 'pulada'>()
-    for (const ev of eventos) {
-      if (!ev.etapa_id) continue
-      // "concluida" tem prioridade sobre "pulada", independente da ordem dos
-      // eventos — uma vez concluída, não regride para pulada.
-      const atual = statusPorEtapa.get(ev.etapa_id)
-      if (atual !== 'concluida') {
-        statusPorEtapa.set(ev.etapa_id, ev.tipo_evento === 'etapa_concluida' ? 'concluida' : 'pulada')
-      }
-    }
-
-    const resultado = elegiveis.map(j => {
-      const blocosComStatus = j.blocos.map(b => {
-        const etapasComStatus = b.etapas.map(e => ({
-          ...e,
-          status: statusPorEtapa.get(e.id) ?? 'pendente' as const,
-        }))
-        const concluidas = etapasComStatus.filter(e => e.status === 'concluida').length
-        const obrigatoriasPendentes = etapasComStatus.filter(e => e.obrigatoria && e.status !== 'concluida')
-        const blocoConcluido = obrigatoriasPendentes.length === 0
-        return {
-          ...b,
-          etapas: etapasComStatus,
-          progresso: { concluido: blocoConcluido, etapas_concluidas: concluidas, etapas_total: etapasComStatus.length },
-        }
-      })
-
-       const blocosObrigatoriosPendentes = blocosComStatus.filter(b => b.ativo && b.obrigatorio && !b.progresso.concluido)
-      const jornadaConcluida = blocosObrigatoriosPendentes.length === 0
-
-      return {
-        ...j,
-        blocos: blocosComStatus,
-        progresso: {
-          concluida: jornadaConcluida,
-          blocos_concluidos: blocosComStatus.filter(b => b.progresso.concluido).length,
-          blocos_total: blocosComStatus.length,
-        },
-        ...(feedbackPorJornada?.has(j.id) && { feedback: feedbackPorJornada.get(j.id) }),
-      }
-    })
-
-    res.json(ocultarTenantId(resultado))
-  } catch (err) {
-    console.error(err)
-    res.status(500).json({ erro: 'Erro ao buscar jornadas.' })
+  const ctx: SegCtx = {
+    cliente_id: cliente_id ? String(cliente_id) : undefined,
+    unidade_id: unidade_id ? String(unidade_id) : undefined,
+    perfil: perfil ? String(perfil) : undefined,
+    usuario_tipo: usuario_tipo ? String(usuario_tipo) : undefined,
+    estado: estado ? String(estado) : undefined,
+    dominio: dominio ? String(dominio) : undefined,
   }
+
+  const publicaveis = jornadas.map(j => ({
+    ...j,
+    blocos: j.blocos.filter(b => b.ativo).map(b => ({
+      ...b,
+      etapas: b.etapas.filter(e => {
+        // F04: em jornada escopada, referência que passou a ser de outro sistema deixa de ser executável.
+        const sistemaJornada = j.sistema_id ? sistemaInformado(sistema) : null
+        if (e.tipo === 'tour') return Boolean(e.tour && referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && e.tour.passos.length > 0 && e.tour.passos.every(p => p.seletor.trim()))
+        if (e.tipo === 'campanha') return Boolean(e.campanha && referenciaCompativelComSistema(sistemaJornada, e.campanha.sistema) && campanhaPublicaExecutavel(e.campanha))
+        return e.tipo === 'link' && Boolean(e.url?.trim())
+      }),
+    })).filter(b => b.etapas.length > 0),
+  })).filter(j => j.blocos.length > 0)
+  const elegiveis = publicaveis.filter(j => passaSegmentacao(j, ctx))
+
+  // Sem usuario_id não há como calcular progresso — tudo volta pendente (o
+  // widget não registra eventos de progresso sem usuario_id).
+  if (!usuario_id || elegiveis.length === 0) {
+    return ocultarTenantId(elegiveis.map(j => ({
+      ...j,
+      blocos: j.blocos.map(b => ({
+        ...b,
+        etapas: b.etapas.map(e => ({ ...e, status: 'pendente' as const })),
+         progresso: { concluido: false, etapas_concluidas: 0, etapas_total: b.ativo ? b.etapas.length : 0 },
+      })),
+       progresso: { concluida: false, blocos_concluidos: 0, blocos_total: j.blocos.filter(b => b.ativo).length },
+    })))
+  }
+
+  const uidStr = String(usuario_id)
+  const jornadaIds = elegiveis.map(j => j.id)
+
+  // E04: nenhuma jornada com feedback → consulta idêntica à antiga. Com opt-in, a MESMA consulta (sem N+1) também traz
+  // jornada_concluida/feedback_jornada, só das jornadas habilitadas.
+  const habilitadasIds = elegiveis.filter(j => j.feedback_habilitado).map(j => j.id)
+  const eventos = await prisma.eventoJornada.findMany({
+    where: filtroEventosProgressoJornada(uidStr, jornadaIds, habilitadasIds),
+  })
+  const feedbackPorJornada = habilitadasIds.length > 0 ? estadoFeedbackPorJornada(eventos, habilitadasIds) : null
+
+  const statusPorEtapa = new Map<string, 'concluida' | 'pulada'>()
+  for (const ev of eventos) {
+    if (!ev.etapa_id) continue
+    // "concluida" tem prioridade sobre "pulada", independente da ordem dos
+    // eventos — uma vez concluída, não regride para pulada.
+    const atual = statusPorEtapa.get(ev.etapa_id)
+    if (atual !== 'concluida') {
+      statusPorEtapa.set(ev.etapa_id, ev.tipo_evento === 'etapa_concluida' ? 'concluida' : 'pulada')
+    }
+  }
+
+  const resultado = elegiveis.map(j => {
+    const blocosComStatus = j.blocos.map(b => {
+      const etapasComStatus = b.etapas.map(e => ({
+        ...e,
+        status: statusPorEtapa.get(e.id) ?? 'pendente' as const,
+      }))
+      const concluidas = etapasComStatus.filter(e => e.status === 'concluida').length
+      const obrigatoriasPendentes = etapasComStatus.filter(e => e.obrigatoria && e.status !== 'concluida')
+      const blocoConcluido = obrigatoriasPendentes.length === 0
+      return {
+        ...b,
+        etapas: etapasComStatus,
+        progresso: { concluido: blocoConcluido, etapas_concluidas: concluidas, etapas_total: etapasComStatus.length },
+      }
+    })
+
+     const blocosObrigatoriosPendentes = blocosComStatus.filter(b => b.ativo && b.obrigatorio && !b.progresso.concluido)
+    const jornadaConcluida = blocosObrigatoriosPendentes.length === 0
+
+    return {
+      ...j,
+      blocos: blocosComStatus,
+      progresso: {
+        concluida: jornadaConcluida,
+        blocos_concluidos: blocosComStatus.filter(b => b.progresso.concluido).length,
+        blocos_total: blocosComStatus.length,
+      },
+      ...(feedbackPorJornada?.has(j.id) && { feedback: feedbackPorJornada.get(j.id) }),
+    }
+  })
+
+  return ocultarTenantId(resultado)
 }
 
 export async function buscarPreviewJornada(req: Request, res: Response) {
