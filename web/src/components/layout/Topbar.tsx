@@ -6,6 +6,7 @@ import { podeGerenciarModulo } from '../../utils/permissions'
 import { get } from '../../services/api'
 import { abrirAjudaInterna } from '../../services/onboardingRuntime'
 import { NotificacoesMenu } from './NotificacoesMenu'
+import { Tooltip } from '../ui/Tooltip'
 
 interface Props {
   collapsed: boolean
@@ -235,14 +236,16 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
     <header
       className={`fixed inset-x-0 top-0 h-16 bg-white border-b border-outline-variant flex justify-between items-center px-3 sm:px-4 lg:pr-8 ${collapsed ? 'lg:pl-32' : 'lg:pl-[324px]'} z-40 transition-[padding-left] duration-200`}
     >
-      <button
-        type="button"
-        onClick={onOpenMobileSidebar}
-        aria-label="Abrir menu"
-        className="mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant active:bg-surface-container sm:mr-3 lg:hidden"
-      >
-        <span className="material-symbols-outlined text-[24px] leading-none">menu</span>
-      </button>
+      <Tooltip label="Abrir menu" className="flex shrink-0 lg:hidden">
+        <button
+          type="button"
+          onClick={onOpenMobileSidebar}
+          aria-label="Abrir menu"
+          className="mr-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant active:bg-surface-container sm:mr-3 lg:hidden"
+        >
+          <span className="material-symbols-outlined text-[24px] leading-none">menu</span>
+        </button>
+      </Tooltip>
       <form ref={buscaRef} onSubmit={handleSearch} className="relative flex min-w-0 items-center flex-1 max-w-lg">
         <div className="relative w-full">
           <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-outline text-[20px]">
@@ -335,18 +338,19 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
         {/* key: troca de conta/tenant ou da flag desmonta já, descartando dados antigos */}
         <NotificacoesMenu key={`${user?.id ?? ''}:${user?.tenant.id ?? ''}:${user?.notificacoes_habilitadas === true}`} />
         <div className="relative">
-          <button
-            type="button"
-            title="Ajuda"
-            aria-label="Ajuda"
-            data-onb="topbar-ajuda"
-            onClick={abrirAjuda}
-            disabled={ajuda === 'carregando'}
-            aria-busy={ajuda === 'carregando'}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-70"
-          >
-            <span className={`material-symbols-outlined ${ajuda === 'carregando' ? 'animate-spin' : ''}`}>{ajuda === 'carregando' ? 'progress_activity' : 'help_outline'}</span>
-          </button>
+          <Tooltip label="Ajuda" className="flex">
+            <button
+              type="button"
+              aria-label="Ajuda"
+              data-onb="topbar-ajuda"
+              onClick={abrirAjuda}
+              disabled={ajuda === 'carregando'}
+              aria-busy={ajuda === 'carregando'}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:opacity-70"
+            >
+              <span className={`material-symbols-outlined ${ajuda === 'carregando' ? 'animate-spin' : ''}`}>{ajuda === 'carregando' ? 'progress_activity' : 'help_outline'}</span>
+            </button>
+          </Tooltip>
           {ajuda !== 'idle' && (
             <div role="status" aria-live="polite" className="fixed inset-x-3 top-[68px] z-50 rounded-3xl border border-outline-variant bg-surface p-4 text-body-md text-on-surface shadow-panel sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
               {ajuda === 'carregando'

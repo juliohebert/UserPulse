@@ -6,6 +6,7 @@ import type { NotificacaoItem, NotificacoesPagina, PreferenciasNotificacao, Tipo
 import { ErrorState, EmptyState, LoadingSpinner } from '../ui/EmptyState'
 import { ToggleSwitch } from '../ui/ToggleSwitch'
 import { Button } from '../ui/Button'
+import { Tooltip } from '../ui/Tooltip'
 
 // Sino de notificações (NOT-04). Isolado do Topbar. Sem polling: contagem na montagem e ao voltar o foco/visibilidade
 // (dedup 2s); lista e preferências só sob demanda. Sem flag/RBAC (user.notificacoes_habilitadas) → inerte, ZERO chamadas.
@@ -230,26 +231,28 @@ export function NotificacoesMenu() {
 
   return (
     <div className="relative" ref={raizRef}>
-      <button
-        ref={botaoRef}
-        type="button"
-        data-onb="topbar-notificacoes"
-        title={habilitado ? 'Notificações' : 'Notificações indisponíveis'}
-        aria-label={naoLidas > 0 ? `Notificações, ${naoLidas > 99 ? 'mais de 99' : naoLidas} não lidas` : 'Notificações'}
-        aria-haspopup="dialog"
-        aria-expanded={aberto}
-        aria-controls={PAINEL_ID}
-        disabled={!habilitado}
-        onClick={alternar}
-        className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:pointer-events-none disabled:opacity-50"
-      >
-        <span className="material-symbols-outlined">notifications</span>
-        {naoLidas > 0 && (
-          <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-surface bg-error px-1 text-[10px] font-bold leading-none text-on-error">
-            {textoBadge(naoLidas)}
-          </span>
-        )}
-      </button>
+      {/* Desabilitado: o botão não recebe ponteiro (pointer-events-none), então o hover cai no wrapper do Tooltip. */}
+      <Tooltip label={habilitado ? 'Notificações' : 'Notificações indisponíveis'} className="flex">
+        <button
+          ref={botaoRef}
+          type="button"
+          data-onb="topbar-notificacoes"
+          aria-label={naoLidas > 0 ? `Notificações, ${naoLidas > 99 ? 'mais de 99' : naoLidas} não lidas` : 'Notificações'}
+          aria-haspopup="dialog"
+          aria-expanded={aberto}
+          aria-controls={PAINEL_ID}
+          disabled={!habilitado}
+          onClick={alternar}
+          className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface disabled:pointer-events-none disabled:opacity-50"
+        >
+          <span className="material-symbols-outlined">notifications</span>
+          {naoLidas > 0 && (
+            <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-surface bg-error px-1 text-[10px] font-bold leading-none text-on-error">
+              {textoBadge(naoLidas)}
+            </span>
+          )}
+        </button>
+      </Tooltip>
 
       {aberto && habilitado && (
         <div
@@ -307,9 +310,11 @@ export function NotificacoesMenu() {
                             </span>
                           </button>
                           {n.nao_lida && (
-                            <button type="button" onClick={() => void marcarUma(n.id)} title="Marcar como lida" aria-label={`Marcar como lida: ${n.assunto}`} className="mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-primary transition-colors hover:bg-primary/10">
-                              <span className="material-symbols-outlined text-[20px]">mark_email_read</span>
-                            </button>
+                            <Tooltip label="Marcar como lida">
+                              <button type="button" onClick={() => void marcarUma(n.id)} aria-label={`Marcar como lida: ${n.assunto}`} className="mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-primary transition-colors hover:bg-primary/10">
+                                <span className="material-symbols-outlined text-[20px]">mark_email_read</span>
+                              </button>
+                            </Tooltip>
                           )}
                         </li>
                       ))}

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { get, del, post, put } from '../../services/api'
 import type { Campanha, StatusCampanha } from '../../types'
@@ -13,6 +12,7 @@ import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/Empt
 import { Button } from '../../components/ui/Button'
 import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { Tooltip } from '../../components/ui/Tooltip'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { STATUS_LABEL } from './campanhaStatusCopy'
@@ -93,30 +93,6 @@ function MetricCard({ label, value, icon }: { label: string; value: string | num
 }
 
 
-function Tooltip({ label, children }: { label: string; children: ReactNode }) {
-  const [visible, setVisible] = useState(false)
-
-  return (
-    <span
-      className="relative inline-flex"
-      onMouseEnter={() => setVisible(true)}
-      onMouseLeave={() => setVisible(false)}
-      onFocus={() => setVisible(true)}
-      onBlur={() => setVisible(false)}
-    >
-      {children}
-      <span
-        role="tooltip"
-        className={`pointer-events-none absolute bottom-full left-1/2 z-50 mb-2 -translate-x-1/2 whitespace-nowrap rounded-2xl bg-on-surface px-2.5 py-1.5 text-[11px] font-semibold text-surface shadow-panel transition-opacity duration-100 ${
-          visible ? 'opacity-100' : 'opacity-0'
-        }`}
-      >
-        {label}
-      </span>
-    </span>
-  )
-}
-
 function FilterSelect({
   label,
   value,
@@ -185,7 +161,7 @@ function CampanhaCard({
           <p className="text-body-md font-bold text-on-surface truncate">{c.nome_interno}</p>
           {(c.prioridade ?? 0) > 0 && (
             <Tooltip label={`Prioridade ${c.prioridade}`}>
-              <span className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full border border-primary/20 bg-primary/5 px-1.5 text-[10px] font-bold leading-none text-primary">
+              <span role="img" aria-label={`Prioridade ${c.prioridade}`} className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full border border-primary/20 bg-primary/5 px-1.5 text-[10px] font-bold leading-none text-primary">
                 <span className="material-symbols-outlined text-[11px] leading-none">arrow_upward</span>
                 {c.prioridade}
               </span>
@@ -821,7 +797,7 @@ export function CampanhasIndex() {
                                 <p className="text-body-md font-bold text-on-surface truncate">{c.nome_interno}</p>
                                 {(c.prioridade ?? 0) > 0 && (
                                   <Tooltip label={`Prioridade ${c.prioridade}`}>
-                                    <span className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full border border-primary/20 bg-primary/5 px-1.5 text-[10px] font-bold leading-none text-primary">
+                                    <span role="img" aria-label={`Prioridade ${c.prioridade}`} className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full border border-primary/20 bg-primary/5 px-1.5 text-[10px] font-bold leading-none text-primary">
                                       <span className="material-symbols-outlined text-[11px] leading-none">arrow_upward</span>
                                       {c.prioridade}
                                     </span>
