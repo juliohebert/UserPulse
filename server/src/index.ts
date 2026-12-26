@@ -31,6 +31,7 @@ import { middlewareMetricasWidgetSeAtivo } from './lib/metricasWidget'
 import { resolverWidgetVersion, lerWidgetVersionDoArquivo, injetarVersaoNoLoader } from './lib/widgetVersion'
 import { iniciarSchedulerAlertasTrial } from './services/trialAlertasScheduler'
 import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
+import { iniciarSchedulerNotificacoes } from './services/notificacoesProdutorScheduler'
 
 dotenv.config()
 
@@ -195,6 +196,7 @@ iniciarSchedulerAlertasTrial()
 // certa). Mesmo padrão de scheduler interno (setInterval, sem serviço
 // externo) — ver services/downgradeScheduler.ts.
 iniciarSchedulerDowngrade()
+iniciarSchedulerNotificacoes() // NOT-03: no-op sem NOTIFICACOES_ENABLED + NOTIFICACOES_PRODUTORES_ENABLED
 
 app.listen(PORT, () => {
   console.log(`Server rodando em http://localhost:${PORT}`)
