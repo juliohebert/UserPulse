@@ -72,7 +72,7 @@ describe('montarDesempenhoDestaques', () => {
     assert.equal(porId.get('i2')!.visualizacoes_unicas, 1)
     // A dedupe ENTRE itens (mesmo usuário só conta 1x no total da campanha)
     // é responsabilidade de uma query separada, no nível da campanha (ver
-    // buscarDashboard — visualizacoesUnicasArr, que agrupa só por
+    // buscarDashboard — contarUsuariosUnicos, que conta distintos só por
     // usuario_id, sem destaque_item_id) — não desta função, que é
     // deliberadamente por item.
   })
