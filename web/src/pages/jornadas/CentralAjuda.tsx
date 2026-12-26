@@ -10,6 +10,7 @@ import { Select } from '../../components/ui/Select'
 import { DesignStatusBadge } from '../../components/ui/DesignStatusBadge'
 import type { DesignStatusBadgeVariant } from '../../components/ui/DesignStatusBadge'
 import { useAuth } from '../../hooks/useAuth'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { podeAtivarCentralAjuda, podeGerenciarModulo } from '../../utils/permissions'
 
 // HELP-06 — gestão da Central de Ajuda dentro do módulo Jornadas. As regras (RBAC, tenant, estados, URL https) são do
@@ -47,6 +48,7 @@ const campo = 'w-full rounded-xl border border-outline-variant bg-surface-bright
 export function CentralAjudaPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const [searchParams, setSearchParams] = useSearchParams()
   const podeEditar = podeGerenciarModulo(user, 'JORNADAS') // criar/editar/publicar/arquivar (ADMIN e EDITOR)
   // Opt-in = configuração do sistema: teto ADMIN + permissão CONFIGURACOES GERENCIAR (espelha os guards do backend).
@@ -188,7 +190,7 @@ export function CentralAjudaPage() {
   return (
     <section className="px-4 lg:px-margin-desktop py-5 overflow-x-hidden">
       <div className="mb-4 flex items-center gap-2">
-        <button type="button" onClick={() => navigate('/jornadas')} className="text-label-md font-bold text-primary hover:underline">← Jornadas</button>
+        <button type="button" onClick={() => navigate('/jornadas', retornoLista)} className="text-label-md font-bold text-primary hover:underline">← Jornadas</button>
       </div>
       <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm">
         <div className="px-5 py-4 border-b border-outline-variant/30">

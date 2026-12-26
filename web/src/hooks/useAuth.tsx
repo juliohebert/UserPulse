@@ -34,7 +34,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AdminUser | null>(null)
   const [loading, setLoading] = useState(true)
   // No render (idempotente), antes de qualquer tela filha ler: logout, troca de identidade ou de acesso descarta tudo.
-  memoriaListas.definirEscopo(escopoListas(user))
+  memoriaListas.CAMPANHAS.definirEscopo(escopoListas(user, 'CAMPANHAS'))
+  memoriaListas.JORNADAS.definirEscopo(escopoListas(user, 'JORNADAS'))
 
   useEffect(() => {
     // Qualquer 401 de rota admin (sessão expirou, cookie foi limpo em outra
