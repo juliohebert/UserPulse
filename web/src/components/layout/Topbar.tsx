@@ -347,11 +347,13 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
           >
             <span className={`material-symbols-outlined ${ajuda === 'carregando' ? 'animate-spin' : ''}`}>{ajuda === 'carregando' ? 'progress_activity' : 'help_outline'}</span>
           </button>
-          {(ajuda === 'indisponivel' || ajuda === 'erro') && (
-            <div role="status" className="fixed inset-x-3 top-[68px] z-50 rounded-3xl border border-outline-variant bg-surface p-4 text-body-md text-on-surface shadow-panel sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
-              {ajuda === 'indisponivel'
-                ? 'A Ajuda não está disponível no momento.'
-                : 'Não foi possível carregar a Ajuda. Tente novamente.'}
+          {ajuda !== 'idle' && (
+            <div role="status" aria-live="polite" className="fixed inset-x-3 top-[68px] z-50 rounded-3xl border border-outline-variant bg-surface p-4 text-body-md text-on-surface shadow-panel sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
+              {ajuda === 'carregando'
+                ? 'Carregando a Ajuda…'
+                : ajuda === 'indisponivel'
+                  ? 'A Ajuda não está disponível no momento.'
+                  : 'Não foi possível carregar a Ajuda. Tente novamente.'}
             </div>
           )}
         </div>
