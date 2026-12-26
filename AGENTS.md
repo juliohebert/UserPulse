@@ -37,6 +37,9 @@ Menor diff necessário, padrões/componentes existentes e UX responsiva; `DESIGN
 2. Consultar o router e só o guia/seção do módulo; localizar símbolos via grep e ler trechos necessários.
 3. Verificar contratos, consumidores, tenant/RBAC, APIs/tipos, dependências e efeitos de migrations/cache.
 4. Identificar testes/provas pertinentes, lista explícita e efeitos; não executar por suposição.
+
+   **Checkpoint obrigatório (decisão do PO Júlio):** toda demanda começa com levantamento dirigido somente leitura pelo Claude (passos 1–4). Antes de implementar, apresentar o que existe e pode ser reutilizado, regras/contratos e RBAC frontend+backend, impactos e riscos de escala, alternativas, recomendação mínima e provas necessárias. Mentor revisa; PO decide escolhas relevantes. Só seguir ao passo 5 após autorização explícita do recorte, preservando as exigências de autorização existentes; não refatorar nem criar infraestrutura por suposição.
+
 5. Implementar somente o autorizado, preservando regras e mínimo diff.
 6. Atualizar guia dono, tipos/testes aplicáveis; preservar histórico, registrar evidência, risco e incerteza. Seguir manutenção após PR no índice.
 7. Relatar arquivos, verificações reais, estado Git disponível e pendências em resumo curto ao mentor; distinguir implementação, integração e publicação.
