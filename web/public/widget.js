@@ -535,7 +535,9 @@
   // naquele init (nesse caso excepcional pode haver consulta legada de jornadas; a Central confirmada nunca consulta).
   // intencao: no máximo UM clique explícito guardado enquanto pendente. cliqueSeq/emVoo: um fetch por clique.
   var CENTRAL_TIMEOUT_MS = 10000; // fetch de jornadas por clique: rede que nunca responde não trava a Central
-  var centralState = { modo: 'legado', icone: null, timer: null, timerClique: null, abort: null, intencao: false, cliqueSeq: 0, emVoo: false };
+  // pedidos: no máximo um fetch em voo por seção do painel ('jornadas' | tipo do catálogo). decisaoSeq: só a decisão mais
+  // recente vale (retry no modo interno). Modo interno também usa 'erro' (aparência falhou) e 'indisponivel' (negada).
+  var centralState = { modo: 'legado', icone: null, timer: null, timerClique: null, abort: null, intencao: false, cliqueSeq: 0, emVoo: false, pedidos: {}, decisaoSeq: 0 };
   // Só modo interno (Central confirmada): estado do fetch de jornadas enquanto o painel já está aberto.
   // 'idle' | 'carregando' | 'ok' | 'erro'. Externo nunca sai de 'idle'.
   var centralCarga = 'idle';
@@ -558,7 +560,59 @@
     centralState.abort = null;
     if (ctrl) { try { ctrl.abort(); } catch (_e) {} } // cancela o fetch pendente na rede (quando há AbortController)
     centralState.cliqueSeq++;
+    Object.keys(centralState.pedidos).forEach(centralCancelarPedido);
     centralState.emVoo = false;
+  }
+
+  // Só o modo interno cria este controller (ver fetchAparencia). Um GET pendurado seguraria o retry idêntico no navegador.
+  function centralAbortarAparencia() {
+    var ctrl = centralState.aparenciaCtrl;
+    centralState.aparenciaCtrl = null;
+    if (ctrl) { try { ctrl.abort(); } catch (_e) {} }
+  }
+
+  function centralConcluirPedido(secao) {
+    var pedido = centralState.pedidos[secao];
+    if (!pedido) return null;
+    delete centralState.pedidos[secao];
+    if (pedido.timer !== null) window.clearTimeout(pedido.timer);
+    centralState.emVoo = Object.keys(centralState.pedidos).length > 0;
+    return pedido;
+  }
+
+  function centralCancelarPedido(secao) {
+    var pedido = centralConcluirPedido(secao);
+    if (!pedido) return;
+    pedido.cancelado = true; // resposta tardia é descartada mesmo sem AbortController
+    if (pedido.ctrl) { try { pedido.ctrl.abort(); } catch (_e) {} }
+  }
+
+  // Substitui o pedido da seção (nunca os das outras) e limita a espera por um timeout único.
+  function centralNovoPedido(secao, aoEstourar) {
+    centralCancelarPedido(secao);
+    var pedido = { ctrl: null, timer: null, cancelado: false };
+    if (typeof window.AbortController === 'function') {
+      try { pedido.ctrl = new window.AbortController(); } catch (_e) { pedido.ctrl = null; }
+    }
+    centralState.pedidos[secao] = pedido;
+    centralState.emVoo = true;
+    pedido.timer = window.setTimeout(function () {
+      if (centralState.pedidos[secao] !== pedido) return;
+      centralCancelarPedido(secao);
+      aoEstourar();
+    }, CENTRAL_TIMEOUT_MS);
+    return pedido;
+  }
+
+  // 4xx que significa "sem acesso" (sessão, bloqueio comercial, flag off) — diferente de falha transitória (retry).
+  function centralStatusNegado(status) {
+    return status >= 400 && status < 500 && status !== 400 && status !== 408 && status !== 429;
+  }
+
+  function centralErroHttp(status) {
+    var erro = new Error('http');
+    erro.negado = centralStatusNegado(status);
+    return erro;
   }
 
   function centralIconeAtivo() {
@@ -581,6 +635,7 @@
     centralState.modo = 'legado';
     centralState.intencao = false;
     centralInvalidarClique(); // invalida clique/fetch em voo e item na fila
+    centralAbortarAparencia(); // reinit/troca de sistema
     centralAbasLimpar();
     centralRemoverIcone();
   }
@@ -624,8 +679,10 @@
     centralState.intencao = false;
     if (!real) { centralState.modo = 'legado'; avaliarJornadasParaBotao(config); return; }
     centralState.modo = 'pendente';
-    centralState.timer = window.setTimeout(function () { centralState.timer = null; centralDecidir(null, config); }, centralTimeoutDecisaoMs(modoInterno));
-    real.then(function (aparenciaReal) { centralDecidir(aparenciaReal, config); }, function () { centralDecidir(null, config); });
+    var seq = ++centralState.decisaoSeq;
+    var decidir = function (resposta) { if (seq === centralState.decisaoSeq) centralDecidir(resposta, config); };
+    centralState.timer = window.setTimeout(function () { centralState.timer = null; centralAbortarAparencia(); decidir(null); }, centralTimeoutDecisaoMs(modoInterno));
+    real.then(decidir, function () { decidir(null); });
   }
 
   // Só decide uma vez por init (pendente → legado|central); respostas tardias/obsoletas são ignoradas.
@@ -638,35 +695,98 @@
       centralState.modo = 'central';
       centralReavaliar();
     } else if (modoInterno) {
-      centralState.modo = 'indisponivel'; // flag off/401/falha: nunca cai no legado nem busca jornadas
+      // Nunca cai no legado nem busca jornadas. Sem resposta = falha (retry); resposta sem opt-in = indisponível.
+      centralState.modo = !aparenciaReal && !jornadaState.modoTeste ? 'erro' : 'indisponivel';
     } else {
       centralState.modo = 'legado';
       avaliarJornadasParaBotao(state.config);
     }
+    if (modoInterno) centralInternoResolverCasca();
     if (quer) abrirCentral(); // clique explícito feito durante a espera, agora com o modo conhecido
     var aguardando = centralAguardando;
     centralAguardando = [];
     aguardando.forEach(function (retomar) { retomar(); });
   }
 
+  function centralCascaNaFila() {
+    return presentationState.aguardando.some(function (item) { return item.key === CENTRAL_FILA_KEY; });
+  }
+
+  // Interno: casca imediata enquanto a decisão não chega — só "Carregando…" (ou erro com retry); nenhuma aba, busca ou dado.
+  function centralInternoAbrirCasca() {
+    var config = state.config;
+    if (!config) return;
+    if (jornadaState.aberto) { centralFocarPainel(); return; }
+    if (!jornadaContextoValido()) { jornadaMostrarAvisoIndisponivel(); return; }
+    ensureStyles();
+    jornadaState.jornadas = [];
+    jornadaState.busca = '';
+    jornadaState.blocoAtivo = null;
+    centralCarga = 'idle';
+    presentationEnfileirar({
+      key: CENTRAL_FILA_KEY, tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
+      prioridadeClasse: 1, prioridadeNegocio: 0,
+      validar: function () { return state.config === config && centralState.modo !== 'indisponivel'; },
+      abrir: function () {
+        jornadaState.aberto = true;
+        renderJornadaFab(false);
+        renderJornadaPainel();
+      },
+    });
+  }
+
+  // Decisão chegou: preenche, mostra erro ou retira a casca. Casca fechada pelo usuário nunca reabre.
+  function centralInternoResolverCasca() {
+    var naFila = centralCascaNaFila();
+    if (!jornadaState.aberto && !naFila) return;
+    if (centralState.modo === 'central') { centralInternoBuscar(state.config, !jornadaState.aberto); return; }
+    if (centralState.modo === 'indisponivel') {
+      presentationRemoverAguardando(CENTRAL_FILA_KEY);
+      fecharJornadaPainel();
+      return;
+    }
+    if (jornadaState.aberto) renderJornadaPainel();
+  }
+
+  // Sob clique (nunca automático): pede a aparência de novo depois de falha ou recusa.
+  function centralInternoRedecidir() {
+    var config = state.config;
+    if (!config || !config.sistema) return;
+    centralIniciarDecisao(fetchAparencia(config.sistema).then(function (aparencia) {
+      if (aparencia && !aparencia.negado && state.config === config) { tourState.aparencia = aparencia; aplicarAparenciaCss(aparencia); }
+      return aparencia;
+    }), config);
+    if (jornadaState.aberto) renderJornadaPainel(); else centralInternoAbrirCasca();
+  }
+
+  // Uma resposta "sem acesso" no conteúdo descarta tudo que estava em tela/cache; o próximo clique decide de novo.
+  function centralInternoNegar() {
+    presentationRemoverAguardando(CENTRAL_FILA_KEY);
+    fecharJornadaPainel();
+    centralInvalidarClique();
+    centralAbasLimpar();
+    jornadaState.jornadas = [];
+    centralState.modo = 'indisponivel';
+    jornadaMostrarAvisoIndisponivel('A Ajuda não está disponível no momento.');
+  }
+
   // Modo interno: abre a Central e informa o resultado ('aberto' | 'indisponivel') — o app mostra o aviso ao usuário.
-  // Espera a decisão limitada de init (timeout único, sem polling); nunca cai no legado.
+  // Espera a decisão limitada (timeout único, sem polling) com a casca já em tela; nunca cai no legado.
   var centralAguardando = [];
   function centralInternoAbrir() {
     return new Promise(function (resolve) {
-      var tentar = function () {
-        if (!modoInterno) { resolve('indisponivel'); return; }
-        if (centralState.modo === 'central') { abrirCentral(); resolve('aberto'); return; }
-        if (centralState.modo === 'pendente') { centralAguardando.push(tentar); return; }
-        resolve('indisponivel');
-      };
-      tentar();
+      if (!modoInterno) { resolve('indisponivel'); return; }
+      if (centralState.modo === 'central') { abrirCentral(); resolve('aberto'); return; }
+      if (centralState.modo === 'erro' || centralState.modo === 'indisponivel') centralInternoRedecidir();
+      else if (centralState.modo === 'pendente') centralInternoAbrirCasca();
+      if (centralState.modo !== 'pendente') { resolve('indisponivel'); return; }
+      centralAguardando.push(function () { resolve(centralState.modo === 'indisponivel' ? 'indisponivel' : 'aberto'); });
     });
   }
 
   // API pública opcional. Modo central: abre o painel de jornadas (fetch só aqui), sem tour automático. Senão = legado.
   function abrirCentral() {
-    if (modoInterno && centralState.modo === 'pendente') { centralState.intencao = true; return; } // interno: clique rápido vira intenção
+    if (modoInterno && centralState.modo === 'pendente') { centralInternoAbrirCasca(); return; } // interno: casca imediata
     if (modoInterno && centralState.modo !== 'central') return; // interno: só abre com central_ajuda confirmado
     if (centralState.modo === 'central') abrirJornadasDepoisGatilho();
     else abrirJornadasPublico();
@@ -1716,6 +1836,7 @@
       '.up-jorn-painel{position:fixed;top:0;right:0;bottom:0;width:360px;max-width:92vw;z-index:2147483640;background:#fff;border-left:1px solid #e0e2ef;box-shadow:-12px 0 32px rgba(11,28,48,.14);display:flex;flex-direction:column}',
       '.up-jorn-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px;border-bottom:1px solid rgba(194,198,214,.45);flex-shrink:0}',
       '.up-jorn-header-titulo{margin:0;font-size:16px;font-weight:800;color:#0b1c30}',
+      '.up-jorn-interno .up-jorn-header .up-close{width:44px;height:44px;margin:-8px}', // área de toque sem crescer o cabeçalho
       '.up-jorn-body{flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px}',
       '.up-jorn-secao{display:flex;flex-direction:column;gap:14px}',
       '.up-jorn-secao-titulo{margin:0;font-size:11px;font-weight:800;color:#8a90a3;text-transform:uppercase;letter-spacing:.04em}',
@@ -4806,7 +4927,7 @@
         // falha pontual nunca deve APAGAR um cache local válido que já está
         // na tela, só uma resposta de verdade (sucesso, mesmo que "vazia")
         // pode corrigir o que foi aplicado.
-        var corrigiu = Boolean(aparenciaReal) && !aparenciaValoresIguais(aparenciaReal, tourState.aparencia);
+        var corrigiu = Boolean(aparenciaReal) && !aparenciaReal.negado && !aparenciaValoresIguais(aparenciaReal, tourState.aparencia);
         // Sempre loga a duração real da requisição (independente de ter
         // disparado correção visual ou não) — é o dado que falta hoje pra
         // saber se /api/widget/aparencia está genuinamente lento ou se foi
@@ -5604,10 +5725,17 @@
     var params = new URLSearchParams();
     params.set('sistema', sistema);
     appendPublicKey(params);
-    return fetchApi(apiUrl('/api/widget/aparencia?' + params.toString()), {
-      headers: { Accept: 'application/json' },
-    }).then(function (response) {
-      if (!response.ok) return null;
+    var opcoes = { headers: { Accept: 'application/json' } };
+    if (modoInterno) {
+      // Novo pedido aborta o anterior; no-store evita a fila do cache do navegador mesmo sem AbortController.
+      centralAbortarAparencia();
+      opcoes.cache = 'no-store';
+      if (typeof window.AbortController === 'function') {
+        try { centralState.aparenciaCtrl = new window.AbortController(); opcoes.signal = centralState.aparenciaCtrl.signal; } catch (_e) { centralState.aparenciaCtrl = null; }
+      }
+    }
+    return fetchApi(apiUrl('/api/widget/aparencia?' + params.toString()), opcoes).then(function (response) {
+      if (!response.ok) return modoInterno && centralStatusNegado(response.status) ? { negado: true } : null;
       return response.json();
     }).catch(function () { return null; });
   }
@@ -5675,7 +5803,7 @@
     var duracaoMs = null;
     var realPromise = fetchAparencia(sistema).then(function (aparencia) {
       duracaoMs = Date.now() - inicioMs;
-      if (aparencia) salvarAparenciaCache(sistema, aparencia);
+      if (aparencia && !aparencia.negado) salvarAparenciaCache(sistema, aparencia);
       return aparencia;
     });
 
@@ -12090,7 +12218,10 @@
     var opcoes = { headers: { Accept: 'application/json' } };
     if (signal) opcoes.signal = signal; // só o clique da Central nova passa signal
     return fetchApi(apiUrl('/api/widget/jornadas?' + params.toString()), opcoes).then(function (response) {
-      if (!response.ok) return [];
+      if (!response.ok) {
+        if (modoInterno) throw centralErroHttp(response.status); // interno: erro nunca vira lista vazia
+        return [];
+      }
       return response.json();
     });
   }
@@ -12576,71 +12707,59 @@
     var opcoes = { headers: { Accept: 'application/json' } };
     if (signal) opcoes.signal = signal;
     return fetchApi(apiUrl('/api/widget/ajuda/conteudos?' + params.toString()), opcoes).then(function (response) {
-      if (!response.ok) throw new Error('http');
+      if (!response.ok) throw centralErroHttp(response.status);
       return response.json();
     });
   }
 
-  // Carrega a página `indice` do catálogo da aba. Uma requisição por vez: invalida a anterior (controller/timer/seq).
+  // Carrega a página `indice` do catálogo da aba. Um pedido por aba; no externo, invalida também o das outras.
   function centralCarregarCatalogo(tipo, cursor, indice) {
     var cat = centralAbas.cat[tipo];
     if (!cat || !centralAbasAtivas() || !jornadaState.aberto || !state.config) return;
-    centralInvalidarClique();
-    var meu = centralState.cliqueSeq;
+    if (!modoInterno) centralInvalidarClique();
     var geracao = presentationState.geracaoContexto;
     var config = state.config;
-    var ctrl = null;
-    if (typeof window.AbortController === 'function') {
-      try { ctrl = new window.AbortController(); centralState.abort = ctrl; } catch (_e) { ctrl = null; }
-    }
+    var renderSeVisivel = function () { if (centralAbas.aba === tipo) renderJornadaPainel(); };
+    var pedido = centralNovoPedido(tipo, function () { cat.estado = 'erro'; renderSeVisivel(); });
     cat.estado = 'carregando';
     cat.alvo = { cursor: cursor, indice: indice };
-    centralState.emVoo = true;
     var obsoleto = function () {
-      return meu !== centralState.cliqueSeq || geracao !== presentationState.geracaoContexto || state.config !== config || !centralAbasAtivas() || !jornadaState.aberto;
+      return pedido.cancelado || geracao !== presentationState.geracaoContexto || state.config !== config || !centralAbasAtivas() || !jornadaState.aberto;
     };
-    var liberar = function () {
-      centralLimparTimerClique();
-      if (centralState.abort === ctrl) centralState.abort = null;
-      centralState.emVoo = false;
-    };
-    centralState.timerClique = window.setTimeout(function () {
-      if (meu !== centralState.cliqueSeq) return;
-      centralInvalidarClique(); // aborta o fetch e descarta a resposta tardia
-      cat.estado = 'erro';
-      renderJornadaPainel();
-    }, CENTRAL_TIMEOUT_MS);
     renderJornadaPainel();
-    centralFetchCatalogo(tipo, cursor, ctrl ? ctrl.signal : undefined).then(function (dados) {
+    centralFetchCatalogo(tipo, cursor, pedido.ctrl ? pedido.ctrl.signal : undefined).then(function (dados) {
       if (obsoleto()) return;
-      liberar();
+      centralConcluirPedido(tipo);
       cat.itens = dados && Array.isArray(dados.itens) ? dados.itens.slice(0, CENTRAL_PAGINA_MAX) : [];
       cat.indice = indice;
       cat.proximo = dados && typeof dados.proximo_cursor === 'string' && dados.proximo_cursor ? dados.proximo_cursor : null;
       cat.estado = 'ok';
-      renderJornadaPainel();
-    }).catch(function () {
+      renderSeVisivel();
+    }).catch(function (erro) {
       if (obsoleto()) return;
-      liberar();
+      centralConcluirPedido(tipo);
+      if (modoInterno && erro && erro.negado) { centralInternoNegar(); return; }
       cat.estado = 'erro';
-      renderJornadaPainel();
+      renderSeVisivel();
     });
   }
 
   function centralSelecionarAba(aba) {
     if (!centralAbasAtivas() || !jornadaState.aberto || aba === centralAbas.aba) return;
     if (aba !== 'jornadas' && !centralAbas.cat[aba]) return;
-    // Trocar de aba invalida a requisição da aba anterior (quem estava carregando volta a "não carregada").
-    centralInvalidarClique();
-    ['DOCUMENTACAO', 'NOVIDADE'].forEach(function (t) { if (centralAbas.cat[t].estado === 'carregando') centralAbas.cat[t].estado = 'idle'; });
-    // Interno: a invalidação acima também abortou o fetch de jornadas em voo → volta a "não carregada".
-    if (modoInterno && centralCarga === 'carregando') centralCarga = 'idle';
+    // Externo: trocar de aba invalida a requisição anterior (quem carregava volta a "não carregada"). Interno: o pedido em
+    // voo continua e é reaproveitado na volta.
+    if (!modoInterno) {
+      centralInvalidarClique();
+      ['DOCUMENTACAO', 'NOVIDADE'].forEach(function (t) { if (centralAbas.cat[t].estado === 'carregando') centralAbas.cat[t].estado = 'idle'; });
+    }
     centralAbas.aba = aba;
     jornadaState.blocoAtivo = null;
-    if (modoInterno && aba === 'jornadas' && centralCarga !== 'ok') { centralInternoBuscar(state.config, false); return; } // recarrega ao voltar (1 fetch)
+    if (modoInterno && aba === 'jornadas' && (centralCarga === 'idle' || centralCarga === 'erro')) { centralInternoBuscar(state.config, false); return; }
     var cat = centralAbas.cat[aba];
     if (cat && cat.estado === 'idle') { centralCarregarCatalogo(aba, null, 0); return; }
     renderJornadaPainel();
+    if (modoInterno) centralInternoRegistrarAbertura(); // jornadas que chegaram com outra aba em tela
   }
 
   // Navegação O(1): só "Próxima" (cursor devolvido pelo servidor) e "Voltar ao início" — sem pilha de cursores.
@@ -12733,6 +12852,13 @@
     return '<div class="up-jorn-secao" role="tabpanel">' + corpo + '</div>';
   }
 
+  function centralCascaHtml() {
+    return centralState.modo === 'erro'
+      ? '<div class="up-jorn-vazio" role="alert"><p class="up-jorn-vazio-texto">Não foi possível carregar agora.</p>' +
+          '<button type="button" class="up-jorn-voltar" data-up-central-retry>Tentar novamente</button></div>'
+      : '<div class="up-jorn-vazio" role="status"><p class="up-jorn-vazio-texto">Carregando…</p></div>';
+  }
+
   function renderJornadaPainel() {
     var existente = document.getElementById(JORNADA_PAINEL_ID);
     if (!jornadaState.aberto) {
@@ -12750,6 +12876,12 @@
     // Busca só aparece na lista de pacotes — dentro de um pacote específico
     // (blocoAtivo) some, igual à seção "Jornadas" e o "Continue de onde parou".
     var abas = centralAbasAtivas();
+    var casca = modoInterno && centralState.modo !== 'central';
+    var semBusca = jornadaState.blocoAtivo || (modoInterno && centralCarga !== 'ok');
+    // Interno: o innerHTML é recriado quando a decisão/dados chegam. Só devolve o foco que já estava DENTRO do painel.
+    var focado = modoInterno && existente && typeof existente.contains === 'function' && existente.contains(document.activeElement) ? document.activeElement : null;
+    var focoFechar = Boolean(focado) && focado.hasAttribute('data-up-jorn-fechar');
+    var focoRetry = Boolean(focado) && focado.hasAttribute('data-up-central-retry');
     var html =
       '<div class="up-jorn-painel">' +
         '<div class="up-jorn-header">' +
@@ -12758,9 +12890,11 @@
         '</div>' +
         (abas && !jornadaState.blocoAtivo ? centralAbasHtml() : '') +
         '<div class="up-jorn-body">' +
-          (abas && centralAbas.aba !== 'jornadas'
-            ? centralCatalogoHtml()
-            : (jornadaState.blocoAtivo ? '' : renderJornadaBuscaInputHtml()) + renderJornadaPainelHtml()) +
+          (casca
+            ? centralCascaHtml()
+            : abas && centralAbas.aba !== 'jornadas'
+              ? centralCatalogoHtml()
+              : (semBusca ? '' : renderJornadaBuscaInputHtml()) + renderJornadaPainelHtml()) +
         '</div>' +
       '</div>';
 
@@ -12768,7 +12902,7 @@
     if (!root) {
       root = document.createElement('div');
       root.id = JORNADA_PAINEL_ID;
-      root.className = 'up-widget-root' + (runtimeEmPreview() ? ' up-modo-teste' : '');
+      root.className = 'up-widget-root' + (runtimeEmPreview() ? ' up-modo-teste' : '') + (modoInterno ? ' up-jorn-interno' : '');
       document.body.appendChild(root);
       root.addEventListener('click', jornadaPainelClick);
       root.addEventListener('input', jornadaPainelInput);
@@ -12779,6 +12913,11 @@
     if (abaComFoco) {
       var abaNova = root.querySelector('[data-up-central-aba="' + abaComFoco + '"]');
       if (abaNova) abaNova.focus();
+    }
+    if (focoFechar || focoRetry) {
+      // Retry que sumiu vai para a aba atual (ou Fechar, na casca sem abas).
+      var alvoFoco = (focoRetry && (root.querySelector('[data-up-central-retry]') || root.querySelector('[data-up-central-aba="' + centralAbas.aba + '"]'))) || root.querySelector('[data-up-jorn-fechar]');
+      if (alvoFoco) alvoFoco.focus();
     }
 
     if (buscaTinhaFoco) {
@@ -12874,6 +13013,7 @@
     var pagCentral = e.target.closest('[data-up-central-pag]');
     if (pagCentral) { if (!pagCentral.disabled) centralMudarPagina(pagCentral.getAttribute('data-up-central-pag')); return; }
     if (e.target.closest('[data-up-central-retry]')) {
+      if (modoInterno && centralState.modo === 'erro') { centralInternoRedecidir(); return; }
       if (modoInterno && centralAbas.aba === 'jornadas') { if (centralCarga === 'erro') centralInternoBuscar(state.config, false); return; }
       var catRetry = centralAbas.cat[centralAbas.aba];
       if (catRetry && catRetry.estado === 'erro') centralCarregarCatalogo(centralAbas.aba, catRetry.alvo.cursor, catRetry.alvo.indice);
@@ -13128,7 +13268,10 @@
   function abrirJornadasPublico() {
     if (modoInterno && centralState.modo !== 'central' && centralState.modo !== 'pendente') return; // interno: sem legado
     if (centralState.modo === 'central') { abrirCentral(); return; } // Central nova: sem gatilho botao_ajuda/tour automático
-    if (centralState.modo === 'pendente') { centralState.intencao = true; return; } // espera a decisão limitada (1 intenção, sem tour antes)
+    if (centralState.modo === 'pendente') { // espera a decisão limitada (sem tour antes)
+      if (modoInterno) centralInternoAbrirCasca(); else centralState.intencao = true;
+      return;
+    }
     var config = state.config;
     if (!config || runtimeEmPreview() || !config.sistema) {
       abrirJornadasDepoisGatilho();
@@ -13167,36 +13310,22 @@
   // mesma geração/AbortController/timeout; fechar, navegar ou trocar contexto aborta e descarta a resposta.
   function centralInternoBuscar(config, enfileirar) {
     if (!config || centralState.modo !== 'central') return;
-    centralInvalidarClique();
+    if (enfileirar) centralInvalidarClique(); // nova abertura
+    centralCancelarPedido('jornadas');
     var meuClique = centralState.cliqueSeq;
     var geracaoClique = presentationState.geracaoContexto;
-    var ctrl = null;
-    if (typeof window.AbortController === 'function') {
-      try { ctrl = new window.AbortController(); centralState.abort = ctrl; } catch (_e) { ctrl = null; }
-    }
-    centralState.emVoo = true;
     centralCarga = 'carregando';
     // Nova busca nunca reaproveita lista/pesquisa/pacote da anterior (o painel pode ter sido fechado e reaberto).
     jornadaState.jornadas = [];
     jornadaState.busca = '';
     jornadaState.blocoAtivo = null;
     if (enfileirar) presentationRemoverAguardando(CENTRAL_FILA_KEY); // o clique mais recente é o dono da fila
-    var obsoleto = function () {
-      return meuClique !== centralState.cliqueSeq || geracaoClique !== presentationState.geracaoContexto || state.config !== config || centralState.modo !== 'central';
-    };
-    var liberar = function () {
-      centralLimparTimerClique();
-      if (centralState.abort === ctrl) centralState.abort = null;
-      centralState.emVoo = false;
-    };
     var falhar = function () {
       jornadaState.jornadas = [];
       centralCarga = 'erro';
-      if (jornadaState.aberto) renderJornadaPainel();
+      if (jornadaState.aberto && centralAbas.aba === 'jornadas') renderJornadaPainel();
     };
-    centralState.timerClique = window.setTimeout(function () {
-      if (meuClique !== centralState.cliqueSeq) return;
-      centralInvalidarClique(); // aborta e descarta resposta tardia
+    var pedido = centralNovoPedido('jornadas', function () {
       if (!jornadaState.aberto) {
         // Painel ainda esperando o coordenador (ex.: tour ativo): retira da fila e avisa, sem perder a intenção em silêncio.
         presentationRemoverAguardando(CENTRAL_FILA_KEY);
@@ -13205,7 +13334,10 @@
         return;
       }
       falhar();
-    }, CENTRAL_TIMEOUT_MS);
+    });
+    var obsoleto = function () {
+      return pedido.cancelado || meuClique !== centralState.cliqueSeq || geracaoClique !== presentationState.geracaoContexto || state.config !== config || centralState.modo !== 'central';
+    };
     jornadaElegibilidadeToken++;
     if (enfileirar) {
       presentationEnfileirar({
@@ -13224,16 +13356,17 @@
     } else if (jornadaState.aberto) {
       renderJornadaPainel(); // nova tentativa: volta ao estado "carregando"
     }
-    fetchJornadas(config.sistema, config.tela, config.usuario_id, resolveContexto(), ctrl ? ctrl.signal : undefined).then(function (jornadas) {
+    fetchJornadas(config.sistema, config.tela, config.usuario_id, resolveContexto(), pedido.ctrl ? pedido.ctrl.signal : undefined).then(function (jornadas) {
       if (obsoleto()) return;
-      liberar();
+      centralConcluirPedido('jornadas');
       jornadaState.jornadas = jornadaNormalizarLista(jornadas);
       jornadaState.fabDisponivel = true;
       centralCarga = 'ok';
-      if (jornadaState.aberto) { renderJornadaPainel(); centralInternoRegistrarAbertura(); }
-    }).catch(function () {
+      if (jornadaState.aberto && centralAbas.aba === 'jornadas') { renderJornadaPainel(); centralInternoRegistrarAbertura(); }
+    }).catch(function (erro) {
       if (obsoleto()) return;
-      liberar();
+      centralConcluirPedido('jornadas');
+      if (erro && erro.negado) { centralInternoNegar(); return; }
       falhar();
     });
   }
@@ -13244,7 +13377,7 @@
       else centralFocarPainel();
       return;
     }
-    if (centralState.emVoo) return; // 1 fetch por clique
+    if (centralState.pedidos.jornadas) return; // 1 fetch por clique
     centralInternoBuscar(config, true);
   }
 
