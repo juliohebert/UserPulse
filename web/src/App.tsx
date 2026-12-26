@@ -123,6 +123,8 @@ export default function App() {
               <Route path="campanhas" element={<CampanhasIndex />} />
               <Route path="campanhas/:id/dashboard" element={<CampanhaDashboard />} />
               <Route path="campanhas/:id/preview" element={<CampanhaPreview />} />
+            </Route>
+            <Route element={<RequireAcessoModulo modulo="REGUA_FEEDBACK" nivel="VISUALIZAR" />}>
               <Route path="regua-feedback" element={<ReguaFeedbackLazy />} />
             </Route>
             <Route element={<RequireAcessoModulo modulo="CAMPANHAS" nivel="GERENCIAR" />}>

@@ -1071,7 +1071,7 @@ export interface ConviteInfo {
 // server/prisma/schema.prisma (ModuloPainel/NivelAcessoModulo). Billing/
 // Minha Assinatura nunca entra aqui (fica fora de CONFIGURACOES de
 // propósito, ver server/src/routes/billing.ts).
-export type ModuloPainel = 'CAMPANHAS' | 'TOURS' | 'JORNADAS' | 'CONFIGURACOES'
+export type ModuloPainel = 'CAMPANHAS' | 'REGUA_FEEDBACK' | 'TOURS' | 'JORNADAS' | 'CONFIGURACOES'
 export type NivelAcessoModulo = 'NENHUM' | 'VISUALIZAR' | 'GERENCIAR'
 
 // Resposta de GET/PUT/DELETE .../admins/:adminId/permissoes (ver

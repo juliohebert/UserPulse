@@ -1,6 +1,5 @@
 import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
-import { MODULOS_PUBLICADOS, type ModuloPublicado } from '../lib/permissoesModulo'
 import { motivoBloqueioOperacionalInadimplencia, motivoBloqueioOperacionalTrial } from '../lib/tenantGuards'
 import type {
   AgregadoCampanhaMcp,
@@ -10,6 +9,10 @@ import type {
   CampanhaStatusMcp,
   McpReadRepository,
 } from './mcpReadFacade'
+
+// Contrato MCP: whitelist própria, não acompanha os módulos novos do painel.
+const MODULOS_MCP = ['CAMPANHAS', 'TOURS', 'JORNADAS', 'CONFIGURACOES'] as const
+type ModuloMcp = (typeof MODULOS_MCP)[number]
 
 /**
  * Adapter interno do backend, nunca importado pelo transporte MCP.
@@ -46,8 +49,8 @@ export class McpReadPrismaRepository implements McpReadRepository {
       role: usuario.role,
       tenantId: usuario.tenant_id,
       permissoesPersonalizadas: usuario.permissoes_personalizadas,
-      permissoes: usuario.permissoes.filter((p): p is typeof p & { modulo: ModuloPublicado } =>
-        (MODULOS_PUBLICADOS as readonly string[]).includes(p.modulo)),
+      permissoes: usuario.permissoes.filter((p): p is typeof p & { modulo: ModuloMcp } =>
+        (MODULOS_MCP as readonly string[]).includes(p.modulo)),
       acessoOperacional,
     }
   }

@@ -61,8 +61,7 @@ enum ModuloPainel {
   TOURS
   JORNADAS
   CONFIGURACOES
-  // Etapa 1 (compatibilidade): só reconhecido pelo client; não publicado nem usado em guards
-  // (ver MODULOS_PUBLICADOS em server/src/lib/permissoesModulo.ts).
+  // Régua pós-feedback: concessão independente de CAMPANHAS.
   REGUA_FEEDBACK
 }
 

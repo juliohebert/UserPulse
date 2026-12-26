@@ -1,7 +1,7 @@
 import { Request, Response } from 'express'
 import { AdminRole, ModuloPainel, NivelAcessoModulo } from '@prisma/client'
 import prisma from '../lib/prisma'
-import { MODULOS_PUBLICADOS, nivelAcessoEfetivo, type ModuloPublicado, type PermissaoModuloLinha, type SujeitoPermissao } from '../lib/permissoesModulo'
+import { MODULOS_APAGADOS_SE_OMITIDOS, MODULOS_PUBLICADOS, nivelAcessoEfetivo, type ModuloPublicado, type PermissaoModuloLinha, type SujeitoPermissao } from '../lib/permissoesModulo'
 
 // Fase 2 de permissões personalizadas — API de gestão, montada sobre a
 // superfície já existente de Gestão SaaS (/api/admin/tenants/:id/admins/
@@ -169,8 +169,7 @@ export async function salvarPermissoes(req: Request, res: Response) {
     const modulosEnviados = validacao.permissoes.map(p => p.modulo)
     await prisma.$transaction([
       prisma.adminUserPermissao.deleteMany({
-        // Só apaga módulos publicados: linha de módulo ainda não exposto (rollback) é preservada.
-        where: { admin_user_id: adminId, modulo: { in: [...MODULOS_PUBLICADOS], notIn: modulosEnviados } },
+        where: { admin_user_id: adminId, modulo: { in: MODULOS_APAGADOS_SE_OMITIDOS, notIn: modulosEnviados } },
       }),
       ...validacao.permissoes.map(p =>
         prisma.adminUserPermissao.upsert({

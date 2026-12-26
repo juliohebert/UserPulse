@@ -128,12 +128,23 @@ describe('REG-03: API de configuração da régua', { skip: !url && 'REF009_PG_U
     const { requireAcessoModulo } = await import('../middleware/requireAcessoModulo')
     const passa = (mw: any, adminUser: any) => { const s = res(); let chamou = false; mw({ adminUser }, s, () => { chamou = true }); return { chamou, status: s.statusCode } }
     const base = { permissoes_personalizadas: false, permissoes: [] }
-    assert.equal(passa(requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), { ...base, role: 'VIEWER' }).chamou, true)
-    assert.deepEqual(passa(requireEscritaConteudo('CAMPANHAS'), { ...base, role: 'VIEWER' }), { chamou: false, status: 403 })
-    assert.equal(passa(requireEscritaConteudo('CAMPANHAS'), { ...base, role: 'EDITOR' }).chamou, true)
-    const semAcesso = { role: 'ADMIN', permissoes_personalizadas: true, permissoes: [{ modulo: 'CAMPANHAS', nivel: 'NENHUM' }] }
-    assert.deepEqual(passa(requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'), semAcesso), { chamou: false, status: 403 })
-    assert.equal(passa(requireEscritaConteudo('CAMPANHAS'), semAcesso).chamou, false)
+    assert.equal(passa(requireAcessoModulo('REGUA_FEEDBACK', 'VISUALIZAR'), { ...base, role: 'VIEWER' }).chamou, true)
+    assert.deepEqual(passa(requireEscritaConteudo('REGUA_FEEDBACK'), { ...base, role: 'VIEWER' }), { chamou: false, status: 403 })
+    assert.equal(passa(requireEscritaConteudo('REGUA_FEEDBACK'), { ...base, role: 'EDITOR' }).chamou, true)
+    const semAcesso = { role: 'ADMIN', permissoes_personalizadas: true, permissoes: [{ modulo: 'CAMPANHAS', nivel: 'GERENCIAR' }] }
+    assert.deepEqual(passa(requireAcessoModulo('REGUA_FEEDBACK', 'VISUALIZAR'), semAcesso), { chamou: false, status: 403 })
+    assert.equal(passa(requireEscritaConteudo('REGUA_FEEDBACK'), semAcesso).chamou, false)
+  })
+
+  test('seletor de campanhas: só do tenant da sessão, elegíveis ou já com regra, campos mínimos', async () => {
+    const lista = async () => (await chamar(C.listarCampanhas, req(t1))).body as any[]
+    const antes = await lista()
+    assert.deepEqual(antes.map((c) => c.id), [C1], 'sem CSAT, sem feedback desligado, sem outro tenant')
+    assert.deepEqual(Object.keys(antes[0]).sort(), ['feedback_habilitado', 'id', 'nome_interno', 'tipo_avaliacao_feedback'])
+    await prisma.campanha.update({ where: { id: C1 }, data: { feedback_habilitado: false } })
+    try {
+      assert.deepEqual((await lista()).map((c) => c.id), [C1], 'inelegível com regra continua para exibir o nome')
+    } finally { await prisma.campanha.update({ where: { id: C1 }, data: { feedback_habilitado: true } }) }
   })
 
   test('tenant suspenso não escreve (guard de licenciamento existente)', async () => {
