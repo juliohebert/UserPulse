@@ -22,8 +22,52 @@ import {
   hidratarObservacaoCategorias,
   resolverObservacaoCategoria,
   categoriaDaNota,
+  formDivergeDaBase,
+  preencherSistemaPadrao,
+  destinoPertenceAOutroSistema,
   type FormState,
 } from './campanhaForm.utils'
+
+describe('destino de outro sistema no catálogo', () => {
+  const item = (sistema: string) => ({ sistema, modo_identificacao: 'sistema_tela', tela: 'Faturamento', url_contem: null, data_cy: null })
+  const form = { ...formInicial, sistema: 'erp', modo_identificacao: 'sistema_tela' as const, tela: 'Faturamento' }
+
+  test('destino repetido entre sistemas é mantido em qualquer ordem', () => {
+    assert.equal(destinoPertenceAOutroSistema(form, [item('crm'), item('erp')]), false)
+    assert.equal(destinoPertenceAOutroSistema(form, [item('erp'), item('crm')]), false)
+  })
+
+  test('destino que só existe em outro sistema deve ser limpo', () => {
+    assert.equal(destinoPertenceAOutroSistema(form, [item('crm')]), true)
+  })
+
+  test('destino fora do catálogo é mantido', () => {
+    assert.equal(destinoPertenceAOutroSistema({ ...form, tela: 'Manual' }, [item('crm')]), false)
+    assert.equal(destinoPertenceAOutroSistema(form, []), false)
+  })
+})
+
+describe('alterações não salvas', () => {
+  test('sem base (carregando ou erro) não acusa alteração', () => {
+    assert.equal(formDivergeDaBase({ ...formInicial, titulo: 'Outro' }, null), false)
+  })
+
+  test('acusa só quando o form diverge da base', () => {
+    assert.equal(formDivergeDaBase({ ...formInicial }, formInicial), false)
+    assert.equal(formDivergeDaBase({ ...formInicial, titulo: 'Outro' }, formInicial), true)
+  })
+
+  test('sistema padrão preenchido no form e na base não vira alteração', () => {
+    const form = preencherSistemaPadrao(formInicial, 'erp')
+    assert.equal(formDivergeDaBase(form, preencherSistemaPadrao(formInicial, 'erp')), false)
+  })
+
+  test('sistema padrão não sobrescreve a escolha do usuário', () => {
+    const escolhido = { ...formInicial, sistema: 'crm' }
+    assert.equal(preencherSistemaPadrao(escolhido, 'erp').sistema, 'crm')
+    assert.equal(formDivergeDaBase(escolhido, preencherSistemaPadrao(formInicial, 'erp')), true)
+  })
+})
 
 // Compat com campanhas antigas criadas pelo Form.tsx legado (rotaEditarCampanha
 // passou a enviar TODAS as campanhas pro formulário canônico). Estas suítes cobrem

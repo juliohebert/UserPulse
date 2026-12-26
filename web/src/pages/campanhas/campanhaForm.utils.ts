@@ -296,6 +296,36 @@ export const formInicial: FormState = {
   regras_extra: [],
 }
 
+// Alterações não salvas: compara o form com a base carregada/salva. Sem base
+// (carregando ou erro de carga) não há o que acusar.
+export function formDivergeDaBase(form: FormState, base: FormState | null): boolean {
+  return base !== null && JSON.stringify(form) !== JSON.stringify(base)
+}
+
+// Preenchimento automático do sistema padrão — aplicado ao form e à base, pra
+// não contar como alteração e nunca sobrescrever um sistema já escolhido.
+export function preencherSistemaPadrao(form: FormState, sistema: string): FormState {
+  return form.sistema.trim() ? form : { ...form, sistema }
+}
+
+// O destino preenchido é só de outro sistema no catálogo? Sistemas diferentes
+// podem repetir o mesmo destino, então a ordem dos itens não pode decidir.
+// Destino fora do catálogo (digitado à mão) não é considerado de outro sistema.
+export function destinoPertenceAOutroSistema(
+  form: Pick<FormState, 'sistema' | 'modo_identificacao' | 'tela' | 'url_contem' | 'data_cy'>,
+  catalogo: Array<{ sistema: string; modo_identificacao: string; tela?: string | null; url_contem?: string | null; data_cy?: string | null }>
+): boolean {
+  const sistema = form.sistema.trim()
+  if (!sistema) return false
+  const correspondentes = catalogo.filter(item =>
+    item.modo_identificacao === form.modo_identificacao &&
+    (item.tela ?? '') === form.tela &&
+    (item.url_contem ?? '') === form.url_contem &&
+    (item.data_cy ?? '') === form.data_cy
+  )
+  return correspondentes.length > 0 && !correspondentes.some(item => item.sistema === sistema)
+}
+
 export function normalizarUrl(valor: string): string {
   const trimmed = valor.trim()
   if (!trimmed) return ''

@@ -26,6 +26,9 @@ import {
   FORMATO_DESTAQUE_ELEMENTO,
   TIPOS_CAMPANHA,
   formInicial,
+  formDivergeDaBase,
+  preencherSistemaPadrao,
+  destinoPertenceAOutroSistema,
   regraExtraVazia,
   CATEGORIAS_NPS,
   CATEGORIA_NPS_LABEL,
@@ -392,7 +395,7 @@ function IconeCheck() {
 }
 
 function DockLateral({
-  secao, form, catalogoTelas, sistemasConfig, temSistemas, salvando, editando, temGrupoConcorrente, campanhaEncerrada, setCampo, setSecao,
+  secao, form, catalogoTelas, sistemasConfig, temSistemas, salvando, editando, podeDescartar, temGrupoConcorrente, campanhaEncerrada, setCampo, setSecao,
   onSelecionarTela, onAdicionarTela, onGerenciarSistemas, onLimpar, onPreview, onDefinirPrioridade,
   conteudoAtivo, onSelecionarConteudo, conteudosMax, adicionarConteudo, removerConteudo, moverConteudo, selecionarModoNavegacao, camposConteudo, resolverIdConteudo,
 }: {
@@ -403,6 +406,8 @@ function DockLateral({
   temSistemas: boolean
   salvando: boolean
   editando: boolean
+  // Há alterações em relação à base — habilita Descartar/Limpar.
+  podeDescartar: boolean
   // true só quando editando uma campanha cuja leitura de período já é
   // "Encerrada" (getStatus) — a aba de vigência vira somente-leitura pro fim
   // (regra: só existe Encerrar, nunca Reabrir por edição de data_fim).
@@ -1511,7 +1516,7 @@ function DockLateral({
       <div className="mt-6 border-t border-[#dee3e9] pt-5">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2">
           <Button type="button" variant="ghost" fullWidthMobile onClick={onPreview} disabled={salvando} iconLeft={<span className="material-symbols-outlined text-[18px]">visibility</span>}>Simular</Button>
-          <Button type="button" variant="ghost" fullWidthMobile onClick={onLimpar} disabled={salvando} iconLeft={<span className="material-symbols-outlined text-[18px]">restart_alt</span>}>Resetar</Button>
+          <Button type="button" variant="ghost" fullWidthMobile onClick={onLimpar} disabled={salvando || !podeDescartar} iconLeft={<span className="material-symbols-outlined text-[18px]">restart_alt</span>}>{editando ? 'Descartar alterações' : 'Limpar'}</Button>
           <Button type="submit" variant="gradient" size="md" fullWidthMobile disabled={salvando} className="sm:col-span-2 shadow-[0_10px_24px_rgba(0,100,224,0.22)]">{salvando ? 'Salvando...' : (editando ? 'Salvar alterações' : 'Criar campanha')}</Button>
         </div>
       </div>
@@ -2676,11 +2681,15 @@ export function CampanhaFormIndex() {
   const [confirmarEncerrar, setConfirmarEncerrar] = useState(false)
   const [encerrando, setEncerrando] = useState(false)
   const [erroEncerrar, setErroEncerrar] = useState<string | null>(null)
-  // Snapshot do form logo após hidratar a campanha carregada — comparado
-  // contra o form atual pra saber se há alterações não salvas antes de
-  // permitir qualquer ação de status (ver possuiAlteracoesNaoSalvas). Não
-  // existia um mecanismo de dirty genérico no projeto pra reaproveitar.
-  const formCarregadoRef = useRef<FormState | null>(null)
+  // Base de comparação: campanha carregada (edição) ou form inicial com o
+  // sistema padrão (nova). null enquanto carrega ou se a carga falhar. Usada
+  // pelas ações de status, por Descartar/Limpar e pelos avisos de saída.
+  const [formBase, setFormBase] = useState<FormState | null>(id ? null : formInicial)
+  const [confirmarDescarte, setConfirmarDescarte] = useState(false)
+  const [saidaPendente, setSaidaPendente] = useState<string | null>(null)
+  // Remonta o <form> ao descartar: o dock/card guardam estado local derivado do
+  // form (ex.: modo de segmentação) que não se ressincroniza sozinho.
+  const [versaoRestauracao, setVersaoRestauracao] = useState(0)
 
   // Todas as campanhas do tenant (mesma chamada que já alimentava a lista
   // de sistemas abaixo) — reaproveitada só pra saber, ao editar, se a
@@ -2721,7 +2730,8 @@ export function CampanhaFormIndex() {
       setSistemasConfig(sistemasConfig)
       const sistemaPadrao = sistemasConfig.find(sistema => sistema.padrao && sistema.ativo) ?? sistemasConfig[0]
       if (sistemaPadrao) {
-        setForm(prev => prev.sistema.trim() ? prev : { ...prev, sistema: sistemaPadrao.identificador })
+        setForm(prev => preencherSistemaPadrao(prev, sistemaPadrao.identificador))
+        setFormBase(prev => prev && preencherSistemaPadrao(prev, sistemaPadrao.identificador))
       }
     }
 
@@ -2770,18 +2780,22 @@ export function CampanhaFormIndex() {
   }, [aparencias, form.sistema])
 
   useEffect(() => {
+    setConfirmarDescarte(false)
+    setSaidaPendente(null)
     if (!id) {
       const sistemaPadrao = sistemasConfig.find(sistema => sistema.padrao && sistema.ativo) ?? sistemasConfig[0]
-      setForm({ ...formInicial, sistema: sistemaPadrao?.identificador ?? '' })
+      const inicial = { ...formInicial, sistema: sistemaPadrao?.identificador ?? '' }
+      setForm(inicial)
+      setFormBase(inicial)
       setMostrarMidia(true)
       setMediaPosition('topo')
       setCarregandoCampanha(false)
       setErroCarregarCampanha(null)
       setCampanhaAtual(null)
-      formCarregadoRef.current = null
       return
     }
     let cancelado = false
+    setFormBase(null)
     setCarregandoCampanha(true)
     setErroCarregarCampanha(null)
     setErroPublicar(null)
@@ -2793,7 +2807,7 @@ export function CampanhaFormIndex() {
         const hidratado = hidratarFormState(c)
         setForm(hidratado)
         setCampanhaAtual(c)
-        formCarregadoRef.current = hidratado
+        setFormBase(hidratado)
       })
       .catch(err => {
         if (!cancelado) setErroCarregarCampanha(err instanceof Error ? err.message : 'Erro ao carregar campanha.')
@@ -2877,24 +2891,19 @@ export function CampanhaFormIndex() {
     }
   }
 
-  function limparConstrutor() {
-    const sistemaPadrao = sistemasConfig.find(sistema => sistema.padrao && sistema.ativo) ?? sistemasConfig[0]
-    setForm({ ...formInicial, sistema: sistemaPadrao?.identificador ?? '' })
+  function descartarAlteracoes() {
+    setConfirmarDescarte(false)
+    if (!formBase) return
+    setForm(formBase)
+    setErro(null)
     setMostrarMidia(true)
     setMediaPosition('topo')
     setConteudoAtivo(null)
+    setVersaoRestauracao(versao => versao + 1)
   }
 
   useEffect(() => {
-    const sistema = form.sistema.trim()
-    if (!sistema) return
-    const telaAtual = catalogoTelas.find(tela =>
-      tela.modo_identificacao === form.modo_identificacao &&
-      (tela.tela ?? '') === form.tela &&
-      (tela.url_contem ?? '') === form.url_contem &&
-      (tela.data_cy ?? '') === form.data_cy
-    )
-    if (telaAtual && telaAtual.sistema !== sistema) {
+    if (destinoPertenceAOutroSistema(form, catalogoTelas)) {
       setForm(prev => ({ ...prev, tela: '', url_contem: '', data_cy: '' }))
     }
   }, [catalogoTelas, form.data_cy, form.modo_identificacao, form.sistema, form.tela, form.url_contem])
@@ -2938,7 +2947,7 @@ export function CampanhaFormIndex() {
 
   // POST /campanhas/reordenar (chamado dentro do overlay) já persiste a
   // nova prioridade no backend — aqui só rebusca a campanha atual pra
-  // sincronizar form.prioridade (e o snapshot formCarregadoRef, pra não
+  // sincronizar form.prioridade (e a base formBase, pra não
   // acusar alteração não salva por causa disso) com o valor novo. Sem isso,
   // um "Salvar alterações" logo em seguida reenviaria via PUT o
   // form.prioridade antigo (ver montarPayloadCampanha) e sobrescreveria a
@@ -2951,9 +2960,7 @@ export function CampanhaFormIndex() {
       const atualizada = await get<Campanha>(`/campanhas/${id}`)
       const prioridade = String(atualizada.prioridade)
       setForm(prev => ({ ...prev, prioridade }))
-      if (formCarregadoRef.current) {
-        formCarregadoRef.current = { ...formCarregadoRef.current, prioridade }
-      }
+      setFormBase(prev => prev && { ...prev, prioridade })
       setCampanhaAtual(atualizada)
     } catch {
       // Prioridade já foi salva no backend (reorder concluiu antes de
@@ -2968,10 +2975,27 @@ export function CampanhaFormIndex() {
   // O form pode divergir do que está persistido (usuário editou e não
   // salvou) no momento em que ele clica numa ação de status — essa ação
   // valeria sobre os dados antigos, não sobre o que está na tela. Guarda
-  // cada ação de status contra isso (não existia mecanismo de dirty prévio
-  // no projeto pra reaproveitar, ver formCarregadoRef acima).
-  function possuiAlteracoesNaoSalvas(): boolean {
-    return formCarregadoRef.current !== null && JSON.stringify(form) !== JSON.stringify(formCarregadoRef.current)
+  // cada ação de status contra isso (ver formBase acima).
+  const possuiAlteracoes = formDivergeDaBase(form, formBase)
+
+  // Fechar/recarregar a aba — o texto do aviso é o do navegador.
+  useEffect(() => {
+    if (!possuiAlteracoes) return
+    const avisar = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', avisar)
+    return () => window.removeEventListener('beforeunload', avisar)
+  }, [possuiAlteracoes])
+
+  // Só as saídas explícitas do editor passam por aqui; menu, topo e histórico
+  // do navegador ficam fora deste recorte. Durante o salvamento não sai, pra o
+  // navigate do salvar não puxar de volta quem já saiu.
+  function sairDoEditor(destino: string) {
+    if (salvando) return
+    if (possuiAlteracoes) setSaidaPendente(destino)
+    else navigate(destino)
   }
 
   // Publicar (RASCUNHO -> ATIVA) e Reativar (INATIVA -> ATIVA) são a mesma
@@ -2982,7 +3006,7 @@ export function CampanhaFormIndex() {
   // salvas no builder continuam intactas na tela.
   async function publicarOuReativarCampanha() {
     if (!campanhaAtual) return
-    if (possuiAlteracoesNaoSalvas()) {
+    if (possuiAlteracoes) {
       setErroPublicar(AVISO_ALTERACOES_PENDENTES)
       setSucessoStatus(null)
       return
@@ -3007,7 +3031,7 @@ export function CampanhaFormIndex() {
   // routes/campanhas.ts).
   async function desativarCampanha() {
     if (!campanhaAtual) return
-    if (possuiAlteracoesNaoSalvas()) {
+    if (possuiAlteracoes) {
       setErroDesativar(AVISO_ALTERACOES_PENDENTES)
       return
     }
@@ -3030,7 +3054,7 @@ export function CampanhaFormIndex() {
   // backend valida de novo e devolve a campanha com data_fim atualizado).
   async function encerrarCampanha() {
     if (!campanhaAtual) return
-    if (possuiAlteracoesNaoSalvas()) {
+    if (possuiAlteracoes) {
       setErroEncerrar(AVISO_ALTERACOES_PENDENTES)
       return
     }
@@ -3102,7 +3126,7 @@ export function CampanhaFormIndex() {
                 {publicando ? 'Reativando...' : 'Reativar campanha'}
               </Button>
             )}
-            <Button type="button" variant="primary" onClick={() => navigate('/campanhas')} className="shadow-[0_10px_24px_rgba(0,100,224,0.18)]">
+            <Button type="button" variant="primary" onClick={() => sairDoEditor('/campanhas')} disabled={salvando} className="shadow-[0_10px_24px_rgba(0,100,224,0.18)]">
               Ver outras campanhas
             </Button>
           </div>
@@ -3115,13 +3139,13 @@ export function CampanhaFormIndex() {
         )}
       </div>
 
-      <form onSubmit={salvar} className="grid items-start gap-8 xl:grid-cols-[minmax(0,580px)_minmax(460px,520px)] xl:justify-center">
+      <form key={versaoRestauracao} onSubmit={salvar} className="grid items-start gap-8 xl:grid-cols-[minmax(0,580px)_minmax(460px,520px)] xl:justify-center">
         <div className="mx-auto w-full max-w-[580px] min-w-0">
           {erro && <div className="mb-5 rounded-lg border border-[#f0284a] bg-white px-4 py-3 text-[14px] font-semibold text-[#e41e3f]">{erro}</div>}
 
           <div className="flex justify-center" onDragEnd={() => setArrastandoMidia(false)}>
             {form.modo_exibicao === FORMATO_DESTAQUE_ELEMENTO ? (
-              <DestaqueElementoCard form={form} sistemas={sistemas} sistemaPadraoIdentificador={sistemaPadraoIdentificador} aparencia={aparenciaAtual} setCampo={setCampo} onGerenciarSistemas={podeGerenciarConfiguracoes ? () => navigate('/configuracoes/sistemas') : undefined} />
+              <DestaqueElementoCard form={form} sistemas={sistemas} sistemaPadraoIdentificador={sistemaPadraoIdentificador} aparencia={aparenciaAtual} setCampo={setCampo} onGerenciarSistemas={podeGerenciarConfiguracoes ? () => sairDoEditor('/configuracoes/sistemas') : undefined} />
             ) : (
               <CardEditavel
                 form={form}
@@ -3136,7 +3160,7 @@ export function CampanhaFormIndex() {
                 onMostrarMidia={(posicao = 'topo') => { setMostrarMidia(true); setMediaPosition(posicao) }}
                 onRemoverMidia={removerMidia}
                 onMoverMidia={moverMidia}
-                onGerenciarSistemas={podeGerenciarConfiguracoes ? () => navigate('/configuracoes/sistemas') : undefined}
+                onGerenciarSistemas={podeGerenciarConfiguracoes ? () => sairDoEditor('/configuracoes/sistemas') : undefined}
                 conteudoAtivo={conteudoAtivo}
                 onSelecionarConteudo={setConteudoAtivo}
                 onAtualizarConteudo={atualizarConteudo}
@@ -3156,14 +3180,15 @@ export function CampanhaFormIndex() {
           temSistemas={sistemasConfig.length > 0}
           salvando={salvando}
           editando={Boolean(id)}
+          podeDescartar={possuiAlteracoes}
           temGrupoConcorrente={grupoAtual !== null}
           campanhaEncerrada={Boolean(campanhaAtual && getStatus(campanhaAtual) === 'encerrada')}
           setCampo={setCampo}
           setSecao={setSecaoDock}
           onSelecionarTela={selecionarTelaCatalogo}
           onAdicionarTela={podeGerenciarConfiguracoes ? abrirModalNovaTela : undefined}
-          onGerenciarSistemas={podeGerenciarConfiguracoes ? () => navigate('/configuracoes/sistemas') : undefined}
-          onLimpar={limparConstrutor}
+          onGerenciarSistemas={podeGerenciarConfiguracoes ? () => sairDoEditor('/configuracoes/sistemas') : undefined}
+          onLimpar={() => setConfirmarDescarte(true)}
           onPreview={() => setPreviewAberto(true)}
           onDefinirPrioridade={() => setReordenarAberto(true)}
           conteudoAtivo={conteudoAtivo}
@@ -3242,6 +3267,29 @@ export function CampanhaFormIndex() {
           </div>
         </div>,
         document.body
+      )}
+
+      {confirmarDescarte && (
+        <ConfirmDialog
+          title={id ? 'Descartar alterações?' : 'Limpar o formulário?'}
+          description={id ? 'A campanha volta à última versão salva. O que não foi salvo será perdido.' : 'O formulário volta ao estado inicial. O que foi preenchido será perdido.'}
+          confirmLabel={id ? 'Descartar alterações' : 'Limpar'}
+          variant="danger"
+          onConfirm={descartarAlteracoes}
+          onCancel={() => setConfirmarDescarte(false)}
+        />
+      )}
+
+      {saidaPendente && (
+        <ConfirmDialog
+          title="Sair sem salvar?"
+          description="As alterações desta campanha ainda não foram salvas e serão perdidas."
+          confirmLabel="Sair sem salvar"
+          cancelLabel="Continuar editando"
+          variant="danger"
+          onConfirm={() => navigate(saidaPendente)}
+          onCancel={() => setSaidaPendente(null)}
+        />
       )}
 
       {confirmarDesativar && campanhaAtual && (
