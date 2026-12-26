@@ -11,7 +11,7 @@ import { emailService } from '../lib/email/EmailService'
 import { validarPayloadPermissoes, montarRespostaPermissoes } from './adminTenantsPermissoes'
 import { ROLES_ACESSO_CLIENTE } from './adminTenants'
 import { motivoSenhaFraca } from './auth'
-import type { PermissaoModuloLinha } from '../lib/permissoesModulo'
+import { MODULOS_PUBLICADOS, type PermissaoModuloLinha } from '../lib/permissoesModulo'
 import { validarBooleanosEstritos } from '../lib/validacao'
 
 // Mesmo custo de hash usado em auth.ts/adminTenants.ts — sem lib
@@ -547,7 +547,8 @@ export async function salvarPermissoes(req: Request, res: Response) {
 
     const modulosEnviados = validacao.permissoes.map(p => p.modulo)
     await prisma.$transaction([
-      prisma.adminUserPermissao.deleteMany({ where: { admin_user_id: adminId, modulo: { notIn: modulosEnviados } } }),
+      // Só apaga módulos publicados: linha de módulo ainda não exposto (rollback) é preservada.
+      prisma.adminUserPermissao.deleteMany({ where: { admin_user_id: adminId, modulo: { in: [...MODULOS_PUBLICADOS], notIn: modulosEnviados } } }),
       ...validacao.permissoes.map(p =>
         prisma.adminUserPermissao.upsert({
           where: { admin_user_id_modulo: { admin_user_id: adminId, modulo: p.modulo } },

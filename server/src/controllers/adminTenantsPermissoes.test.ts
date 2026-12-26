@@ -6,6 +6,7 @@ import {
   motivoBloqueioAlvoPermissoes,
   montarRespostaPermissoes,
 } from './adminTenantsPermissoes'
+import { MODULOS_PUBLICADOS } from '../lib/permissoesModulo'
 
 // Fase 2 de permissões personalizadas — API de gestão. Só função pura aqui
 // (sem Prisma/IO), mesmo espírito de adminTenants.test.ts
@@ -42,6 +43,16 @@ describe('validarPayloadPermissoes — payload explícito e validado, nunca inve
     const r = validarPayloadPermissoes({ permissoes: [{ modulo: 'FATURAMENTO', nivel: 'GERENCIAR' }] })
     assert.equal(r.ok, false)
     if (!r.ok) assert.match(r.erro, /FATURAMENTO/)
+  })
+
+  test('REGUA_FEEDBACK (no enum, não publicado) => rejeitado e fora da resposta', () => {
+    assert.equal(validarPayloadPermissoes({ permissoes: [{ modulo: 'REGUA_FEEDBACK', nivel: 'GERENCIAR' }] }).ok, false)
+    const resp = montarRespostaPermissoes(
+      { role: 'ADMIN', permissoes_personalizadas: true },
+      [{ modulo: 'REGUA_FEEDBACK', nivel: 'GERENCIAR' }]
+    )
+    assert.deepEqual(Object.keys(resp.permissoes_efetivas), [...MODULOS_PUBLICADOS])
+    assert.deepEqual(Object.keys(resp.permissoes_personalizadas_salvas), [...MODULOS_PUBLICADOS])
   })
 
   test('nível desconhecido => erro citando o módulo e o nível', () => {
@@ -128,7 +139,7 @@ describe('montarRespostaPermissoes — contrato de resposta (role, flag, efetiva
 
   test('permissoes_personalizadas_salvas é null pra módulo sem linha salva', () => {
     const resp = montarRespostaPermissoes({ role: 'VIEWER', permissoes_personalizadas: false }, [])
-    for (const modulo of Object.values(ModuloPainel)) {
+    for (const modulo of MODULOS_PUBLICADOS) {
       assert.equal(resp.permissoes_personalizadas_salvas[modulo], null)
     }
   })
@@ -170,7 +181,7 @@ describe('montarRespostaPermissoes — contrato de resposta (role, flag, efetiva
       { role: 'SUPER_ADMIN', permissoes_personalizadas: true },
       [{ modulo: 'CAMPANHAS', nivel: 'NENHUM' }]
     )
-    for (const modulo of Object.values(ModuloPainel)) {
+    for (const modulo of MODULOS_PUBLICADOS) {
       assert.equal(resp.permissoes_efetivas[modulo], 'GERENCIAR')
     }
   })

@@ -92,6 +92,7 @@ const OUTRO_MODULO: Record<ModuloPainel, ModuloPainel> = {
   TOURS: 'CAMPANHAS',
   JORNADAS: 'CAMPANHAS',
   CONFIGURACOES: 'CAMPANHAS',
+  REGUA_FEEDBACK: 'CAMPANHAS',
 }
 
 // ─── 1. Leitura — Fase 1 introduziu guard de VISUALIZAR onde antes não havia nenhum ──
@@ -588,7 +589,7 @@ describe('AdminRole — enum completo coberto pelos testes acima', () => {
 })
 
 describe('ModuloPainel — enum completo coberto pelos testes acima', () => {
-  test('CAMPANHAS, TOURS, JORNADAS, CONFIGURACOES são os únicos módulos existentes', () => {
-    assert.deepEqual([...Object.values(ModuloPainel)].sort(), ['CAMPANHAS', 'CONFIGURACOES', 'JORNADAS', 'TOURS'])
+  test('enum: os quatro módulos publicados mais REGUA_FEEDBACK (só compatibilidade)', () => {
+    assert.deepEqual([...Object.values(ModuloPainel)].sort(), ['CAMPANHAS', 'CONFIGURACOES', 'JORNADAS', 'REGUA_FEEDBACK', 'TOURS'])
   })
 })

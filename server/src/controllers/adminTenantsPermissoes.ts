@@ -1,7 +1,7 @@
 import { Request, Response } from 'express'
 import { AdminRole, ModuloPainel, NivelAcessoModulo } from '@prisma/client'
 import prisma from '../lib/prisma'
-import { nivelAcessoEfetivo, type PermissaoModuloLinha, type SujeitoPermissao } from '../lib/permissoesModulo'
+import { MODULOS_PUBLICADOS, nivelAcessoEfetivo, type ModuloPublicado, type PermissaoModuloLinha, type SujeitoPermissao } from '../lib/permissoesModulo'
 
 // Fase 2 de permissões personalizadas — API de gestão, montada sobre a
 // superfície já existente de Gestão SaaS (/api/admin/tenants/:id/admins/
@@ -14,7 +14,7 @@ import { nivelAcessoEfetivo, type PermissaoModuloLinha, type SujeitoPermissao } 
 // continua vindo só de lib/permissoesModulo.ts; este arquivo só lê/escreve
 // a tabela que aquela lógica consome.
 
-const MODULOS_VALIDOS = new Set<ModuloPainel>(Object.values(ModuloPainel))
+const MODULOS_VALIDOS = new Set<ModuloPainel>(MODULOS_PUBLICADOS)
 const NIVEIS_VALIDOS = new Set<NivelAcessoModulo>(Object.values(NivelAcessoModulo))
 
 // ─── Validação pura do payload (sem Prisma/IO) ─────────────────────────────
@@ -79,8 +79,8 @@ export function motivoBloqueioAlvoPermissoes(usuarioAlvo: { role: AdminRole } | 
 export interface RespostaPermissoes {
   role: AdminRole
   permissoes_personalizadas: boolean
-  permissoes_efetivas: Record<ModuloPainel, NivelAcessoModulo>
-  permissoes_personalizadas_salvas: Record<ModuloPainel, NivelAcessoModulo | null>
+  permissoes_efetivas: Record<ModuloPublicado, NivelAcessoModulo>
+  permissoes_personalizadas_salvas: Record<ModuloPublicado, NivelAcessoModulo | null>
 }
 
 // permissoes_efetivas reusa nivelAcessoEfetivo (Fase 1) — nunca uma segunda
@@ -98,9 +98,9 @@ export function montarRespostaPermissoes(
   }
   const salvasPorModulo = new Map(linhasSalvas.map(p => [p.modulo, p.nivel]))
 
-  const permissoes_efetivas = {} as Record<ModuloPainel, NivelAcessoModulo>
-  const permissoes_personalizadas_salvas = {} as Record<ModuloPainel, NivelAcessoModulo | null>
-  for (const modulo of MODULOS_VALIDOS) {
+  const permissoes_efetivas = {} as Record<ModuloPublicado, NivelAcessoModulo>
+  const permissoes_personalizadas_salvas = {} as Record<ModuloPublicado, NivelAcessoModulo | null>
+  for (const modulo of MODULOS_PUBLICADOS) {
     permissoes_efetivas[modulo] = nivelAcessoEfetivo(sujeito, modulo)
     permissoes_personalizadas_salvas[modulo] = salvasPorModulo.get(modulo) ?? null
   }
@@ -169,7 +169,8 @@ export async function salvarPermissoes(req: Request, res: Response) {
     const modulosEnviados = validacao.permissoes.map(p => p.modulo)
     await prisma.$transaction([
       prisma.adminUserPermissao.deleteMany({
-        where: { admin_user_id: adminId, modulo: { notIn: modulosEnviados } },
+        // Só apaga módulos publicados: linha de módulo ainda não exposto (rollback) é preservada.
+        where: { admin_user_id: adminId, modulo: { in: [...MODULOS_PUBLICADOS], notIn: modulosEnviados } },
       }),
       ...validacao.permissoes.map(p =>
         prisma.adminUserPermissao.upsert({

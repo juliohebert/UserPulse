@@ -1,10 +1,10 @@
 import { Request, Response } from 'express'
 import bcrypt from 'bcryptjs'
-import { AdminRole, ModuloPainel, NivelAcessoModulo, Plano, Prisma, Tenant, TenantStatus } from '@prisma/client'
+import { AdminRole, NivelAcessoModulo, Plano, Prisma, Tenant, TenantStatus } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { ADMIN_SESSION_COOKIE, SESSION_MAX_AGE, sessionCookieOptions, signSessionToken } from '../lib/auth'
 import { motivoBloqueioOperacionalTrial, motivoBloqueioOperacionalInadimplencia, diasRestantesTolerancia, diasRestantesTrial, obterSituacaoComercialTenant, resolverDuracaoTrialDias, resolverPlanoTrial } from '../lib/tenantGuards'
-import { nivelAcessoEfetivo, type PermissaoModuloLinha } from '../lib/permissoesModulo'
+import { MODULOS_PUBLICADOS, nivelAcessoEfetivo, type ModuloPublicado, type PermissaoModuloLinha } from '../lib/permissoesModulo'
 import { notificacoesHabilitadas, tiposVisiveis } from '../lib/notificacoes'
 import { emailService } from '../lib/email/EmailService'
 import {
@@ -82,11 +82,6 @@ function tenantPublico(t: Tenant & { plano: Plano | null }) {
   }
 }
 
-// Fase 4 de permissões personalizadas — os 4 módulos personalizáveis do
-// painel, mesma lista de lib/permissoesModulo.ts (sem export de lá hoje,
-// duplicado aqui como já é feito em adminTenantsPermissoes.ts).
-const MODULOS_PAINEL = Object.values(ModuloPainel)
-
 // Nunca devolve password_hash — nem aqui, nem em /me. Sempre a mesma forma
 // reduzida do usuário em qualquer resposta de sucesso (login/me/trocar-senha/
 // cadastro) — exportada pra me() (abaixo) reaproveitar em cima de
@@ -115,8 +110,8 @@ export function usuarioPublico(u: {
   permissoes_personalizadas: boolean
   permissoes: PermissaoModuloLinha[]
 }) {
-  const permissoes_efetivas = {} as Record<ModuloPainel, NivelAcessoModulo>
-  for (const modulo of MODULOS_PAINEL) {
+  const permissoes_efetivas = {} as Record<ModuloPublicado, NivelAcessoModulo>
+  for (const modulo of MODULOS_PUBLICADOS) {
     permissoes_efetivas[modulo] = nivelAcessoEfetivo(
       { role: u.role, permissoes_personalizadas: u.permissoes_personalizadas, permissoes: u.permissoes },
       modulo
