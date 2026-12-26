@@ -32,18 +32,18 @@ function KpiCard({
   hintColor?: string;
 }) {
   return (
-    <div className="min-h-[164px] bg-surface rounded-3xl border border-outline-variant p-6 flex flex-col">
+    <div className="min-h-[124px] sm:min-h-[164px] bg-surface rounded-3xl border border-outline-variant p-4 sm:p-6 flex flex-col">
       <div className="flex min-h-10 items-center gap-2.5">
         <span
           className={`w-8 h-8 rounded-2xl flex items-center justify-center shrink-0 ${iconBg} ${iconColor}`}
         >
           <span className="material-symbols-outlined text-[18px]">{icon}</span>
         </span>
-        <p className="text-label-md font-medium text-on-surface-variant leading-tight">
+        <p className="min-w-0 break-words text-label-md font-medium text-on-surface-variant leading-tight">
           {label}
         </p>
       </div>
-      <div className="mt-4 flex flex-1 flex-col">
+      <div className="mt-2 sm:mt-4 flex flex-1 flex-col">
         <p className="text-headline-lg font-semibold text-on-surface leading-none">
           {value}
         </p>
@@ -79,20 +79,20 @@ function AcaoRapida({
   return (
     <button
       onClick={onClick}
-      className="group relative flex flex-col gap-3 p-6 bg-surface rounded-3xl border border-outline-variant transition-colors text-left hover:border-[#ced0d4]"
+      className="group relative flex flex-row items-center sm:flex-col sm:items-start gap-3 p-4 sm:p-6 bg-surface rounded-3xl border border-outline-variant transition-colors text-left hover:border-[#ced0d4]"
     >
       <span
         className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${iconBg} ${iconColor}`}
       >
         <span className="material-symbols-outlined text-[22px]">{icon}</span>
       </span>
-      <div className="pr-5">
+      <div className="min-w-0 pr-6 sm:pr-5">
         <p className="text-body-md font-bold text-on-surface mb-0.5">{title}</p>
         <p className="text-label-md text-on-surface-variant leading-snug">
           {description}
         </p>
       </div>
-      <span className="absolute top-5 right-5 text-outline-variant group-hover:text-primary group-hover:translate-x-0.5 transition-all material-symbols-outlined text-[18px]">
+      <span className="absolute top-4 right-4 sm:top-5 sm:right-5 text-outline-variant group-hover:text-primary group-hover:translate-x-0.5 transition-all material-symbols-outlined text-[18px]">
         arrow_forward
       </span>
     </button>
@@ -260,6 +260,7 @@ function CardAtivacao({
             key={acao}
             size="md"
             variant="ghost"
+            fullWidthMobile
             onClick={() => navigate(ROTULO_ACAO_ATIVACAO[acao].rota)}
           >
             {ROTULO_ACAO_ATIVACAO[acao].label}
@@ -690,27 +691,28 @@ export function Dashboard() {
   };
 
   return (
-    <section className="px-4 lg:px-margin-desktop py-8">
+    <section className="px-4 lg:px-margin-desktop py-5 sm:py-8">
       {/* Hero */}
-      <div className="relative overflow-hidden rounded-3xl bg-primary p-8 sm:p-10 text-white mb-8">
+      <div className="relative overflow-hidden rounded-3xl bg-primary p-5 sm:p-6 xl:p-10 text-white mb-6 sm:mb-8">
         <div className="absolute -right-16 -top-16 w-64 h-64 bg-white/10 rounded-full blur-3xl" />
         <div className="absolute -left-12 -bottom-20 w-56 h-56 bg-white/10 rounded-full blur-3xl" />
-        <div className="relative z-10 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
+        <div className="relative z-10 flex flex-col xl:flex-row xl:items-end xl:justify-between gap-4 sm:gap-6">
           <div>
-            <p className="text-label-md font-bold uppercase tracking-widest opacity-75 mb-2">
+            <p className="text-label-md font-bold uppercase tracking-widest opacity-75 mb-1 sm:mb-2">
               Visão geral
             </p>
-            <h2 className="text-headline-lg sm:text-display-lg font-semibold leading-tight mb-2">
+            <h2 className="text-headline-md sm:text-headline-lg xl:text-display-lg font-semibold leading-tight mb-1 sm:mb-2">
               Bem-vindo de volta
             </h2>
-            <p className="text-body-lg opacity-90 max-w-xl">{heroSubtitulo}</p>
+            <p className="text-body-md sm:text-body-lg opacity-90 max-w-xl">{heroSubtitulo}</p>
           </div>
           {(podeGerenciarCampanhas || podeGerenciarTours) && (
-            <div className="flex flex-wrap gap-3 shrink-0">
+            <div className="flex flex-col sm:flex-row gap-3 shrink-0">
               {podeGerenciarCampanhas && (
                 <Button
                   onClick={() => navigate("/campanhas/nova")}
                   size="md"
+                  fullWidthMobile
                   className="!bg-white !text-primary"
                   iconLeft={
                     <span className="material-symbols-outlined text-[18px]">
@@ -725,6 +727,7 @@ export function Dashboard() {
                 <Button
                   onClick={() => navigate("/tours/gravador")}
                   size="md"
+                  fullWidthMobile
                   className="bg-white text-on-surface"
                   iconLeft={
                     <span className="material-symbols-outlined text-[18px] text-red-500 ">
@@ -746,7 +749,7 @@ export function Dashboard() {
       {!loading && !error && (
         <>
           {/* KPIs */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4 mb-6 [&>*:last-child]:col-span-2 xl:[&>*:last-child]:col-span-1">
             <KpiCard
               label="Total de Campanhas"
               icon="list_alt"
@@ -803,7 +806,7 @@ export function Dashboard() {
             <h3 className="text-title-lg font-semibold text-on-surface mb-3">
               Ações rápidas
             </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
               {podeGerenciarCampanhas && (
                 <AcaoRapida
                   icon="add_circle"
@@ -897,9 +900,9 @@ export function Dashboard() {
               </div>
 
               {/* Table + Sidebar */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
                 {/* Recent Campaigns Table */}
-                <div className="lg:col-span-8 bg-surface rounded-3xl border border-outline-variant overflow-hidden">
+                <div className="xl:col-span-8 bg-surface rounded-3xl border border-outline-variant overflow-hidden">
                   <div className="px-5 py-4 flex justify-between items-center">
                     <h3 className="text-title-lg font-semibold text-on-surface">
                       Campanhas Recentes
@@ -1031,7 +1034,7 @@ export function Dashboard() {
                 </div>
 
                 {/* Right sidebar */}
-                <div className="lg:col-span-4 space-y-4">
+                <div className="xl:col-span-4 space-y-4">
                   {/* Tours Guiados */}
                   <div className="bg-surface-container-lowest p-5 rounded-2xl shadow-sm border border-outline-variant/30">
                     <div className="flex items-center justify-between mb-4">
