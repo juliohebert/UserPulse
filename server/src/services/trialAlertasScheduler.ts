@@ -123,11 +123,15 @@ async function processarDestinatario(
       where: { id: registroId },
       data: { status: 'ENVIADO', enviado_em: agora },
     })
-  } catch (err) {
-    console.error(`Erro ao enviar alerta de trial (${marco}) para ${destinatario.email}:`, err)
+  } catch {
+    // Texto fixo: o erro bruto pode conter destinatário, chave ou token.
+    const erroSeguro = emailService.providerConfigurado
+      ? 'Falha no envio ou na atualização do alerta de trial.'
+      : 'Provider de e-mail não configurado.'
+    console.error(`[trial-alertas] (${marco}) ${erroSeguro}`)
     await prisma.trialEmailAlerta.update({
       where: { id: registroId },
-      data: { status: 'FALHOU', ultimo_erro: err instanceof Error ? err.message : String(err) },
+      data: { status: 'FALHOU', ultimo_erro: erroSeguro },
     }).catch(() => {})
   }
 }
@@ -162,7 +166,11 @@ function executarUmaVez(): void {
   if (executando) return
   executando = true
   processarAlertasTrial()
-    .catch(err => console.error('Erro ao processar alertas de trial:', err))
+    .catch(err => {
+      // Só o código Prisma (Pxxxx) ou "desconhecido": nunca mensagem (pode conter IDs/valores).
+      const codigo = typeof err?.code === 'string' && /^P\d{4}$/.test(err.code) ? err.code : 'desconhecido'
+      console.error(`[trial-alertas] Erro ao processar alertas de trial (código: ${codigo}).`)
+    })
     .finally(() => { executando = false })
 }
 
