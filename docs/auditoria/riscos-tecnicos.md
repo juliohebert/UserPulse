@@ -17,7 +17,8 @@ Auditoria independente por leitura dirigida dos guias DOC-02/03 e trechos essenc
 
 ### DOC04-A2 — Criação concorrente da aparência default pode terminar em 500 — P2
 
-- **Evidência:** `server/src/controllers/aparenciaWidget.ts:50–69` faz `findFirst` seguido de `create`, com catch genérico. A migration `server/prisma/migrations/20260811123000_aparencia_widget_default_tenant/migration.sql:7–12` cria o índice único parcial `aparencias_widget_tenant_default_key` por tenant onde `sistema_id IS NULL`; ele não é representado em `schema.prisma:1067–1085`.
+- **Situação (ARQ-01, 2026-12-26):** hipótese **reproduzida** pelo mentor em PG real antes da correção: 3 de 6 cenários falharam com `P2002` target `["tenant_id"]`, respostas 200/500; controle, vazio e misto passaram. **Correção localizada e validada pelo mentor em PG descartável:** 7/7 cenários passaram depois (os 6 anteriores mais o de `P2003`, sem retry); **publicação não feita**. `salvarDefault` trata só esse erro no `create`, relê o default do tenant e o atualiza com o payload validado (a última gravação prevalece); demais erros seguem em 500. Prova opt-in: `server/src/controllers/aparenciaDefaultConcorrencia.pgitest.ts`. A evidência e a classificação abaixo descrevem o código anterior.
+- **Evidência:** `server/src/controllers/aparenciaWidget.ts:salvarDefault` fazia `findFirst` seguido de `create`, com catch genérico. A migration `server/prisma/migrations/20260811123000_aparencia_widget_default_tenant/migration.sql:7–12` cria o índice único parcial `aparencias_widget_tenant_default_key` por tenant onde `sistema_id IS NULL`; ele não é representado em `schema.prisma:1067–1085`.
 - **Classificação/impacto:** sequência e constraint confirmadas; hipótese de reprodução: duas primeiras gravações simultâneas leem ausência, uma criação vence e outra recebe erro único/500. **Não é falta de unicidade nem duplicação demonstrada**; impacto localizado em UX/retry, sem evidência de cross-tenant. A frequência operacional é desconhecida.
 - **Menor passo/critério:** duas chamadas concorrentes ao salvar default em PG descartável migrado, incluindo tenants distintos. Aceite futuro: uma linha por tenant, resposta definida para ambas e política explícita para valores diferentes; se reproduzido, tratar somente a disputa dessa constraint e reler/atualizar conforme a semântica aprovada.
 - **Não mudar:** não remover índice parcial, criar unicidade global por sistema, apagar defaults ou substituir automaticamente por upsert de chave nullable Prisma. Migration nova só se a prova exigir e com autorização separada.
@@ -53,7 +54,7 @@ Auditoria independente por leitura dirigida dos guias DOC-02/03 e trechos essenc
 ## Ordem proposta ao PO e limites
 
 1. Autorizar a confirmação operacional **A1** e a medição **A5**; são decisões de coleta/validação, sem mudanças automáticas em produção.
-2. Reproduzir **A2** em PG descartável e decidir correção mínima conforme resultado; aproveitar **A6** para prova do fluxo, sem abrir programa de reescrita.
+2. **A2** corrigido e validado em PG descartável, publicação pendente; aproveitar **A6** para prova do fluxo, sem abrir programa de reescrita.
 3. Medir **A3** contra volume/plano realista; só priorizar paginação/índice se orçamento ou projeção demonstrada justificar.
 4. Validar **A4** antes de aumentar réplicas ou ativar produtores; aplicar **A6** como critério de entrega de cada mudança, incluindo UX quando tocada.
 
