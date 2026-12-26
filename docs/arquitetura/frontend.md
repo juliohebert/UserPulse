@@ -67,18 +67,23 @@ Validação confirmada pelo mentor (DASH-01), anterior aos ajustes de total desc
 
 Evidência informada pelo mentor na revisão final (não executada pelo executor): 355 testes web e build aprovados (regras em `web/src/utils/buscaGlobal.test.ts`). Chrome com dados fictícios em 390, 820 e 1366 sem overflow; 1 chamada por módulo autorizado; `onlyTours` e nenhum módulo; jornada abre edição para admin e resultados para viewer; Enter com termo antigo bloqueado e request abortada; Enter vazio; erro parcial 500; espaço e limpar/repetir termo; painel com scroll e 10 resultados em 390x390; downgrade e nova identidade/tenant após 403 descartam dados antigos. Esse descarte ocorre quando o `AuthContext` é revalidado (403 → `/auth/me`): troca de sessão em outra aba não é detectada instantaneamente, antes da revalidação.
 
-## Estado da listagem no retorno (UXR-03: Campanhas e Jornadas)
+## Estado da listagem no retorno (UXR-03: Campanhas, Jornadas e Tours)
 
 `web/src/utils/memoriaListas.ts` e `web/src/hooks/useMemoriaLista.ts`. Decisão do PO: busca, filtros, ordem e página sobrevivem à ida ao cadastro; entrada pelo menu abre o padrão.
 
 - Só em memória, por entrada do histórico (`location.key`); nada de busca/filtros em URL, storage ou `history.state`. Reload abre o padrão.
-- Uma memória por módulo (`CAMPANHAS`, `JORNADAS`), cada uma com limite de `LIMITE_ESTADOS` (50) entradas salvas mais recentemente; entrada descartada abre o padrão.
+- Uma memória por módulo (`CAMPANHAS`, `JORNADAS`, `TOURS`), cada uma com limite de `LIMITE_ESTADOS` (50) entradas salvas mais recentemente; entrada descartada abre o padrão.
 - A origem não é inferida pelo pathname. Os links e handlers da listagem (inclusive cards e QuickView) passam a referência opaca `state.retornoLista`; edição, prévia, dashboard e salvar a repassam (`useRetornoLista`). Menu, "+ Novo", busca global e Dashboard são entradas novas, mesmo partindo do editor ou da própria lista: não levam referência. Link novo dentro do fluxo precisa repassá-la.
 - Voltar/avançar do navegador restaura a entrada. "Ver outras campanhas" e o breadcrumb do dashboard da campanha restauram só com referência válida; sem ela, abrem o padrão.
 - Gravação exige o mesmo escopo em que o estado foi montado. Descarte no logout e na mudança de usuário, tenant, papel, nível no módulo (só a memória dele) ou bloqueio comercial de leitura (mesma limitação de revalidação da busca global).
 - Página além do fim é corrigida após carga sem erro. Estado vazio oferece "Limpar filtros" (mesma ação do painel: status Todas, mantém a busca).
 - Jornadas (UXR-03B): guarda busca, status (padrão Ativas), etapas, ordem e página. Lista, Nova Jornada, edição, duplicação, Resultados e Central de Ajuda levam a referência; os botões de voltar, o redirect pós-criação e a limpeza de `justSaved` a repassam. O antigo `?busca=` é ignorado e não é mais gravado. "Limpar filtros" também limpa a busca (status Todas, etapas Todas).
-- Colunas visíveis não são lembradas. Tours não usa o mecanismo; para incluir, ampliar `ModuloLista` e definir o escopo em `useAuth`.
+- Tours (UXR-03C): guarda busca, sistema, status (padrão Todas), passos, origem, ordem e página. Lista, Novo, edição, duplicação, importação, preview, dashboard (inclusive funil e `passo_ordem`), Guia e Gravador levam ou repassam a referência. O antigo `?busca=` é ignorado e não é mais gravado.
+- Tours pagina no servidor (10 por página), com um único efeito de carga: mudança de consulta, recarga ou escopo aborta a anterior; só a digitação da busca espera 300 ms. Mutações e "Tentar novamente" mantêm filtros e página atuais; página além do fim é corrigida pela resposta bem-sucedida e recarregada. O sistema filtrado continua nas opções mesmo se deixar de existir.
+- `?importarJson=1` é consumido pelo router (`replace`), com `retornoLista` apontando para a entrada substituída; sem permissão de importar, o parâmetro é removido sem abrir o modal. O modal abre só depois da substituição.
+- Tours, ações em andamento: trocar de entrada ou de escopo (mesmo sem remontar) fecha mensagem e modais e cancela o redirect. Resultado antigo não mostra mensagem/modal nem abre o editor; na mesma identidade, mutações recarregam a lista atual e a exportação ainda baixa o arquivo. Sem teste automatizado.
+- Limite conhecido: a ordenação do backend não tem desempate; itens empatados podem mudar de página.
+- Colunas visíveis não são lembradas. Para outro módulo, ampliar `ModuloLista` e definir o escopo em `useAuth`.
 
 Testes: `web/src/utils/memoriaListas.test.ts` (escritos, não executados pelo executor; sem build ou navegador).
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { buildGravadorUrl } from '../../utils/tour'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 
 interface GravadorForm {
   titulo: string
@@ -27,6 +28,7 @@ const card = 'w-full bg-surface p-6 rounded-3xl border border-outline-variant'
 // mudança no backend/importador existente.
 export function TourGravador() {
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const [form, setForm] = useState<GravadorForm>(EMPTY)
   const [error, setError] = useState<string | null>(null)
   const [urlGerada, setUrlGerada] = useState<string | null>(null)
@@ -80,7 +82,7 @@ export function TourGravador() {
               </div>
             </div>
             <button
-              onClick={() => navigate('/tours/guia')}
+              onClick={() => navigate('/tours/guia', retornoLista)}
               className="flex items-center gap-1 text-label-sm font-semibold text-primary hover:underline shrink-0"
             >
               Ver guia completo
@@ -92,7 +94,7 @@ export function TourGravador() {
             <li>Na aba aberta, uma barra flutuante "Gravando Tour" aparece. Navegue e interaja normalmente com o sistema (clique em botões/links, preencha campos, selecione opções).</li>
             <li>Use "Pausar/Continuar" para ignorar temporariamente suas próprias interações, e "Desfazer último passo" se capturar algo por engano.</li>
             <li>Clique em "Finalizar" — o widget mostra o JSON gerado, com botões para copiar ou baixar.</li>
-            <li>Volte para <button onClick={() => navigate('/tours')} className="underline hover:text-primary">Tours Guiados</button> e use "Importar JSON" para criar o tour, revisando título, descrição e seletores antes de ativar a exibição autônoma ou usar em uma jornada.</li>
+            <li>Volte para <button onClick={() => navigate('/tours', retornoLista)} className="underline hover:text-primary">Tours Guiados</button> e use "Importar JSON" para criar o tour, revisando título, descrição e seletores antes de ativar a exibição autônoma ou usar em uma jornada.</li>
           </ol>
         </div>
 

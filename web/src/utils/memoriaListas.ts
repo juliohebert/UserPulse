@@ -7,7 +7,7 @@ import { podeVisualizarModulo } from './permissions'
 
 export const LIMITE_ESTADOS = 50
 
-export type ModuloLista = 'CAMPANHAS' | 'JORNADAS'
+export type ModuloLista = 'CAMPANHAS' | 'JORNADAS' | 'TOURS'
 
 export function escopoListas(user: AdminUser | null, modulo: ModuloLista): string | null {
   if (!user || !podeVisualizarModulo(user, modulo) || acessoComercial(user).leituraBloqueada) return null
@@ -47,4 +47,5 @@ export function criarMemoriaListas() {
 export const memoriaListas: Record<ModuloLista, ReturnType<typeof criarMemoriaListas>> = {
   CAMPANHAS: criarMemoriaListas(),
   JORNADAS: criarMemoriaListas(),
+  TOURS: criarMemoriaListas(),
 }

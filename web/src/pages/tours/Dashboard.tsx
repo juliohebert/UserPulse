@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { get } from '../../services/api'
 import type { EventoTourDashboard, FunilPassoItem, ResumoFeedbackTour, TourDashboardData } from '../../types'
 import { formatDateTime } from '../../utils/campanha'
@@ -92,6 +93,7 @@ function filtrosIniciaisDaUrl(): FiltrosDashboard {
 export function TourDashboard() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const [data, setData] = useState<TourDashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -125,7 +127,7 @@ export function TourDashboard() {
     setFiltros(novo)
     setShowAvancados(true)
     load(novo, 1)
-    if (id) navigate(`/tours/${id}/dashboard?passo_ordem=${ordem}`, { replace: true })
+    if (id) navigate(`/tours/${id}/dashboard?passo_ordem=${ordem}`, { ...retornoLista, replace: true })
   }
 
   const aplicarFiltro = (novosFiltros: FiltrosDashboard) => load(novosFiltros, 1)
@@ -189,7 +191,7 @@ export function TourDashboard() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
         <div>
           <nav className="flex gap-2 text-label-md text-outline mb-1">
-            <button onClick={() => navigate('/tours')} className="hover:text-primary transition-colors">Tours Guiados</button>
+            <button onClick={() => navigate('/tours', retornoLista)} className="hover:text-primary transition-colors">Tours Guiados</button>
             <span>/</span>
             <span className="text-on-surface">Dashboard</span>
           </nav>
@@ -207,14 +209,14 @@ export function TourDashboard() {
         </div>
         <div className="flex gap-2 shrink-0">
           <button
-            onClick={() => navigate(`/tours/${tour.id}/preview`)}
+            onClick={() => navigate(`/tours/${tour.id}/preview`, retornoLista)}
             className="flex items-center gap-1.5 px-4 py-2 border border-primary text-primary rounded-xl text-label-md font-bold hover:bg-primary-fixed transition-all"
           >
             <span className="material-symbols-outlined text-[18px]">play_circle</span>
             Testar tour
           </button>
           <button
-            onClick={() => navigate(`/tours/${tour.id}/editar`)}
+            onClick={() => navigate(`/tours/${tour.id}/editar`, retornoLista)}
             className="flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary rounded-xl text-label-md font-bold shadow-md hover:opacity-90 transition-all"
           >
             <span className="material-symbols-outlined text-[18px]">edit</span>
@@ -750,6 +752,7 @@ function FunilPassoRow({ item, tourId, onFiltrarPorPasso }: {
   onFiltrarPorPasso: (ordem: number) => void
 }) {
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const queda = nivelQueda(item.taxa_queda)
   return (
     <tr className="hover:bg-surface-container-low/50 transition-colors">
@@ -794,7 +797,7 @@ function FunilPassoRow({ item, tourId, onFiltrarPorPasso }: {
         <div className="flex items-center justify-end gap-1">
           <button
             type="button"
-            onClick={() => navigate(`/tours/${tourId}/editar?passo=${item.passo_ordem}`)}
+            onClick={() => navigate(`/tours/${tourId}/editar?passo=${item.passo_ordem}`, retornoLista)}
             title="Editar passo"
             className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
           >

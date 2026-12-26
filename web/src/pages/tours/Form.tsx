@@ -11,6 +11,7 @@ import { SeletorTelaCatalogo } from '../../components/catalogo/SeletorTelaCatalo
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { buildGravadorUrl, buildPreviewUrl, comandoTestarSeletor, type GravadorUrlResultado, type PreviewUrlResultado } from '../../utils/tour'
 import { useAuth } from '../../hooks/useAuth'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { limiteTrial, LIMITE_TRIAL_NAO_ATINGIDO, type LimiteTrialInfo } from '../../utils/limiteTrial'
 
@@ -673,6 +674,7 @@ export function TourForm() {
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   const location = useLocation()
+  const retornoLista = useRetornoLista()
   const { user } = useAuth()
   const podeGerenciarConfiguracoes = podeGerenciarModulo(user, 'CONFIGURACOES')
 
@@ -802,7 +804,7 @@ export function TourForm() {
   useEffect(() => {
     if (isEdit && (location.state as { justSaved?: boolean } | null)?.justSaved) {
       setSuccess(true)
-      navigate(location.pathname, { replace: true, state: null })
+      navigate(location.pathname, { replace: true, state: retornoLista?.state ?? null })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEdit, location.state])
@@ -1421,7 +1423,7 @@ export function TourForm() {
         setSuccess(true)
         setConfirmarImpactoJornada(false)
       } else {
-        navigate(`/tours/${saved.id}/editar`, { state: { justSaved: true } })
+        navigate(`/tours/${saved.id}/editar`, { state: { ...retornoLista?.state, justSaved: true } })
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível salvar o tour guiado. Tente novamente.')
@@ -1499,7 +1501,7 @@ export function TourForm() {
           icon="lock"
           title="Limite do teste grátis atingido"
           description={limiteTours.mensagem!}
-          action={<Button onClick={() => navigate('/tours')}>Voltar para Tours</Button>}
+          action={<Button onClick={() => navigate('/tours', retornoLista)}>Voltar para Tours</Button>}
         />
       </div>
     )
@@ -1551,7 +1553,7 @@ export function TourForm() {
             </p>
             <button
               type="button"
-              onClick={() => navigate('/tours/guia')}
+              onClick={() => navigate('/tours/guia', retornoLista)}
               className="flex items-center gap-1 text-label-sm text-outline hover:text-primary transition-colors mt-1"
             >
               <span className="material-symbols-outlined text-[13px]">menu_book</span>
@@ -1561,7 +1563,7 @@ export function TourForm() {
           <div className="flex flex-wrap gap-2 shrink-0">
             <Button
               type="button"
-              onClick={() => navigate('/tours')}
+              onClick={() => navigate('/tours', retornoLista)}
               variant="ghost"
             >
               Cancelar
@@ -1579,7 +1581,7 @@ export function TourForm() {
              {isEdit && (
               <Button
                 type="button"
-                onClick={() => navigate(`/tours/${id}/preview`)}
+                onClick={() => navigate(`/tours/${id}/preview`, retornoLista)}
                 variant="ghost"
               >
                 Testar tour
@@ -1645,7 +1647,7 @@ export function TourForm() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => navigate(`/tours/${id}/preview`)}
+                onClick={() => navigate(`/tours/${id}/preview`, retornoLista)}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-surface-bright border border-outline-variant rounded-lg text-label-md font-bold text-on-surface hover:bg-surface-container-low transition-colors"
               >
                 <span className="material-symbols-outlined text-[16px]">play_circle</span>
@@ -1653,7 +1655,7 @@ export function TourForm() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate(`/tours/${id}/dashboard`)}
+                onClick={() => navigate(`/tours/${id}/dashboard`, retornoLista)}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-surface-bright border border-outline-variant rounded-lg text-label-md font-bold text-on-surface hover:bg-surface-container-low transition-colors"
               >
                 <span className="material-symbols-outlined text-[16px]">monitoring</span>
@@ -1661,7 +1663,7 @@ export function TourForm() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/tours')}
+                onClick={() => navigate('/tours', retornoLista)}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-surface-bright border border-outline-variant rounded-lg text-label-md font-bold text-on-surface hover:bg-surface-container-low transition-colors"
               >
                 <span className="material-symbols-outlined text-[16px]">arrow_back</span>
