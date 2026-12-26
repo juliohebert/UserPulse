@@ -526,7 +526,7 @@
   }
 
   // ─── Central de Ajuda opt-in (HELP-03) ──────────────────────────────────────
-  // modo: 'legado' (padrão: FAB/consultas/abrirJornadas() exatamente como antes) | 'pendente' (init com aparência a
+  // modo: 'ociosa' (só interno, PERF-01C: nada pedido até o clique) | 'legado' (padrão: FAB/consultas/abrirJornadas() exatamente como antes) | 'pendente' (init com aparência a
   // buscar: sem fetch de jornadas até a resposta REAL) | 'central' (opt-in `central_ajuda === true` na resposta real de
   // GET /aparencia — nunca cache). No modo central: zero fetch de jornadas fora do clique, sem gatilho botao_ajuda/tour
   // automático; o clique reutiliza o painel/fila de jornadas. `help_selector` é só referência: o widget cria o PRÓPRIO
@@ -537,7 +537,7 @@
   var CENTRAL_TIMEOUT_MS = 10000; // fetch de jornadas por clique: rede que nunca responde não trava a Central
   // pedidos: no máximo um fetch em voo por seção do painel ('jornadas' | tipo do catálogo). decisaoSeq: só a decisão mais
   // recente vale (retry no modo interno). Modo interno também usa 'erro' (aparência falhou) e 'indisponivel' (negada).
-  var centralState = { modo: 'legado', icone: null, timer: null, timerClique: null, abort: null, intencao: false, cliqueSeq: 0, emVoo: false, pedidos: {}, decisaoSeq: 0 };
+  var centralState = { modo: 'legado', icone: null, timer: null, timerClique: null, abort: null, intencao: false, cliqueSeq: 0, emVoo: false, pedidos: {}, decisaoSeq: 0, pedidoClique: null };
   // Só modo interno (Central confirmada): estado do fetch de jornadas enquanto o painel já está aberto.
   // 'idle' | 'carregando' | 'ok' | 'erro'. Externo nunca sai de 'idle'.
   var centralCarga = 'idle';
@@ -677,6 +677,7 @@
   function centralIniciarDecisao(real, config) {
     centralLimparTimer();
     centralState.intencao = false;
+    centralState.pedidoClique = null;
     if (!real) { centralState.modo = 'legado'; avaliarJornadasParaBotao(config); return; }
     centralState.modo = 'pendente';
     var seq = ++centralState.decisaoSeq;
@@ -701,7 +702,7 @@
       centralState.modo = 'legado';
       avaliarJornadasParaBotao(state.config);
     }
-    if (modoInterno) centralInternoResolverCasca();
+    if (modoInterno) centralInternoResolverCasca(aparenciaReal && aparenciaReal.iniciais);
     if (quer) abrirCentral(); // clique explícito feito durante a espera, agora com o modo conhecido
     var aguardando = centralAguardando;
     centralAguardando = [];
@@ -717,6 +718,8 @@
     var config = state.config;
     if (!config) return;
     if (jornadaState.aberto) { centralFocarPainel(); return; }
+    // Reabertura antes da resposta: o pedido pertence ao painel fechado — a nova consulta o aborta e invalida.
+    if (centralState.pedidoClique === 'descartado') { centralInternoRedecidir(); return; }
     if (!jornadaContextoValido()) { jornadaMostrarAvisoIndisponivel(); return; }
     ensureStyles();
     jornadaState.jornadas = [];
@@ -736,10 +739,15 @@
   }
 
   // Decisão chegou: preenche, mostra erro ou retira a casca. Casca fechada pelo usuário nunca reabre.
-  function centralInternoResolverCasca() {
+  function centralInternoResolverCasca(iniciais) {
     var naFila = centralCascaNaFila();
     if (!jornadaState.aberto && !naFila) return;
-    if (centralState.modo === 'central') { centralInternoBuscar(state.config, !jornadaState.aberto); return; }
+    if (centralState.modo === 'central') {
+      // Contexto mudou enquanto a resposta vinha: descarta as jornadas dela e consulta de novo.
+      var prontas = iniciais && iniciais.geracao === presentationState.geracaoContexto ? iniciais : null;
+      centralInternoBuscar(state.config, !jornadaState.aberto, prontas);
+      return;
+    }
     if (centralState.modo === 'indisponivel') {
       presentationRemoverAguardando(CENTRAL_FILA_KEY);
       fecharJornadaPainel();
@@ -748,14 +756,27 @@
     if (jornadaState.aberto) renderJornadaPainel();
   }
 
-  // Sob clique (nunca automático): pede a aparência de novo depois de falha ou recusa.
+  // Sob clique (nunca automático): 1ª abertura e novas tentativas após falha/recusa. Uma resposta decide o opt-in e já traz
+  // as jornadas, que só existem nesta promessa (sem cache) e só valem no mesmo contexto em que foram pedidas.
   function centralInternoRedecidir() {
     var config = state.config;
     if (!config || !config.sistema) return;
-    centralIniciarDecisao(fetchAparencia(config.sistema).then(function (aparencia) {
-      if (aparencia && !aparencia.negado && state.config === config) { tourState.aparencia = aparencia; aplicarAparenciaCss(aparencia); }
-      return aparencia;
+    var geracao = presentationState.geracaoContexto;
+    var seq = centralState.decisaoSeq + 1; // a decisão que centralIniciarDecisao abre abaixo
+    centralIniciarDecisao(fetchCentralInicial(config.sistema).then(function (dados) {
+      var aparencia = dados && dados.aparencia;
+      if (!aparencia || seq !== centralState.decisaoSeq) return null;
+      if (!aparencia.negado && state.config === config) {
+        tourState.aparencia = aparencia;
+        aplicarAparenciaCss(aparencia);
+        salvarAparenciaCache(config.sistema, aparencia);
+      }
+      return {
+        central_ajuda: aparencia.central_ajuda,
+        iniciais: dados.jornadas !== undefined ? { jornadas: dados.jornadas, geracao: geracao } : null,
+      };
     }), config);
+    centralState.pedidoClique = 'voo';
     if (jornadaState.aberto) renderJornadaPainel(); else centralInternoAbrirCasca();
   }
 
@@ -777,7 +798,7 @@
     return new Promise(function (resolve) {
       if (!modoInterno) { resolve('indisponivel'); return; }
       if (centralState.modo === 'central') { abrirCentral(); resolve('aberto'); return; }
-      if (centralState.modo === 'erro' || centralState.modo === 'indisponivel') centralInternoRedecidir();
+      if (centralState.modo === 'ociosa' || centralState.modo === 'erro' || centralState.modo === 'indisponivel') centralInternoRedecidir();
       else if (centralState.modo === 'pendente') centralInternoAbrirCasca();
       if (centralState.modo !== 'pendente') { resolve('indisponivel'); return; }
       centralAguardando.push(function () { resolve(centralState.modo === 'indisponivel' ? 'indisponivel' : 'aberto'); });
@@ -786,6 +807,7 @@
 
   // API pública opcional. Modo central: abre o painel de jornadas (fetch só aqui), sem tour automático. Senão = legado.
   function abrirCentral() {
+    if (modoInterno && centralState.modo === 'ociosa') { centralInternoRedecidir(); return; }
     if (modoInterno && centralState.modo === 'pendente') { centralInternoAbrirCasca(); return; } // interno: casca imediata
     if (modoInterno && centralState.modo !== 'central') return; // interno: só abre com central_ajuda confirmado
     if (centralState.modo === 'central') abrirJornadasDepoisGatilho();
@@ -897,11 +919,11 @@
   // Só existe quando o host pede `modo_interno: true` E o script foi servido da
   // MESMA origem da página. Nunca há fallback para a API pública: pedido
   // interno com origem diferente = bloqueado (init não faz nada). Sem
-  // public_key/token/URL arbitrária: o prefixo e as 7 rotas abaixo são fixos e
+  // public_key/token/URL arbitrária: o prefixo e as 8 rotas abaixo são fixos e
   // o servidor (cookie de sessão same-origin) deriva identidade e tenant.
   // Clientes externos nunca passam `modo_interno` e seguem o fluxo original.
   var INTERNO_PREFIXO = '/api/onboarding/widget';
-  var INTERNO_ROTAS = ['/tour', '/tour/candidatas', '/tour/evento', '/jornadas', '/jornada/evento', '/ajuda/conteudos', '/aparencia'];
+  var INTERNO_ROTAS = ['/tour', '/tour/candidatas', '/tour/evento', '/jornadas', '/jornada/evento', '/ajuda/conteudos', '/aparencia', '/central'];
   var INTERNO_NS_ARMAZENAMENTO = 'userpulse:interno:';
   // usuario_id técnico: só satisfaz o contrato local das funções de jornada; o servidor o descarta e usa a identidade da sessão.
   var INTERNO_USUARIO_TECNICO = 'onboarding';
@@ -915,7 +937,7 @@
     return origemScript && origemScript === origemPagina ? 'interno' : 'bloqueado';
   }
 
-  // '/api/widget/<rota>[?query]' → '/api/onboarding/widget/<rota>[?query]' só para as 7 rotas permitidas; senão null.
+  // '/api/widget/<rota>[?query]' → '/api/onboarding/widget/<rota>[?query]' só para as 8 rotas permitidas; senão null.
   function modoInternoCaminho(path) {
     var m = /^\/api\/widget(\/[a-z/]+)(\?.*)?$/.exec(String(path));
     if (!m || INTERNO_ROTAS.indexOf(m[1]) === -1) return null;
@@ -956,7 +978,7 @@
     return typeof valor === 'string' && /^[0-9a-f]{64}$/.test(valor) ? valor : '';
   }
 
-  // Wrapper fino dos 7 caminhos internos. Externo: repassa os MESMOS argumentos ao fetch, sem tocar em nada.
+  // Wrapper fino dos 8 caminhos internos. Externo: repassa os MESMOS argumentos ao fetch, sem tocar em nada.
   function fetchApi(url, opts) {
     if (!modoInterno) return opts === undefined ? fetch(url) : fetch(url, opts);
     var init = Object.assign({}, opts || {});
@@ -4893,7 +4915,10 @@
     if (debugState.enabled && !normalized.sistema) {
       debugLog('Aparência', { status: 'não buscada — init() sem "sistema" (modo slug)' });
     }
-    var aparenciaFetch = normalized.sistema ? fetchAparenciaComTimeout(normalized.sistema) : null;
+    // PERF-01C: interno não pede nada no init — o clique pede aparência + jornadas juntas. Exceção: tour a retomar precisa do
+    // visual agora (só /aparencia; jornadas continuam exigindo clique).
+    var aguardarClique = modoInterno && Boolean(normalized.sistema) && !tourTemContinuacao();
+    var aparenciaFetch = normalized.sistema && !aguardarClique ? fetchAparenciaComTimeout(normalized.sistema) : null;
     aparenciaPromise = aparenciaFetch
       ? aparenciaFetch.pronta.then(function (aparencia) {
           var origemDebug = aparenciaFetch.veioDoCacheLocal()
@@ -5043,7 +5068,8 @@
     fecharJornadaPainel();
     // HELP-03: com aparência a buscar, a elegibilidade de jornadas espera a resposta REAL dela (opt-in da Central nova →
     // zero fetch de jornadas fora do clique; senão segue o fluxo legado inalterado). Sem aparência: legado imediato.
-    centralIniciarDecisao(aparenciaFetch ? aparenciaFetch.real : null, normalized);
+    if (aguardarClique) centralState.modo = 'ociosa';
+    else centralIniciarDecisao(aparenciaFetch ? aparenciaFetch.real : null, normalized);
   }
 
   function track(eventoNome, metadataOpcional) {
@@ -5721,20 +5747,36 @@
   // não há configuração salva (ver buscarAparencia no backend), então aqui
   // basta tratar falha de rede/parse como "sem aparência" (nunca bloqueia o
   // tour por causa disso).
-  function fetchAparencia(sistema) {
-    var params = new URLSearchParams();
-    params.set('sistema', sistema);
-    appendPublicKey(params);
+  // Opções do pedido que DECIDE a Central. Interno: novo pedido aborta o anterior; no-store evita a fila do cache do
+  // navegador mesmo sem AbortController. Externo: só o Accept.
+  function opcoesDecisaoCentral() {
     var opcoes = { headers: { Accept: 'application/json' } };
     if (modoInterno) {
-      // Novo pedido aborta o anterior; no-store evita a fila do cache do navegador mesmo sem AbortController.
       centralAbortarAparencia();
       opcoes.cache = 'no-store';
       if (typeof window.AbortController === 'function') {
         try { centralState.aparenciaCtrl = new window.AbortController(); opcoes.signal = centralState.aparenciaCtrl.signal; } catch (_e) { centralState.aparenciaCtrl = null; }
       }
     }
-    return fetchApi(apiUrl('/api/widget/aparencia?' + params.toString()), opcoes).then(function (response) {
+    return opcoes;
+  }
+
+  // PERF-01C — só modo interno (rota sem equivalente público): aparência + jornadas em uma resposta, apenas por ação
+  // explícita. Recusa de acesso → aparência negada; falha → null (erro com nova tentativa).
+  function fetchCentralInicial(sistema) {
+    var params = new URLSearchParams();
+    params.set('sistema', sistema);
+    return fetchApi(apiUrl('/api/widget/central?' + params.toString()), opcoesDecisaoCentral()).then(function (response) {
+      if (!response.ok) return centralStatusNegado(response.status) ? { aparencia: { negado: true } } : null;
+      return response.json();
+    }).catch(function () { return null; });
+  }
+
+  function fetchAparencia(sistema) {
+    var params = new URLSearchParams();
+    params.set('sistema', sistema);
+    appendPublicKey(params);
+    return fetchApi(apiUrl('/api/widget/aparencia?' + params.toString()), opcoesDecisaoCentral()).then(function (response) {
       if (!response.ok) return modoInterno && centralStatusNegado(response.status) ? { negado: true } : null;
       return response.json();
     }).catch(function () { return null; });
@@ -7242,6 +7284,10 @@
   // irParaPasso() (achou ou "não encontrado"), tourConcluir(), finalizarTour()
   // — e aqui mesmo, só nos casos de dado irrecuperável (expirado, corrompido,
   // sem tour pra retomar, índice inválido).
+  function tourTemContinuacao() {
+    try { return Boolean(window.sessionStorage.getItem(tourChaveRetomada(false))); } catch (_e) { return false; }
+  }
+
   function tourRetomarSeHouver(callback) {
     var bruto;
     var usarPreview = false;
@@ -12940,6 +12986,8 @@
     if (!jornadaState.aberto) return;
     jornadaState.aberto = false;
     jornadaState.blocoAtivo = null;
+    // Só a casca de /central (clique): a decisão do init por /aparencia (tour a retomar) segue valendo.
+    if (centralState.modo === 'pendente' && centralState.pedidoClique === 'voo') centralState.pedidoClique = 'descartado';
     if (centralState.modo === 'central') { centralInvalidarClique(); centralAbasLimpar(); } // cache só durante a sessão do painel
     var existente = document.getElementById(JORNADA_PAINEL_ID);
     if (existente) existente.remove();
@@ -13266,6 +13314,7 @@
   // "Central de ajuda" no host, ou o botão flutuante "Ajuda"):
   //   window.UserPulse.abrirJornadas()
   function abrirJornadasPublico() {
+    if (modoInterno && centralState.modo === 'ociosa') { centralInternoRedecidir(); return; }
     if (modoInterno && centralState.modo !== 'central' && centralState.modo !== 'pendente') return; // interno: sem legado
     if (centralState.modo === 'central') { abrirCentral(); return; } // Central nova: sem gatilho botao_ajuda/tour automático
     if (centralState.modo === 'pendente') { // espera a decisão limitada (sem tour antes)
@@ -13308,7 +13357,8 @@
   // Só modo interno com Central CONFIRMADA (já autorizada por central_ajuda:true): o painel abre na hora, em "carregando",
   // e o fetch de jornadas (1 por clique/tentativa) roda em paralelo. Mesmo coordenador (tour/campanha não são sobrepostos),
   // mesma geração/AbortController/timeout; fechar, navegar ou trocar contexto aborta e descarta a resposta.
-  function centralInternoBuscar(config, enfileirar) {
+  // `prontas` (PERF-01C): jornadas que vieram na própria resposta da decisão — mesmo fluxo, sem repetir o GET.
+  function centralInternoBuscar(config, enfileirar, prontas) {
     if (!config || centralState.modo !== 'central') return;
     if (enfileirar) centralInvalidarClique(); // nova abertura
     centralCancelarPedido('jornadas');
@@ -13356,7 +13406,10 @@
     } else if (jornadaState.aberto) {
       renderJornadaPainel(); // nova tentativa: volta ao estado "carregando"
     }
-    fetchJornadas(config.sistema, config.tela, config.usuario_id, resolveContexto(), pedido.ctrl ? pedido.ctrl.signal : undefined).then(function (jornadas) {
+    var origem = !prontas
+      ? fetchJornadas(config.sistema, config.tela, config.usuario_id, resolveContexto(), pedido.ctrl ? pedido.ctrl.signal : undefined)
+      : Array.isArray(prontas.jornadas) ? Promise.resolve(prontas.jornadas) : Promise.reject(new Error('jornadas indisponíveis'));
+    origem.then(function (jornadas) {
       if (obsoleto()) return;
       centralConcluirPedido('jornadas');
       jornadaState.jornadas = jornadaNormalizarLista(jornadas);

@@ -16,6 +16,7 @@ type Interno = {
   modoInternoGetTestSnapshot: () => { ativo: boolean; chaveArmazenamento: string; centralModo: string; centralCarga: string; painelAberto: boolean }
   fecharJornadaPainel: () => void
   centralSelecionarAba: (aba: string) => void
+  presentationNovoContexto: () => void
 }
 type Opcoes = {
   fetch?: (url: string, opts?: { headers?: Record<string, string> }) => Promise<unknown>
@@ -23,13 +24,14 @@ type Opcoes = {
   clearTimeout?: (id: number) => void
   anexar?: (el: { innerHTML?: string }) => void
   abortController?: typeof AbortController
+  sessao?: Record<string, string>
 }
 type Api = { init: (c: Record<string, unknown>) => void; abrirCentralInterno: () => Promise<string>; _internal: Interno }
 
 let chamadas: Chamada[] = []
 
-function stubStorage() {
-  const m = new Map<string, string>()
+function stubStorage(inicial: Record<string, string> = {}) {
+  const m = new Map<string, string>(Object.entries(inicial))
   return {
     get length() { return m.size },
     key: (i: number) => Array.from(m.keys())[i] ?? null,
@@ -68,7 +70,7 @@ function carregar(opcoes: Opcoes = {}): Api {
   }
   sandbox.window = {
     location: { origin: 'http://localhost', hostname: 'localhost', pathname: '/app', href: 'http://localhost/app', search: '', hash: '' },
-    localStorage: stubStorage(), sessionStorage: stubStorage(),
+    localStorage: stubStorage(), sessionStorage: stubStorage(opcoes.sessao),
     addEventListener() {}, removeEventListener() {}, history: historyObj,
     setTimeout: opcoes.setTimeout ?? (() => 1), clearTimeout: opcoes.clearTimeout ?? (() => {}),
     scrollTo() {}, requestAnimationFrame: () => 0, AbortController: opcoes.abortController,
@@ -79,6 +81,12 @@ function carregar(opcoes: Opcoes = {}): Api {
   vm.runInContext(codigo, sandbox, { filename: 'widget.js' })
   return (sandbox.window as { UserPulse: Api }).UserPulse
 }
+
+const CENTRAL = '/widget/central?'
+const comCentral = (jornadas: unknown = []) => ({ aparencia: { central_ajuda: true }, jornadas })
+const semCentral = { aparencia: { central_ajuda: false } }
+const jornadaFixa = (titulo: string) => ({ id: 'j1', titulo, blocos: [], progresso: { concluida: false, blocos_concluidos: 0, blocos_total: 0 } })
+const iniciarInterno = (api: Api, sistema = 'Painel UserPulse') => api.init({ modo_interno: true, sistema, contexto_documento: DIGEST })
 
 test('modoInternoDecidir: desligado por padrão; interno só com origem idêntica; senão bloqueia (sem fallback)', () => {
   const api = carregar()
@@ -91,10 +99,10 @@ test('modoInternoDecidir: desligado por padrão; interno só com origem idêntic
   assert.equal(d(true, '', ''), 'bloqueado')
 })
 
-test('modoInternoCaminho: só as 7 rotas, com prefixo fixo e query preservada', () => {
+test('modoInternoCaminho: só as 8 rotas, com prefixo fixo e query preservada', () => {
   const api = carregar()
   const c = api._internal.modoInternoCaminho
-  for (const r of ['tour', 'tour/candidatas', 'tour/evento', 'jornadas', 'jornada/evento', 'ajuda/conteudos', 'aparencia']) {
+  for (const r of ['tour', 'tour/candidatas', 'tour/evento', 'jornadas', 'jornada/evento', 'ajuda/conteudos', 'aparencia', 'central']) {
     assert.equal(c('/api/widget/' + r), '/api/onboarding/widget/' + r)
   }
   assert.equal(c('/api/widget/jornadas?sistema=x'), '/api/onboarding/widget/jornadas?sistema=x')
@@ -116,10 +124,11 @@ test('externo (padrão): sem modo interno, namespace desligado e fetch segue a o
   assert.equal(snap.chaveArmazenamento, 'k')
   assert.ok(chamadas.length > 0)
   assert.ok(chamadas.every(c => c.url.startsWith('http://localhost/api/widget/')), JSON.stringify(chamadas))
+  assert.ok(!chamadas.some(c => c.url.includes(CENTRAL)), 'externo nunca usa a rota interna combinada')
   assert.ok(chamadas.every(c => !(HEADER in c.headers)), 'rota externa nunca recebe o header de contexto')
   // Modo fixado: um init interno posterior no mesmo documento é ignorado (nem rota nem storage mudam).
   const antes = chamadas.length
-  api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
+  iniciarInterno(api)
   await tick()
   assert.equal(api._internal.modoInternoGetTestSnapshot().ativo, false)
   assert.equal(chamadas.length, antes)
@@ -130,156 +139,148 @@ test('interno com origem inválida: decisão bloqueada (init faz return antes de
   assert.equal(api._internal.modoInternoDecidir(true, 'http://localhost', 'https://outra.example'), 'bloqueado')
 })
 
-test('interno same-origin: só rotas allowlisted sob /api/onboarding/widget, sem campanha/régua/eventos, namespace isolado', async () => {
+// PERF-01C
+test('interno: init não pede nada; o clique faz um único GET, allowlisted, com contexto e namespace isolado', async () => {
   const api = carregar()
   chamadas = []
   api.init({ modo_interno: true, sistema: 'Painel UserPulse', public_key: 'pk_forjada', usuario_id: 'forjado', slug: 'x', contexto_documento: DIGEST })
   await tick()
   const snap = api._internal.modoInternoGetTestSnapshot()
-  assert.equal(snap.ativo, true)
-  assert.equal(snap.chaveArmazenamento, 'userpulse:interno:k')
-  assert.ok(chamadas.length > 0)
-  for (const c of chamadas) {
-    assert.ok(c.url.startsWith('http://localhost/api/onboarding/widget/'), c.url)
-    assert.equal(c.headers[HEADER], DIGEST, 'toda chamada interna leva o contexto do documento')
-    assert.ok(!/pk_forjada|forjado/.test(c.url), c.url)
-    assert.ok(!/\/(campanha|candidatas|evento|eventos|regua)/.test(c.url.replace('/api/onboarding/widget', '')), c.url)
-  }
+  assert.deepEqual([snap.ativo, snap.chaveArmazenamento, snap.centralModo, chamadas.length], [true, 'userpulse:interno:k', 'ociosa', 0])
+  void api.abrirCentralInterno()
+  await tick()
+  assert.equal(chamadas.length, 1)
+  const [c] = chamadas
+  assert.ok(c.url.startsWith('http://localhost/api/onboarding/widget/central?'), c.url)
+  assert.equal(c.headers[HEADER], DIGEST, 'toda chamada interna leva o contexto do documento')
+  assert.ok(!/pk_forjada|forjado/.test(c.url), c.url)
 })
 
-// SELF-07: resposta lenta de /aparencia (cold start, >1200 ms) não pode congelar a Central interna como indisponível.
-// Timers falsos capturados (sem esperar tempo real); a resposta é resolvida manualmente.
-function runtimeComAparenciaControlada() {
-  const timers: Array<{ ms: number; ativo: boolean }> = []
-  let resolverAparencia: (corpo: unknown) => void = () => {}
-  const aparencia = new Promise<unknown>(r => { resolverAparencia = r })
-  const api = carregar({
-    setTimeout: (_fn, ms) => { timers.push({ ms, ativo: true }); return timers.length },
-    clearTimeout: id => { if (timers[id - 1]) timers[id - 1].ativo = false },
-    fetch: url => url.includes('/aparencia')
-      ? aparencia.then(corpo => ({ ok: true, status: 200, json: () => Promise.resolve(corpo) }))
-      : Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve([]) }),
-  })
-  return { api, timers, resolverAparencia }
-}
-
-test('interno: decisão da Central espera o teto longo (10s), não 1200ms; resposta positiva lenta abre a Central', async () => {
-  const { api, timers, resolverAparencia } = runtimeComAparenciaControlada()
-  api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
+test('interno: tour a retomar busca só a aparência no init; jornadas seguem exigindo clique', async () => {
+  const api = carregar({ sessao: { 'userpulse:interno:userpulse:tour_resume:v1': JSON.stringify({ savedAt: 1 }) } })
+  chamadas = []
+  iniciarInterno(api)
   await tick()
-  assert.equal(api._internal.modoInternoGetTestSnapshot().centralModo, 'pendente')
-  assert.ok(timers.some(t => t.ativo && t.ms === 10000), 'timer de decisão interno = CENTRAL_TIMEOUT_MS')
-  resolverAparencia({ central_ajuda: true })
-  await tick(); await tick()
-  assert.equal(api._internal.modoInternoGetTestSnapshot().centralModo, 'central')
+  assert.deepEqual(chamadas.map(c => new URL(c.url).pathname), ['/api/onboarding/widget/aparencia'])
 })
 
-// SELF-PERF-01: com a Central confirmada, o painel abre já em "carregando" sem esperar /jornadas; 1 fetch por clique;
-// resposta posterior preenche; falha vira erro com nova tentativa (sem conteúdo antes da autorização, sem duplo envio).
-test('interno: painel abre em carregando sem depender de /jornadas; um fetch por clique; resposta tardia preenche', async () => {
-  let resolverJornadas: (v: unknown) => void = () => {}
-  const jornadas = new Promise<unknown>(r => { resolverJornadas = r })
-  let fetchsJornadas = 0
-  const api = carregar({
-    fetch: url => {
-      if (url.includes('/aparencia')) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ central_ajuda: true }) })
-      if (url.includes('/jornadas')) { fetchsJornadas++; return jornadas.then(corpo => ({ ok: true, status: 200, json: () => Promise.resolve(corpo) })) }
-      return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve([]) })
-    },
-  })
-  api.init({ modo_interno: true, sistema: 'Painel UserPulse', usuario_id: 'u1', contexto_documento: DIGEST })
-  await tick(); await tick()
-  assert.equal(api._internal.modoInternoGetTestSnapshot().centralModo, 'central')
-  const antes = fetchsJornadas
-  assert.equal(await api.abrirCentralInterno(), 'aberto')
-  await tick()
-  let snap = api._internal.modoInternoGetTestSnapshot()
-  assert.equal(snap.centralCarga, 'carregando')
-  assert.equal(snap.painelAberto, true, 'painel já aberto enquanto /jornadas está pendente')
-  await api.abrirCentralInterno() // clique repetido durante o carregamento: sem novo fetch
-  await tick()
-  assert.equal(fetchsJornadas - antes, 1)
-  resolverJornadas([])
-  await tick(); await tick()
-  snap = api._internal.modoInternoGetTestSnapshot()
-  assert.equal(snap.centralCarga, 'ok')
-  assert.equal(snap.painelAberto, true)
-})
-
-// Central interna confirmada com /jornadas controlado manualmente e timers falsos (dispara o teto de 10s sem esperar).
-async function centralInterna() {
+// Cada resposta é liberada manualmente: controla concorrência, status HTTP e ordem.
+function centralControlada(abortController?: typeof AbortController) {
+  const pedidos: Array<{ url: string; opts: { cache?: string; signal?: AbortSignal }; responder: (corpo: unknown, status?: number) => void }> = []
+  const telas: Array<{ innerHTML?: string }> = []
   const timers: Array<{ fn: () => void; ms: number; ativo: boolean }> = []
-  const pendentes: Array<(corpo: unknown) => void> = []
   const api = carregar({
+    abortController,
+    anexar: el => { telas.push(el) },
     setTimeout: (fn, ms) => { timers.push({ fn, ms, ativo: true }); return timers.length },
     clearTimeout: id => { if (timers[id - 1]) timers[id - 1].ativo = false },
-    fetch: url => {
-      if (url.includes('/aparencia')) return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ central_ajuda: true }) })
-      if (url.includes('/jornadas')) return new Promise(r => { pendentes.push(corpo => r({ ok: true, status: 200, json: () => Promise.resolve(corpo) })) })
-      return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve([]) })
-    },
-  })
-  api.init({ modo_interno: true, sistema: 'Painel UserPulse', usuario_id: 'u1', contexto_documento: DIGEST })
-  await tick(); await tick()
-  const snap = () => api._internal.modoInternoGetTestSnapshot()
-  const dispararTeto = () => { const t = [...timers].reverse().find(x => x.ms === 10000 && x.ativo); assert.ok(t, 'timer de 10s ativo'); t.ativo = false; t.fn() }
-  return { api, snap, pendentes, dispararTeto }
-}
-
-test('interno: fechar durante o fetch descarta a resposta tardia; reabrir faz nova busca sem dados antigos', async () => {
-  const { api, snap, pendentes } = await centralInterna()
-  await api.abrirCentralInterno(); await tick()
-  assert.equal(snap().centralCarga, 'carregando')
-  api._internal.fecharJornadaPainel()
-  assert.equal(snap().painelAberto, false)
-  pendentes[0]([{ id: 'j-antiga', titulo: 'Antiga', blocos: [] }]); await tick(); await tick()
-  assert.equal(snap().centralCarga, 'idle', 'resposta de busca cancelada não é aplicada')
-  assert.equal(snap().painelAberto, false)
-  await api.abrirCentralInterno(); await tick()
-  assert.equal(pendentes.length, 2, 'reabrir = nova busca')
-  assert.equal(snap().centralCarga, 'carregando')
-})
-
-test('interno: timeout vira erro com painel aberto; nova tentativa refaz um fetch e conclui', async () => {
-  const { api, snap, pendentes, dispararTeto } = await centralInterna()
-  await api.abrirCentralInterno(); await tick()
-  dispararTeto()
-  assert.equal(snap().centralCarga, 'erro')
-  assert.equal(snap().painelAberto, true)
-  pendentes[0]([]); await tick() // resposta do fetch que estourou o teto: descartada
-  assert.equal(snap().centralCarga, 'erro')
-  await api.abrirCentralInterno(); await tick() // tentar de novo
-  assert.equal(pendentes.length, 2)
-  assert.equal(snap().centralCarga, 'carregando')
-  pendentes[1]([]); await tick(); await tick()
-  assert.equal(snap().centralCarga, 'ok')
-})
-
-// Central interna com cada resposta liberada manualmente: controla concorrência, status HTTP e ordem.
-function centralControlada() {
-  const pedidos: Array<{ url: string; responder: (corpo: unknown, status?: number) => void }> = []
-  const telas: Array<{ innerHTML?: string }> = []
-  const api = carregar({
-    anexar: el => { telas.push(el) },
-    fetch: url => new Promise(r => {
-      pedidos.push({ url, responder: (corpo, status = 200) => r({ ok: status < 400, status, json: () => Promise.resolve(corpo), clone() { return this } }) })
+    fetch: (url, opts) => new Promise(r => {
+      pedidos.push({ url, opts: (opts ?? {}) as { cache?: string; signal?: AbortSignal }, responder: (corpo, status = 200) => r({ ok: status < 400, status, json: () => Promise.resolve(corpo), clone() { return this } }) })
     }),
   })
   const de = (rota: string) => pedidos.filter(p => p.url.includes(rota))
   const snap = () => api._internal.modoInternoGetTestSnapshot()
   const responder = async (rota: string, corpo: unknown, status?: number) => { de(rota).at(-1)!.responder(corpo, status); await tick(); await tick() }
-  api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
-  return { api, snap, de, responder, telas }
+  const estourar = () => { const t = [...timers].reverse().find(x => x.ms === 10000 && x.ativo); assert.ok(t, 'timer de 10s ativo'); t.ativo = false; t.fn() }
+  iniciarInterno(api)
+  return { api, snap, de, responder, telas, timers, pedidos, estourar }
 }
+
+// Central já confirmada e painel fechado (usuário fechou a casca antes da resposta): o próximo clique é uma reabertura.
+async function centralConfirmada() {
+  const c = centralControlada()
+  void c.api.abrirCentralInterno()
+  c.api._internal.fecharJornadaPainel()
+  await c.responder(CENTRAL, comCentral())
+  assert.deepEqual([c.snap().centralModo, c.snap().painelAberto], ['central', false])
+  return c
+}
+
+test('interno: resposta única preenche o painel sem /aparencia nem /jornadas; abertura registrada uma vez; clique repetido não duplica', async () => {
+  const { api, snap, de, responder, telas, pedidos } = centralControlada()
+  const resultado = api.abrirCentralInterno()
+  void api.abrirCentralInterno()
+  assert.equal(pedidos.length, 1)
+  await responder(CENTRAL, comCentral([jornadaFixa('PRIMEIROS-PASSOS')]))
+  assert.equal(await resultado, 'aberto')
+  assert.deepEqual([snap().painelAberto, snap().centralCarga], [true, 'ok'])
+  await api.abrirCentralInterno(); await tick()
+  assert.ok(telas.some(t => t.innerHTML?.includes('PRIMEIROS-PASSOS')))
+  assert.deepEqual([de(CENTRAL).length, de('/aparencia').length, de('/widget/jornadas').length, de('/jornada/evento').length], [1, 0, 0, 1])
+})
+
+test('interno: fechar e reabrir com /central em voo consulta de novo; resposta do painel fechado é ignorada', async () => {
+  const { api, snap, de, responder, telas, pedidos } = centralControlada(AbortController)
+  const primeiro = api.abrirCentralInterno()
+  api._internal.fecharJornadaPainel()
+  const segundo = api.abrirCentralInterno()
+  assert.deepEqual([de(CENTRAL).length, pedidos[0].opts.signal?.aborted, pedidos[1].opts.signal?.aborted], [2, true, false])
+  pedidos[0].responder(comCentral([jornadaFixa('ANTIGA')])); await tick(); await tick()
+  assert.deepEqual([snap().centralModo, de('/jornada/evento').length], ['pendente', 0])
+  assert.ok(!telas.some(t => t.innerHTML?.includes('ANTIGA')))
+  await responder(CENTRAL, comCentral([jornadaFixa('NOVA')]))
+  assert.deepEqual(await Promise.all([primeiro, segundo]), ['aberto', 'aberto'])
+  assert.ok(telas.some(t => t.innerHTML?.includes('NOVA')))
+  assert.deepEqual([de(CENTRAL).length, de('/jornada/evento').length], [2, 1])
+})
+
+test('interno: decisão espera o teto longo (10s), não 1200ms; resposta lenta abre a Central', async () => {
+  const { api, snap, responder, timers } = centralControlada()
+  void api.abrirCentralInterno()
+  assert.equal(snap().centralModo, 'pendente')
+  assert.ok(timers.some(t => t.ativo && t.ms === 10000), 'timer de decisão interno = CENTRAL_TIMEOUT_MS')
+  assert.ok(!timers.some(t => t.ms === 1200))
+  await responder(CENTRAL, comCentral())
+  assert.equal(snap().centralModo, 'central')
+})
+
+test('interno: navegação durante a espera descarta as jornadas da resposta e consulta o contexto atual', async () => {
+  const { api, snap, de, responder, telas } = centralControlada()
+  void api.abrirCentralInterno()
+  api._internal.presentationNovoContexto()
+  await responder(CENTRAL, comCentral([jornadaFixa('DADO-ANTERIOR')]))
+  assert.deepEqual([de('/widget/jornadas').length, snap().centralCarga], [1, 'carregando'])
+  assert.ok(!telas.some(t => t.innerHTML?.includes('DADO-ANTERIOR')))
+})
+
+test('interno: reabrir consulta /jornadas atual (painel abre em carregando); um fetch por clique', async () => {
+  const { api, snap, de, responder } = await centralConfirmada()
+  assert.equal(await api.abrirCentralInterno(), 'aberto')
+  await api.abrirCentralInterno(); await tick()
+  assert.deepEqual([snap().painelAberto, snap().centralCarga, de('/widget/jornadas').length, de(CENTRAL).length], [true, 'carregando', 1, 1])
+  await responder('/widget/jornadas', [])
+  assert.deepEqual([snap().painelAberto, snap().centralCarga], [true, 'ok'])
+})
+
+test('interno: fechar durante o fetch descarta a resposta tardia; reabrir faz nova busca sem dados antigos', async () => {
+  const { api, snap, de, responder } = await centralConfirmada()
+  await api.abrirCentralInterno(); await tick()
+  api._internal.fecharJornadaPainel()
+  await responder('/widget/jornadas', [jornadaFixa('Antiga')])
+  assert.deepEqual([snap().centralCarga, snap().painelAberto], ['idle', false], 'resposta de busca cancelada não é aplicada')
+  await api.abrirCentralInterno(); await tick()
+  assert.deepEqual([de('/widget/jornadas').length, snap().centralCarga], [2, 'carregando'])
+})
+
+test('interno: timeout de jornadas vira erro com painel aberto; nova tentativa refaz um fetch e conclui', async () => {
+  const { api, snap, de, responder, estourar } = await centralConfirmada()
+  await api.abrirCentralInterno(); await tick()
+  estourar()
+  assert.deepEqual([snap().centralCarga, snap().painelAberto], ['erro', true])
+  await responder('/widget/jornadas', []) // resposta do fetch que estourou o teto: descartada
+  assert.equal(snap().centralCarga, 'erro')
+  await api.abrirCentralInterno(); await tick()
+  assert.deepEqual([de('/widget/jornadas').length, snap().centralCarga], [2, 'carregando'])
+  await responder('/widget/jornadas', [])
+  assert.equal(snap().centralCarga, 'ok')
+})
 
 test('interno: troca de sistema com dados carregados não repinta nada do anterior; a casca não tem abas nem busca', async () => {
   const { api, telas, responder } = centralControlada()
-  const jornada = { id: 'j1', titulo: 'DADO-ANTERIOR', blocos: [], progresso: { concluida: false, blocos_concluidos: 0, blocos_total: 0 } }
-  await responder('/aparencia', { central_ajuda: true })
-  await api.abrirCentralInterno()
-  await responder('/jornadas', [jornada])
+  void api.abrirCentralInterno()
+  await responder(CENTRAL, comCentral([jornadaFixa('DADO-ANTERIOR')]))
   assert.ok(telas.some(t => t.innerHTML?.includes('DADO-ANTERIOR')))
-  api.init({ modo_interno: true, sistema: 'Outro Sistema', contexto_documento: DIGEST })
+  iniciarInterno(api, 'Outro Sistema')
   telas.length = 0
   void api.abrirCentralInterno()
   const casca = telas.map(t => t.innerHTML ?? '').filter(h => h.includes('up-jorn-painel'))
@@ -288,135 +289,123 @@ test('interno: troca de sistema com dados carregados não repinta nada do anteri
 })
 
 test('interno: trocar de aba não refaz pedidos em voo; um por aba, inclusive indo e voltando', async () => {
-  const { api, snap, de, responder } = centralControlada()
-  await responder('/aparencia', { central_ajuda: true })
+  const { api, snap, de, responder } = await centralConfirmada()
   await api.abrirCentralInterno(); await tick()
   for (const aba of ['DOCUMENTACAO', 'jornadas', 'NOVIDADE', 'DOCUMENTACAO', 'jornadas']) api._internal.centralSelecionarAba(aba)
-  assert.deepEqual([de('/jornadas').length, de('tipo=DOCUMENTACAO').length, de('tipo=NOVIDADE').length], [1, 1, 1])
+  assert.deepEqual([de('/widget/jornadas').length, de('tipo=DOCUMENTACAO').length, de('tipo=NOVIDADE').length], [1, 1, 1])
   assert.equal(snap().centralCarga, 'carregando')
-  await responder('/jornadas', [])
+  await responder('/widget/jornadas', [])
   assert.equal(snap().centralCarga, 'ok')
 })
 
-test('interno: clique antes da decisão abre a casca sem pedir conteúdo; fechada pelo usuário não reabre', async () => {
-  const { api, snap, de, responder } = centralControlada()
+test('interno: casca sem conteúdo; fechada pelo usuário não reabre, não registra abertura e a reentrada consulta de novo', async () => {
+  const { api, snap, de, responder, telas } = centralControlada()
   const resultado = api.abrirCentralInterno()
   assert.deepEqual([snap().painelAberto, snap().centralModo], [true, 'pendente'])
-  assert.deepEqual([de('/jornadas').length, de('/ajuda/conteudos').length], [0, 0])
+  assert.deepEqual([de('/widget/jornadas').length, de('/ajuda/conteudos').length], [0, 0])
   api._internal.fecharJornadaPainel()
-  await responder('/aparencia', { central_ajuda: true })
+  await responder(CENTRAL, comCentral([jornadaFixa('DESCARTADA')]))
   assert.equal(await resultado, 'aberto')
-  assert.deepEqual([snap().painelAberto, de('/jornadas').length], [false, 0])
+  assert.deepEqual([snap().painelAberto, de('/widget/jornadas').length, de('/jornada/evento').length], [false, 0, 0])
+  assert.ok(!telas.some(t => t.innerHTML?.includes('DESCARTADA')))
+  await api.abrirCentralInterno()
+  assert.equal(de('/widget/jornadas').length, 1)
 })
 
-test('interno: flag off ou bloqueio (4xx) fecha a casca sem pedir conteúdo; novo clique decide de novo', async () => {
-  for (const [corpo, status] of [[{ central_ajuda: false }, 200], [{}, 403], [{}, 404]] as const) {
+test('interno: flag off ou acesso negado (4xx) fecha a casca sem conteúdo; novo clique decide de novo', async () => {
+  for (const [corpo, status] of [[semCentral, 200], [{}, 401], [{}, 403], [{}, 404], [{}, 409]] as const) {
     const { api, snap, de, responder } = centralControlada()
     const resultado = api.abrirCentralInterno()
-    await responder('/aparencia', corpo, status)
+    await responder(CENTRAL, corpo, status)
     assert.equal(await resultado, 'indisponivel', String(status))
-    assert.deepEqual([snap().painelAberto, de('/jornadas').length], [false, 0])
+    assert.deepEqual([snap().painelAberto, de('/widget/jornadas').length], [false, 0])
     void api.abrirCentralInterno()
-    assert.equal(de('/aparencia').length, 2)
+    assert.equal(de(CENTRAL).length, 2)
   }
 })
 
-test('interno: falha da aparência mantém o painel com erro; novo clique recupera sem recarregar', async () => {
+test('interno: falha da resposta única mantém o painel com erro; novo clique recupera com um GET', async () => {
   const { api, snap, de, responder } = centralControlada()
   const resultado = api.abrirCentralInterno()
-  await responder('/aparencia', {}, 500)
+  await responder(CENTRAL, {}, 500)
   assert.equal(await resultado, 'aberto')
-  assert.deepEqual([snap().painelAberto, snap().centralModo, de('/jornadas').length], [true, 'erro', 0])
+  assert.deepEqual([snap().painelAberto, snap().centralModo], [true, 'erro'])
   void api.abrirCentralInterno()
-  await responder('/aparencia', { central_ajuda: true })
-  assert.deepEqual([snap().centralModo, snap().centralCarga, de('/jornadas').length], ['central', 'carregando', 1])
+  await responder(CENTRAL, comCentral())
+  assert.deepEqual([snap().centralModo, snap().centralCarga, de(CENTRAL).length, de('/widget/jornadas').length], ['central', 'ok', 2, 0])
 })
 
-// /aparencia com opções capturadas, teto de decisão disparável e respostas manuais.
-function aparenciaPendurada(abortController?: typeof AbortController) {
-  const pedidos: Array<{ opts: { cache?: string; signal?: AbortSignal }; responder: (corpo: unknown) => void }> = []
-  const timers: Array<{ fn: () => void; ms: number; ativo: boolean }> = []
-  const api = carregar({
-    abortController,
-    setTimeout: (fn, ms) => { timers.push({ fn, ms, ativo: true }); return timers.length },
-    clearTimeout: id => { if (timers[id - 1]) timers[id - 1].ativo = false },
-    fetch: (url, opts) => new Promise(r => {
-      if (url.includes('/aparencia')) pedidos.push({ opts: opts as { cache?: string; signal?: AbortSignal }, responder: corpo => r({ ok: true, status: 200, json: () => Promise.resolve(corpo) }) })
-    }),
-  })
-  const estourar = () => { const t = timers.find(x => x.ms === 10000 && x.ativo)!; t.ativo = false; t.fn() }
-  const modo = () => api._internal.modoInternoGetTestSnapshot().centralModo
-  return { api, pedidos, estourar, modo }
-}
+test('interno: falha só das jornadas vira erro na aba (sem GET automático); nova tentativa usa /jornadas', async () => {
+  const { api, snap, de, responder } = centralControlada()
+  void api.abrirCentralInterno()
+  await responder(CENTRAL, comCentral(null))
+  assert.deepEqual([snap().centralModo, snap().centralCarga, de('/widget/jornadas').length], ['central', 'erro', 0])
+  await api.abrirCentralInterno()
+  assert.equal(de('/widget/jornadas').length, 1)
+})
 
-test('interno: aparência pendurada é abortada no teto e o retry faz pedido novo; resposta tardia é descartada', async () => {
+test('interno: pedido pendurado é abortado no teto e o retry faz pedido novo; resposta tardia é descartada', async () => {
   for (const controller of [AbortController, undefined]) {
-    const { api, pedidos, estourar, modo } = aparenciaPendurada(controller)
-    api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
+    const { api, snap, pedidos, estourar } = centralControlada(controller)
     void api.abrirCentralInterno()
     estourar()
-    assert.equal(modo(), 'erro')
+    assert.equal(snap().centralModo, 'erro')
     assert.equal(pedidos[0].opts.cache, 'no-store')
     if (controller) assert.equal(pedidos[0].opts.signal!.aborted, true)
     void api.abrirCentralInterno()
     assert.equal(pedidos.length, 2)
     assert.notEqual(pedidos[1].opts.signal?.aborted, true)
-    pedidos[0].responder({ central_ajuda: false }); await tick(); await tick()
-    assert.equal(modo(), 'pendente', 'resposta do pedido abandonado não decide')
-    pedidos[1].responder({ central_ajuda: true }); await tick(); await tick()
-    assert.equal(modo(), 'central')
+    pedidos[0].responder(semCentral); await tick(); await tick()
+    assert.equal(snap().centralModo, 'pendente', 'resposta do pedido abandonado não decide')
+    pedidos[1].responder(comCentral()); await tick(); await tick()
+    assert.equal(snap().centralModo, 'central')
   }
 })
 
-test('interno: reinit aborta a aparência anterior sem afetar a nova', () => {
-  const { api, pedidos } = aparenciaPendurada(AbortController)
-  api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
-  api.init({ modo_interno: true, sistema: 'Outro Sistema', contexto_documento: DIGEST })
+test('interno: reinit aborta o pedido anterior', () => {
+  const { api, pedidos } = centralControlada(AbortController)
+  void api.abrirCentralInterno()
+  iniciarInterno(api, 'Outro Sistema')
+  void api.abrirCentralInterno()
   assert.deepEqual(pedidos.map(p => p.opts.signal!.aborted), [true, false])
 })
 
 test('externo: /aparencia segue sem signal nem opção de cache', () => {
-  const { api, pedidos } = aparenciaPendurada(AbortController)
+  const opcoesVistas: Array<{ cache?: string; signal?: AbortSignal }> = []
+  const api = carregar({
+    abortController: AbortController,
+    fetch: (url, opts) => { if (url.includes('/aparencia')) opcoesVistas.push(opts as { cache?: string; signal?: AbortSignal }); return new Promise(() => {}) },
+  })
   api.init({ sistema: 'sis-externo', tela: 't', usuario_id: 'u1', public_key: 'pk_x' })
-  assert.deepEqual([pedidos[0].opts.cache, pedidos[0].opts.signal], [undefined, undefined])
+  assert.deepEqual([opcoesVistas[0].cache, opcoesVistas[0].signal], [undefined, undefined])
 })
 
 test('interno: HTTP 500 em jornadas é erro (não vazio) com retry; 403 descarta a Central', async () => {
-  const { api, snap, de, responder } = centralControlada()
-  await responder('/aparencia', { central_ajuda: true })
+  const { api, snap, de, responder } = await centralConfirmada()
   await api.abrirCentralInterno()
-  await responder('/jornadas', {}, 500)
+  await responder('/widget/jornadas', {}, 500)
   assert.equal(snap().centralCarga, 'erro')
   await api.abrirCentralInterno()
-  assert.equal(de('/jornadas').length, 2)
-  await responder('/jornadas', {}, 403)
+  assert.equal(de('/widget/jornadas').length, 2)
+  await responder('/widget/jornadas', {}, 403)
   assert.deepEqual([snap().painelAberto, snap().centralModo], [false, 'indisponivel'])
 })
 
 test('interno: reinit com outro sistema fecha o painel e descarta a resposta do anterior', async () => {
-  const { api, snap, de, responder } = centralControlada()
-  await responder('/aparencia', { central_ajuda: true })
+  const { api, snap, de } = await centralConfirmada()
   await api.abrirCentralInterno()
-  const antiga = de('/jornadas')[0]
-  api.init({ modo_interno: true, sistema: 'Outro Sistema', contexto_documento: DIGEST })
-  antiga.responder([{ id: 'antiga', titulo: 'Antiga', blocos: [] }]); await tick(); await tick()
-  assert.deepEqual([snap().painelAberto, snap().centralCarga, snap().centralModo], [false, 'idle', 'pendente'])
-})
-
-test('interno: recusa (central_ajuda false) resolve imediatamente como indisponível, sem esperar o teto', async () => {
-  const { api, resolverAparencia } = runtimeComAparenciaControlada()
-  api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
-  await tick()
-  resolverAparencia({ central_ajuda: false })
-  await tick(); await tick()
-  assert.equal(api._internal.modoInternoGetTestSnapshot().centralModo, 'indisponivel')
+  const antiga = de('/widget/jornadas')[0]
+  iniciarInterno(api, 'Outro Sistema')
+  antiga.responder([jornadaFixa('Antiga')]); await tick(); await tick()
+  assert.deepEqual([snap().painelAberto, snap().centralCarga, snap().centralModo], [false, 'idle', 'ociosa'])
 })
 
 test('externo: decisão da Central segue o timeout de aparência (nenhum timer de 10s)', async () => {
-  const { api, timers } = runtimeComAparenciaControlada()
+  const timers: number[] = []
+  const api = carregar({ setTimeout: (_fn, ms) => { timers.push(ms); return timers.length }, fetch: () => new Promise(() => {}) })
   api.init({ sistema: 'sis-externo', tela: 't', usuario_id: 'u1', public_key: 'pk_x' })
   await tick()
-  assert.ok(!timers.some(t => t.ms === 10000), 'externo nunca usa o teto interno')
+  assert.ok(!timers.includes(10000), 'externo nunca usa o teto interno')
 })
 
 test('interno sem digest válido: falha fechada, nenhuma requisição', async () => {
@@ -424,6 +413,7 @@ test('interno sem digest válido: falha fechada, nenhuma requisição', async ()
     const api = carregar()
     chamadas = []
     api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento })
+    void api.abrirCentralInterno()
     await tick()
     assert.equal(chamadas.length, 0, String(contexto_documento))
   }

@@ -735,15 +735,23 @@ export async function buscarAparencia(req: Request, res: Response) {
     const resolucao = await resolverTenantPublico(public_key)
     if (!resolucao.ok) return res.json({ cor_principal: null, logo_url: null })
 
-    const { sistemaConfig, aparencia } = await resolverAparenciaDoSistema(resolucao.tenantId, String(sistema))
-    res.json({
-      cor_principal: aparencia?.cor_principal ?? null,
-      logo_url: aparencia?.logo_url ?? null,
-      ...(reguaInAppExposta(resolucao.reguaFeedbackOptin) ? { regua_feedback: true } : {}),
-      ...(centralAjudaDoSistema(sistemaConfig, resolucao.interno === true) ? { central_ajuda: true } : {}),
-    })
+    res.json(await montarAparenciaPublica(resolucao, String(sistema)))
   } catch {
     res.json({ cor_principal: null, logo_url: null })
+  }
+}
+
+// Corpo público da aparência de um tenant já resolvido (reaproveitado pela abertura inicial da Central interna).
+export async function montarAparenciaPublica(
+  resolucao: { tenantId: string; reguaFeedbackOptin: boolean; interno?: boolean },
+  sistema: string,
+) {
+  const { sistemaConfig, aparencia } = await resolverAparenciaDoSistema(resolucao.tenantId, sistema)
+  return {
+    cor_principal: aparencia?.cor_principal ?? null,
+    logo_url: aparencia?.logo_url ?? null,
+    ...(reguaInAppExposta(resolucao.reguaFeedbackOptin) ? { regua_feedback: true } : {}),
+    ...(centralAjudaDoSistema(sistemaConfig, resolucao.interno === true) ? { central_ajuda: true } : {}),
   }
 }
 
