@@ -21,6 +21,7 @@ import widgetRouter from '../routes/widget'
 import dashboardRouter from '../routes/dashboard'
 import billingRouter from '../routes/billing'
 import authRouter from '../routes/auth'
+import reguaFeedbackRouter from '../routes/reguaFeedback'
 
 // Cobertura da matriz de permissões RBAC (ADMIN/EDITOR/VIEWER de cliente +
 // SUPER_ADMIN) + Fase 1 de permissões personalizadas por usuário. Sem tocar
@@ -588,8 +589,36 @@ describe('AdminRole — enum completo coberto pelos testes acima', () => {
   })
 })
 
+describe('RBAC — Régua independente de Campanhas', () => {
+  const rotas = [
+    { method: 'get', path: '/', escrita: false },
+    { method: 'get', path: '/campanhas', escrita: false },
+    { method: 'get', path: '/:id', escrita: false },
+    { method: 'get', path: '/:id/resumo', escrita: false },
+    { method: 'get', path: '/:id/respostas', escrita: false },
+    { method: 'post', path: '/', escrita: true },
+    { method: 'put', path: '/:id', escrita: true },
+  ]
+  for (const r of rotas) {
+    test(`${r.method.toUpperCase()} /regua-feedback${r.path} exige REGUA_FEEDBACK, nunca CAMPANHAS`, () => {
+      const [guard] = guardsDaRota(reguaFeedbackRouter, r.method, r.path)
+      assert.equal(chamar(guard, 'ADMIN', true, [{ modulo: 'CAMPANHAS', nivel: 'GERENCIAR' }]).permitido, false)
+      assert.equal(chamar(guard, 'VIEWER', true, [{ modulo: 'REGUA_FEEDBACK', nivel: 'GERENCIAR' }]).permitido, true)
+      assert.equal(chamar(guard, 'ADMIN', true, [{ modulo: 'REGUA_FEEDBACK', nivel: 'VISUALIZAR' }]).permitido, !r.escrita)
+    })
+  }
+
+  test('só Régua não abre campanhas nem dashboard', () => {
+    const soRegua: PermissaoModuloLinha[] = [{ modulo: 'REGUA_FEEDBACK', nivel: 'GERENCIAR' }]
+    for (const [router, path] of [[campanhasRouter, '/'], [campanhasRouter, '/:id'], [dashboardRouter, '/campanhas/:id']] as const) {
+      const [guard] = guardsDaRota(router, 'get', path)
+      assert.equal(chamar(guard, 'ADMIN', true, soRegua).permitido, false)
+    }
+  })
+})
+
 describe('ModuloPainel — enum completo coberto pelos testes acima', () => {
-  test('enum: os quatro módulos publicados mais REGUA_FEEDBACK (só compatibilidade)', () => {
+  test('CAMPANHAS, REGUA_FEEDBACK, TOURS, JORNADAS, CONFIGURACOES são os únicos módulos existentes', () => {
     assert.deepEqual([...Object.values(ModuloPainel)].sort(), ['CAMPANHAS', 'CONFIGURACOES', 'JORNADAS', 'REGUA_FEEDBACK', 'TOURS'])
   })
 })

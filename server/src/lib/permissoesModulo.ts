@@ -31,10 +31,13 @@ export interface SujeitoPermissao {
   permissoes: PermissaoModuloLinha[]
 }
 
-// Módulos expostos no contrato (auth/me, matriz, validação). Lista explícita: o enum já conhece
-// REGUA_FEEDBACK por compatibilidade de rollout, mas ele ainda não é concedível nem usado em guards.
-export const MODULOS_PUBLICADOS = ['CAMPANHAS', 'TOURS', 'JORNADAS', 'CONFIGURACOES'] as const satisfies readonly ModuloPainel[]
+// Módulos expostos no contrato do painel (auth/me, matriz, validação). O MCP mantém lista própria.
+export const MODULOS_PUBLICADOS = ['CAMPANHAS', 'REGUA_FEEDBACK', 'TOURS', 'JORNADAS', 'CONFIGURACOES'] as const satisfies readonly ModuloPainel[]
 export type ModuloPublicado = (typeof MODULOS_PUBLICADOS)[number]
+
+// Módulos cuja linha é apagada quando omitida ao salvar a matriz. REGUA_FEEDBACK fica de fora: um cliente com payload
+// antigo (sem o módulo) preserva a concessão existente; para retirar, envia NENHUM.
+export const MODULOS_APAGADOS_SE_OMITIDOS: ModuloPainel[] = MODULOS_PUBLICADOS.filter(m => m !== 'REGUA_FEEDBACK')
 
 const ORDEM_NIVEL: Record<NivelAcessoModulo, number> = {
   NENHUM: 0,
@@ -62,8 +65,8 @@ const NIVEL_PADRAO_POR_ROLE: Record<ModuloPainel, Partial<Record<AdminRole, Nive
   // acessar Configurações se isso for concedido explicitamente por
   // permissão personalizada (permissoes_personalizadas=true).
   CONFIGURACOES: { ADMIN: 'GERENCIAR', EDITOR: 'NENHUM', VIEWER: 'NENHUM' },
-  // Sem padrão por role até a etapa 2.
-  REGUA_FEEDBACK: {},
+  // Mesmos padrões de CAMPANHAS (preserva o acesso anterior à separação).
+  REGUA_FEEDBACK: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
 }
 
 export function nivelAcessoEfetivo(sujeito: SujeitoPermissao, modulo: ModuloPainel): NivelAcessoModulo {

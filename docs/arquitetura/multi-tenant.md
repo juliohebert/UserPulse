@@ -33,7 +33,7 @@ Filhas como `EventoTour`, `EventoJornada`, `EtapaJornada` e `ConfirmacaoLeitura`
 
 Fonte: `server/src/lib/permissoesModulo.ts`, `middleware/requireEscritaTenant.ts`, `requireAcessoModulo.ts`, routers. Níveis NENHUM < VISUALIZAR < GERENCIAR; GERENCIAR inclui leitura.
 
-- Sem personalização: ADMIN gerencia módulos; EDITOR gerencia CAMPANHAS/TOURS/JORNADAS; VIEWER visualiza esses três. EDITOR/VIEWER têm NENHUM em CONFIGURACOES por padrão.
+- Sem personalização: ADMIN gerencia módulos; EDITOR gerencia CAMPANHAS/REGUA_FEEDBACK/TOURS/JORNADAS; VIEWER visualiza esses quatro. EDITOR/VIEWER têm NENHUM em CONFIGURACOES por padrão.
 - Com personalização: nível vem da linha do módulo, ausente = NENHUM, sem fallback ao papel/outro módulo. `nivelAcessoEfetivo` dá **sempre GERENCIAR a SUPER_ADMIN**, ignorando overrides. Isso não remove isolamento nem regras de negócio.
 - `requireEscritaConteudo(modulo)` usa GERENCIAR personalizado ou os papéis padrão; VIEWER com concessão personalizada pode ter escrita comum. `requireExclusaoOuImportacaoConteudo` preserva teto ADMIN/SUPER_ADMIN e, quando personalizado, exige também GERENCIAR efetivo. EDITOR/VIEWER não ganham hard delete/importação só pela concessão.
 - `DELETE /campanhas/:id` inativa, não apaga: usa escrita comum. Hard delete de tours/jornadas e importação de tours usam o guard específico. Não deduzir permissão pelo verbo HTTP.
@@ -45,14 +45,23 @@ Fonte: `server/src/lib/permissoesModulo.ts`, `middleware/requireEscritaTenant.ts
 
 Decisão do PO: nas permissões personalizadas, gerenciar campanhas e gerenciar disparos ficam totalmente separados.
 
-**Etapa 1 (implementada no código; publicação não confirmada):** `REGUA_FEEDBACK` existe no enum (migration só com `ADD VALUE`), mas fora de `MODULOS_PUBLICADOS`: não é aceito, exposto nem usado em guards, e a Régua continua sob `CAMPANHAS`. Salvar a matriz não apaga linha existente desse módulo; desativar personalização já preserva linhas; aceitar convite repassa o que estiver pendente, sem conceder acesso nesta etapa.
+**Etapa 1 (Live no Render em `80f8d69`, informado pelo mentor):** somente o valor `REGUA_FEEDBACK` no enum, sem exposição nem uso.
 
-**Etapa 2 (somente com a etapa 1 Live; exige autorização):** migration separada copiando o nível de `CAMPANHAS` para as matrizes salvas (ativas ou não) e convites pendentes, sem criar linha onde não há; publicar o módulo, padrões por role iguais aos de Campanhas, trocar guards e UI, preservando a linha quando o payload antigo a omitir. Congelar edição de permissões e convites durante o deploy.
+**Etapa 2 (implementada no código; publicação não confirmada):**
+
+- Régua usa `REGUA_FEEDBACK`: `VISUALIZAR` lê regras, resultados/respostas e o seletor `GET /api/regua-feedback/campanhas`; `GERENCIAR` cria, edita, pausa e ativa conforme as regras e flags já existentes. Não dá acesso a `/campanhas` nem a dashboards. Sem personalização, os padrões são os de Campanhas.
+- Migration `20261001120000` copia o nível de `CAMPANHAS` (inclusive `NENHUM`) para matrizes salvas, ativas ou não, e convites não aceitos/cancelados; sem linha de Campanhas, nada é criado. Não repetir manualmente: depois do Live concederia a Régua a quem ficou sem ela por ausência.
+- Payload de edição sem o módulo preserva a linha existente (retirar exige `NENHUM`). Usuário ou convite novo com matriz sem o item fica `NENHUM`.
+- MCP mantém a lista própria de quatro módulos.
+
+**Prova do backfill** (SQL global; só em banco local recém-criado e migrado, o teste aborta se houver dados), a partir de `server/`: `RBAC_BACKFILL_PG_URL=postgresql://...@127.0.0.1:PORTA/userpulse_rbac_backfill_descartavel npx tsx --test src/lib/permissoesReguaBackfill.pgitest.test.ts`.
+
+**Janela operacional:** do backfill até o novo app estar Live, não editar permissões nem criar, reenviar ou aceitar convites. O app anterior ainda grava só `CAMPANHAS`: uma revogação nesse intervalo não chegaria à Régua, e um acesso criado ficaria sem ela. Se houver mudança na janela, conferir e ajustar a Régua desses usuários após o Live.
 
 **Rollback:**
 
 - Etapa 1 → versão anterior: possível enquanto nenhuma linha usar o valor novo (Prisma antigo falha ao ler essas linhas, reprodução informada pelo mentor). O valor no enum permanece.
-- Etapa 2 → somente até a etapa 1. A Régua volta a seguir `CAMPANHAS`, portanto quem tinha a Régua separada recupera o acesso antigo; avaliar antes. Voltar além exigiria remover linhas e itens de convites com o valor novo, ação de dados com autorização própria.
+- Etapa 2 → somente até a etapa 1 (`80f8d69`, mínimo). A Régua volta a seguir `CAMPANHAS`, portanto quem tinha a Régua separada recupera o acesso antigo; avaliar antes. Voltar além exigiria remover linhas e itens de convites com o valor novo, ação de dados com autorização própria.
 - Para reaplicar a etapa 2, reconciliar mudanças feitas no intervalo; a migration de cópia já aplicada não roda de novo.
 
 Nenhuma etapa altera flags ou integrações.

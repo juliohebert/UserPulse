@@ -15,7 +15,7 @@ function usuario(over: {
   efetivas?: Partial<Record<ModuloPainel, NivelAcessoModulo>>
 } = {}): AdminUser {
   const base: Record<ModuloPainel, NivelAcessoModulo> = {
-    CAMPANHAS: 'NENHUM', TOURS: 'NENHUM', JORNADAS: 'NENHUM', CONFIGURACOES: 'NENHUM',
+    CAMPANHAS: 'NENHUM', REGUA_FEEDBACK: 'NENHUM', TOURS: 'NENHUM', JORNADAS: 'NENHUM', CONFIGURACOES: 'NENHUM',
   }
   return {
     id: 'u1', nome: 'Ana', email: 'ana@acme.com', role: over.role ?? 'EDITOR',
@@ -100,11 +100,12 @@ describe('flag=false mantém UI atual por role (sem regressão) — padrão espe
   // qualquer papel autenticado, como sempre foram.
   const PADRAO: Record<ModuloPainel, Record<Exclude<AdminRole, 'SUPER_ADMIN'>, NivelAcessoModulo>> = {
     CAMPANHAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
+    REGUA_FEEDBACK: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     TOURS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     JORNADAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     CONFIGURACOES: { ADMIN: 'GERENCIAR', EDITOR: 'NENHUM', VIEWER: 'NENHUM' },
   }
-  const MODULOS: ModuloPainel[] = ['CAMPANHAS', 'TOURS', 'JORNADAS', 'CONFIGURACOES']
+  const MODULOS: ModuloPainel[] = ['CAMPANHAS', 'REGUA_FEEDBACK', 'TOURS', 'JORNADAS', 'CONFIGURACOES']
 
   for (const modulo of MODULOS) {
     for (const role of ['ADMIN', 'EDITOR', 'VIEWER'] as const) {
@@ -121,7 +122,7 @@ describe('flag=false mantém UI atual por role (sem regressão) — padrão espe
   test('SUPER_ADMIN irrestrito em todos os módulos', () => {
     const u = usuario({
       role: 'SUPER_ADMIN',
-      efetivas: { CAMPANHAS: 'GERENCIAR', TOURS: 'GERENCIAR', JORNADAS: 'GERENCIAR', CONFIGURACOES: 'GERENCIAR' },
+      efetivas: { CAMPANHAS: 'GERENCIAR', REGUA_FEEDBACK: 'GERENCIAR', TOURS: 'GERENCIAR', JORNADAS: 'GERENCIAR', CONFIGURACOES: 'GERENCIAR' },
     })
     for (const modulo of MODULOS) {
       assert.equal(podeVisualizarModulo(u, modulo), true)

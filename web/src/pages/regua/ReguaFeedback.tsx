@@ -23,6 +23,7 @@ interface Regra {
   publico: 'SEM_OBSERVACAO' | 'TODOS_DA_FAIXA'; mensagem: string; atraso_minutos: number; validade_horas: number
   max_tentativas: number; prioridade: number; versao: number
 }
+type CampanhaRegua = Pick<Campanha, 'id' | 'nome_interno' | 'tipo_avaliacao_feedback' | 'feedback_habilitado'>
 interface Capacidades { in_app_ativavel: boolean; email_ativavel: boolean; whatsapp_ativavel: boolean }
 interface Lista { itens: Regra[]; total: number; pagina: number; limite: number; capacidades: Capacidades }
 
@@ -57,9 +58,9 @@ function Campo({ rotulo, dica, children }: { rotulo: string; dica?: string; chil
 export function ReguaFeedbackPage() {
   const { user } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
-  const podeEscrever = podeGerenciarModulo(user, 'CAMPANHAS')
+  const podeEscrever = podeGerenciarModulo(user, 'REGUA_FEEDBACK')
   const [lista, setLista] = useState<Lista | null>(null)
-  const [campanhas, setCampanhas] = useState<Campanha[]>([])
+  const [campanhas, setCampanhas] = useState<CampanhaRegua[]>([])
   const [campanhasErro, setCampanhasErro] = useState<string | null>(null)
   const [pagina, setPagina] = useState(1)
   const [recarga, setRecarga] = useState(0)
@@ -76,7 +77,7 @@ export function ReguaFeedbackPage() {
   // Campanhas (só para nomes e seleção): UMA vez por montagem, com nova tentativa explícita; falhar não esconde a lista.
   const carregarCampanhas = useCallback(() => {
     setCampanhasErro(null)
-    get<Campanha[]>('/campanhas').then(setCampanhas).catch(e => setCampanhasErro(e.message))
+    get<CampanhaRegua[]>('/regua-feedback/campanhas').then(setCampanhas).catch(e => setCampanhasErro(e.message))
   }, [])
   useEffect(() => { carregarCampanhas() }, [carregarCampanhas])
 

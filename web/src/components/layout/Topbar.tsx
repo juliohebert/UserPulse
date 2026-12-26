@@ -21,7 +21,7 @@ const opcoesNovo: { label: string; description: string; icon: string; to: string
   { label: 'Jornada', description: 'Criar uma trilha de etapas guiadas.', icon: 'route', to: '/jornadas/novo', modulo: 'JORNADAS' },
   { label: 'Tour', description: 'Criar um passo a passo dentro do produto.', icon: 'map', to: '/tours/novo', modulo: 'TOURS' },
   // Atalhos de uso único (?novo=...): a página de destino valida permissão/estado e limpa o parâmetro.
-  { label: 'Régua pós-feedback', description: 'Criar uma regra de acompanhamento (rascunho).', icon: 'tune', to: '/regua-feedback?novo=1', modulo: 'CAMPANHAS' },
+  { label: 'Régua pós-feedback', description: 'Criar uma regra de acompanhamento (rascunho).', icon: 'tune', to: '/regua-feedback?novo=1', modulo: 'REGUA_FEEDBACK' },
   { label: 'Documentação', description: 'Criar documentação na Central de Ajuda.', icon: 'menu_book', to: '/jornadas/central-ajuda?novo=DOCUMENTACAO', modulo: 'JORNADAS' },
   { label: 'Novidade', description: 'Criar novidade na Central de Ajuda.', icon: 'new_releases', to: '/jornadas/central-ajuda?novo=NOVIDADE', modulo: 'JORNADAS' },
 ]

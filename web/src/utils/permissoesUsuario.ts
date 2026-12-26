@@ -6,10 +6,11 @@ import type { AdminRole, ModuloPainel, NivelAcessoModulo, PermissoesUsuario } fr
 // backend (server/src/lib/permissoesModulo.ts) é a única fonte de verdade;
 // isto só monta/lê o formulário.
 
-export const MODULOS_PAINEL: ModuloPainel[] = ['CAMPANHAS', 'TOURS', 'JORNADAS', 'CONFIGURACOES']
+export const MODULOS_PAINEL: ModuloPainel[] = ['CAMPANHAS', 'REGUA_FEEDBACK', 'TOURS', 'JORNADAS', 'CONFIGURACOES']
 
 export const MODULO_LABEL: Record<ModuloPainel, string> = {
   CAMPANHAS: 'Campanhas',
+  REGUA_FEEDBACK: 'Régua pós-feedback',
   TOURS: 'Tours',
   JORNADAS: 'Jornadas',
   CONFIGURACOES: 'Configurações',
@@ -36,6 +37,7 @@ export interface FormPermissoes {
 // autorização sozinha.
 const NIVEL_PADRAO_POR_ROLE: Record<ModuloPainel, Partial<Record<AdminRole, NivelAcessoModulo>>> = {
   CAMPANHAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
+  REGUA_FEEDBACK: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
   TOURS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
   JORNADAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
   // Ajuste pós-revisão (retrocompatibilidade da Fase 4): EDITOR/VIEWER são
@@ -80,7 +82,7 @@ export function formularioInicialDePermissoes(resposta: PermissoesUsuario): Form
   return { personalizado: false, matriz: matrizInicialPorRole(resposta.role) }
 }
 
-// Formulário -> payload do PUT. Sempre os 4 módulos explícitos, inclusive
+// Formulário -> payload do PUT. Sempre todos os módulos explícitos, inclusive
 // NENHUM (nunca omite um módulo pra "economizar payload") — o backend trata
 // o payload como a matriz COMPLETA (substitui tudo, ver salvarPermissoes em
 // adminTenantsPermissoes.ts), então omitir um módulo aqui equivaleria a

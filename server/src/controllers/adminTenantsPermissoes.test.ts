@@ -6,7 +6,7 @@ import {
   motivoBloqueioAlvoPermissoes,
   montarRespostaPermissoes,
 } from './adminTenantsPermissoes'
-import { MODULOS_PUBLICADOS } from '../lib/permissoesModulo'
+import { MODULOS_APAGADOS_SE_OMITIDOS, MODULOS_PUBLICADOS } from '../lib/permissoesModulo'
 
 // Fase 2 de permissões personalizadas — API de gestão. Só função pura aqui
 // (sem Prisma/IO), mesmo espírito de adminTenants.test.ts
@@ -45,14 +45,14 @@ describe('validarPayloadPermissoes — payload explícito e validado, nunca inve
     if (!r.ok) assert.match(r.erro, /FATURAMENTO/)
   })
 
-  test('REGUA_FEEDBACK (no enum, não publicado) => rejeitado e fora da resposta', () => {
-    assert.equal(validarPayloadPermissoes({ permissoes: [{ modulo: 'REGUA_FEEDBACK', nivel: 'GERENCIAR' }] }).ok, false)
+  test('REGUA_FEEDBACK é concessão própria: aceita na matriz, não herda de CAMPANHAS e nunca é apagada por omissão', () => {
+    assert.equal(validarPayloadPermissoes({ permissoes: [{ modulo: 'REGUA_FEEDBACK', nivel: 'GERENCIAR' }] }).ok, true)
     const resp = montarRespostaPermissoes(
       { role: 'ADMIN', permissoes_personalizadas: true },
-      [{ modulo: 'REGUA_FEEDBACK', nivel: 'GERENCIAR' }]
+      [{ modulo: 'CAMPANHAS', nivel: 'GERENCIAR' }]
     )
-    assert.deepEqual(Object.keys(resp.permissoes_efetivas), [...MODULOS_PUBLICADOS])
-    assert.deepEqual(Object.keys(resp.permissoes_personalizadas_salvas), [...MODULOS_PUBLICADOS])
+    assert.equal(resp.permissoes_efetivas.REGUA_FEEDBACK, 'NENHUM')
+    assert.equal(MODULOS_APAGADOS_SE_OMITIDOS.includes('REGUA_FEEDBACK'), false)
   })
 
   test('nível desconhecido => erro citando o módulo e o nível', () => {

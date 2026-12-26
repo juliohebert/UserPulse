@@ -38,6 +38,7 @@ describe('nivelAcessoEfetivo — regra 2: permissoes_personalizadas=false usa o 
   // precisa preservar exatamente isso.
   const ESPERADO: Record<ModuloPublicado, Record<Exclude<AdminRole, 'SUPER_ADMIN'>, NivelAcessoModulo>> = {
     CAMPANHAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
+    REGUA_FEEDBACK: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     TOURS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     JORNADAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     CONFIGURACOES: { ADMIN: 'GERENCIAR', EDITOR: 'NENHUM', VIEWER: 'NENHUM' },
@@ -50,12 +51,6 @@ describe('nivelAcessoEfetivo — regra 2: permissoes_personalizadas=false usa o 
       })
     }
   }
-
-  test('REGUA_FEEDBACK (etapa 1) não tem padrão por role', () => {
-    for (const role of ['ADMIN', 'EDITOR', 'VIEWER'] as const) {
-      assert.equal(nivelAcessoEfetivo(sujeito(role, false), 'REGUA_FEEDBACK'), 'NENHUM')
-    }
-  })
 
   test('permissoes_personalizadas=false ignora qualquer linha de override presente (nunca deveria existir, mas por segurança)', () => {
     const s = sujeito('VIEWER', false, [{ modulo: 'CAMPANHAS', nivel: 'GERENCIAR' }])

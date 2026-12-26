@@ -21,8 +21,8 @@ function respostaBase(over: Partial<PermissoesUsuario> = {}): PermissoesUsuario 
   return {
     role: 'EDITOR',
     permissoes_personalizadas: false,
-    permissoes_efetivas: { CAMPANHAS: 'GERENCIAR', TOURS: 'GERENCIAR', JORNADAS: 'GERENCIAR', CONFIGURACOES: 'VISUALIZAR' },
-    permissoes_personalizadas_salvas: { CAMPANHAS: null, TOURS: null, JORNADAS: null, CONFIGURACOES: null },
+    permissoes_efetivas: { CAMPANHAS: 'GERENCIAR', REGUA_FEEDBACK: 'GERENCIAR', TOURS: 'GERENCIAR', JORNADAS: 'GERENCIAR', CONFIGURACOES: 'VISUALIZAR' },
+    permissoes_personalizadas_salvas: { CAMPANHAS: null, REGUA_FEEDBACK: null,TOURS: null, JORNADAS: null, CONFIGURACOES: null },
     ...over,
   }
 }
@@ -63,23 +63,23 @@ describe('formularioInicialDePermissoes — matriz salva/resposta -> formulário
   test('personalização ativa -> usa permissoes_efetivas, switch ligado', () => {
     const resp = respostaBase({
       permissoes_personalizadas: true,
-      permissoes_efetivas: { CAMPANHAS: 'GERENCIAR', TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'GERENCIAR' },
+      permissoes_efetivas: { CAMPANHAS: 'GERENCIAR', REGUA_FEEDBACK: 'NENHUM', TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'GERENCIAR' },
     })
     const form = formularioInicialDePermissoes(resp)
     assert.equal(form.personalizado, true)
-    assert.deepEqual(form.matriz, { CAMPANHAS: 'GERENCIAR', TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'GERENCIAR' })
+    assert.deepEqual(form.matriz, { CAMPANHAS: 'GERENCIAR', REGUA_FEEDBACK: 'NENHUM',TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'GERENCIAR' })
   })
 
   test('inativa, mas com matriz salva anterior -> preserva a matriz salva pra eventual reativação (switch continua desligado)', () => {
     const resp = respostaBase({
       permissoes_personalizadas: false,
-      permissoes_personalizadas_salvas: { CAMPANHAS: 'GERENCIAR', TOURS: null, JORNADAS: 'VISUALIZAR', CONFIGURACOES: null },
+      permissoes_personalizadas_salvas: { CAMPANHAS: 'GERENCIAR', REGUA_FEEDBACK: null, TOURS: null, JORNADAS: 'VISUALIZAR', CONFIGURACOES: null },
     })
     const form = formularioInicialDePermissoes(resp)
     assert.equal(form.personalizado, false)
     // módulo salvo aparece igual; módulo nunca salvo (ausência) vira NENHUM,
     // mesma regra do backend (nunca herda de outro módulo/role).
-    assert.deepEqual(form.matriz, { CAMPANHAS: 'GERENCIAR', TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'NENHUM' })
+    assert.deepEqual(form.matriz, { CAMPANHAS: 'GERENCIAR', REGUA_FEEDBACK: 'NENHUM', TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'NENHUM' })
   })
 
   test('inativa e nunca houve matriz salva -> pré-preenche equivalente à role atual', () => {
@@ -92,8 +92,8 @@ describe('formularioInicialDePermissoes — matriz salva/resposta -> formulário
 
 describe('montarPayloadPermissoes — formulário -> payload completo dos 4 módulos', () => {
   test('inclui os 4 módulos explicitamente, inclusive NENHUM', () => {
-    const payload = montarPayloadPermissoes({ CAMPANHAS: 'GERENCIAR', TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'NENHUM' })
-    assert.equal(payload.permissoes.length, 4)
+    const payload = montarPayloadPermissoes({ CAMPANHAS: 'GERENCIAR', REGUA_FEEDBACK: 'VISUALIZAR', TOURS: 'NENHUM', JORNADAS: 'VISUALIZAR', CONFIGURACOES: 'NENHUM' })
+    assert.equal(payload.permissoes.length, 5)
     assert.deepEqual(
       payload.permissoes.map(p => p.modulo).sort(),
       [...MODULOS_PAINEL].sort()
@@ -103,9 +103,9 @@ describe('montarPayloadPermissoes — formulário -> payload completo dos 4 mód
   })
 
   test('nunca omite um módulo mesmo quando todos são NENHUM', () => {
-    const matrizVazia = { CAMPANHAS: 'NENHUM', TOURS: 'NENHUM', JORNADAS: 'NENHUM', CONFIGURACOES: 'NENHUM' } as const
+    const matrizVazia = { CAMPANHAS: 'NENHUM', REGUA_FEEDBACK: 'NENHUM', TOURS: 'NENHUM', JORNADAS: 'NENHUM', CONFIGURACOES: 'NENHUM' } as const
     const payload = montarPayloadPermissoes(matrizVazia)
-    assert.equal(payload.permissoes.length, 4)
+    assert.equal(payload.permissoes.length, 5)
   })
 })
 

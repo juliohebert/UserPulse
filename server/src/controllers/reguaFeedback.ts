@@ -74,6 +74,24 @@ export async function listar(req: Request, res: Response) {
   }
 }
 
+/**
+ * Seletor mínimo da tela: quem só tem a Régua não acessa /campanhas. Devolve as elegíveis (NPS com feedback) e as que já
+ * têm regra (para o nome), só com os campos usados pela UI.
+ */
+export async function listarCampanhas(req: Request, res: Response) {
+  try {
+    const tenantId = req.adminUser!.tenant_id
+    res.json(await prisma.campanha.findMany({
+      where: { tenant_id: tenantId, OR: [{ tipo_avaliacao_feedback: 'nps', feedback_habilitado: true }, { reguasFeedback: { some: { tenant_id: tenantId } } }] },
+      select: { id: true, nome_interno: true, tipo_avaliacao_feedback: true, feedback_habilitado: true },
+      orderBy: [{ criado_em: 'desc' }, { id: 'asc' }],
+    }))
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao listar campanhas da régua.' })
+  }
+}
+
 export async function buscarPorId(req: Request, res: Response) {
   try {
     const regra = await prisma.reguaFeedbackRegra.findFirst({ where: { id: String(req.params.id), tenant_id: req.adminUser!.tenant_id }, select: COLUNAS })

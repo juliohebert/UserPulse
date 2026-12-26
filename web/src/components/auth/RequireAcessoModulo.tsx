@@ -6,6 +6,7 @@ import type { ModuloPainel, NivelAcessoModulo } from '../../types'
 
 const MODULO_TITULO: Record<ModuloPainel, string> = {
   CAMPANHAS: 'Campanhas',
+  REGUA_FEEDBACK: 'Régua pós-feedback',
   TOURS: 'Tours Guiados',
   JORNADAS: 'Jornadas',
   CONFIGURACOES: 'Configurações',
