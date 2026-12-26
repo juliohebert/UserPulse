@@ -24,6 +24,16 @@ export function setForbiddenHandler(fn: (() => void) | null): void {
   onForbidden = fn
 }
 
+// Resposta HTTP não-ok. `message` é o mesmo de sempre (campo `erro` ou corpo
+// bruto); `status` permite ao consumidor decidir o texto sem exibir o corpo.
+export class HttpError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const merged: RequestInit = {
     ...init,
@@ -39,7 +49,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const text = await res.text()
     let message = text
     try { message = JSON.parse(text).erro ?? text } catch { /* use raw text */ }
-    throw new Error(message)
+    throw new HttpError(message, res.status)
   }
   if (res.status === 204) return undefined as T
   return res.json()

@@ -5,6 +5,7 @@ import { useCadastroConfig } from '../hooks/useCadastroConfig'
 import { AuthLayout } from '../components/auth/AuthLayout'
 import { LoadingSpinner } from '../components/ui/EmptyState'
 import { destinoRetornoMcp } from '../utils/mcp'
+import { mensagemErroLogin } from '../utils/loginErro'
 
 const field = 'w-full h-11 rounded-lg border border-[#ced0d4] bg-white px-3 text-body-md text-on-surface outline-none transition-colors focus:border-2 focus:border-primary'
 const card = 'bg-surface p-6 sm:p-8 rounded-3xl border border-outline-variant space-y-5'
@@ -57,10 +58,8 @@ export function LoginPage() {
       const destino = (location.state as { from?: Location } | null)?.from
       navigate(destino ? `${destino.pathname}${destino.search}` : '/', { replace: true })
     } catch (e) {
-      // Mensagem genérica de propósito — o backend já responde só
-      // "E-mail ou senha inválidos." pra qualquer motivo de falha (ver
-      // server/src/controllers/auth.ts), nunca revelando qual dos dois.
-      setErro(e instanceof Error ? e.message : 'E-mail ou senha inválidos.')
+      // Nunca exibir o erro recebido: o helper devolve só frases fixas.
+      setErro(mensagemErroLogin(e))
     } finally {
       setEntrando(false)
     }
@@ -118,9 +117,9 @@ export function LoginPage() {
         </div>
 
         {erro && (
-          <p className="flex items-center gap-2 p-3 rounded-xl bg-error-container text-on-error-container text-body-sm">
-            <span className="material-symbols-outlined text-[18px] shrink-0">error</span>
-            {erro}
+          <p role="alert" className="flex items-center gap-2 p-3 rounded-xl bg-error-container text-on-error-container text-body-sm">
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px] shrink-0">error</span>
+            <span className="min-w-0 break-words">{erro}</span>
           </p>
         )}
 

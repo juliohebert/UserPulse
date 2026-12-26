@@ -23,6 +23,20 @@ Painel React 18, TypeScript, Vite 6 e React Router 7 conforme `web/package.json`
 - Atualizar `web/src/utils/permissions.ts` e guards ao mudar regra backend; Sets, níveis personalizados e exceções têm contrato em [multi-tenant](multi-tenant.md#rbac-efetivo-e-exceções). Não usar o antigo `RequireEscritaConteudo` como descrição geral da árvore atual.
 - Cookie httpOnly vai pelo cliente HTTP; não armazenar JWT/segredos no frontend. Ao mudar payload Prisma/controller, revisar `types.ts`, serviço, preview e widget quando consumidores, não apenas a página.
 
+## Erros HTTP e mensagens do Login (AUTH-UX)
+
+`web/src/services/api.ts`: resposta não-ok em `get`/`post`/`put`/`del` lança `HttpError` (subclasse de `Error`, com `status`). `message` não mudou (campo `erro` ou corpo bruto), assim como os handlers 401/403. `getBlob` segue lançando `Error` comum.
+
+O Login exibe só as frases fixas de `web/src/utils/loginErro.ts`, nunca corpo, mensagem do servidor ou texto de exceção:
+
+- 400/401 indicam credenciais somente com a mensagem conhecida `E-mail ou senha inválidos.`; outro corpo (ex.: HTML de proxy) vira mensagem genérica de acesso.
+- 403: falha de verificação, sem afirmar causa. 429: aguardar alguns minutos. 408/5xx: indisponibilidade.
+- `TypeError`/`AbortError`: conexão. Demais casos, inclusive 2xx que não é JSON: genérica.
+
+Testes: `web/src/utils/loginErro.test.ts` e `web/src/services/api.test.ts`.
+
+Pendência futura: outras telas ainda exibem `Error.message` e podem mostrar corpo bruto, entre elas `Cadastro`, `EsqueciSenha`, `RedefinirSenha`, `TrocarSenha`, `AceitarConvite`, `MinhaConta`, assinatura, admin, campanhas, tours e jornadas. Não foram alteradas.
+
 ## Dashboard inicial (DASH-01)
 
 `web/src/pages/Dashboard.tsx`: cabeçalho (`ListPageHeader`, "Nova campanha" e "Gravar fluxo"), indicadores (campanhas ativas de total; respostas e avaliações; tours cadastrados, inclusive inativos), card de ativação, "O que merece atenção" e listas recentes (5 campanhas, 3 tours). Sem filtro de período nem gráficos.
