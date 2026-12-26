@@ -939,7 +939,23 @@ export interface AdminUser {
   criado_em: string
   atualizado_em: string
   tenant: TenantResumo
+  // Sino (NOT-04): flag ON + tipo visível pelo RBAC; ausente/false = sino inerte, zero chamadas de notificações.
+  notificacoes_habilitadas?: boolean
 }
+
+export type TipoNotificacao = 'CAMPANHA_A_VENCER' | 'FEEDBACK_DETRATOR_RESUMO'
+export interface NotificacaoItem {
+  id: string
+  tipo: TipoNotificacao
+  assunto: string
+  resumo: string
+  contagem: number
+  criado_em: string
+  nao_lida: boolean
+  destino: { rota: string } | null
+}
+export interface NotificacoesPagina { itens: NotificacaoItem[]; proximo_cursor: string | null }
+export type PreferenciasNotificacao = Record<TipoNotificacao, boolean>
 
 // ─── Painel Super Admin (gerenciar Tenants/Planos/teste grátis) ────────────
 // Só acessível por AdminUser.role === 'SUPER_ADMIN' (ver

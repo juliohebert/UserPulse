@@ -5,6 +5,7 @@ import type { Campanha, Jornada, ModuloPainel, TourGuiadoListaPaginada } from '.
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { get } from '../../services/api'
 import { abrirAjudaInterna } from '../../services/onboardingRuntime'
+import { NotificacoesMenu } from './NotificacoesMenu'
 
 interface Props {
   collapsed: boolean
@@ -331,10 +332,8 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
             )}
           </div>
         )}
-        <button type="button" title="Notificações" aria-label="Notificações" className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface">
-          <span className="material-symbols-outlined">notifications</span>
-          <span className="absolute top-2 right-2 w-2 h-2 bg-error rounded-full border-2 border-surface" />
-        </button>
+        {/* key: troca de conta/tenant ou da flag desmonta já, descartando dados antigos */}
+        <NotificacoesMenu key={`${user?.id ?? ''}:${user?.tenant.id ?? ''}:${user?.notificacoes_habilitadas === true}`} />
         <div className="relative">
           <button
             type="button"
