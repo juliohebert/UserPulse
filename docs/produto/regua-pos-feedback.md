@@ -1,11 +1,18 @@
-# Régua pós-feedback multicanal (REG-02: núcleo e modelo)
+# Régua pós-feedback — in-app e evolução multicanal
 
-Status: SÓ modelo + regra pura. Nada é montado em rotas, feedback ou widget; nada dispara; sem provider, e-mail ou WhatsApp.
-Código: `server/src/lib/reguaFeedback.ts` (puro) · modelos `ReguaFeedbackRegra` e `ReguaFeedbackEntrega` (migration `20260921120000_add_regua_feedback`, aditiva).
+Status DOC-02, base `a983280`: configuração API/UI, enqueue transacional, entrega in-app e resultados implementados (REG-03/04/05/08). **In-app desligado**, e-mail/WhatsApp sem ativação, conforme mentor em 26/12/2026; ver [registro operacional](../README.md#base-e-escopo). Não houve leitura de ambiente, envio ou teste nesta revisão.
+Código: `server/src/lib/reguaFeedback*.ts`, `controllers/reguaFeedback.ts`, `controllers/widget/regua.ts`, `routes/reguaFeedback.ts`; `web/src/pages/regua/` e `web/public/widget.js`. Modelos `ReguaFeedbackRegra`/`ReguaFeedbackEntrega`; migrations de fundação e claim preservadas.
 
-## 1. Sequência de sprints
+## Estado atual e leitura rápida
 
-REG-03 config (API+UI) → REG-04 enqueue transacional no gravar-feedback → REG-05 in-app → REG-06 e-mail → REG-07 WhatsApp → REG-08 indicadores.
+- Ativação IN_APP exige `REGUA_FEEDBACK_ENABLED === 'true'`; primeira regra ativada grava opt-in do tenant. Entrega ainda depende de identidade/elegibilidade; o widget só habilita pela resposta real da aparência, não pelo cache. Default off não prova o valor de outro ambiente.
+- Configuração e resultados: REG-03/08 abaixo. Runtime: REG-04/05a/05b. Claim não é exibição; ack conta tentativa; resposta complementar não modifica Feedback/NPS original.
+- EMAIL/WHATSAPP continuam indisponíveis para ativação no código atual; provider/contato verificado/consentimento são pré-requisitos de trabalho futuro, não uma combinação de flags já suficiente para enviá-los. Propostas pendentes estão na seção 6.
+- As seções numeradas preservam a evolução REG-02 em diante. Onde o desenho inicial foi superado, a nota histórica indica a implementação posterior. Testes citados são fontes de evidência, não resultados executados na DOC-02.
+
+## 1. Sequência histórica de sprints
+
+Plano original: REG-03 config (API+UI) → REG-04 enqueue transacional no gravar-feedback → REG-05 in-app → REG-06 e-mail → REG-07 WhatsApp → REG-08 indicadores. Estado atual: 03/04/05/08 implementados; 06/07 não ativáveis. A ordem original não significa liberação de todos os canais.
 Cada canal é independente: nenhuma entrega chama provider de outro canal, e a campanha não conhece a entrega.
 
 ## 2. Regra (por campanha NPS)
@@ -14,7 +21,7 @@ Cada canal é independente: nenhuma entrega chama provider de outro canal, e a c
 - Atraso 0–7 dias (padrão 60 min); validade 1–720 h (padrão 168 h); tentativas 1–3 (**padrão 1; máximo conservador 3**); retentativa só após 60 min e nunca além da validade.
 - `prioridade` 0–1000 (padrão 100). Sobreposição: UMA abordagem por feedback, escolha determinística: maior prioridade → regra mais antiga → menor id. `unique(feedback_id)` na entrega garante uma só, mesmo com enqueue concorrente (`INSERT … ON CONFLICT DO NOTHING`).
 - Status padrão `RASCUNHO` (`ATIVA`, `PAUSADA`). Um canal por regra na v1 (`IN_APP`, `EMAIL`, `WHATSAPP`); fallback/sequência entre canais é futuro e, quando existir, será "próximo canal só se o anterior expirou sem resposta" (nunca envio triplo).
-- Canais externos: o banco valida só o enum (sem CHECK status⇒canal, para não exigir DDL a cada canal). A **capacidade do canal** é regra de serviço, fail-closed (`canalAtivavel`, padrão só `IN_APP`): EMAIL/WHATSAPP só ativam por API/entrega com provider configurado **e** consentimento confirmado e contato **verificado no servidor**. E-mail/telefone vindo do browser (widget) nunca é autoridade. Nenhum nome/e-mail/telefone é guardado nestas tabelas.
+- Canais externos: o banco valida só o enum (sem CHECK status⇒canal, para não exigir DDL a cada canal). A **capacidade do canal** é regra de serviço, fail-closed (`canalAtivavel`, atualmente só `IN_APP`). EMAIL/WHATSAPP não ativam; o desenho futuro exige provider configurado **e** consentimento confirmado e contato **verificado no servidor**. E-mail/telefone vindo do browser (widget) nunca é autoridade. Nenhum nome/e-mail/telefone é guardado nestas tabelas.
 
 ## 3. Entrega (registro por feedback)
 
@@ -22,7 +29,7 @@ Cada canal é independente: nenhuma entrega chama provider de outro canal, e a c
 - Identidade in-app = tenant + `sistema` + `usuario_id` (ambos não vazios; `sistema` copiado de `Feedback.sistema`, NOT NULL). O A5 não prova identidade externamente.
 - Snapshot na criação: canal, `publico`, mensagem, `max_tentativas`, `regra_versao`, `sistema`. A decisão (`situacaoEntrega`) lê o `publico` da entrega, nunca o filtro editado da regra.
 - Retentativa: `ENTREGUE` sem resposta pode ser reentregue enquanto houver tentativas e validade (`ENTREGAVEL` após `disponivel_em` reprogramado). `ESGOTADA` = não entregar de novo, mas a resposta continua aceita até `expira_em` (`aceitaResposta`); só a validade expira a entrega.
-- **Entrega real ≠ consulta.** Ser "entregável" é só elegibilidade. Exibição/envio só conta (`tentativas`, `primeira_entrega_em`, `ENTREGUE`) após CONFIRMAÇÃO real. Desenho para REG-04/05, a fechar ANTES de ligar qualquer runtime (sem campo especulativo agora): reserva com lease (claim atômico `UPDATE … WHERE estado/tentativas/disponível` com prazo curto para sobreviver a crash de worker/aba) e confirmação pelo widget (ou pelo provider no externo) que consolida a entrega. O estado de claim será definido nesse desenho (pode exigir coluna aditiva na época). Editar a regra não muda o que já foi enfileirado (a edição de conteúdo incrementa `versao`).
+- **Entrega real ≠ consulta.** Ser "entregável" é só elegibilidade. Exibição só conta (`tentativas`, `primeira_entrega_em`, `ENTREGUE`) após CONFIRMAÇÃO real. O desenho inicial de reserva com lease foi implementado em REG-05a/b abaixo (claim atômico, ack e resposta); confirmação por provider externo permanece futura. Editar a regra não muda o snapshot já enfileirado (a edição de conteúdo incrementa `versao`).
 - **Pausar** impede entrega por LEITURA do status da regra (`situacaoEntrega` → `PAUSADA`); sem UPDATE em massa. Reativar retoma as pendentes ainda dentro da validade.
 - Tempo: `disponivel_em` = resposta + atraso (agendada); `primeira_entrega_em` = quando o usuário de fato viu (voltou ao sistema) — campos distintos. `expira_em` = disponível + validade; expiração é idempotente (marcar `EXPIRADO` quando lida vencida), sem cron.
 - `SEM_OBSERVACAO`: se o usuário comentar depois (observação posterior na campanha), a entrega é cancelada na leitura (`CANCELAR_COM_OBSERVACAO`).
@@ -39,8 +46,8 @@ Cada canal é independente: nenhuma entrega chama provider de outro canal, e a c
 
 ## 5. In-app (REG-05) e limites
 
-- Só identidade já existente (tenant + sistema + `usuario_id` identificado). **A5**: o limite de exibição simultânea/ordem do widget continua valendo; a régua entra como candidata e não muda regras atuais. Caminho quente do widget: nenhuma consulta nova nesta etapa; REG-05 deve decidir entre reaproveitar a consulta de candidatas já feita (preferido) ou um endpoint próprio chamado só no retorno do usuário.
-- Pico: o custo extra por resposta é uma leitura indexada das regras da campanha e um INSERT; retenção das entregas vencidas por limpeza em lote futura (REG-08), sem cron pesado.
+- Só identidade já existente (tenant + sistema + `usuario_id` identificado). **A5**: o limite de exibição simultânea/ordem do widget continua valendo; a régua entra como candidata e não muda regras atuais. Histórico REG-02: considerou reaproveitar candidatas; REG-05b adotou endpoint próprio somente em oportunidade ociosa do coordenador, com throttle e sem polling.
+- Com a flag ligada e feedback elegível, enqueue lê regras indexadas e insere no máximo uma entrega (REG-04); claim/ack/resposta têm custo próprio (REG-05). REG-08 implementa indicadores, não limpeza: retenção continua proposta pendente, sem cron de remoção.
 
 ## 6. Decisões em aberto (recomendação)
 
@@ -49,19 +56,19 @@ Pendentes de aprovação do PO (nada é apagado até decidir):
 2. Texto ao usuário "por que estou vendo isto" (sugestão: copy fixa neutra, sem citar a nota).
 3. Fallback/sequência entre canais (sugestão: adiar até REG-06/07 estarem estáveis).
 
-## 6b. REG-03 — API de configuração (backend; UI em PR separado)
+## 6b. REG-03 — configuração API e UI
 
 - `/api/regua-feedback` (`routes/reguaFeedback.ts`, `controllers/reguaFeedback.ts`), montada atrás de `requireAdminAuth` + `requireAcessoOperacional`. RBAC igual ao de Campanhas: `GET` = CAMPANHAS/VISUALIZAR; `POST`/`PUT` = `requireEscritaConteudo('CAMPANHAS')`; escrita também respeita `motivoBloqueioEscrita` do tenant. Sem `DELETE` (pausar; histórico preservado).
 - Endpoints: `GET /` (paginado, filtro `campanha_id`, devolve `capacidades`), `GET /:id`, `POST /` (campanha NPS com feedback habilitado do tenant; **sempre RASCUNHO**), `PUT /:id` (exige `versao`; campanha imutável; `UPDATE … WHERE versao` → 409 em conflito; cada edição incrementa `versao`). Tenant vem da sessão, nunca do body; tudo é escopado por `tenant_id`; regra de outro tenant = 404.
 - Pausa explícita: `PUT` com SÓ `{status:'PAUSADA', versao}` pausa sem depender da campanha (que pode ter virado CSAT/sem feedback) nem da flag, sem mexer em outros campos (mesmos guards de tenant/escrita/versão). Qualquer outro conteúdo no corpo segue o caminho validado. `pagina` (1–100000), `limite` (1–100) e `versao` (1–2147483646) fora da faixa dão 400. O UPDATE condicional devolve a linha salva atomicamente (`updateManyAndReturn`).
-- Validação única em `lib/reguaFeedback` (`aplicarCorpoRegra` + `validarRegraFeedback`). Capacidade: in-app só ativa com `REGUA_FEEDBACK_ENABLED=true` (padrão desligado; não configurado em nenhum ambiente; REG-05 conclui); EMAIL/WHATSAPP **nunca** ativam (podem ser salvos como RASCUNHO/PAUSADA). Nada lê ou grava entrega, feedback ou widget.
-- Proposta de UI (PR separado, só quando aprovado): seção "Régua pós-feedback" ligada a Campanhas, reutilizando o cliente HTTP e componentes atuais; deve mostrar status e capacidades vindas do backend, rotular canais externos como "indisponível para ativação" e nunca sugerir que algo foi enviado.
+- Validação única em `lib/reguaFeedback` (`aplicarCorpoRegra` + `validarRegraFeedback`). Capacidade: in-app só ativa com `REGUA_FEEDBACK_ENABLED=true` (padrão desligado); EMAIL/WHATSAPP **nunca** ativam (podem ser salvos como RASCUNHO/PAUSADA). Configuração é distinta do enqueue/entrega descritos adiante.
+- UI implementada em `/regua-feedback`, módulo CAMPANHAS (`web/src/pages/regua/ReguaFeedback.tsx`, rota lazy em `web/src/App.tsx`), com configuração/capacidades e resultados. A proposta original de UI em PR separado foi superada; presença da tela não significa envio ou flag ligada.
 
 ## 6c. REG-04 — enqueue transacional
 
 - `lib/reguaFeedbackEnqueue.ts` (`enfileirarReguaPosFeedback`), chamado uma vez em `registrarFeedback` (`widget.ts`) com o MESMO `tx` do `feedback.create`, após a conclusão de etapa. Resposta HTTP, Jornada, janela de reexibição e métricas não mudam.
 - Flag `REGUA_FEEDBACK_ENABLED` desligada (padrão): retorna antes de qualquer consulta (zero consultas extras; só a leitura da env). Ligada: elegibilidade em memória (NPS com nota, `usuario_id` e `sistema` não vazios/whitespace do feedback persistido, contexto ≠ `SUPER_USUARIO`; não roda para always-show/QA nem contexto de Jornada) → UMA consulta de regras ATIVAS IN_APP da campanha/tenant (também exige `campanha.tenant_id` = tenant, contra `tenant_id` denormalizado incoerente; custo proporcional ao nº de regras ativas da campanha, não O(1); sem quota até decisão do PO) → `selecionarRegra` (REG-02) → `createMany({ skipDuplicates })` com unique `feedback_id` (no máximo 1 entrega, mesmo concorrente). Snapshot de regra/versão/canal/público/mensagem/tentativas; `disponivel_em`/`expira_em` a partir de `feedback.criado_em`. Sem nome/e-mail/telefone.
-- EMAIL/WHATSAPP não são enfileirados (sem capacidade real). Sem provider, rede, cron ou entrega no tx; claim/lease/ack ficam para REG-05, antes de ativar.
+- EMAIL/WHATSAPP não são enfileirados (sem capacidade real). Sem provider, rede, cron ou entrega no tx; claim/lease/ack são a etapa separada REG-05 abaixo.
 - Atomicidade: com a flag ligada, falha inesperada do enqueue propaga e faz **rollback do tx inteiro, feedback incluso** (erro não é escondido; resposta 500 existente). Com a flag desligada nada disso ocorre.
 - Prova PG dirigida: `lib/reguaFeedbackEnqueue.pgitest.test.ts` (banco `reg04_descartavel`, fora do `npm test`).
 
@@ -73,7 +80,7 @@ Pendentes de aprovação do PO (nada é apagado até decidir):
 - Uma reserva por identidade: o claim roda numa transação com lock advisory não bloqueante por tenant+sistema+usuário (concorrente recebe 204) e só reserva se nenhuma entrega da identidade tem lease ativo; outras identidades não se bloqueiam.
 - Exibição: consultar NÃO conta. `exibida` (ack) só vale com lease vigente, regra ATIVA, validade e tentativas disponíveis; incrementa `tentativas` uma única vez por claim, marca ENTREGUE, reprograma `disponivel_em` (+60 min) se ainda há tentativas e validade (`proximaDisponibilidade`) e guarda o hash do token em `claim_acks` (máx 3). Repetir o ack de um token já confirmado é idempotente.
 - Resposta: só com o token de uma exibição confirmada (`claim_acks`), entrega ENTREGUE e dentro da validade (`aceitaResposta`), mesmo com regra pausada ou novo claim não confirmado; token apenas reservado não responde; consumo atômico, uma vez; fica em `resposta_texto` (texto simples ≤ 2000), sem tocar Feedback/NPS. Pausar/expirar/esgotar impede nova exibição; SEM_OBSERVACAO cancela se há observação posterior do mesmo usuário/campanha/sistema (checada só no candidato).
-- Limitações: identidade é a informada pelo widget (A5 adiado, não é prova); e-mail/WhatsApp seguem fora; nada ativado em produção.
+- Limitações: identidade é a informada pelo widget (A5 adiado, não é prova); e-mail/WhatsApp seguem fora. Estado operacional conhecido é o do resumo datado, sem generalização para outros ambientes.
 - Prova PG dirigida: `lib/reguaFeedbackEntrega.pgitest.test.ts` (banco `reg05a_descartavel`, fora do `npm test`).
 
 ## 6e. REG-05b — widget in-app (`web/public/widget.js`)
@@ -98,4 +105,4 @@ Pendentes de aprovação do PO (nada é apagado até decidir):
 
 ## 7. Testes
 
-Unitários da regra pura (`src/lib/reguaFeedback.test.ts`). Concorrência/SQL (enqueue sob 20 POSTs, CHECKs, chave composta) serão prova PG dirigida em REG-04, não aqui.
+Unitários da regra pura (`src/lib/reguaFeedback.test.ts`); testes PG dirigidos de configuração, enqueue, entrega e resultados são referenciados nas respectivas seções. Os PG citados ficam fora do `npm test` e exigem banco descartável autorizado; testes do widget usam VM. Não executar a partir deste guia sem inspecionar efeitos e escopo. Nenhum teste foi executado na DOC-02.

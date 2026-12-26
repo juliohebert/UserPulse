@@ -2,21 +2,57 @@
 
 ## Objetivo e escopo
 
-Mapa da API e regras transversais do servidor.
+Mapa da API e regras transversais do servidor. DOC-03 redistribui detalhes antes em AGENTS/CLAUDE, com conferência estática dirigida na base `a983280` informada pelo mentor. Não é auditoria geral (DOC-04). Estado operacional e router: [índice](../README.md).
 
 ## Comportamento implementado
 
 Express 4 + TypeScript. Rotas em `server/src/routes/`, controllers em `server/src/controllers/`, middleware em `server/src/middleware/`, regras comuns em `server/src/lib/` e integrações/schedulers em `server/src/services/`. Prisma conecta ao PostgreSQL.
 
-Routers incluem auth, campanhas, widget, dashboard, tours, jornadas, sistemas, catálogo de telas, aparência, usuários, gestão de tenants/planos, billing e webhook Asaas (`server/src/index.ts`).
+Routers incluem auth, campanhas, régua, notificações, widget, dashboard, tours, jornadas, Ajuda, sistemas, catálogo de telas, aparência, usuários, gestão de tenants/planos, billing, onboarding interno e webhook Asaas (`server/src/index.ts`). MCP não é montado no app; piloto/provider local não equivalem a serviço publicado.
 
 ## Regras relevantes
 
 - `requireAdminAuth` autentica cookie e carrega o usuário/tenant.
 - `requireSuperAdmin` é distinto dos guards operacionais dentro do tenant.
-- Guards do tenant aplicam status/limites nos fluxos de escrita.
+- Guards do tenant aplicam status/limites na escrita; `requireAcessoOperacional` também pode impedir leitura. Regras e exceções em [multi-tenant](multi-tenant.md).
 - Cadastro, redefinição de senha e widget possuem rotas públicas deliberadas.
 - Webhook Asaas usa token próprio.
+
+## Fluxo da requisição e projeções públicas
+
+`index.ts` monta CORS, sessão e, nos routers operacionais, `requireAcessoOperacional`; cada router acrescenta guards de módulo/papel. Controller valida corpo → status/recurso/limite → consulta escopada → JSON. Não presumir que verbo GET seja suficiente para autorizar leitura ou POST implique escrita: a simulação de campanha é leitura.
+
+`corsAdmin` usa credenciais e origens de `CORS_ORIGINS`; sem a variável o código aceita origem ampla, inclusive se ambiente de produção estiver mal configurado. Não alegar restrição produtiva garantida só por `NODE_ENV`. `corsWidget` é aberto para embeds; onboarding interno é same-origin sem CORS. Nenhuma dessas políticas substitui autenticação/autorização. [Contratos do widget](../integracoes/contratos-widget.md) guardam as diferenças público/interno/preview e cache.
+
+`usuarioPublico()`/`tenantPublico()` em `controllers/auth.ts` são projeções canônicas de login, `/me` e troca de senha: não devolver `password_hash` ou segredos, nem expor token de sessão/reset em JSON. Capacidades específicas de preview/feedback têm contrato próprio, não autorizam exposição genérica. Os tipos de resposta web são manuais; alterar controller/schema requer revisar consumidores e `web/src/types.ts`.
+
+## Auth, cadastro, trial e senha
+
+- Sessão JWT em cookie httpOnly, SameSite=Lax, secure em produção, sem tabela de sessões. `requireAdminAuth` verifica assinatura, recarrega usuário ativo, tenant, plano atual/downgrade e permissões no banco a cada request; anexar `req.adminUser` não autoriza sozinho a operação. Suspensão comercial é decidida pelos guards correspondentes, não pelo JWT.
+- `ADMIN_JWT_SECRET` ausente falha no boot via `getSessionSecret()`. Não há modo dev sem auth nem fallback Bearer/`ADMIN_TOKEN` antigo. A implementação exige presença; não inferir validação de força do segredo que o código não faz.
+- Cadastro público (`POST /api/auth/cadastro`, config por GET) cria Tenant+AdminUser em uma `$transaction`; papel ADMIN e status TRIAL são definidos no servidor. Plano trial exige exatamente um `eh_plano_trial:true`; zero/múltiplos falham fechado com 503 genérico. `trial_dias` válido do plano prevalece, null usa 14; plano/duração/papel nunca vêm do body.
+- `motivoSenhaFraca`/`REGRAS_SENHA_FORTE` centralizam cadastro, troca e redefinição. Reset administrativo mantém mínimo de 8 caracteres como senha temporária; não alterar essa exceção sem decisão. `senha_temporaria` redireciona no frontend para troca, mas o backend administrativo geral não bloqueia todas as chamadas por essa flag; onboarding/OIDC têm condições próprias. Não confundir UX com enforcement universal.
+- Esqueci-senha responde igualmente exista ou não o e-mail. Token bruto só em memória/e-mail; banco guarda SHA-256. Pedido concorrente é serializado por lock consultivo do usuário; consumo usa UPDATE condicional atômico, nunca SELECT+UPDATE como proteção principal.
+- Troca/redefinição atualizam `senha_alterada_em`; middleware invalida JWT anterior segundo `sessaoInvalidadaPorTrocaSenha` (margem de precisão de 1 s). Troca autenticada reemite cookie; **redefinição pública não autentica automaticamente**. Não preservar a afirmação antiga de cookie novo em ambos os fluxos.
+- Rotas públicas de auth têm limitadores específicos em `routes/auth.ts`; não generalizar para toda API pública. Limite por IP depende de configuração/topologia, não presumida: [segurança operacional](../operacao/seguranca-consistencia.md).
+
+Fontes: `server/src/controllers/auth.ts`, `adminTenants.ts` (`resetarSenha`), `routes/auth.ts`, `middleware/requireAdminAuth.ts`, `lib/auth.ts`, `passwordReset.ts`, `tenantGuards.ts`.
+
+## E-mail transacional
+
+`server/src/lib/email/EmailService.ts` depende da interface `EmailProvider`, nunca do SDK concreto. `providers/ResendEmailProvider.ts` concentra o import de `resend`; `provider.ts` resolve a implementação. Ausência de `EMAIL_PROVIDER` apenas loga/não envia, sem fingir sucesso; `resend` sem `RESEND_API_KEY`/`EMAIL_FROM` falha na inicialização. Controllers de cadastro/reset enviam best-effort com `.catch(...)`, sem aguardar/bloquear o fluxo por falha de envio. Não confundir essa capacidade com e-mail da régua, ainda indisponível; nenhuma variável foi lida nesta missão.
+
+## Billing e licenciamento Asaas
+
+- `/api/billing/*`: tenant exclusivamente da sessão; `requireEscritaConfiguracao` mantém ADMIN/SUPER_ADMIN inclusive para leitura, fora da personalização CONFIGURACOES. Tenant dedicado de onboarding é bloqueado em todas essas rotas por `bloquearBillingTenantInterno`.
+- Contratação/regularização usa página hospedada do Asaas (sem Asaas Checkout nem dados de cartão no UserPulse). Cartão renova automaticamente; Pix requer pagamento manual de cada cobrança, sem Pix Automático. TRIAL/ACTIVE/EXPIRED podem regularizar; SUSPENDED/CANCELED leem situação, mas não executam ações financeiras. Não existe reativação self-service: origem da suspensão não é confiavelmente distinguida.
+- Planos disponíveis não são públicos: `interno:false`, `eh_plano_trial:false`, `ativo:true`, preço Asaas preenchido. Servidor recarrega Plano/preço, nunca aceita preço do cliente. Contratação/upgrade grava `plano_pendente_id`, não aplica `plano_id` imediatamente.
+- Webhook com token próprio confirma pagamentos via `tratarWebhookAsaas`/`calcularAtualizacaoTenant`: PAYMENT_CONFIRMED/RECEIVED só ativa/renova com `asaas_status` de assinatura confiavelmente ACTIVE e tenant não SUSPENDED/CANCELED. Aplicar plano pendente depende também da correspondência do pagamento esperado (`pagamentoConfirmaPendencia`); renovação diversa não libera upgrade pendente. Limpeza dos campos e sincronização da assinatura seguem o serviço, não o preview do cliente.
+- PAYMENT_OVERDUE não muda diretamente status/licença/`asaas_status`. SUBSCRIPTION_DELETED/INACTIVATED marca INACTIVE e SUSPENDED, mas nunca rebaixa CANCELED nem reativa acesso. A frase antiga “SUSPENDED nunca é alterado pelo webhook” era ampla demais: metadados podem ser atualizados; pagamento não o reativa. `asaas_status` é só status de assinatura, nunca de pagamento.
+- `adminTenantsAsaas.sincronizar()` só atualiza espelho de assinatura/sincronização, não licença/status. Cancelamento definitivo e edições administrativas de licença continuam SUPER_ADMIN; não afirmar que toda mudança de plano é manual: conversão/upgrade são aplicados pelo webhook e downgrade completo por scheduler na data.
+- Upgrade/downgrade têm preview e ações/cancelamentos próprios em `routes/billing.ts`. Downgrade combina capacidade futura apenas com agendamento completo (ver [multi-tenant](multi-tenant.md)); não inferir comportamento só por comentário de fase antigo. Detalhes financeiros novos exigem conferir serviço/controller antes de implementar.
+
+Fontes: `server/src/routes/billing.ts`, `controllers/billing.ts`, `adminTenantsAsaas.ts`, `services/asaasClient.ts`, `downgradeScheduler.ts`, `middleware/requireAsaasWebhookToken.ts`. Ambiente Asaas e entrega real de e-mail não foram homologados nesta revisão.
 
 ## Referências
 
@@ -28,7 +64,7 @@ Express, Prisma, bcryptjs, jsonwebtoken, cookie-parser, CORS, dotenv e Resend. O
 
 ## Pontos de atenção
 
-Controllers concentram validação, consulta e mapeamento. Testes tendem a lógica pura/estática sem DB/HTTP vivo. Rotas públicas de escrita requerem atenção a abuso e validação.
+Controllers concentram validação, consulta e mapeamento. Testes incluem lógica pura/estática, VM e integração dirigida; efeitos/limites em [testes](../operacao/testes.md). Rotas públicas de escrita requerem atenção a abuso e validação. CORS administrativo sem configuração permite origem ampla no código; não tratá-lo como proteção suficiente ou confirmação de configuração produtiva.
 
 ## Limitações / não confirmado
 

@@ -2,11 +2,11 @@
 
 ## Objetivo e escopo
 
-Documentar fronteiras tenant e camadas de permissão.
+Documentar fronteiras tenant e camadas de permissão. DOC-03 migra detalhes de AGENTS/CLAUDE e corrige divergências comprovadas em código, base `a983280` informada pelo mentor. Auditoria geral fica para DOC-04; [índice](../README.md) separa estado operacional de hipótese.
 
 ## Comportamento implementado
 
-`Tenant` relaciona dados operacionais. Admin resolve tenant pela sessão; widget público resolve tenant pela `public_key` (`resolverTenantPublico`). No SHA `9dcc9f8`, chave ausente/inválida falha fechado, sem fallback Quark.
+`Tenant` relaciona dados operacionais. Não há bypass geral de tenant. Caminhos distintos devem manter identidade, autenticação e autorização próprias, mesmo ao reutilizar handlers.
 
 ## Regras relevantes
 
@@ -14,7 +14,50 @@ Documentar fronteiras tenant e camadas de permissão.
 - Filhas como `Feedback`, `EventoCampanha`, `TourPasso`, `BlocoJornada` e confirmações não têm `tenant_id`; itens denormalizados exigem validar tenant e pai.
 - `SUPER_ADMIN` também pertence a tenant e não tem bypass operacional genérico.
 - Gestão SaaS cross-tenant requer `requireSuperAdmin`; roles e permissões modulares são enforcement no backend.
-- Status/limites de plano bloqueiam escritas. `AparenciaWidget` tem unicidades compostas por tenant; default é tratado por controller com `sistema_id: null`.
+- Status/limites e acesso operacional são camadas diferentes; não usar “bloqueia só escrita” como regra geral. Contratos abaixo.
+
+## Fronteiras de identidade
+
+| Caminho | Resolução e restrições |
+|---|---|
+| Admin | Cookie JWT + leitura atual de AdminUser/Tenant/Plano/permissões em `requireAdminAuth`; tenant de `req.adminUser`, nunca do corpo/parâmetro para operar no próprio tenant |
+| Gestão SaaS | `requireAdminAuth` + `requireSuperAdmin` para cross-tenant deliberado; não estender esse alcance a controllers operacionais |
+| Widget externo | `resolverTenantPublico` com `public_key` válida; ausente/inválida falha fechado sem fallback Quark. SUSPENDED/CANCELED negam; EXPIRED por si não bloqueia leitura/tracking público. Contexto/`usuario_id` do host não prova identidade; catálogo não é privado |
+| Onboarding interno | Prefixo same-origin autenticado, flag/configuração e contexto do documento; tenant dedicado só por capacidade criada no servidor, nunca pela chave pública. Identidade opaca/segmentação vêm do servidor, campos técnicos em allowlist; [contrato](../integracoes/contratos-widget.md#onboarding-interno-autenticado) |
+| Preview de jornada | Token temporário emitido no admin, com tenant/jornada, distinto de chave pública; runtime em modo teste, sem progresso |
+| MCP | Não montado no app. Scope/token não escolhe tenant/RBAC: fachada consulta banco. Modo externo vincula `(iss, sub)`; modo próprio local usa sessão/Grant vivo. [Contrato do módulo](../../server/src/mcp/README.md) |
+
+Filhas como `EventoTour`, `EventoJornada`, `EtapaJornada` e `ConfirmacaoLeitura` também herdam isolamento do pai. Para modelos denormalizados com tenant próprio, validar coerência de ambas as referências; não inventar `tenant_id` onde não há. Fonte: `schema.prisma` e controllers do recurso.
+
+## RBAC efetivo e exceções
+
+Fonte: `server/src/lib/permissoesModulo.ts`, `middleware/requireEscritaTenant.ts`, `requireAcessoModulo.ts`, routers. Níveis NENHUM < VISUALIZAR < GERENCIAR; GERENCIAR inclui leitura.
+
+- Sem personalização: ADMIN gerencia módulos; EDITOR gerencia CAMPANHAS/TOURS/JORNADAS; VIEWER visualiza esses três. EDITOR/VIEWER têm NENHUM em CONFIGURACOES por padrão.
+- Com personalização: nível vem da linha do módulo, ausente = NENHUM, sem fallback ao papel/outro módulo. `nivelAcessoEfetivo` dá **sempre GERENCIAR a SUPER_ADMIN**, ignorando overrides. Isso não remove isolamento nem regras de negócio.
+- `requireEscritaConteudo(modulo)` usa GERENCIAR personalizado ou os papéis padrão; VIEWER com concessão personalizada pode ter escrita comum. `requireExclusaoOuImportacaoConteudo` preserva teto ADMIN/SUPER_ADMIN e, quando personalizado, exige também GERENCIAR efetivo. EDITOR/VIEWER não ganham hard delete/importação só pela concessão.
+- `DELETE /campanhas/:id` inativa, não apaga: usa escrita comum. Hard delete de tours/jornadas e importação de tours usam o guard específico. Não deduzir permissão pelo verbo HTTP.
+- `requireGerenciarModuloConfiguracoes` segue GERENCIAR personalizado ou papel padrão. `requireEscritaConfiguracao` é baseado só em ADMIN/SUPER_ADMIN e permanece em billing/usuários; não unificar automaticamente. Opt-in da Central exige ambos conforme router.
+- GET de sistemas/catálogo permanece sem guard CONFIGURACOES por atender seletores em outros módulos (ainda exige sessão/acesso operacional); não confundir rota de UI com todos os endpoints usados nela. Conferir o router antes de generalizar.
+- Backend é autoridade; manter `web/src/utils/permissions.ts` e guards React sincronizados. Sets e tabela padrão de backend também devem permanecer coerentes. Não editar só o espelho de UX.
+
+## Estado comercial e limites
+
+`TenantStatus`: TRIAL, ACTIVE, EXPIRED, SUSPENDED, CANCELED. `obterSituacaoComercialTenant` considera datas trial/licença sem mudar status persistido automaticamente. Código de `tenantGuards.ts` prevalece sobre comentários de fases antigas.
+
+- `motivoBloqueioEscrita` bloqueia trial vencido, licença vencida fora de tolerância, SUSPENDED e CANCELED. Licença paga tem tolerância de 5 dias (`TOLERANCIA_INADIMPLENCIA_DIAS`); trial/suspensão/cancelamento não. `motivoBloqueioAtivacao` hoje é alias, não permissão para editar EXPIRED que a escrita já negou.
+- `requireAcessoOperacional` barra **leitura e escrita** por trial vencido/inadimplência além da tolerância nos routers montados em `index.ts`. SUPER_ADMIN é dispensado **desse guard**. Auth, billing, Gestão SaaS e webhook não recebem esse bloqueio; usuários, Ajuda, régua, notificações e onboarding interno recebem. Suspenso/cancelado ainda tem condições próprias de escrita, widget e onboarding; não afirmar que esse middleware bloqueia tudo nesses estados.
+- `checarLimiteCampanhasAtivas`/Tours/Jornadas contam total cadastrado (inclusive inativo) em plano trial; nos demais contam ativos (campanha por status ATIVA). `deveChecarLimiteCadastro` aplica na criação/duplicação/importação mesmo inativa quando trial. Limite null é ilimitado; não reinterpretar zero sem conferir validação/helper.
+- `checarLimiteUsuariosAdmin` da criação direta conta ativos; convites self-service usam `contarUsoAcessos` (ativos + convites pendentes válidos) e lock/transação. Não presumir equivalência dos fluxos. `motivoRecursoNaoPermitido` controla `permite_tours`/`permite_jornadas`.
+- `planoEfetivoParaLimite` combina menores limites numéricos atual/futuro apenas quando `downgradeAgendamentoCompleto`; claim incompleto não reduz capacidade. Flags de recurso continuam do plano atual. Checagem e escrita precisam preservar os locks/transações existentes; não contar fora do tx supondo que isso serialize concorrência.
+
+Billing, cadastro e automação de licença: [backend](backend.md#billing-e-licenciamento-asaas). Planos oficiais/interno: [banco](banco-de-dados.md#planos-oficiais-interno-e-personalizados).
+
+## Aparência por tenant e sistema
+
+`AparenciaWidget` declara `@@unique([tenant_id, sistema])` e `@@unique([tenant_id, sistema_id])`, **não** unicidade global por sistema. Admin e público escopam ao tenant. Default com `sistema_id:null` usa `findFirst`; unicidade composta nullable não garante uma única linha default. A migration `20260811123000_aparencia_widget_default_tenant` cria índice único parcial por `tenant_id` onde `sistema_id IS NULL`, garantindo no máximo um default por tenant no banco, embora ainda seja possível corrida no primeiro save com falha por unicidade, não duplicação de defaults. Conferir `controllers/aparenciaWidget.ts`, `lib/aparenciaResolucao.ts`, `controllers/widget.ts` (`buscarAparencia`) e schema pelos símbolos, não por linhas antigas.
+
+Cor/logo têm fallback específico/default; opt-in da Central está em `Sistema.central_ajuda`, sem herança da aparência. Matriz de flags e estado datado: [inventário](../funcionalidades/inventario.md#condições-de-disponibilidade-código-não-leitura-de-ambiente). Default off não significa produção off; desligar/ligar exige autorização, não é ação documental.
 
 ## Referências
 
@@ -26,7 +69,7 @@ Admin obtém tenant do usuário de sessão. Widget recebe `public_key` e context
 
 ## Pontos de atenção
 
-Falha em escopo pode expor dados cross-tenant. Verificar queries filhas em cada mudança. Testes RBAC atuais inspecionam wiring, sem DB real.
+Falha em escopo pode expor dados cross-tenant. Verificar queries filhas em cada mudança. Há testes RBAC de wiring sem request e integrações dirigidas por módulo; consultar [testes](../operacao/testes.md), sem presumir cobertura integral.
 
 ## Limitações / não confirmado
 

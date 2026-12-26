@@ -2,19 +2,36 @@
 
 ## Objetivo e escopo
 
-Documentar estratégia e limites de teste observados no snapshot atualizado.
+Documentar estratégia e limites de teste; DOC-03 recebe instruções antes em AGENTS/CLAUDE e corrige a generalização “todos sem DB/HTTP”. Base `a983280` informada pelo mentor; sem execução nesta missão.
 
 ## Comportamento implementado
 
-Server usa `node:test`, `node:assert/strict`, `tsx --test` e lista explícita em `server/package.json`. Há lógica pura, introspecção estática de RBAC e testes de widget em VM. Widget não passa por TypeScript/build.
+Server usa `node:test`, `node:assert/strict`, `tsx --test`, sem Jest/Vitest/Mocha/supertest como padrão. `server/package.json` tem lista explícita de `npm test`, não glob. Há lógica pura, introspecção estática de RBAC, widget em VM e integrações dirigidas com PG/HTTP loopback; existência de teste não prova execução/cobertura.
 
 ## Regras relevantes
 
-- Novo teste do servidor deve ser incluído na lista explícita de `npm test`.
+- Novo unitário da suíte padrão deve entrar na lista explícita de `npm test`, senão não roda por esse comando; integração dirigida com efeitos próprios deve ter execução/escopo documentados, não ser adicionada cegamente à suíte curta.
 - Teste isolado: `npx tsx --test caminho/arquivo.test.ts` no diretório server.
 - Widget: `node --check web/public/widget.js` e loader quando aplicável.
 - Antes de executar teste, inspecionar possíveis efeitos externos; não usar DB/serviços reais sem autorização.
 - Type-check/build podem gerar artefatos e não são comandos de leitura.
+
+## Escolha da prova e comandos
+
+- **Unitários somente para regras de negócio:** validação, permissões, transições, cálculo/agregação. Extrair lógica pura/exportada de controller/middleware quando necessário; não criar testes que apenas espelham implementação ou marcação de UI. Mudança reversível de texto/estilo não exige teste novo artificial.
+- RBAC: `middleware/rbac.test.ts` inspeciona `Router.stack` sem disparar requests. Isso prova wiring, não toda a autorização em runtime. Testes puros/VM preservam contratos do widget sem browser real; não substituem integração quando SQL, concorrência, sessão ou CORS forem o objeto.
+- PG dirigido: arquivos `*.pgitest*` de Ajuda/régua/MCP exercitam SQL, constraints, locks e isolamento em banco descartável; suites MCP também podem abrir loopback e executar cliente/subprocesso opcional. Nunca presumir que nome `test` significa sem rede/DB, nem usar banco real sem autorização explícita. Inspecionar fixtures/limpeza e conexão sem expor segredos.
+- API/tipo/SQL/concorrência alterados: selecionar prova de integração pertinente. Escalabilidade deve ser evidenciada por consultas, índices, paginação/cardinalidade/limites, planos ou medições autorizadas; não prometer SaaS escalável por intuição. Prova de performance quando custo/volume mudar, sem load test em produção por iniciativa própria.
+- Quando só validação manual estiver disponível, registrar cenário/dados sintéticos/resultado e lacuna; não escrever “testado” a partir de comentário antigo. UX responsiva requer [critérios de frontend](../arquitetura/frontend.md#componentes-e-responsividade).
+
+| Contexto | Comando |
+|---|---|
+| Raiz | `npm test --prefix server` (inspecionar lista/efeitos antes) |
+| Diretório server | `npx tsx --test path/to/file.test.ts` (não há runner dedicado por arquivo) |
+| Diretórios server e web, separadamente | `npx tsc --noEmit` (sem instalar dependências implicitamente) |
+| Raiz, widget cru | `node --check web/public/widget.js` e `node --check web/public/widget-loader.js` |
+
+Widget é IIFE copiado pelo Vite, não passa pelo tsc/bundler: build verde não valida sua sintaxe. Build web/total gera artefatos (ver [ambiente](ambiente-local.md)). `--noEmit` não equivale a build; inspecionar tsconfig/ferramenta e autorização antes de executar ou permitir download por `npx`.
 
 ## Referências
 
@@ -26,4 +43,4 @@ Lista explícita pode omitir arquivos. Testes puros/VM não exercitam Prisma/HTT
 
 ## Limitações / não confirmado
 
-DOC-006 não executou testes, type-check ou syntax checks; não reporta resultado de passagem.
+DOC-006 e DOC-03 não executaram testes, type-check ou syntax checks. Não há resultado de passagem novo nem validação automática do carregamento do perfil Claude nesta missão.

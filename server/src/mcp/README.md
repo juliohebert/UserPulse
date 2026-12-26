@@ -1,6 +1,6 @@
 # MCP remoto (somente leitura) — base INATIVA
 
-> **Estado:** código desligado e **não pronto para produção**. Nenhum arquivo fora de `src/mcp/` o importa, `index.ts` não o monta e não há rota pública. Não existe Authorization Server, vínculo/revogação persistentes nem conexão com Dots. Um teste automatizado falha se algum arquivo fora desta pasta importar o módulo.
+> **Estado DOC-02, base `a983280`:** remoto desligado, sem montagem em `server/src/index.ts`, **não pronto para produção**. Persistência de vínculo/revogação e provider OAuth próprio local já existem; não há Authorization Server publicado nem homologação remota/Dots. Piloto local concluído segundo o mentor em 26/12/2026; origem da worktree e estado operacional em [docs/README.md](../../../docs/README.md#base-e-escopo). Sem execução de testes ou acesso a ambiente nesta revisão.
 
 ## Módulos e responsabilidades
 | Arquivo | Responsabilidade | Depende de |
@@ -8,7 +8,7 @@
 | `config.ts` | Configuração fail-closed (desligado sem `MCP_REMOTE_ENABLED=true`; https obrigatório; segredos ≥32 bytes) | — |
 | `tokenValidator.ts` | JWT: assinatura assimétrica, `iss`, `aud`, `exp`, `iat`, `typ=at+jwt`, `client_id`, vida máxima | `jose` |
 | `chavesRemotas.ts` | Fonte JWKS remota (só a URL configurada, timeout/cooldown) | `config`, `tokenValidator` |
-| `identidade.ts` | **Portas** `VinculoIdentidadeStore` e `RevogacaoStore` (sem implementação real) | — |
+| `identidade.ts` | **Portas** `VinculoIdentidadeStore` e `RevogacaoStore`; adapters Prisma em `../services/` | — |
 | `rateLimiter.ts`, `limitadorConcorrencia.ts` | Limites por processo (taxa e concorrência) | — |
 | `tools.ts` | As 3 tools read-only, schemas estritos, timeout | SDK MCP, `zod`, fachada |
 | `validacaoLimites.ts` | Limites numéricos: inteiros seguros e positivos (recusa `NaN`, `Infinity`, 0, negativos, frações) | — |
@@ -17,13 +17,21 @@
 
 Dados e regras de negócio ficam na fachada `services/mcpReadFacade.ts` (tenant, RBAC, `CAMPANHAS:VISUALIZAR`, acesso operacional, agregação sem PII). Nada neste diretório importa Prisma.
 
+## Persistência e OAuth local implementados
+
+- `../services/mcpIdentidadePrismaStores.ts`, `mcpVinculoService.ts`, `mcpVinculoPrismaRepository.ts`, `mcpEstadoVinculoPrismaStore.ts`: caminho de vínculo externo, revogação e state de uso único persistentes; sem fluxo externo montado no app.
+- `../services/mcpOidcPrismaAdapter.ts`, `mcpOidcProviderLocal.ts`, `mcpOidcGrantService.ts` e `../routes/mcpOidcInteracao.ts`: provider próprio restrito a loopback, consentimento/PKCE e Grant vivo consultado a cada chamada; modo próprio usa identidade da sessão, sem vínculo externo redundante.
+- O teste de isolamento em `mcpRemoto.test.ts` preserva o módulo sem imports de montagem externos. Serviços/adapters separados não significam endpoint ativo. Detalhes e evolução histórica, sem duplicar contrato: [decisões OAuth](../../../docs/integracoes/mcp/decisoes-oauth.md).
+
 ## Para ativar no futuro (depende do PO)
-1. Escolher o provedor OAuth e o perfil do token (ver `docs/integracoes/mcp/decisoes-oauth.md`, se publicado).
-2. Implementar as portas de vínculo e revogação (exige migration) e injetá-las em `criarHandlerMcpHttp`; sem elas o handler **não é criado**.
-3. Montar o handler atrás de HTTPS e rate limit compartilhado, com revisão de segurança.
+1. Decidir a composição remota e o cliente alvo; o provider próprio atual recusa issuer/redirect fora de loopback. O piloto não autoriza adaptar essa fronteira ou publicar rotas.
+2. Injetar as portas já implementadas correspondentes ao modo escolhido em `criarHandlerMcpHttp`; sem dependências obrigatórias o handler **não é criado**. Resolver operação/rotação de chaves, limpeza e fluxo de consentimento/revogação.
+3. Só com autorização, montar atrás de HTTPS e limites compartilhados, revisar segurança e validar o cliente real. `MCP_REMOTE_ENABLED=true` isolado não publica nada. Regras comuns e pendências por modo estão no guia OAuth.
 
 ## Testes
 `npm run test:mcp` — usa só tokens/JWKS gerados em memória, repositório fake e cliente MCP independente (`@modelcontextprotocol/client`) em `127.0.0.1`.
+
+Testes PG dirigidos de vínculo e OIDC usam banco descartável e servidores loopback, fora dessa suíte curta; inspecionar efeitos antes de execução autorizada. P06/P07e têm caso opcional `MCP_PILOTO_CLAUDE=1`, com subprocesso Claude e configuração temporária: o harness conduz OAuth no P07e e entrega token de 300 s; Claude consome a tool, não faz login OAuth interativo. O caso está em `mcpOidcP07d.pgitest.test.ts` e testa revogação posterior por HTTP. Confirmação de conclusão local não prova compatibilidade remota/ChatGPT.
 
 ## Decisões que afetam a integração com ChatGPT/Dots (MCP-020)
 - **Issuer e audience são comparados por igualdade exata** com o texto configurado (`https://idp.exemplo` ≠ `https://idp.exemplo/`). Configure exatamente o valor que o provedor coloca em `iss`/`aud`; nada é normalizado.

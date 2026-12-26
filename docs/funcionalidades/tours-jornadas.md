@@ -2,23 +2,34 @@
 
 ## Objetivo e escopo
 
-Distinguir tours passo a passo de jornadas/checklists.
+Distinguir tours passo a passo de jornadas/checklists. DOC-02, base `a983280`; confirmações operacionais e histórico da revisão em [`../README.md`](../README.md#base-e-escopo).
 
 ## Comportamento implementado
 
 Tours têm passos ligados a seletores, ações de avanço, gravação/edição, preview, import/export, eventos e dashboards. Jornadas são centrais/checklists em blocos e etapas, que referenciam tours, campanhas ou links externos e registram progresso.
+
+Tours também expõem dependências e duplicação. Jornadas têm duplicação como cópia inativa (revalida sistema, referências e links HTTPS, sem copiar progresso), preview com token, resultados acumulados e avaliação opcional após conclusão.
 
 ## Regras relevantes
 
 - Tour usa segmentação JSON; jornada usa filtros de contexto/domínio próprios.
 - Importação/hard delete de tours e hard delete de jornadas têm guardas; DELETE de campanha é inativação.
 - Jornada tem `sistema_id` opcional (F04): NULL = todos os sistemas (legadas inalteradas); preenchido = só aparece e só aceita evento (direto, de Tour ou de Campanha) para esse Sistema ATIVO informado/da referência; sistema omitido ou desconhecido só vê jornadas globais; Sistema inativo (soft-delete) esconde a jornada sem torná-la global. Tour/Campanha das etapas precisam ser do mesmo sistema. O vínculo não muda se a jornada já tem eventos (409). Migration `20260926120000_add_sistema_jornada` (aditiva).
-- Progresso de jornada usa eventos idempotentes e usuário identificado.
+- Alterar o sistema de uma jornada exige também que ela esteja inativa e sem eventos; atualização condicionada protege contra mudança concorrente. Não converter sistema inativo em jornada global.
+- Progresso de jornada exige usuário identificado e, nos eventos comuns, `execucao_jornada_id` + chave correspondente ao contexto; duplicatas são verificadas contra o evento persistido. Etapas de tour/campanha são concluídas pelos endpoints do conteúdo, não por `etapa_concluida` enviado diretamente. Conclusão de blocos/jornada é sincronizada no servidor.
+- `feedback_jornada` tem contrato próprio: opt-in, usuário e conclusão autoritativa; contexto só com valor permitido, chave derivada no servidor. Não altera NPS de campanha nem o funil de progresso.
+- Preview: admin com JORNADAS/VISUALIZAR emite token por `POST /api/jornadas/:id/preview-token`; `GET /api/widget/jornadas/preview?token=...` verifica token/tenant/jornada e devolve modo teste. Runtime não envia eventos de progresso nesse modo; token é capacidade temporária de preview, não chave pública de integração.
 - Planos podem bloquear recursos/limites de tours e jornadas.
+
+## Resultados e Central
+
+`GET /api/jornadas/:id/resultados` exige JORNADAS/VISUALIZAR e escopo da sessão. Funil acumulado por usuários distintos: abriram, iniciaram, concluíram e interseção de início/conclusão; taxa = iniciaram e concluíram / iniciaram (sem denominador: `null`, UI “n/d”). “Ainda não concluíram” não significa abandono. Conclusões sem início e pacotes removidos são apresentados sem inventar histórico. Avaliação fica separada. PRs #299/#300 são otimizações sem mudança de regras, segundo o mentor (ver índice).
+
+A [Central de Ajuda](../produto/central-ajuda-mvp.md) reutiliza jornadas e tours manuais; documentos/novidades são catálogo independente, não etapas nem eventos de conclusão. O [onboarding interno](widget.md#onboarding-interno-do-painel) reutiliza o motor por uma fronteira autenticada, distinta do embed público e da proposta de onboarding progressivo SaaS.
 
 ## Referências
 
-`server/src/controllers/tours.ts`, `jornadas.ts`, `widget.ts`; `server/src/routes/tours.ts`, `jornadas.ts`; models no `schema.prisma`; `web/src/pages/tours/`, `web/src/pages/jornadas/`, `web/public/widget.js`.
+`server/src/controllers/tours.ts`, `jornadas.ts`, `controllers/widget/{tours,jornadas}.ts`; `server/src/lib/jornada{Conclusao,Duplicacao,Resultados,Feedback,PreviewToken}.ts`, `tourContracts.ts`; `server/src/routes/tours.ts`, `jornadas.ts`; models no `schema.prisma`; `web/src/pages/tours/`, `web/src/pages/jornadas/`, `web/public/widget.js`.
 
 ## Dependências e contratos
 
