@@ -31,6 +31,11 @@ export interface SujeitoPermissao {
   permissoes: PermissaoModuloLinha[]
 }
 
+// Módulos expostos no contrato (auth/me, matriz, validação). Lista explícita: o enum já conhece
+// REGUA_FEEDBACK por compatibilidade de rollout, mas ele ainda não é concedível nem usado em guards.
+export const MODULOS_PUBLICADOS = ['CAMPANHAS', 'TOURS', 'JORNADAS', 'CONFIGURACOES'] as const satisfies readonly ModuloPainel[]
+export type ModuloPublicado = (typeof MODULOS_PUBLICADOS)[number]
+
 const ORDEM_NIVEL: Record<NivelAcessoModulo, number> = {
   NENHUM: 0,
   VISUALIZAR: 1,
@@ -57,6 +62,8 @@ const NIVEL_PADRAO_POR_ROLE: Record<ModuloPainel, Partial<Record<AdminRole, Nive
   // acessar Configurações se isso for concedido explicitamente por
   // permissão personalizada (permissoes_personalizadas=true).
   CONFIGURACOES: { ADMIN: 'GERENCIAR', EDITOR: 'NENHUM', VIEWER: 'NENHUM' },
+  // Sem padrão por role até a etapa 2.
+  REGUA_FEEDBACK: {},
 }
 
 export function nivelAcessoEfetivo(sujeito: SujeitoPermissao, modulo: ModuloPainel): NivelAcessoModulo {

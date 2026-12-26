@@ -1,13 +1,13 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { AdminRole, ModuloPainel, NivelAcessoModulo } from '@prisma/client'
-import { nivelAcessoEfetivo, possuiNivelMinimo, type SujeitoPermissao } from './permissoesModulo'
+import { MODULOS_PUBLICADOS, nivelAcessoEfetivo, possuiNivelMinimo, type ModuloPublicado, type SujeitoPermissao } from './permissoesModulo'
 
 // Fase 1 de permissões personalizadas por usuário — cobertura das 4 regras
 // fechadas da tarefa (ver comentário no topo de permissoesModulo.ts). Só
 // função pura, sem Prisma/IO, mesmo espírito de tenantGuards.test.ts.
 
-const TODOS_OS_MODULOS = Object.values(ModuloPainel)
+const TODOS_OS_MODULOS = MODULOS_PUBLICADOS
 
 function sujeito(
   role: AdminRole,
@@ -36,7 +36,7 @@ describe('nivelAcessoEfetivo — regra 2: permissoes_personalizadas=false usa o 
   // CONFIGURACOES: EDITOR/VIEWER são NENHUM (ajuste pós-revisão da Fase 4) —
   // antes da Fase 4 a rota inteira era ADMIN/SUPER_ADMIN-only, flag=false
   // precisa preservar exatamente isso.
-  const ESPERADO: Record<ModuloPainel, Record<Exclude<AdminRole, 'SUPER_ADMIN'>, NivelAcessoModulo>> = {
+  const ESPERADO: Record<ModuloPublicado, Record<Exclude<AdminRole, 'SUPER_ADMIN'>, NivelAcessoModulo>> = {
     CAMPANHAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     TOURS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
     JORNADAS: { ADMIN: 'GERENCIAR', EDITOR: 'GERENCIAR', VIEWER: 'VISUALIZAR' },
@@ -50,6 +50,12 @@ describe('nivelAcessoEfetivo — regra 2: permissoes_personalizadas=false usa o 
       })
     }
   }
+
+  test('REGUA_FEEDBACK (etapa 1) não tem padrão por role', () => {
+    for (const role of ['ADMIN', 'EDITOR', 'VIEWER'] as const) {
+      assert.equal(nivelAcessoEfetivo(sujeito(role, false), 'REGUA_FEEDBACK'), 'NENHUM')
+    }
+  })
 
   test('permissoes_personalizadas=false ignora qualquer linha de override presente (nunca deveria existir, mas por segurança)', () => {
     const s = sujeito('VIEWER', false, [{ modulo: 'CAMPANHAS', nivel: 'GERENCIAR' }])

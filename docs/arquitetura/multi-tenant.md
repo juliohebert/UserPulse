@@ -41,6 +41,22 @@ Fonte: `server/src/lib/permissoesModulo.ts`, `middleware/requireEscritaTenant.ts
 - GET de sistemas/catálogo permanece sem guard CONFIGURACOES por atender seletores em outros módulos (ainda exige sessão/acesso operacional); não confundir rota de UI com todos os endpoints usados nela. Conferir o router antes de generalizar.
 - Backend é autoridade; manter `web/src/utils/permissions.ts` e guards React sincronizados. Sets e tabela padrão de backend também devem permanecer coerentes. Não editar só o espelho de UX.
 
+### Permissão própria da Régua — rollout em duas etapas
+
+Decisão do PO: nas permissões personalizadas, gerenciar campanhas e gerenciar disparos ficam totalmente separados.
+
+**Etapa 1 (implementada no código; publicação não confirmada):** `REGUA_FEEDBACK` existe no enum (migration só com `ADD VALUE`), mas fora de `MODULOS_PUBLICADOS`: não é aceito, exposto nem usado em guards, e a Régua continua sob `CAMPANHAS`. Salvar a matriz não apaga linha existente desse módulo; desativar personalização já preserva linhas; aceitar convite repassa o que estiver pendente, sem conceder acesso nesta etapa.
+
+**Etapa 2 (somente com a etapa 1 Live; exige autorização):** migration separada copiando o nível de `CAMPANHAS` para as matrizes salvas (ativas ou não) e convites pendentes, sem criar linha onde não há; publicar o módulo, padrões por role iguais aos de Campanhas, trocar guards e UI, preservando a linha quando o payload antigo a omitir. Congelar edição de permissões e convites durante o deploy.
+
+**Rollback:**
+
+- Etapa 1 → versão anterior: possível enquanto nenhuma linha usar o valor novo (Prisma antigo falha ao ler essas linhas, reprodução informada pelo mentor). O valor no enum permanece.
+- Etapa 2 → somente até a etapa 1. A Régua volta a seguir `CAMPANHAS`, portanto quem tinha a Régua separada recupera o acesso antigo; avaliar antes. Voltar além exigiria remover linhas e itens de convites com o valor novo, ação de dados com autorização própria.
+- Para reaplicar a etapa 2, reconciliar mudanças feitas no intervalo; a migration de cópia já aplicada não roda de novo.
+
+Nenhuma etapa altera flags ou integrações.
+
 ## Estado comercial e limites
 
 `TenantStatus`: TRIAL, ACTIVE, EXPIRED, SUSPENDED, CANCELED. `obterSituacaoComercialTenant` considera datas trial/licença sem mudar status persistido automaticamente. Código de `tenantGuards.ts` prevalece sobre comentários de fases antigas.

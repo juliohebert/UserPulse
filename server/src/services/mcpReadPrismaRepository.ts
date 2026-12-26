@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
+import { MODULOS_PUBLICADOS, type ModuloPublicado } from '../lib/permissoesModulo'
 import { motivoBloqueioOperacionalInadimplencia, motivoBloqueioOperacionalTrial } from '../lib/tenantGuards'
 import type {
   AgregadoCampanhaMcp,
@@ -45,7 +46,8 @@ export class McpReadPrismaRepository implements McpReadRepository {
       role: usuario.role,
       tenantId: usuario.tenant_id,
       permissoesPersonalizadas: usuario.permissoes_personalizadas,
-      permissoes: usuario.permissoes,
+      permissoes: usuario.permissoes.filter((p): p is typeof p & { modulo: ModuloPublicado } =>
+        (MODULOS_PUBLICADOS as readonly string[]).includes(p.modulo)),
       acessoOperacional,
     }
   }
