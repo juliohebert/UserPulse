@@ -13,7 +13,12 @@ const HEADER = 'X-UserPulse-Onboarding-Context'
 type Interno = {
   modoInternoDecidir: (s: unknown, script: string, pagina: string) => string
   modoInternoCaminho: (p: string) => string | null
-  modoInternoGetTestSnapshot: () => { ativo: boolean; chaveArmazenamento: string }
+  modoInternoGetTestSnapshot: () => { ativo: boolean; chaveArmazenamento: string; centralModo: string }
+}
+type Opcoes = {
+  fetch?: (url: string, opts?: { headers?: Record<string, string> }) => Promise<unknown>
+  setTimeout?: (fn: () => void, ms: number) => number
+  clearTimeout?: (id: number) => void
 }
 type Api = { init: (c: Record<string, unknown>) => void; _internal: Interno }
 
@@ -33,20 +38,23 @@ function stubStorage() {
 const tick = () => new Promise<void>(r => setTimeout(r, 0))
 
 // Cada chamada cria um documento novo (o modo é fixado no 1º init aplicado).
-function carregar(): Api {
+function carregar(opcoes: Opcoes = {}): Api {
   const codigo = fs.readFileSync(path.resolve(__dirname, '../../web/public/widget.js'), 'utf8')
   const historyObj = { pushState() {}, replaceState() {} }
   const sandbox: Record<string, unknown> = {
     console, URL, URLSearchParams, Error, Promise,
     history: historyObj,
-    fetch: (url: string, opts?: { headers?: Record<string, string> }) => {
+    fetch: opcoes.fetch ?? ((url: string, opts?: { headers?: Record<string, string> }) => {
       chamadas.push({ url, headers: opts?.headers ?? {} })
       return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve([]) })
-    },
+    }),
     document: {
       currentScript: { src: 'http://localhost/widget.js' },
       getElementById: () => null,
-      createElement: () => ({ style: {}, setAttribute() {}, appendChild() {}, addEventListener() {}, classList: { add() {}, remove() {} } }),
+      createElement: () => ({
+        style: {}, setAttribute() {}, appendChild() {}, addEventListener() {}, classList: { add() {}, remove() {} },
+        querySelector: () => null, querySelectorAll: () => [], insertBefore() {}, remove() {}, removeChild() {},
+      }),
       querySelectorAll: () => [], querySelector: () => null,
       addEventListener() {}, removeEventListener() {},
       body: { appendChild() {}, style: {} },
@@ -58,7 +66,7 @@ function carregar(): Api {
     location: { origin: 'http://localhost', hostname: 'localhost', pathname: '/app', href: 'http://localhost/app', search: '', hash: '' },
     localStorage: stubStorage(), sessionStorage: stubStorage(),
     addEventListener() {}, removeEventListener() {}, history: historyObj,
-    setTimeout: () => 1, clearTimeout() {},
+    setTimeout: opcoes.setTimeout ?? (() => 1), clearTimeout: opcoes.clearTimeout ?? (() => {}),
     scrollTo() {}, requestAnimationFrame: () => 0,
     CSS: { escape: (v: string) => v },
     navigator: { userAgent: 'node:test' }, innerWidth: 1024, pageYOffset: 0,
@@ -133,6 +141,49 @@ test('interno same-origin: só rotas allowlisted sob /api/onboarding/widget, sem
     assert.ok(!/pk_forjada|forjado/.test(c.url), c.url)
     assert.ok(!/\/(campanha|candidatas|evento|eventos|regua)/.test(c.url.replace('/api/onboarding/widget', '')), c.url)
   }
+})
+
+// SELF-07: resposta lenta de /aparencia (cold start, >1200 ms) não pode congelar a Central interna como indisponível.
+// Timers falsos capturados (sem esperar tempo real); a resposta é resolvida manualmente.
+function runtimeComAparenciaControlada() {
+  const timers: Array<{ ms: number; ativo: boolean }> = []
+  let resolverAparencia: (corpo: unknown) => void = () => {}
+  const aparencia = new Promise<unknown>(r => { resolverAparencia = r })
+  const api = carregar({
+    setTimeout: (_fn, ms) => { timers.push({ ms, ativo: true }); return timers.length },
+    clearTimeout: id => { if (timers[id - 1]) timers[id - 1].ativo = false },
+    fetch: url => url.includes('/aparencia')
+      ? aparencia.then(corpo => ({ ok: true, status: 200, json: () => Promise.resolve(corpo) }))
+      : Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve([]) }),
+  })
+  return { api, timers, resolverAparencia }
+}
+
+test('interno: decisão da Central espera o teto longo (10s), não 1200ms; resposta positiva lenta abre a Central', async () => {
+  const { api, timers, resolverAparencia } = runtimeComAparenciaControlada()
+  api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
+  await tick()
+  assert.equal(api._internal.modoInternoGetTestSnapshot().centralModo, 'pendente')
+  assert.ok(timers.some(t => t.ativo && t.ms === 10000), 'timer de decisão interno = CENTRAL_TIMEOUT_MS')
+  resolverAparencia({ central_ajuda: true })
+  await tick(); await tick()
+  assert.equal(api._internal.modoInternoGetTestSnapshot().centralModo, 'central')
+})
+
+test('interno: recusa (central_ajuda false) resolve imediatamente como indisponível, sem esperar o teto', async () => {
+  const { api, resolverAparencia } = runtimeComAparenciaControlada()
+  api.init({ modo_interno: true, sistema: 'Painel UserPulse', contexto_documento: DIGEST })
+  await tick()
+  resolverAparencia({ central_ajuda: false })
+  await tick(); await tick()
+  assert.equal(api._internal.modoInternoGetTestSnapshot().centralModo, 'indisponivel')
+})
+
+test('externo: decisão da Central segue o timeout de aparência (nenhum timer de 10s)', async () => {
+  const { api, timers } = runtimeComAparenciaControlada()
+  api.init({ sistema: 'sis-externo', tela: 't', usuario_id: 'u1', public_key: 'pk_x' })
+  await tick()
+  assert.ok(!timers.some(t => t.ms === 10000), 'externo nunca usa o teto interno')
 })
 
 test('interno sem digest válido: falha fechada, nenhuma requisição', async () => {
