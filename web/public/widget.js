@@ -604,13 +604,17 @@
     renderJornadaFab(true); // com ícone ativo remove o FAB; sem ele, mostra o FAB
   }
 
+  // Interno: a resposta real de /aparencia pode passar de 1,2 s (cold start/Postgres) — espera o teto já existente da Central;
+  // falha/401/409 resolvem na hora via rejeição/null. Externo inalterado (APARENCIA_TIMEOUT_MS).
+  function centralTimeoutDecisaoMs(interno) { return interno ? CENTRAL_TIMEOUT_MS : APARENCIA_TIMEOUT_MS; }
+
   // Inicia a decisão do init: `real` = promessa da resposta REAL de /aparencia (nunca cache). Limitada por timeout único.
   function centralIniciarDecisao(real, config) {
     centralLimparTimer();
     centralState.intencao = false;
     if (!real) { centralState.modo = 'legado'; avaliarJornadasParaBotao(config); return; }
     centralState.modo = 'pendente';
-    centralState.timer = window.setTimeout(function () { centralState.timer = null; centralDecidir(null, config); }, APARENCIA_TIMEOUT_MS);
+    centralState.timer = window.setTimeout(function () { centralState.timer = null; centralDecidir(null, config); }, centralTimeoutDecisaoMs(modoInterno));
     real.then(function (aparenciaReal) { centralDecidir(aparenciaReal, config); }, function () { centralDecidir(null, config); });
   }
 
@@ -13356,7 +13360,7 @@
     modoInternoDecidir: modoInternoDecidir,
     modoInternoCaminho: modoInternoCaminho,
     limparArmazenamentoInterno: limparArmazenamentoInterno,
-    modoInternoGetTestSnapshot: function () { return { ativo: modoInterno, chaveArmazenamento: armazenamentoChave('k') }; },
+    modoInternoGetTestSnapshot: function () { return { ativo: modoInterno, chaveArmazenamento: armazenamentoChave('k'), centralModo: centralState.modo }; },
     presentationEnfileirar: presentationEnfileirar,
     presentationAssumirFoco: presentationAssumirFoco,
     presentationLiberar: presentationLiberar,
