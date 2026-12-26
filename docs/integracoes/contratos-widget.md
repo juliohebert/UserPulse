@@ -2,11 +2,13 @@
 
 ## Objetivo e base
 
-Contrato técnico no `origin/main` SHA `9dcc9f8cbd1c77c0728a4a0423ae65ded14d27cb` (PR #203). Esta worktree está baseada nesse SHA. A revisão da PR não comprova deploy em Render, QuarkClinic ou outro host.
+Contrato técnico atualizado na DOC-02, base `a983280` confirmada pelo mentor. Origem da worktree e confirmações datadas do Render/flags estão em [`../README.md`](../README.md#base-e-escopo); não houve acesso operacional nesta revisão. Base histórica deste contrato: `9dcc9f8cbd1c77c0728a4a0423ae65ded14d27cb` (PR #203), não o HEAD atual informado.
 
 ## API JavaScript e carregamento
 
 Loader `/widget-loader.js` mantém fila anterior ao IIFE. API pública inclui `init`, `track`, `updateContext`, `iniciarTour`, `abrirJornadas` e `debug` (`web/public/widget.js`). Usar loader versionado em vez de `/widget.js` sem `?v=`.
+
+`abrirCentral()` existe no runtime pronto, mas não no stub enfileirável do loader. `help_selector` opcional permite inserir botão próprio do widget ao lado do elemento do host; sem alvo válido usa FAB. `abrirJornadas()` no modo Central confirmado equivale a abrir a Central. Regras de carregamento lazy e opt-in no [guia especializado](../produto/central-ajuda-mvp.md).
 
 Rotas públicas em `server/src/routes/widget.ts`:
 
@@ -25,7 +27,20 @@ Rotas públicas em `server/src/routes/widget.ts`:
 | POST | `/api/widget/tour/evento` | Eventos de tour |
 | GET | `/api/widget/aparencia` | Aparência por tenant/sistema |
 | GET | `/api/widget/jornadas` | Jornadas elegíveis |
+| GET | `/api/widget/jornadas/preview` | Preview em modo teste, autorizado por token próprio emitido no admin; não por `public_key` |
 | POST | `/api/widget/jornada/evento` | Progresso de jornada |
+| GET | `/api/widget/ajuda/conteudos` | Catálogo publicado lazy, por sistema/tipo/cursor; flag externa + opt-in do sistema ativo |
+| POST | `/api/widget/regua/proxima` | Reserva de entrega in-app elegível (não conta exibição) |
+| POST | `/api/widget/regua/exibida` | Ack da exibição real |
+| POST | `/api/widget/regua/resposta` | Resposta complementar separada do NPS |
+
+Flags/opt-ins e estados de indisponibilidade: [inventário](../funcionalidades/inventario.md), [Central](../produto/central-ajuda-mvp.md) e [régua REG-05a/b](../produto/regua-pos-feedback.md). Não inferir ativação pelo fato de a rota estar montada.
+
+## Onboarding interno autenticado
+
+Prefixo distinto `/api/onboarding/widget`, montado sem CORS, atrás de `requireAdminAuth` + `requireAcessoOperacional`. Allowlist de `routes/onboardingWidget.ts`: GET `/tour`, `/tour/candidatas`, `/jornadas`, `/ajuda/conteudos`, `/aparencia`; POST `/tour/evento`, `/jornada/evento`. Sem campanhas, feedback de campanha ou régua; caminho desconhecido termina em 404 JSON.
+
+`middleware/onboardingContexto.ts` aplica flag/configuração, Origin de escrita e header `X-UserPulse-Onboarding-Context` vinculado ao documento/sessão (não é token nem substitui cookie). Identidade, sistema, perfil e capacidade interna são criados no servidor, nunca aceitos do host. O contexto inválido recebe 409; tenant interno não é acessível pela sua chave pública. A Central interna mantém opt-in do sistema, mas dispensa a flag de exposição externa. Detalhes de runtime/limpeza em [widget](../funcionalidades/widget.md#onboarding-interno-do-painel).
 
 ## Campos e segmentação
 
@@ -36,6 +51,12 @@ Rotas públicas em `server/src/routes/widget.ts`:
 - `init({contexto: objeto})` não copia genericamente o objeto aninhado. `contextProvider` e `updateContext` fazem merge raso; isso não é deep merge.
 - `POST /api/widget/eventos` possui leitura própria de campos diretos e do objeto JSON `contexto`; não generalizar a normalização para qualquer endpoint/campo.
 - `ocultarTenantId` percorre respostas e remove `tenant_id`, `codigo`, `nome_interno`; não é sanitização geral.
+
+## Semântica de tracking e progresso
+
+Eventos de campanha e eventos de negócio do usuário têm contratos distintos; respostas silenciosas podem ser no-op. A janela de 5 s de `/eventos` é deduplicação por consulta, não exclusão atômica de concorrentes. Locks/histórico de feedback e confirmação são específicos: ver [campanhas](../funcionalidades/campanhas.md#eventos-e-avaliações) e [reexibição](../funcionalidades/reexibicao.md).
+
+Eventos comuns de jornada exigem execução e chave idempotente compatíveis com usuário/referência; conclusão de tour/campanha passa pelo endpoint do conteúdo. `feedback_jornada` deriva sua chave no servidor e depende de opt-in/conclusão. Preview usa token temporário emitido em `POST /api/jornadas/:id/preview-token`, retorna modo teste e o runtime não registra progresso. Ver [tours/jornadas](../funcionalidades/tours-jornadas.md), sem generalizar essas garantias para todo tracking.
 
 ## Fechamento e reexibição
 

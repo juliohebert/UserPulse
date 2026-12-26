@@ -1,6 +1,16 @@
 # MCP remoto — decisões de OAuth (MCP-P02)
 
-Status: contrato proposto. Nada está ativo, contratado ou exposto. Piloto SOMENTE leitura, tenant fictício, ChatGPT como primeiro cliente alvo. Reaproveita `server/src/mcp/` (`config.ts`, `tokenValidator.ts`, `identidade.ts`, `httpHandler.ts`, `mcpReadFacade`). Este documento não altera código, testes nem dependências.
+Status DOC-02, base `a983280`: transporte de leitura, persistência e OAuth próprio **local** implementados; piloto local concluído e **remoto desligado**, segundo o mentor em 26/12/2026 (ver [registro operacional](../../README.md#base-e-escopo)). `server/src/index.ts` não monta o módulo. Nenhuma homologação remota/ChatGPT/Dots é inferida dessa confirmação; DOC-02 não executou testes nem acessou provedores.
+
+## Estado atual e como ler a evolução
+
+- Contrato comum de leitura: seção 1. Código e composição: [README do módulo](../../../server/src/mcp/README.md).
+- Caminho de vínculo externo: P03..P05 têm adapters/serviço persistentes; não há fluxo externo de produção montado. A proposta inicial de modelo está preservada na seção 6, explicitamente histórica.
+- Caminho próprio local: P07b persiste artefatos OIDC; P07c implementa login/consentimento/PKCE em loopback; P07d consulta Grant vivo por chamada e revoga acesso. Esse modo usa `sub = AdminUser.id` e não precisa de vínculo externo redundante. Não é um Authorization Server publicado.
+- Piloto P07e existente em `server/src/mcp/mcpOidcP07d.pgitest.test.ts`: harness faz OAuth e fornece token temporário ao Claude Code real; **não** comprova OAuth interativo no cliente. Resultado local informado pelo mentor; não reexecutado aqui.
+- `MCP_REMOTE_ENABLED` é default off; flag isolada não monta endpoint. Escolha/composição remota, operação de chaves, limites compartilhados e validação do cliente exigem decisão e escopo próprios.
+
+Seções P02 e notas P03..P07 preservam decisões por etapa. Frases como “futuro”/“não existe” nas notas históricas se referem àquela etapa; estado atual é o resumo acima e as notas posteriores. As consultas externas citadas a seguir pertencem ao histórico do mentor.
 
 ## 1. Contrato provider-neutral
 
@@ -12,27 +22,29 @@ Status: contrato proposto. Nada está ativo, contratado ou exposto. Piloto SOMEN
 - Scopes (somente leitura, já existentes em `config.ts`): `userpulse:connection:read`, `userpulse:campaigns:read`, `userpulse:campaigns:metrics:read`. Nenhum scope de escrita; nenhuma PII nas respostas.
 - Autorização de negócio nunca vem do token: tenant, RBAC (`CAMPANHAS:VISUALIZAR`) e acesso operacional são resolvidos no banco pela facade.
 
-## 2. Registro do cliente (ChatGPT)
+## 2. Registro do cliente (ChatGPT) — referências históricas P02
 
 - Segundo a documentação da OpenAI consultada pelo mentor (`developers.openai.com/plugins/build/auth` e `/api/docs/guides/custom-mcp-server`), o ChatGPT aceita cliente estático, CIMD ou DCR; CIMD é preferido quando suportado.
 - Segundo a especificação MCP (`modelcontextprotocol.io/specification/2026-07-28/basic/authorization`), o servidor de autorização define o mecanismo aceito.
 - NÃO assumimos disponibilidade de nenhum desses modos no plano/ambiente (Dot). Nenhuma compatibilidade real é prometida sem teste ponta a ponta.
 - O `client_id` do token é registrado em log pseudonimizado e entra na chave de revogação; allowlist de `client_id` é decisão do IdP escolhido.
 
-## 3. IdP: candidato, não escolhido
+## 3. IdP — decisão histórica P02/P05; provedor próprio local veio no P07
 
 - Diretriz do PO (reforçada após o P05): zero contratação e zero serviço pago; o MCP é do próprio UserPulse. O IdP real é decisão FUTURA, sem dependência de fornecedor pago e sem cadastro/conta externa. Auth0 (blog oficial sobre profile RFC 9068; `auth0.com/ai/docs/mcp/overview`) foi citado só como referência inicial do formato e NÃO é proposta nem escolha.
 - Qualquer IdP serve se cumprir a seção 1, inclusive um emissor próprio/auto-hospedado, a avaliar quando for decidido. Nada disso é validado com ChatGPT.
 
-## 4. Piloto sem IdP real
+## 4. Piloto sintético inicial — histórico anterior ao OAuth próprio P07
 
 - IdP sintético local, só nos testes existentes (`mcpRemoto.test.ts`): chaves e tokens gerados em memória.
 - Sem endpoint exposto, sem servidor OAuth de produção inventado, sem montar o handler em `index.ts`, `MCP_REMOTE_ENABLED` ausente (fail-closed).
 - Dados: tenant e admin fictícios provisionados de forma controlada (seed/fixture local descartável), nunca dados reais.
 
-## 5. Vínculo (iss, sub) → AdminUser
+## 5. Vínculo externo (iss, sub) → AdminUser
 
 Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser.id | null`.
+
+Contrato do caminho externo, distinto do modo próprio local P07 descrito abaixo. “Tela/rota futura” não significa ausência do serviço persistente P04/P05.
 
 - O vínculo só nasce por aprovação de um admin autenticado do tenant (sessão `requireAdminAuth`, papel ADMIN), numa tela/rota própria futura.
 - O `sub` nunca é digitado pelo admin. Ele vem de um fluxo de prova das duas identidades: (a) o admin está logado no UserPulse; (b) no mesmo fluxo completa o login no IdP e consente; o `sub` e o `iss` são extraídos do ID/access token validado pelo servidor, associados a um `state`/nonce de uso único ligado à sessão do admin.
@@ -42,7 +54,7 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 - Piloto: o admin vincula apenas a SI MESMO, provando as duas sessões (UserPulse e IdP) no mesmo fluxo; não existe escolher outro `AdminUser`. Convite a outro usuário é futuro: o alvo comprova as duas identidades e um admin do tenant autoriza.
 - Vínculo revogado nunca é reativado por token antigo nem por novo login; reautorização fica fora do piloto (novo vínculo exige novo fluxo futuro).
 
-## 6. Modelo mínimo de dados proposto (sem migration nesta tarefa)
+## 6. Modelo mínimo proposto — histórico P02, superado pelas notas P03..P07
 
 - Opção minimalista: não duplicar `tenant_id` se a FK `admin_user_id` já resolve o tenant (join no banco, evita divergência); duplicar só se auditoria/índice exigir, com FK composta. Abaixo, `tenant_id` é opcional por essa razão.
 - `mcp_vinculos_identidade`: `id`, `tenant_id` (opcional, ver acima), `admin_user_id` (FK), `issuer`, `subject`, `status` (PENDENTE/ATIVO/REVOGADO), `aprovado_por_admin_user_id`, `consentimento_em`, `criado_em`, `revogado_em`, `revogado_motivo`. Único `(issuer, subject)` entre vínculos não revogados; índice `(tenant_id, admin_user_id)`. `tenant_id` é derivado do `AdminUser` no banco, nunca do token.
@@ -102,7 +114,7 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 - Nota P07d (grant vivo + revogação imediata, só local, nada montado): modo próprio é OPT-IN. `criarValidadorToken({exigirGrantId:true})` exige `grant_id` em JWT já verificado (issuer/aud/typ/escopos como antes); o handler repassa `grantId`/`scopes` à porta `RevogacaoStore` só nesse modo (legado: argumentos idênticos). `services/mcpOidcGrantService.ts` (fora de `src/mcp`, `import type`): `criarRevogacaoOidcProprio` consulta `Provider.Grant.find` em TODA chamada (adapter P07b, sem cache; expira/revogado = ausente) e nega (401) se faltar grant, `accountId`≠sub, client≠estático, recurso exato sem escopo ou escopos do token ⊄ grant; falha de DB/integridade propaga → 503. `criarVinculoOidcProprio`: só issuer exato, `sub` = AdminUser.id; tenant/RBAC/atividade seguem na fachada a cada chamada (sem vínculo externo redundante). `revogarGrantOidcProprio(config, {adminId}, grantId)`: só grant do próprio ator e do client estático (outro = "não encontrado"); destrói o Grant antes de limpar AuthorizationCode/AccessToken; grant ids são aleatórios, então reautorizar não reativa token antigo. Limites: SEM rota/UI de revogação nem listagem (o serviço espera ator já validado; rota futura = requireAdminAuth + Origin/CSRF/vínculo de sessão, owner rebaixado ainda revoga); `jti`/`mcp_revogacoes` não são usados no modo próprio; token expira em 300 s de qualquer forma; cliente real (Claude/ChatGPT) = P07e.
 - Teste: `src/mcp/mcpOidcP07c.pgitest.test.ts` (PG descartável `mcp_p07c_descartavel`, fora do `npm test`) e `src/services/mcpOidcProviderLocal.test.ts` (validação de config, no `npm test`).
 
-## 7. Critérios de aceite
+## 7. Critérios por modo (não declaração de homologação remota)
 
 - Token com `typ`, `iss`, `aud`, `exp`/`nbf`/`iat`, `client_id` ou `scope` inválidos → 401/403 (já coberto; manter).
 - `(iss, sub)` sem vínculo ativo, vínculo revogado, `jti`/`client_id` revogado → negado.
@@ -111,6 +123,8 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 - Falha do store de vínculo/revogação → negado.
 - Tools retornam só dados do tenant do vínculo, sem PII, e só com scope de leitura.
 - Nenhum import de `src/mcp/` fora do módulo até a montagem autorizada (teste existente).
+
+No modo próprio local, os critérios de vínculo/revogação externos são substituídos por issuer exato, `sub` derivado da sessão e Grant vivo com account/client/recurso/escopos correspondentes (P07d). O caso P07e faz leitura pelo Claude e verifica por HTTP que o mesmo token passa a 401 após revogar o Grant; não valida login OAuth interativo do cliente.
 
 ## 8. Ameaças principais
 
@@ -122,7 +136,9 @@ Porta existente: `VinculoIdentidadeStore.resolver(issuer, subject) → AdminUser
 - Réplicas divergentes: estado de vínculo e revogação só no PostgreSQL.
 - Vazamento em log/erro: pseudonimização e mensagens genéricas já existentes.
 
-## 9. Próximas 2 tarefas
+## 9. Próximas tarefas originais — histórico P02
 
 1. MCP-P03: migration + implementação Prisma das portas (`VinculoIdentidadeStore`, `RevogacaoStore`) com teste PG real em banco descartável (réplicas, fail-closed, unicidade). Sem montar handler.
 2. MCP-P04: rota admin autenticada de aprovação/revogação do vínculo (prova das duas identidades, consentimento, auditoria) e piloto controlado atrás da flag com IdP sintético; só depois, decisão do PO sobre IdP real e teste de compatibilidade com ChatGPT.
+
+P03 e os serviços P04/P05 já existem; a lista acima não é backlog atual. Antes de exposição remota, falta decisão autorizada de composição/implantação (factory atual do provider é restrita a loopback), fluxo/UI de consentimento e revogação apropriados ao cliente alvo, operação/rotação de chaves e limpeza, limites compartilhados e revisão de segurança. Escopo e prioridades pertencem ao PO; piloto local não autoriza montar o módulo ou ligar flags.

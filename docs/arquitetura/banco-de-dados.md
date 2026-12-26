@@ -2,18 +2,35 @@
 
 ## Objetivo e escopo
 
-Registrar schema relacional, migrations e cuidados com persistência.
+Registrar schema relacional, migrations e cuidados com persistência. DOC-03 recebe detalhes de AGENTS/CLAUDE na base `a983280` informada pelo mentor; sem banco ou auditoria geral de schema nesta missão.
 
 ## Comportamento implementado
 
-Prisma/PostgreSQL em `server/prisma/schema.prisma`. Modelos abrangem tenants, planos, admins, campanhas, feedbacks, eventos, sistemas, aparência, tours, jornadas, billing, convites, tokens de senha e eventos de webhook. `server/prisma/migrations/` contém dezenas de migrations.
+Prisma/PostgreSQL em `server/prisma/schema.prisma`. Modelos abrangem tenants, planos, admins, permissões modulares, campanhas, feedbacks, eventos, sistemas, aparência, tours, jornadas, Ajuda, régua, notificações, MCP/OIDC, billing, convites, tokens de senha e webhook. Contagem/migrations aplicadas no Render são confirmação datada do mentor no [índice](../README.md#base-e-escopo), não inferência do schema.
 
 ## Regras relevantes
 
 - Script raiz usa `prisma migrate deploy`; script `server` também tem `prisma migrate dev`, que pode criar migrations.
-- Migrations manuais aparecem no histórico; conferir SQL, índices, constraints e backfill contra schema.
+- Migrations manuais aparecem no histórico; seguir estilo Prisma SQL/comentários (`-- AlterTable` etc.) e conferir índices, constraints e backfill contra schema. Quando dado persistido precisa ficar correto imediatamente, incluir data-fix no SQL, sem depender de seed posterior; não usar falta de banco local como autorização para aplicá-la em outro ambiente.
 - Seed de demonstração não deve ser executado em banco de cliente real. Seed admin e planos são comandos separados.
 - Mudança de payload derivada de schema pode exigir ajuste em `web/src/types.ts`.
+
+## Planos oficiais, interno e personalizados
+
+- `Plano.interno` marca o plano interno Quark, fora da oferta e hierarquia comercial; nunca oferecer em dropdown de cliente nem remover. Tenant dedicado de onboarding reutiliza plano interno e não entra no billing self-service; não criar plano/cobrança novos por conveniência.
+- Slugs oficiais `teste-gratis`, `starter`, `growth`, `scale`, `enterprise` são duplicados manualmente em `server/src/controllers/adminPlanos.ts` e `web/src/pages/admin/Planos.tsx`; manter em sincronia. Oficial não implica contratável: trial/interno/inativo ou sem preço Asaas não entram no catálogo de contratação.
+- Oficiais podem ser editados/inativados, nunca hard-deletados. Só plano não interno, não oficial e sem vínculos pode ser removido; o controller verifica tenants com plano atual, pendente **e** downgrade (não apenas atuais). Não contornar essa proteção por mudança de slug/flag.
+- `nivel` comercial não é inferido de preço; plano interno fica fora dessa hierarquia. Limites, trial e downgrade efetivo: [multi-tenant](multi-tenant.md#estado-comercial-e-limites). Preço contratado e licença não mudam só por editar catálogo; fluxo financeiro em [backend](backend.md#billing-e-licenciamento-asaas).
+
+Fontes: `adminPlanos.ts` (`remover`, validação), `web/src/pages/admin/Planos.tsx`, `tenantGuards.ts`, `routes/billing.ts`, `schema.prisma`. Configuração real do plano interno/limites e dados de clientes não foram consultados.
+
+## Seeds, geração e migrations
+
+`db:seed` insere demo/catálogo: proibido em banco real de cliente. `db:seed:admin` faz bootstrap idempotente por e-mail, sem sobrescrever admin existente; parâmetros são `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `ADMIN_ROLE`, `ADMIN_TENANT_SLUG` (somente nomes, nunca valores em docs/logs). `db:seed:planos` faz upsert por slug dos oficiais e data-fix do interno; idempotência não torna execução em produção autorizada.
+
+Raiz `db:migrate` delega a `server db:migrate:deploy` (`prisma migrate deploy`); `server db:migrate` é `prisma migrate dev` interativo e pode criar migrations. `db:migrate:dev` citado no CLAUDE antigo não existe no manifesto inspecionado. Produção usa deploy, nunca dev. Mesmo deploy altera banco e exige autorização explícita por ambiente/ação; não presumir `DATABASE_URL` descartável.
+
+`prisma generate` gera client/artefatos. Registro operacional histórico: Windows pode dar EPERM se `tsx watch` retiver a DLL do engine; parar o processo local autorizado antes de regenerar, sem encerrar processos alheios. Conferir [ambiente](../operacao/ambiente-local.md) e [deploy](../operacao/deploy.md); nenhum comando foi executado aqui.
 
 ## Referências
 
@@ -21,7 +38,7 @@ Prisma/PostgreSQL em `server/prisma/schema.prisma`. Modelos abrangem tenants, pl
 
 ## Dependências e contratos
 
-Prisma Client/CLI `^5.22.0`; PostgreSQL 16 Alpine no Compose local; `DATABASE_URL` obrigatória. `DIRECT_URL` aparece em exemplos Neon, mas schema não configura `directUrl` atualmente.
+Prisma Client/CLI `^6.19.3` no manifesto inspecionado (não `^5.22.0` da base antiga); PostgreSQL 16 Alpine no Compose local; `DATABASE_URL` obrigatória. O registro anterior sobre exemplos Neon/`DIRECT_URL` não é orientação para alterar conexão: conferir datasource na revisão da tarefa, sem ler segredos.
 
 ## Pontos de atenção
 
