@@ -32,6 +32,7 @@ import { resolverWidgetVersion, lerWidgetVersionDoArquivo, injetarVersaoNoLoader
 import { iniciarSchedulerAlertasTrial } from './services/trialAlertasScheduler'
 import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
 import { iniciarSchedulerNotificacoes } from './services/notificacoesProdutorScheduler'
+import { montarMcpRemoto } from './mcpRemotoMontagem'
 
 dotenv.config()
 
@@ -96,6 +97,9 @@ const corsWidget = cors()
 // express.json() para também enxergar respostas do próprio parser (ex.: 413). Só observa; ver docs/operacao/metricas-widget.md.
 const metricasWidget = middlewareMetricasWidgetSeAtivo(process.env)
 if (metricasWidget) app.use('/api/widget', metricasWidget)
+
+// MCP-REMOTO-01A — OFF por padrão (MCP_REMOTE_ENABLED); antes dos parsers e do catch-all, isolado das demais rotas.
+montarMcpRemoto(app)
 
 app.use(express.json())
 app.use(cookieParser())

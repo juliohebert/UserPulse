@@ -19,6 +19,8 @@ export interface ProviderGrantLike {
 export interface GrantLike {
   accountId?: string
   clientId?: string
+  /** Emissão do Grant (segundos), gravada pelo provider. */
+  iat?: number
   getResourceScope(resource: string): string
 }
 
@@ -41,7 +43,11 @@ function exigirConfig(c: ConfigOidcProprio): void {
  * grant ausente/expirado/revogado, issuer/client/subject diferentes, recurso sem escopo ou escopos fora do grant.
  * Falha de banco/integridade PROPAGA (o handler responde 503, fail-closed): nunca vira "não revogado".
  */
-export function criarRevogacaoOidcProprio(config: ConfigOidcProprio): RevogacaoStore {
+export function criarRevogacaoOidcProprio(
+  config: ConfigOidcProprio,
+  /** Checagem adicional sobre o Grant JÁ validado (sem segunda leitura). `true` = negar. */
+  negarGrantValido?: (grant: GrantLike, subject: string) => Promise<boolean>,
+): RevogacaoStore {
   exigirConfig(config)
   const { provider, issuer, recurso, clientId } = config
   return {
@@ -53,7 +59,8 @@ export function criarRevogacaoOidcProprio(config: ConfigOidcProprio): RevogacaoS
       if (grant.accountId !== a.subject || grant.clientId !== clientId) return true
       const concedidos = new Set(grant.getResourceScope(recurso).split(' ').filter(Boolean)) // resource exato
       if (concedidos.size === 0) return true
-      return !a.scopes.every((s) => concedidos.has(s))
+      if (!a.scopes.every((s) => concedidos.has(s))) return true
+      return negarGrantValido ? negarGrantValido(grant, a.subject) : false
     },
   }
 }

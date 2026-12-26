@@ -38,6 +38,9 @@ const listOutput = z.object({
   has_more: z.boolean(),
   next_cursor: z.string().nullable(),
 }).strict()
+/** Só para a fachada com opt-in de nome (piloto remoto). */
+const listOutputComNome = listOutput.extend({ items: z.array(campaignOutput.extend({ nome: z.string() }).strict()) }).strict()
+const AVISO_NOME = ' O nome da campanha é texto livre escrito pelo time e pode conter dados pessoais.'
 const distribuicao = z.object(Object.fromEntries(
   Array.from({ length: 11 }, (_, n) => [String(n), z.number().int().nonnegative()]),
 )).strict()
@@ -89,7 +92,8 @@ async function comTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  * nunca aparece nos argumentos: a fachada o deriva do AdminUser atual.
  */
 export function criarServidorMcp(facade: McpReadFacade, contexto: ContextoMcpValidado, onTool?: (e: EventoToolLog) => void, exec: OpcoesExecucaoTool = {}): McpServer {
-  const server = new McpServer(SERVER_INFO, { instructions: INSTRUCTIONS, maxToolInputElements: 16 })
+  const comNome = facade.incluiNomeCampanha === true
+  const server = new McpServer(SERVER_INFO, { instructions: comNome ? `${INSTRUCTIONS}${AVISO_NOME}` : INSTRUCTIONS, maxToolInputElements: 16 })
 
   function registrar<S extends z.ZodType>(
     nome: string,
@@ -127,13 +131,15 @@ export function criarServidorMcp(facade: McpReadFacade, contexto: ContextoMcpVal
 
   registrar('listar_campanhas', {
     title: 'Listar campanhas',
-    description: 'Lista campanhas (id, status, datas, flag de feedback) do tenant do usuário autenticado, com paginação.',
+    description: comNome
+      ? `Lista campanhas (id, nome, status, datas, flag de feedback) do tenant do usuário autenticado, com paginação.${AVISO_NOME}`
+      : 'Lista campanhas (id, status, datas, flag de feedback) do tenant do usuário autenticado, com paginação.',
     inputSchema: z.object({
       status: statusSchema.optional(),
       page_size: z.number().int().min(1).max(50).optional(),
       cursor: z.string().min(1).max(2048).optional(),
     }).strict(),
-    outputSchema: listOutput,
+    outputSchema: comNome ? listOutputComNome : listOutput,
   }, (args) => facade.listarCampanhas(contexto, args))
 
   registrar('consultar_indicadores_campanha', {

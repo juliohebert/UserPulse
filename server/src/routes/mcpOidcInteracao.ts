@@ -17,8 +17,12 @@ import { ESCOPOS_MCP_LEITURA } from '../services/mcpOidcProviderLocal'
 
 export interface DepsInteracaoOidc {
   provider: any
-  /** Origem exata aceita no POST (ex.: http://127.0.0.1:PORTA). */
+  /** Origem exata aceita no POST (ex.: http://127.0.0.1:PORTA; no modo remoto, a origem HTTPS pública). */
   origemEsperada: string
+  /** Opt-in do modo remoto: aceita origem https. Sem ele, só loopback. */
+  permitirOrigemHttps?: boolean
+  /** Restrição adicional de elegibilidade (ex.: tenant do piloto). */
+  elegivel?: (admin: NonNullable<Request['adminUser']>) => boolean
   /** Chave de CSRF de 32 bytes, independente da sessão e das chaves do provider. */
   csrfKey: Uint8Array
   /** Opcional (harness/teste): só etapa + nome/mensagem do erro capturado; nunca cookie, token ou corpo. */
@@ -45,7 +49,10 @@ function exigirAdminElegivel(req: Request, res: Response, next: NextFunction): v
 
 export function criarRouterInteracaoOidc(deps: DepsInteracaoOidc): Router {
   if (!(deps.csrfKey instanceof Uint8Array) || deps.csrfKey.length !== 32) throw new Error('csrfKey deve ter 32 bytes')
-  if (!deps.provider || typeof deps.origemEsperada !== 'string' || !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(deps.origemEsperada)) {
+  const origemLoopback = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/
+  const origemHttps = /^https:\/\/[a-z0-9.-]+(:\d+)?$/
+  if (!deps.provider || typeof deps.origemEsperada !== 'string'
+    || !(origemLoopback.test(deps.origemEsperada) || (deps.permitirOrigemHttps === true && origemHttps.test(deps.origemEsperada)))) {
     throw new Error('origemEsperada deve ser uma origem http de loopback')
   }
   const { provider, origemEsperada } = deps
@@ -69,7 +76,12 @@ export function criarRouterInteracaoOidc(deps: DepsInteracaoOidc): Router {
     try { deps.diagnostico?.({ etapa, error: String((e as any)?.name ?? 'Error'), error_description: (e as any)?.message ? String((e as any).message) : undefined }) } catch { /* nunca afeta o fluxo */ }
   }
 
-  router.use('/interaction', cookieParser(), requireAdminAuth, requireAcessoOperacional, exigirAdminElegivel, requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'))
+  const exigirElegibilidadeExtra = (req: Request, res: Response, next: NextFunction) => {
+    if (deps.elegivel && !deps.elegivel(req.adminUser!)) { res.status(403).json({ erro: 'Usuário não elegível para autorizar o MCP.' }); return }
+    next()
+  }
+
+  router.use('/interaction', cookieParser(), requireAdminAuth, requireAcessoOperacional, exigirAdminElegivel, exigirElegibilidadeExtra, requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'))
 
   router.get('/interaction/:uid', async (req: Request, res: Response) => {
     try {

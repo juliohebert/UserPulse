@@ -57,6 +57,8 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
   let cfgA: any // serviço de revogação na instância A
   let privJwk: any
   let falhaStore = false
+  /** Checagem do piloto remoto (REMOTO-01A): ausente por padrão, ligada só no teste dela. */
+  let negarPiloto: ((grant: any, subject: string) => Promise<boolean>) | undefined
   const diags: unknown[] = []
   const eventosTool: Array<{ tool: string; resultado: string }> = [] // eventos reais do handler (hook onTool)
   const grants = () => pA.mcpOidcArtefato.count({ where: { model_nome: 'Grant' } })
@@ -162,7 +164,8 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
       facade: criarMcpReadFacade(new McpReadPrismaRepository(pB), { cursorSecret: Uint8Array.from(Buffer.alloc(32, 7)), now: () => new Date() }),
       validarToken: criarValidadorToken({ issuer: ISSUER, audience: RECURSO, chaves: pub, exigirGrantId: true }),
       vinculos: criarVinculoOidcProprio({ issuer: ISSUER }),
-      revogacoes: criarRevogacaoOidcProprio({ provider: providerBFalivel as any, issuer: ISSUER, recurso: RECURSO, clientId: CLIENT }),
+      revogacoes: criarRevogacaoOidcProprio({ provider: providerBFalivel as any, issuer: ISSUER, recurso: RECURSO, clientId: CLIENT },
+        async (grant, subject) => (negarPiloto ? negarPiloto(grant, subject) : false)),
       recursoUrl: RECURSO, segredoPseudonimo: Uint8Array.from(Buffer.alloc(32, 9)),
       limitadorConcorrencia: criarLimitadorConcorrencia({ global: 64, porChave: 16 }),
       authorizationServers: [ISSUER], scopesSuportados: ESC, hostsPermitidos: ['127.0.0.1', 'localhost'], originsPermitidas: [],
@@ -229,6 +232,50 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
     const novo = await autorizar('aP7dA1')
     assert.notEqual(claims(novo).grant_id, claims(velho).grant_id)
     assert.equal((await chamar(velho, 'listar_campanhas')).status, 401); assert.equal((await chamar(novo, 'listar_campanhas')).status, 200)
+  })
+
+  test('REMOTO-01A: iat real do Grant; tenant, ADMIN, atividade, senha e revogação valem a CADA chamada com o mesmo token', async () => {
+    const { carregadorAdminPilotoMcp, criarNegacaoPilotoMcp } = await import('../services/mcpRemotoElegibilidade')
+    const { revogarGrantOidcProprio } = await import('../services/mcpOidcGrantService')
+    const status = async (t: string) => (await chamar(t, 'listar_campanhas')).status
+    const admin = (data: object) => pA.adminUser.update({ where: { id: 'aP7dA1' }, data })
+    const tenant = (data: object) => pA.tenant.update({ where: { id: 'tP7dA' }, data })
+    negarPiloto = criarNegacaoPilotoMcp({ tenantId: 'tP7dA', carregarAdmin: carregadorAdminPilotoMcp(pB) })
+    try {
+      const a1 = await autorizar('aP7dA1'); const b1 = await autorizar('aP7dB1')
+      const iat = (await providerB.Grant.find(claims(a1).grant_id)).iat
+      assert.ok(Number.isInteger(iat) && Math.abs(iat - Date.now() / 1000) < 60, `iat do Grant persistido: ${iat}`)
+      assert.equal(await status(a1), 200)
+      assert.equal(await status(b1), 401, 'tenant fora do piloto')
+
+      const mudancas: Array<[string, () => Promise<unknown>, () => Promise<unknown>]> = [
+        ['rebaixado', () => admin({ role: 'VIEWER' }), () => admin({ role: 'ADMIN' })],
+        ['inativo', () => admin({ ativo: false }), () => admin({ ativo: true })],
+        ['senha temporária', () => admin({ senha_temporaria: true }), () => admin({ senha_temporaria: false })],
+        ['sem permissão', () => admin({ permissoes_personalizadas: true }), () => admin({ permissoes_personalizadas: false })],
+        ['trial vencido', () => tenant({ trial_fim: new Date(Date.now() - 60_000) }), () => tenant({ trial_fim: new Date(Date.now() + 86_400_000) })],
+      ]
+      for (const [nome, aplicar, desfazer] of mudancas) {
+        await aplicar()
+        assert.equal(await status(a1), 401, nome)
+        await desfazer()
+        assert.equal(await status(a1), 200, `${nome}: desfeito (bloqueio não é revogação)`)
+      }
+
+      await admin({ senha_alterada_em: new Date() }) // troca/reset
+      assert.equal(await status(a1), 401, 'token anterior à troca de senha')
+      await new Promise((ok) => setTimeout(ok, 1_100)) // iat tem precisão de segundos
+      const novo = await autorizar('aP7dA1')
+      assert.equal(await status(novo), 200)
+      assert.equal(await status(a1), 401, 'nova autorização não reativa o token antigo')
+
+      assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dA1' }, claims(novo).grant_id), 'revogado')
+      assert.equal(await status(novo), 401)
+    } finally {
+      negarPiloto = undefined
+      await admin({ role: 'ADMIN', ativo: true, senha_temporaria: false, permissoes_personalizadas: false, senha_alterada_em: null })
+      await tenant({ trial_fim: new Date(Date.now() + 86_400_000) })
+    }
   })
 
   // P07e — OPCIONAL (MCP_PILOTO_CLAUDE=1; binário em MCP_PILOTO_CLAUDE_BIN, padrão `claude`): Claude Code REAL (subprocesso)

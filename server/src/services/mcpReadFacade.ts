@@ -42,6 +42,8 @@ export interface AdminMcpAtual {
 
 export interface CampanhaMcpLinha {
   id: string
+  /** Só vem quando a consulta pede o nome (opt-in do piloto). Texto livre do time: pode conter PII digitada. */
+  nome_interno?: string
   status: CampanhaStatusMcp
   data_inicio: Date | null
   data_fim: Date | null
@@ -77,6 +79,7 @@ export interface McpReadRepository {
     status?: CampanhaStatusMcp
     take: number
     depoisDe?: { criadoEm: Date; id: string }
+    incluirNome?: true
   }): Promise<CampanhaMcpLinha[]>
   buscarCampanhaTenant(campaignId: string, tenantId: string): Promise<CampanhaMcpIndicadoresConfig | null>
   agregarIndicadoresCampanha(args: {
@@ -236,8 +239,9 @@ function assertNonNegativeInteger(value: number, label: string): number {
 
 export function criarMcpReadFacade(
   repository: McpReadRepository,
-  options: { cursorSecret: Uint8Array; now?: () => Date },
+  options: { cursorSecret: Uint8Array; now?: () => Date; incluirNomeCampanha?: boolean },
 ) {
+  const incluirNome = options.incluirNomeCampanha === true
   const clock = options.now ?? (() => new Date())
   const cursor = buildCursorCodec(options.cursorSecret, () => clock().getTime())
 
@@ -249,6 +253,9 @@ export function criarMcpReadFacade(
   }
 
   return Object.freeze({
+    /** Lido pelo adapter de tools para anunciar o schema correspondente. */
+    incluiNomeCampanha: incluirNome,
+
     async consultarConexao(contexto: ContextoMcpValidado) {
       assertContext(contexto)
       requireScope(contexto, 'userpulse:connection:read')
@@ -297,6 +304,7 @@ export function criarMcpReadFacade(
         ...(status ? { status: status as CampanhaStatusMcp } : {}),
         take: pageSize + 1,
         ...(depoisDe ? { depoisDe } : {}),
+        ...(incluirNome ? { incluirNome: true as const } : {}),
       })
       const hasMore = rows.length > pageSize
       const page = rows.slice(0, pageSize)
@@ -308,6 +316,7 @@ export function criarMcpReadFacade(
       return {
         items: page.map((row) => ({
           campaign_id: row.id,
+          ...(incluirNome ? { nome: row.nome_interno ?? '' } : {}),
           status: row.status,
           data_inicio: row.data_inicio?.toISOString() ?? null,
           data_fim: row.data_fim?.toISOString() ?? null,
