@@ -3,8 +3,9 @@ import bcrypt from 'bcryptjs'
 import { AdminRole, ModuloPainel, NivelAcessoModulo, Plano, Prisma, Tenant, TenantStatus } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { ADMIN_SESSION_COOKIE, SESSION_MAX_AGE, sessionCookieOptions, signSessionToken } from '../lib/auth'
-import { diasRestantesTolerancia, diasRestantesTrial, obterSituacaoComercialTenant, resolverDuracaoTrialDias, resolverPlanoTrial } from '../lib/tenantGuards'
+import { motivoBloqueioOperacionalTrial, motivoBloqueioOperacionalInadimplencia, diasRestantesTolerancia, diasRestantesTrial, obterSituacaoComercialTenant, resolverDuracaoTrialDias, resolverPlanoTrial } from '../lib/tenantGuards'
 import { nivelAcessoEfetivo, type PermissaoModuloLinha } from '../lib/permissoesModulo'
+import { notificacoesHabilitadas, tiposVisiveis } from '../lib/notificacoes'
 import { emailService } from '../lib/email/EmailService'
 import {
   REDEFINICAO_SENHA_VALIDADE_MINUTOS, calcularExpiracaoRedefinicaoSenha,
@@ -138,6 +139,11 @@ export function usuarioPublico(u: {
     precisa_trocar_senha: u.senha_temporaria,
     permissoes_personalizadas: u.permissoes_personalizadas,
     permissoes_efetivas,
+    // Sino de notificações (NOT-04): flag ON E ao menos um tipo visível pelo RBAC já calculado — sem query extra.
+    // Mesmo guard do router (requireAcessoOperacional): SUPER_ADMIN sempre passa; trial vencido/inadimplência expirada = false (evita 403).
+    notificacoes_habilitadas: notificacoesHabilitadas()
+      && (u.role === 'SUPER_ADMIN' || (!motivoBloqueioOperacionalTrial(u.tenant) && !motivoBloqueioOperacionalInadimplencia(u.tenant)))
+      && tiposVisiveis({ role: u.role, permissoes_personalizadas: u.permissoes_personalizadas, permissoes: u.permissoes }).length > 0,
     criado_em: u.criado_em,
     atualizado_em: u.atualizado_em,
     tenant: tenantPublico(u.tenant),
