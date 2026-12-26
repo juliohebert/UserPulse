@@ -13,6 +13,8 @@ Você é Claude, executor. Siga `AGENTS.md` como único núcleo autoritativo; se
 
 Confirme missão, critérios e limites; identifique revisão/worktree e trabalho local quando permitido, sem contornar bloqueios. Consulte `docs/README.md` e carregue apenas o guia/seção pertinente. Use grep para localizar símbolos e leia os trechos necessários de código/consumidores; não carregue o acervo ou propostas como regras atuais. Sem delegação ou ampliação de escopo não autorizada.
 
+Toda demanda começa com levantamento dirigido somente leitura: cumpra o checkpoint de `AGENTS.md` antes de implementar, com revisão do mentor, decisões relevantes do PO e autorização explícita do recorte.
+
 ## Execução e critérios de aceite
 
 - Entregue o menor diff; preserve trabalho alheio, contratos e fronteiras admin/widget externo/onboarding interno/MCP. Valide tenant, pai/filhas, backend RBAC, bloqueios comerciais e condições de flag antes de considerar o fluxo correto.
