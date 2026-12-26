@@ -1,4 +1,5 @@
 import { Request, Response } from 'express'
+import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { motivoBloqueioEscrita } from '../lib/tenantGuards'
 
@@ -61,9 +62,19 @@ export async function salvarDefault(req: Request, res: Response) {
       res.json({ sistema_id: null, sistema: null, cor_principal: null, logo_url: null })
       return
     }
+    const data = { cor_principal: payload.cor.valor, logo_url: payload.logo.valor }
+    const atualizar = (id: string) => prisma.aparenciaWidget.update({ where: { id }, data })
     const salvo = existente
-      ? await prisma.aparenciaWidget.update({ where: { id: existente.id }, data: { cor_principal: payload.cor.valor, logo_url: payload.logo.valor } })
-      : await prisma.aparenciaWidget.create({ data: { tenant_id: tenantId, sistema_id: null, sistema: null, cor_principal: payload.cor.valor, logo_url: payload.logo.valor } })
+      ? await atualizar(existente.id)
+      : await prisma.aparenciaWidget.create({ data: { tenant_id: tenantId, sistema_id: null, sistema: null, ...data } })
+        .catch(async (erro: unknown) => {
+          // Só a disputa do índice parcial do default (um por tenant, sistema_id nulo): outra requisição criou primeiro.
+          const alvo = erro instanceof Prisma.PrismaClientKnownRequestError && erro.code === 'P2002' ? erro.meta?.target : null
+          if (!Array.isArray(alvo) || alvo.length !== 1 || alvo[0] !== 'tenant_id') throw erro
+          const criado = await prisma.aparenciaWidget.findFirst({ where: { tenant_id: tenantId, sistema_id: null } })
+          if (!criado) throw erro
+          return atualizar(criado.id)
+        })
     res.json(salvo)
   } catch {
     res.status(500).json({ erro: 'Erro ao salvar aparência padrão do widget.' })
