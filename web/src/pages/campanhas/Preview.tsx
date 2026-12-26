@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/Button'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { gerarEmbed, gerarEmbedParts, getStatus, rotaEditarCampanha } from '../../utils/campanha'
 import { useAuth } from '../../hooks/useAuth'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { DestaqueElementoSimulacao, SeletorDestaqueSimulacao } from '../../components/campanhas/DestaqueElementoSimulacao'
 import { resolverConteudosPreview, corSistemaValida, corSistemaTranslucida, normalizarImagemUrl } from './campanhaForm.utils'
@@ -27,6 +28,7 @@ function maskPhone(raw: string): string {
 export function CampanhaPreview() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const { user } = useAuth()
   const [campanha, setCampanha] = useState<Campanha | null>(null)
   const [loading, setLoading] = useState(true)
@@ -279,7 +281,7 @@ export function CampanhaPreview() {
           </Button>
           <Button
             type="button"
-            onClick={() => navigate(rotaEditarCampanha(campanha))}
+            onClick={() => navigate(rotaEditarCampanha(campanha), retornoLista)}
           >
             Editar
           </Button>
@@ -831,7 +833,7 @@ export function CampanhaPreview() {
                     {podeEscrever && (
                       <>
                         {' '}
-                        <button type="button" onClick={() => navigate(rotaEditarCampanha(campanha))} className="text-primary font-semibold hover:underline">
+                        <button type="button" onClick={() => navigate(rotaEditarCampanha(campanha), retornoLista)} className="text-primary font-semibold hover:underline">
                           Editar campanha
                         </button>
                       </>

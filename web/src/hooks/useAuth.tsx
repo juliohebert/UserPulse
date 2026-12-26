@@ -3,6 +3,7 @@ import { encerrarRuntimeInterno, limparArmazenamentoInterno, ouvirSessaoInvalida
 import { get, post, setUnauthorizedHandler, setForbiddenHandler } from '../services/api'
 import type { AdminUser } from '../types'
 import { criarRefreshUnico } from '../utils/refreshUnico'
+import { escopoListas, memoriaListas } from '../utils/memoriaListas'
 
 interface AuthContextValue {
   user: AdminUser | null
@@ -32,6 +33,8 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AdminUser | null>(null)
   const [loading, setLoading] = useState(true)
+  // No render (idempotente), antes de qualquer tela filha ler: logout, troca de identidade ou de acesso descarta tudo.
+  memoriaListas.definirEscopo(escopoListas(user))
 
   useEffect(() => {
     // Qualquer 401 de rota admin (sessão expirou, cookie foi limpo em outra

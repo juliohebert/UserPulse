@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { Button } from '../../components/ui/Button'
 import { LoadingSpinner } from '../../components/ui/EmptyState'
 import { StatusBadge } from '../../components/ui/StatusBadge'
@@ -2512,6 +2513,7 @@ function PreviewCampanhaModal({ form, aparencia, onClose }: {
 export function CampanhaFormIndex() {
   const navigate = useNavigate()
   const location = useLocation()
+  const retornoLista = useRetornoLista()
   const { id } = useParams<{ id: string }>()
   const { user } = useAuth()
   // Ajuste pós-revisão (Fase 5) — esta página só exige CAMPANHAS.GERENCIAR
@@ -2937,7 +2939,7 @@ export function CampanhaFormIndex() {
     try {
       const payload = montarPayloadCampanha(form)
       const salva = id ? await put<Campanha>(`/campanhas/${id}`, payload) : await post<Campanha>('/campanhas', payload)
-      navigate(`/campanhas/${salva.id}/preview`)
+      navigate(`/campanhas/${salva.id}/preview`, retornoLista)
     } catch (err) {
       setErro(err instanceof Error ? err.message : (id ? 'Erro ao salvar campanha.' : 'Erro ao criar campanha.'))
     } finally {
@@ -2995,7 +2997,11 @@ export function CampanhaFormIndex() {
   function sairDoEditor(destino: string) {
     if (salvando) return
     if (possuiAlteracoes) setSaidaPendente(destino)
-    else navigate(destino)
+    else irPara(destino)
+  }
+
+  function irPara(destino: string) {
+    navigate(destino, destino === '/campanhas' ? retornoLista : undefined)
   }
 
   // Publicar (RASCUNHO -> ATIVA) e Reativar (INATIVA -> ATIVA) são a mesma
@@ -3287,7 +3293,7 @@ export function CampanhaFormIndex() {
           confirmLabel="Sair sem salvar"
           cancelLabel="Continuar editando"
           variant="danger"
-          onConfirm={() => navigate(saidaPendente)}
+          onConfirm={() => irPara(saidaPendente)}
           onCancel={() => setSaidaPendente(null)}
         />
       )}
