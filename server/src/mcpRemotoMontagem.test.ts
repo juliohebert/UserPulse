@@ -124,6 +124,24 @@ describe('ligada', () => {
     assert.equal(destino.searchParams.get('error'), 'invalid_request')
   })
 
+  test('interação sem sessão: navegação vai ao login com retorno montado no servidor; sem text/html segue JSON', async () => {
+    const p = await cliente()
+    const navegador = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }
+    const r = await p('/interaction/Abc_123-x?retorno=https://evil.example.com', { headers: navegador })
+    assert.equal(r.status, 303)
+    assert.equal(r.headers.location, '/login?retorno=%2Finteraction%2FAbc_123-x')
+    for (const rota of ['/interaction/%2F%2Fevil.example.com', `/interaction/${'a'.repeat(65)}`, '/interaction/a.b']) {
+      const invalida = await p(rota, { headers: navegador })
+      assert.equal(invalida.status, 401, rota)
+      assert.equal(invalida.headers.location, undefined, rota)
+      assert.equal(invalida.headers['x-frame-options'], 'DENY')
+      assert.match(String(invalida.headers['content-security-policy']), /default-src 'none'.*form-action 'self' http:\/\/localhost:8765$/)
+    }
+    const json = await p('/interaction/abc')
+    assert.equal(json.status, 401)
+    assert.deepEqual(JSON.parse(json.texto), { erro: 'Não autenticado.' })
+  })
+
   test('sem token, token malformado, chave alheia e audience errada → 401', async () => {
     const sem = await mcp()
     assert.equal(sem.status, 401)

@@ -123,6 +123,16 @@ describe('API de conexões', () => {
       assert.equal((await pedir('/conexoes')).status, 404)
     })
   })
+  test('instruções de conexão só para quem pode autorizar', () => {
+    const instrucoes = { url: REC, client_id: 'cli', porta: 8765, redirect_uri: 'http://localhost:8765/callback' }
+    const servico = criarServicoConexoesMcp({ armazenamento: {} as never, oidc: {} as never, tenantId: 'piloto', carregarAdmin: async () => null, instrucoes })
+    assert.deepEqual(servico.instrucoesPara(admin()), instrucoes)
+    for (const negado of [
+      { role: 'VIEWER' }, { role: 'SUPER_ADMIN' }, { senha_temporaria: true }, { ativo: false }, { tenant_id: 'outro' },
+      { tenant: { status: 'TRIAL', trial_fim: new Date(0), licenca_fim: null } as AdminPilotoMcp['tenant'] },
+      { permissoes_personalizadas: true, permissoes: [{ modulo: 'CAMPANHAS', nivel: 'NENHUM' }] },
+    ]) assert.equal(servico.instrucoesPara(admin(negado)), null, JSON.stringify(negado))
+  })
   test('DELETE exige Origin do próprio host', async () => {
     const m = montar()
     await comApi(m.servico, 'piloto', async (pedir, origem) => {

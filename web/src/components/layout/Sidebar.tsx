@@ -124,7 +124,9 @@ function RailAction({ item, active, onClick }: { item: ActionItem; active: boole
 export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = false, onCloseMobile }: Props) {
   const { user, logout } = useAuth()
   const location = useLocation()
-  const rotaConfiguracoes = location.pathname === '/configuracoes' || location.pathname.startsWith('/configuracoes/')
+  // Sem VISUALIZAR em CONFIGURACOES, /configuracoes/integracao/mcp não abre o submenu das demais configurações.
+  const rotaConfiguracoes = podeVisualizarModulo(user, 'CONFIGURACOES')
+    && (location.pathname === '/configuracoes' || location.pathname.startsWith('/configuracoes/'))
   const [submoduloAberto, setSubmoduloAberto] = useState<'configuracoes' | null>(rotaConfiguracoes ? 'configuracoes' : null)
   const [expandiuParaSubmodulo, setExpandiuParaSubmodulo] = useState(false)
   const emConfiguracoes = submoduloAberto === 'configuracoes'

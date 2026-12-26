@@ -23,6 +23,14 @@ export interface ConexaoMcp {
   revogavel: true
 }
 
+/** Dados públicos para configurar o cliente MCP. */
+export interface InstrucoesMcp {
+  url: string
+  client_id: string
+  porta: number
+  redirect_uri: string
+}
+
 export class CursorConexoesInvalidoError extends Error {
   constructor() { super('cursor inválido'); this.name = 'CursorConexoesInvalidoError' }
 }
@@ -42,10 +50,15 @@ export function criarServicoConexoesMcp(deps: {
   tenantId: string
   carregarAdmin: (adminUserId: string) => Promise<AdminPilotoMcp | null>
   agora?: () => number
+  instrucoes?: InstrucoesMcp
 }) {
   const agora = deps.agora ?? Date.now
   return {
     tenantPiloto: (tenantId: string) => tenantId === deps.tenantId,
+
+    /** Instruções de conexão só para quem pode autorizar; usa o admin já carregado pela sessão (sem consulta). */
+    instrucoesPara: (admin: Parameters<typeof adminElegivelMcp>[0]): InstrucoesMcp | null =>
+      (deps.instrucoes && adminElegivelMcp(admin, deps.tenantId) ? deps.instrucoes : null),
 
     async listar(adminId: string, opcoes: { limite?: number; cursor?: string } = {}) {
       const limite = opcoes.limite ?? LIMITE_PADRAO_CONEXOES

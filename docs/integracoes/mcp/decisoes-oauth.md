@@ -140,7 +140,16 @@ API same-origin em `/api/mcp` (cookie de sessão, sem CORS, `cache-control: no-s
 - `estado`: `ativa`; `bloqueada` (acesso atual não permite; volta se restaurado); `invalidada` (anterior à troca/reset de senha). Expiradas não são listadas.
 - Listar exige tenant piloto, sem exigir papel. Revogar exige só ser dono, sem bloqueio operacional. Usuário inativo não tem sessão e não revoga; com a flag desligada a API fica indisponível e os Grants não expirados voltam a valer se ela for religada nas 24 h.
 - Schema: migration `20261002120000_add_mcp_oidc_account_hash` (coluna nullable + índice; só Grant novo; sem backfill). HMAC com chave derivada da mestra em domínio próprio. **Aplicar antes de rodar qualquer código OIDC desta versão**, inclusive o modo local, pois o adapter grava a coluna.
-- Faltam na etapa C: tela, consentimento, retorno do login e como exibir as instruções de conexão (URL, client_id, porta).
+- A tela, o consentimento e o retorno do login ficaram para a etapa C (nota abaixo).
+
+### Nota REMOTO-01C (tela do painel, consentimento e retorno do login; flag desligada, não publicado, sem testes executados neste registro)
+
+- **Painel:** `/configuracoes/integracao/mcp`, para qualquer sessão autenticada com senha definitiva, fora do guard de `CONFIGURACOES` (quem foi rebaixado continua revogando) e sem abrir o submenu dessas configurações. Entradas em Integração e em Minha conta, visíveis só com o MCP disponível; cada uma consulta `disponibilidade` ao abrir a página, sem polling.
+- **Instruções:** `disponibilidade` passa a devolver `conexao: { url, client_id, porta, redirect_uri }` somente a quem pode autorizar (ADMIN ativo, tenant piloto, `CAMPANHAS:VISUALIZAR`, operacional, sem senha temporária). Só dados públicos; calculado com o admin da sessão, sem consultar Grants.
+- **Consentimento:** `GET /interaction/:uid` com `Accept: text/html` entrega tela renderizada no servidor, sem JavaScript; o formulário faz `POST` urlencoded para `/interaction/:uid/confirm`, com as mesmas checagens do contrato JSON (Origin, CSRF, sessão, uid, decisão única). Fica no servidor porque o cookie da interação só vale nesse caminho, reservado. O modo local e o JSON não mudam.
+- **Login:** sem sessão, o servidor redireciona para `/login?retorno=/interaction/<uid>`, montado a partir do uid validado; a SPA aceita somente esse formato exato e navega por completo. Com senha temporária o retorno é descartado: trocar a senha e reiniciar a conexão no cliente.
+- A CSP da tela libera `form-action` para a própria origem e a origem do callback configurado (o navegador a aplica também aos redirecionamentos do envio).
+- Pendências: navegador real (CSP, cookies, retorno e layout responsivo não exercitados), premissa do proxy, CLI real (descoberta, client_id, porta, caminho do callback, scopes, `resource`), limpeza de artefatos e rotação de chaves. Respostas 429/503 anteriores à interação continuam em JSON.
 
 ## 7. Critérios por modo (não declaração de homologação remota)
 

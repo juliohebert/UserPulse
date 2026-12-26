@@ -32,7 +32,9 @@ export function criarRouterMcpConexoes(servico: Promise<ServicoConexoesMcp | nul
 
   router.get('/disponibilidade', async (req, res) => {
     const s = await servico
-    res.json({ disponivel: Boolean(s && s.tenantPiloto(req.adminUser!.tenant_id)) })
+    const disponivel = Boolean(s && s.tenantPiloto(req.adminUser!.tenant_id))
+    const conexao = disponivel ? s!.instrucoesPara(req.adminUser as Parameters<ServicoConexoesMcp['instrucoesPara']>[0]) : null
+    res.json(conexao ? { disponivel, conexao } : { disponivel })
   })
 
   router.get('/conexoes', comServico(async (s, req, res) => {

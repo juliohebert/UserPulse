@@ -116,10 +116,13 @@ async function criarRouterMcpRemoto(cfg: ConfigMcpProprio) {
     permitirOrigemHttps: true,
     csrfKey: cfg.csrfKey,
     elegivel: (admin) => admin.tenant_id === cfg.tenantId,
+    telaHtml: { nomeCliente: conexoesMod.NOME_CLIENTE_MCP, origemRetorno: new URL(cfg.redirectUri).origin },
   }))
   router.use((_req, res) => { res.status(404).json({ erro: 'nao_encontrado' }) })
   const conexoes = conexoesMod.criarServicoConexoesMcp({
     armazenamento, oidc, tenantId: cfg.tenantId, carregarAdmin: piloto.carregadorAdminPilotoMcp(prisma),
+    // Só valores públicos do cliente nativo; nunca chaves ou segredos.
+    instrucoes: { url: cfg.recurso, client_id: cfg.clientId, porta: Number(new URL(cfg.redirectUri).port), redirect_uri: cfg.redirectUri },
   })
   return { router, conexoes }
 }

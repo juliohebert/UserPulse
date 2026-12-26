@@ -7,11 +7,12 @@ import { requireAdminAuth } from '../middleware/requireAdminAuth'
 import { requireAcessoModulo } from '../middleware/requireAcessoModulo'
 import { ArtefatoOidcIndisponivelError } from '../services/mcpOidcPrismaAdapter'
 import { ESCOPOS_MCP_LEITURA } from '../services/mcpOidcProviderLocal'
+import { caminhoLoginComRetorno, enviarPagina, paginaConsentimento, paginaErroInteracao } from './mcpOidcInteracaoHtml'
 
 /**
  * MCP-P07c — rotas de INTERAÇÃO do provider OIDC (login = sessão UserPulse existente + consentimento explícito).
- * NÃO é importado por index.ts nem montado em runtime: só harness/teste local chama `criarRouterInteracaoOidc`.
- * Sem UI: GET devolve JSON para uma tela futura; POST confirma ou nega. Admin, tenant e sub vêm SEMPRE de
+ * Montado só pela composição remota (flag) e por harness/teste. GET devolve JSON ou, com `telaHtml` e navegação de
+ * browser, a tela de consentimento; POST confirma ou nega. Admin, tenant e sub vêm SEMPRE de
  * `req.adminUser` (requireAdminAuth real: cookie assinado + banco), nunca do corpo.
  */
 
@@ -25,6 +26,11 @@ export interface DepsInteracaoOidc {
   elegivel?: (admin: NonNullable<Request['adminUser']>) => boolean
   /** Chave de CSRF de 32 bytes, independente da sessão e das chaves do provider. */
   csrfKey: Uint8Array
+  /**
+   * Opt-in do modo remoto: navegação de browser (Accept text/html) recebe telas e formulário. Sem ele, ou sem esse
+   * Accept, vale o contrato JSON.
+   */
+  telaHtml?: { nomeCliente: string; origemRetorno: string }
   /** Opcional (harness/teste): só etapa + nome/mensagem do erro capturado; nunca cookie, token ou corpo. */
   diagnostico?: (d: { etapa: string; error: string; error_description?: string }) => void
 }
@@ -81,7 +87,26 @@ export function criarRouterInteracaoOidc(deps: DepsInteracaoOidc): Router {
     next()
   }
 
-  router.use('/interaction', cookieParser(), requireAdminAuth, requireAcessoOperacional, exigirAdminElegivel, exigirElegibilidadeExtra, requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'))
+  const querHtml = (req: Request) => Boolean(deps.telaHtml) && /\btext\/html\b/.test(req.headers.accept ?? '')
+  const formulario = express.urlencoded({ extended: false, limit: '2kb', parameterLimit: 4 })
+  const lerFormulario = (req: Request, res: Response, next: NextFunction) => (deps.telaHtml ? formulario(req, res, next) : next())
+
+  // Navegação de browser: toda resposta de erro (inclusive dos middlewares de auth/acesso) vira tela; sem sessão,
+  // leva ao login existente com retorno montado AQUI a partir do uid (nunca de entrada do cliente).
+  router.use('/interaction', (req: Request, res: Response, next: NextFunction) => {
+    if (!querHtml(req)) return next()
+    const uid = /^\/([^/]+)(\/confirm)?$/.exec(req.path)?.[1] ?? ''
+    const json = res.json.bind(res)
+    res.json = ((corpo?: { erro?: unknown }) => {
+      if (res.statusCode < 400) return json(corpo)
+      const login = res.statusCode === 401 ? caminhoLoginComRetorno(uid) : null
+      if (login) { res.redirect(303, login); return res }
+      return enviarPagina(res, res.statusCode, paginaErroInteracao(res.statusCode, corpo?.erro), deps.telaHtml!.origemRetorno)
+    }) as Response['json']
+    next()
+  })
+
+  router.use('/interaction', cookieParser(), requireAdminAuth,requireAcessoOperacional, exigirAdminElegivel, exigirElegibilidadeExtra, requireAcessoModulo('CAMPANHAS', 'VISUALIZAR'))
 
   router.get('/interaction/:uid', async (req: Request, res: Response) => {
     try {
@@ -108,20 +133,33 @@ export function criarRouterInteracaoOidc(deps: DepsInteracaoOidc): Router {
       const sessaoCookie = String(req.cookies?.[ADMIN_SESSION_COOKIE] ?? '')
       if (detalhes.session?.accountId !== admin.id || !sessaoConfere(detalhes, admin.id, sessaoCookie)) { res.status(403).json({ erro: 'sessao_divergente' }); return }
       res.setHeader('cache-control', 'no-store')
+      const escopos = String(detalhes.params.scope ?? '').split(' ').filter(Boolean)
+      const csrf = csrfDe(detalhes.uid, admin.id, sessaoCookie)
+      if (querHtml(req)) {
+        enviarPagina(res, 200, paginaConsentimento({
+          uid: detalhes.uid, csrf, clientId: String(detalhes.params.client_id), nomeCliente: deps.telaHtml!.nomeCliente,
+          escopos, nome: admin.nome, email: admin.email,
+        }), deps.telaHtml!.origemRetorno)
+        return
+      }
       res.json({
         uid: detalhes.uid, client_id: detalhes.params.client_id,
-        escopos_solicitados: String(detalhes.params.scope ?? '').split(' ').filter(Boolean),
+        escopos_solicitados: escopos,
         recursos_pendentes: Object.keys(detalhes.prompt.details?.missingResourceScopes ?? {}),
-        csrf: csrfDe(detalhes.uid, admin.id, sessaoCookie),
+        csrf,
       })
     } catch (e) { diag('interacao_get', e); res.status(400).json({ erro: 'interacao_invalida' }) }
   })
 
-  router.post('/interaction/:uid/confirm', express.json({ limit: '2kb' }), async (req: Request, res: Response) => {
+  router.post('/interaction/:uid/confirm', express.json({ limit: '2kb' }), lerFormulario, async (req: Request, res: Response) => {
     try {
       const admin = req.adminUser!
       if (req.get('origin') !== origemEsperada) { res.status(403).json({ erro: 'origem_invalida' }); return }
-      const corpo = (req.body ?? {}) as { consentimento?: unknown; csrf?: unknown }
+      const corpo = { ...(req.body ?? {}) } as { consentimento?: unknown; csrf?: unknown }
+      // O formulário só envia texto: apenas 'sim'/'nao' viram decisão. No JSON o booleano continua obrigatório.
+      if (deps.telaHtml && req.is('application/x-www-form-urlencoded')) {
+        corpo.consentimento = corpo.consentimento === 'sim' ? true : corpo.consentimento === 'nao' ? false : undefined
+      }
       if (typeof corpo.csrf !== 'string' || corpo.csrf.length === 0) { res.status(403).json({ erro: 'csrf_invalido' }); return }
       if (typeof corpo.consentimento !== 'boolean') { res.status(400).json({ erro: 'consentimento_requerido' }); return }
       const detalhes = await provider.interactionDetails(req, res)

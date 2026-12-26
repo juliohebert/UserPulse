@@ -68,10 +68,10 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
     const r = await fetch(alvo, { redirect: 'manual', ...init, headers: { ...(init.headers ?? {}), cookie: jar.header() } })
     jar.absorver(r); return r
   }
-  async function percorrer(jar: Jar, inicio: string) {
+  async function percorrer(jar: Jar, inicio: string, headers: Record<string, string> = {}) {
     let atual = inicio
     for (let i = 0; i < 12; i++) {
-      const r = await req(jar, atual)
+      const r = await req(jar, atual, { headers })
       if (r.status >= 300 && r.status < 400) {
         const loc = new URL(r.headers.get('location')!, atual).href
         if (loc.startsWith(REDIRECT)) return { redirect: new URL(loc), resposta: undefined as Response | undefined }
@@ -156,7 +156,8 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
     })
     providerA = await montar(pA); providerB = await montar(pB)
     app.use('/oidc', providerA.callback())
-    app.use(criarRouterInteracaoOidc({ provider: providerA, origemEsperada: ORIGEM, csrfKey: randomBytes(32), diagnostico: (d) => { diags.push(d) } }))
+    // telaHtml só atua com Accept text/html: os demais casos seguem exercitando o contrato JSON.
+    app.use(criarRouterInteracaoOidc({ provider: providerA, origemEsperada: ORIGEM, csrfKey: randomBytes(32), telaHtml: { nomeCliente: 'Claude Code', origemRetorno: ORIGEM }, diagnostico: (d) => { diags.push(d) } }))
 
     cfgA = { provider: providerA, issuer: ISSUER, recurso: RECURSO, clientId: CLIENT }
     // A "réplica" B atende o MCP; o wrapper só permite simular falha do store (sem tocar na lógica real).
@@ -350,6 +351,58 @@ describe('MCP-P07d: grant vivo + revogação imediata do OAuth próprio', { skip
     // revoga o grant do dono e prova, por HTTP direto (sem nova chamada Claude), que o MESMO token não vale mais
     assert.equal(await revogarGrantOidcProprio(cfgA, { adminId: 'aP7dA1' }, claims(token).grant_id), 'revogado')
     assert.equal((await chamar(token, 'listar_campanhas')).status, 401)
+  })
+
+  test('REMOTO-01C: tela + formulário emitem code; negar, origem/CSRF/valor inválidos, repetição, troca de sessão e senha temporária não criam grant', async () => {
+    const HTML = { accept: 'text/html' }
+    const abrir = async (adminId = 'aP7dA1') => {
+      const jar = novoJar(adminId); const pk = pkce()
+      const r = await percorrer(jar, urlAuth(pk.c), HTML)
+      assert.equal(r.resposta?.status, 200)
+      assert.match(r.resposta!.headers.get('content-type')!, /text\/html/)
+      const html = await r.resposta!.text()
+      return { jar, pk, html, csrf: /name="csrf" value="([a-f0-9]{64})"/.exec(html)![1], acao: `${ORIGEM}${/action="([^"]+)"/.exec(html)![1]}` }
+    }
+    const enviar = (t: { jar: Jar; acao: string }, campos: Record<string, string>, origem: string | null = ORIGEM) => req(t.jar, t.acao, {
+      method: 'POST', body: new URLSearchParams(campos).toString(),
+      headers: { ...HTML, 'content-type': 'application/x-www-form-urlencoded', ...(origem ? { origin: origem } : {}) },
+    })
+    const seguir = async (t: { jar: Jar }, r: Response) => {
+      assert.equal(r.status, 303)
+      return (await percorrer(t.jar, new URL(r.headers.get('location')!, ORIGEM).href, HTML)).redirect!
+    }
+
+    const antes = await grants()
+    const tela = await abrir()
+    assert.match(tela.html, /pode conter dados pessoais/)
+    assert.equal((await enviar(tela, { csrf: tela.csrf, consentimento: 'sim' }, 'https://evil.example.com')).status, 403)
+    assert.equal((await enviar(tela, { csrf: tela.csrf, consentimento: 'sim' }, null)).status, 403)
+    assert.equal((await enviar(tela, { csrf: '0'.repeat(64), consentimento: 'sim' })).status, 403)
+    assert.equal((await enviar(tela, { csrf: tela.csrf, consentimento: 'true' })).status, 400)
+    const negado = await enviar(tela, { csrf: tela.csrf, consentimento: 'nao' })
+    assert.equal((await enviar(tela, { csrf: tela.csrf, consentimento: 'sim' })).status, 409)
+    assert.equal((await seguir(tela, negado)).searchParams.get('error'), 'access_denied')
+    assert.equal(await grants(), antes)
+
+    const trocada = await abrir()
+    trocada.jar.m.set('up_admin_session', cookieDe('aP7dA2'))
+    const recusa = await enviar(trocada, { csrf: trocada.csrf, consentimento: 'sim' })
+    assert.equal(recusa.status, 403); assert.match(await recusa.text(), /A sessão mudou/)
+
+    await pA.adminUser.update({ where: { id: 'aP7dA1' }, data: { senha_temporaria: true } })
+    try {
+      const r = await percorrer(novoJar('aP7dA1'), urlAuth(pkce().c), HTML)
+      assert.equal(r.resposta?.status, 403); assert.equal(r.redirect, undefined)
+    } finally { await pA.adminUser.update({ where: { id: 'aP7dA1' }, data: { senha_temporaria: false } }) }
+    assert.equal(await grants(), antes)
+
+    // Escopo ou redirect extras no formulário são ignorados: vale o pedido original e o callback registrado.
+    const ok = await abrir()
+    const destino = await seguir(ok, await enviar(ok, { csrf: ok.csrf, consentimento: 'sim', scope: 'userpulse:campaigns:write', redirect_uri: 'https://evil.example.com/cb' }))
+    assert.ok(destino.href.startsWith(REDIRECT))
+    const t = await fetch(`${ISSUER}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: destino.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: ok.pk.v, client_id: CLIENT }) })
+    assert.equal(t.status, 200)
+    assert.deepEqual(claims(((await t.json()) as any).access_token).scope.split(' ').sort(), [...ESC].sort())
   })
 
   test('falha do store de grant → 503 (fail-closed, sem dados); volta ao normal quando o store volta', async () => {

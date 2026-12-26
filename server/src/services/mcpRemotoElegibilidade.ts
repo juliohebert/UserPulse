@@ -32,7 +32,7 @@ export function carregadorAdminPilotoMcp(db: Pick<PrismaClient, 'adminUser'>) {
   })
 }
 
-export function adminElegivelMcp(admin: AdminPilotoMcp | null, tenantPiloto: string): boolean {
+export function adminElegivelMcp(admin: Omit<AdminPilotoMcp, 'senha_alterada_em'> | null,tenantPiloto: string): boolean {
   if (!admin || !tenantPiloto || admin.tenant_id !== tenantPiloto) return false
   if (!admin.ativo || admin.role !== 'ADMIN' || admin.senha_temporaria) return false
   if (motivoBloqueioOperacionalTrial(admin.tenant) || motivoBloqueioOperacionalInadimplencia(admin.tenant)) return false

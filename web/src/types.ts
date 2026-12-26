@@ -943,6 +943,25 @@ export interface AdminUser {
   notificacoes_habilitadas?: boolean
 }
 
+// MCP remoto (ver server/src/routes/mcpConexoes.ts). `conexao` só vem para quem pode autorizar; são dados públicos.
+export interface McpDisponibilidade {
+  disponivel: boolean
+  conexao?: { url: string; client_id: string; porta: number; redirect_uri: string }
+}
+export interface McpConexao {
+  id: string
+  cliente: string
+  escopos: string[]
+  criada_em: string
+  expira_em: string
+  estado: 'ativa' | 'bloqueada' | 'invalidada'
+  revogavel: true
+}
+export interface McpConexoesPagina {
+  itens: McpConexao[]
+  proximo_cursor: string | null
+}
+
 export type TipoNotificacao = 'CAMPANHA_A_VENCER' | 'FEEDBACK_DETRATOR_RESUMO'
 export interface NotificacaoItem {
   id: string
