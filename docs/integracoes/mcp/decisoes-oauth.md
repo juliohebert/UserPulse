@@ -151,6 +151,23 @@ API same-origin em `/api/mcp` (cookie de sessão, sem CORS, `cache-control: no-s
 - A CSP da tela libera `form-action` para a própria origem e a origem do callback configurado (o navegador a aplica também aos redirecionamentos do envio).
 - Pendências: navegador real (CSP, cookies, retorno e layout responsivo não exercitados), premissa do proxy, CLI real (descoberta, client_id, porta, caminho do callback, scopes, `resource`), limpeza de artefatos e rotação de chaves. Respostas 429/503 anteriores à interação continuam em JSON.
 
+### Nota REMOTO-01D (QA opt-in com o CLI real, **HTTP loopback**)
+
+**Execução informada pelo mentor (Claude Code 2.1.356):** `login --no-browser` com saída 0; PKCE S256, `client_id`, `state`, `resource` e redirect `http://localhost:PORTA/callback` exatos; o CLI pediu os 3 escopos **mais `offline_access`**; consentimento e troca do `code` sem segredo (HTTP 200). `mcp get` fez `server/discover` e `tools/list` autenticados (200), sem `initialize`. A primeira rodada parou na asserção que exigia `initialize`. Após ajustar o harness, a segunda execução passou (1/1): negociação `server/discover`, `tools/list` real, JWT com exatamente os três escopos de leitura, nenhum `RefreshToken`, isolamento e revogação imediata do mesmo token; a CLI recebeu 401 após revogação.
+
+Isso vale para o cliente em HTTP loopback com o provider local. **Não é prova do HTTPS no Render.**
+
+`server/src/mcp/mcpOidcCli.pgitest.test.ts`, fora do `npm test`. O Claude Code real faz `mcp add` (`--client-id`, `--callback-port`) e `mcp login --no-browser`; o harness só faz o papel do navegador (sessão UserPulse sintética e formulário com CSRF). HOME, configuração e cwd temporários; sem chamada de modelo; banco descartável (o mesmo do P07d; não rodar os dois ao mesmo tempo).
+
+```
+cd server
+MCP_QA_CLI=1 REF009_PG_URL='postgresql://USUARIO:SENHA@127.0.0.1:PORTA/mcp_p07d_descartavel' npx tsx --test src/mcp/mcpOidcCli.pgitest.test.ts
+```
+
+- Se passar, prova: URL gerada pelo cliente com PKCE S256 e redirect `http://localhost:PORTA/callback` exato, troca do code sem segredo, negociação (`server/discover` ou `initialize`) e `tools/list` autenticados pelo cliente, JWT só com os 3 escopos de leitura, nenhum `RefreshToken` no banco e revogação.
+- Os nomes e anotações das 3 tools e a identidade são conferidos pelo harness **com o token que o CLI obteve**. Listagem vista pelo usuário: `/mcp` numa sessão interativa (manual).
+- Não prova TLS, proxy, `mcpRemotoMontagem`, TTL de 1 h nem reconexão. Isso fica para prova manual após ativação controlada no Render: `mcp add` com URL, client_id e porta da tela; `mcp login`; `/mcp` lista as 3 tools; revogar na tela e confirmar a perda de acesso; `mcp logout` e `mcp remove`.
+
 ## 7. Critérios por modo (não declaração de homologação remota)
 
 - Token com `typ`, `iss`, `aud`, `exp`/`nbf`/`iat`, `client_id` ou `scope` inválidos → 401/403 (já coberto; manter).
