@@ -7,6 +7,7 @@ import { Pagination } from '../../components/ui/Pagination'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
@@ -873,41 +874,52 @@ function TourActions({
   const btnCls = `${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high transition-colors`
   return (
     <>
-      <button onClick={() => navigate(`/tours/${tour.id}/preview`)} title="Preview" aria-label={`Abrir preview de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
-        <span className="material-symbols-outlined text-[18px]">visibility</span>
-      </button>
-      <button onClick={() => navigate(`/tours/${tour.id}/dashboard`)} title="Ver dashboard" aria-label={`Abrir dashboard de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
-        <span className="material-symbols-outlined text-[18px]">query_stats</span>
-      </button>
-      {podeEscrever && (
-        <button onClick={() => navigate(`/tours/${tour.id}/editar`)} title="Editar" aria-label={`Editar ${tour.titulo}`} className={btnCls}>
-          <span className="material-symbols-outlined text-[18px]">edit</span>
+      <Tooltip label="Preview">
+        <button onClick={() => navigate(`/tours/${tour.id}/preview`)} aria-label={`Abrir preview de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
+          <span className="material-symbols-outlined text-[18px]">visibility</span>
         </button>
+      </Tooltip>
+      <Tooltip label="Ver dashboard">
+        <button onClick={() => navigate(`/tours/${tour.id}/dashboard`)} aria-label={`Abrir dashboard de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
+          <span className="material-symbols-outlined text-[18px]">query_stats</span>
+        </button>
+      </Tooltip>
+      {podeEscrever && (
+        <Tooltip label="Editar">
+          <button onClick={() => navigate(`/tours/${tour.id}/editar`)} aria-label={`Editar ${tour.titulo}`} className={btnCls}>
+            <span className="material-symbols-outlined text-[18px]">edit</span>
+          </button>
+        </Tooltip>
       )}
       {podeEscrever && (
-        <button onClick={() => onDuplicar(tour)} disabled={duplicandoId === tour.id} title="Duplicar" aria-label={`Duplicar ${tour.titulo}`} className={`${btnCls} disabled:opacity-40`}>
-          <span className={`material-symbols-outlined text-[18px] ${duplicandoId === tour.id ? 'animate-spin' : ''}`}>
-            {duplicandoId === tour.id ? 'progress_activity' : 'content_copy'}
+        <Tooltip label="Duplicar">
+          <button onClick={() => onDuplicar(tour)} disabled={duplicandoId === tour.id} aria-label={`Duplicar ${tour.titulo}`} className={`${btnCls} disabled:opacity-40`}>
+            <span className={`material-symbols-outlined text-[18px] ${duplicandoId === tour.id ? 'animate-spin' : ''}`}>
+              {duplicandoId === tour.id ? 'progress_activity' : 'content_copy'}
+            </span>
+          </button>
+        </Tooltip>
+      )}
+      <Tooltip label="Exportar JSON">
+        <button onClick={() => onExportar(tour)} disabled={exportandoId === tour.id} aria-label={`Exportar JSON de ${tour.titulo}`} className={`${btnCls} disabled:opacity-40`}>
+          <span className={`material-symbols-outlined text-[18px] ${exportandoId === tour.id ? 'animate-spin' : ''}`}>
+            {exportandoId === tour.id ? 'progress_activity' : 'download'}
           </span>
         </button>
-      )}
-      <button onClick={() => onExportar(tour)} disabled={exportandoId === tour.id} title="Exportar JSON" aria-label={`Exportar JSON de ${tour.titulo}`} className={`${btnCls} disabled:opacity-40`}>
-        <span className={`material-symbols-outlined text-[18px] ${exportandoId === tour.id ? 'animate-spin' : ''}`}>
-          {exportandoId === tour.id ? 'progress_activity' : 'download'}
-        </span>
-      </button>
+      </Tooltip>
       {podeExcluir && (
-        <button
-          onClick={() => onRemover(tour)}
-          disabled={removendoId === tour.id || consultandoImpactoId === tour.id}
-          title="Remover"
-          aria-label={`Remover ${tour.titulo}`}
-          className={`${btnPad} inline-flex items-center justify-center rounded-full text-error hover:bg-error-container transition-colors disabled:opacity-40`}
-        >
-          <span className={`material-symbols-outlined text-[18px] ${removendoId === tour.id || consultandoImpactoId === tour.id ? 'animate-spin' : ''}`}>
-            {removendoId === tour.id || consultandoImpactoId === tour.id ? 'progress_activity' : 'delete'}
-          </span>
-        </button>
+        <Tooltip label="Remover">
+          <button
+            onClick={() => onRemover(tour)}
+            disabled={removendoId === tour.id || consultandoImpactoId === tour.id}
+            aria-label={`Remover ${tour.titulo}`}
+            className={`${btnPad} inline-flex items-center justify-center rounded-full text-error hover:bg-error-container transition-colors disabled:opacity-40`}
+          >
+            <span className={`material-symbols-outlined text-[18px] ${removendoId === tour.id || consultandoImpactoId === tour.id ? 'animate-spin' : ''}`}>
+              {removendoId === tour.id || consultandoImpactoId === tour.id ? 'progress_activity' : 'delete'}
+            </span>
+          </button>
+        </Tooltip>
       )}
     </>
   )

@@ -46,6 +46,19 @@ Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwin
 
 `Layout`, `Sidebar` e `Topbar` implementam menu móvel, overlay e breakpoints; isso não comprova funcionamento de todos os formulários, modais, tabelas e widgets. Em mudança de UX, verificar viewport estreito/amplo, estados loading/erro/vazio, teclado/foco e ausência de overflow; registrar prova de browser quando pertinente e autorizada, ou a lacuna sem declarar “responsivo” só por classes CSS.
 
+### Tooltip (UX-01)
+
+Usar `web/src/components/ui/Tooltip.tsx` (ou `TooltipIconButton`, que delega a ele) em ações só com ícone e ajuda explicativa; texto visível não precisa de tooltip. Não combinar com `title` nativo; o nome acessível continua no `aria-label` contextual do filho.
+
+- Portal no `body`, acima ou abaixo do gatilho, contido na viewport; listeners só enquanto aberto.
+- Abre por hover e foco de teclado; fecha por Esc, blur, scroll, resize, clique ou toque fora, sem interceptar eventos.
+- Toque em ação executa no primeiro tap, sem abrir o tooltip. `toggleOnClick` é só para ajuda sem ação (abre/fecha por toque e liga `aria-describedby`).
+- Filho único e elemento DOM. Em filho desabilitado, a dica depende do hover no wrapper (sem foco nem toque). `className` substitui o layout do wrapper quando o filho tem visibilidade responsiva.
+
+Aplicado em: cabeçalho (menu móvel, sino, ajuda, marcar como lida), ações de linha de Campanhas, Jornadas e Tours, indicador de prioridade e consumidores de `TooltipIconButton`.
+
+Pendências: `title` nativos em admin, dashboards, sidebar, formulários e demais telas; `subTooltip` do dashboard de campanha; indicador de prioridade não é focável por teclado nem abre por toque.
+
 Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação por identidade. Não duplicar contratos: [widget interno](../funcionalidades/widget.md#onboarding-interno-do-painel), [notificações](../funcionalidades/inventario.md#notificações-do-painel). Implementado não implica flag ativa.
 
 ## Referências

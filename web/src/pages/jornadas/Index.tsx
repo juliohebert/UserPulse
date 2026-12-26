@@ -8,6 +8,7 @@ import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/Empt
 import { Button } from '../../components/ui/Button'
 import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
@@ -656,39 +657,48 @@ function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, testando
   return (
     <>
       {/* F05: resultados ficam visíveis a qualquer papel com JORNADAS:VISUALIZAR (a própria listagem já exige). */}
-      <button onClick={() => navigate(`/jornadas/${jornada.id}/resultados`)} title="Ver resultados" aria-label={`Ver resultados de ${jornada.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
-        <span className="material-symbols-outlined text-[18px]">query_stats</span>
-      </button>
-      {/* E03: mesma permissão do preview-token no backend (JORNADAS:VISUALIZAR) — a listagem já a exige. */}
-      <button onClick={() => onTestar(jornada)} disabled={testandoId !== null} title="Testar na aplicação" aria-label={`Testar ${jornada.titulo} na aplicação`} className={`${btnCls} disabled:opacity-40`}>
-        <span className={`material-symbols-outlined text-[18px] ${testandoId === jornada.id ? 'animate-spin' : ''}`}>
-          {testandoId === jornada.id ? 'progress_activity' : 'visibility'}
-        </span>
-      </button>
-      {podeEscrever && (
-        <button onClick={() => navigate(`/jornadas/${jornada.id}/editar`)} title="Editar" aria-label={`Editar ${jornada.titulo}`} className={btnCls}>
-          <span className="material-symbols-outlined text-[18px]">edit</span>
+      <Tooltip label="Ver resultados">
+        <button onClick={() => navigate(`/jornadas/${jornada.id}/resultados`)} aria-label={`Ver resultados de ${jornada.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
+          <span className="material-symbols-outlined text-[18px]">query_stats</span>
         </button>
-      )}
-      {podeEscrever && (
-        <button onClick={() => onDuplicar(jornada)} disabled={duplicandoId !== null} title="Duplicar" aria-label={`Duplicar ${jornada.titulo}`} className={`${btnCls} disabled:opacity-40`}>
-          <span className={`material-symbols-outlined text-[18px] ${duplicandoId === jornada.id ? 'animate-spin' : ''}`}>
-            {duplicandoId === jornada.id ? 'progress_activity' : 'content_copy'}
+      </Tooltip>
+      {/* E03: mesma permissão do preview-token no backend (JORNADAS:VISUALIZAR) — a listagem já a exige. */}
+      <Tooltip label="Testar na aplicação">
+        <button onClick={() => onTestar(jornada)} disabled={testandoId !== null} aria-label={`Testar ${jornada.titulo} na aplicação`} className={`${btnCls} disabled:opacity-40`}>
+          <span className={`material-symbols-outlined text-[18px] ${testandoId === jornada.id ? 'animate-spin' : ''}`}>
+            {testandoId === jornada.id ? 'progress_activity' : 'visibility'}
           </span>
         </button>
+      </Tooltip>
+      {podeEscrever && (
+        <Tooltip label="Editar">
+          <button onClick={() => navigate(`/jornadas/${jornada.id}/editar`)} aria-label={`Editar ${jornada.titulo}`} className={btnCls}>
+            <span className="material-symbols-outlined text-[18px]">edit</span>
+          </button>
+        </Tooltip>
+      )}
+      {podeEscrever && (
+        <Tooltip label="Duplicar">
+          <button onClick={() => onDuplicar(jornada)} disabled={duplicandoId !== null} aria-label={`Duplicar ${jornada.titulo}`} className={`${btnCls} disabled:opacity-40`}>
+            <span className={`material-symbols-outlined text-[18px] ${duplicandoId === jornada.id ? 'animate-spin' : ''}`}>
+              {duplicandoId === jornada.id ? 'progress_activity' : 'content_copy'}
+            </span>
+          </button>
+        </Tooltip>
       )}
       {podeExcluir && (
-        <button
-          onClick={() => onExcluir(jornada)}
-          disabled={excluindoId === jornada.id}
-          title="Remover"
-          aria-label={`Remover ${jornada.titulo}`}
-          className={`${btnPad} rounded-full text-error hover:bg-error-container transition-colors disabled:opacity-40`}
-        >
-          <span className={`material-symbols-outlined text-[18px] ${excluindoId === jornada.id ? 'animate-spin' : ''}`}>
-            {excluindoId === jornada.id ? 'progress_activity' : 'delete'}
-          </span>
-        </button>
+        <Tooltip label="Remover">
+          <button
+            onClick={() => onExcluir(jornada)}
+            disabled={excluindoId === jornada.id}
+            aria-label={`Remover ${jornada.titulo}`}
+            className={`${btnPad} rounded-full text-error hover:bg-error-container transition-colors disabled:opacity-40`}
+          >
+            <span className={`material-symbols-outlined text-[18px] ${excluindoId === jornada.id ? 'animate-spin' : ''}`}>
+              {excluindoId === jornada.id ? 'progress_activity' : 'delete'}
+            </span>
+          </button>
+        </Tooltip>
       )}
     </>
   )
