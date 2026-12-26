@@ -241,6 +241,7 @@ model Tenant {
   reguasFeedback    ReguaFeedbackRegra[]
   conteudosAjuda    ConteudoAjuda[]
   reguaEntregas     ReguaFeedbackEntrega[]
+  notificacoes      Notificacao[]
   trialEmailAlertas TrialEmailAlerta[]
   convites          ConviteUsuario[]
 
@@ -421,8 +422,15 @@ model AdminUser {
   // nunca um "OR" com o padrão da role). SUPER_ADMIN ignora esta flag
   // sempre (permanece irrestrito, ver permissoesModulo.ts).
   permissoes_personalizadas Boolean   @default(false)
+  // Corte "marcar todas como lidas" (NOT-02): notificações com criado_em <= corte
+  // contam como lidas para este usuário; posteriores continuam não lidas.
+  // Só avança (monotônico). null = nunca marcou (vale a criação do usuário).
+  notificacoes_lidas_ate    DateTime?
+  // Preferências próprias por tipo ({ TIPO: boolean }); null = todos habilitados. Validado em lib/notificacoes.ts.
+  notificacoes_preferencias Json?
 
   tenant              Tenant               @relation(fields: [tenant_id], references: [id])
+  notificacaoLeituras NotificacaoLeitura[]
   passwordResetTokens PasswordResetToken[]
   permissoes          AdminUserPermissao[]
   convitesEnviados    ConviteUsuario[]
@@ -431,6 +439,7 @@ model AdminUser {
   mcpRevogacoes       McpRevogacao[]
   mcpEstadosVinculo   McpEstadoVinculo[]
 
+  @@unique([id, tenant_id], map: "admin_users_id_tenant_key")
   @@index([tenant_id])
   @@map("admin_users")
 }
@@ -982,6 +991,45 @@ model ReguaFeedbackEntrega {
   @@index([regra_id])
   @@index([claim_hash])
   @@map("regua_feedback_entregas")
+}
+
+// Caixa de notificações (NOT-02): uma linha por evento/tenant — SEM fan-out por usuário. Sempre tenant_id (nunca
+// global). O módulo RBAC é derivado do TIPO (lib/notificacoes.ts), nunca armazenado/enviado pelo cliente. Sem URL/HTML/PII:
+// o destino é derivado de tipo + ref_id. Nenhuma limpeza automática (retenção futura, em PR separada).
+model Notificacao {
+  id          String   @id @default(uuid())
+  tenant_id   String
+  tipo        String // allowlist em lib/notificacoes.ts (CAMPANHA_A_VENCER | FEEDBACK_DETRATOR_RESUMO)
+  chave_dedup String // determinística por tipo+referência+janela; única por tenant
+  assunto     String
+  resumo      String
+  ref_id      String? // id da entidade de destino (ex.: campanha), mesmo tenant
+  contagem    Int      @default(1) // agregação (ex.: nº de detratores no resumo)
+  criado_em   DateTime @default(now())
+
+  tenant  Tenant               @relation(fields: [tenant_id], references: [id])
+  leituras NotificacaoLeitura[]
+
+  @@unique([tenant_id, chave_dedup])
+  @@unique([id, tenant_id], map: "notificacoes_id_tenant_key")
+  @@index([tenant_id, criado_em, id])
+  @@map("notificacoes")
+}
+
+// Leitura individual (só existe quando o usuário marca UMA como lida). FKs compostas: a leitura só pode ligar
+// usuário e notificação do MESMO tenant.
+model NotificacaoLeitura {
+  notificacao_id String
+  usuario_id     String
+  tenant_id      String
+  lida_em        DateTime @default(now())
+
+  notificacao Notificacao @relation(fields: [notificacao_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+  usuario     AdminUser   @relation(fields: [usuario_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+
+  @@id([notificacao_id, usuario_id])
+  @@index([usuario_id, tenant_id])
+  @@map("notificacao_leituras")
 }
 
 model TelaCatalogo {
