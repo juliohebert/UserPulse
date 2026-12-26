@@ -4,6 +4,7 @@ import type { Sistema } from '../types'
 import { LoadingSpinner } from '../components/ui/EmptyState'
 import { ToggleSwitch } from '../components/ui/ToggleSwitch'
 import { Button } from '../components/ui/Button'
+import { Tooltip } from '../components/ui/Tooltip'
 import { useAuth } from '../hooks/useAuth'
 import { podeGerenciarModulo } from '../utils/permissions'
 
@@ -213,9 +214,11 @@ export function SistemasPage() {
                     {podeGerenciar && (
                       <div className="flex shrink-0 items-center gap-3">
                         <ToggleSwitch checked={sistema.ativo} onChange={() => toggleAtivo(sistema)} disabled={toggling === sistema.id || sistema.padrao} />
-                        <button onClick={() => openEditar(sistema)} title="Editar" aria-label={`Editar ${sistema.nome}`} className="flex h-10 w-10 items-center justify-center rounded-full border border-outline-variant text-on-surface-variant transition-colors hover:bg-surface-container-high">
-                          <span className="material-symbols-outlined text-[18px] leading-none">edit</span>
-                        </button>
+                        <Tooltip label="Editar">
+                          <button onClick={() => openEditar(sistema)} aria-label={`Editar ${sistema.nome}`} className="flex h-10 w-10 items-center justify-center rounded-full border border-outline-variant text-on-surface-variant transition-colors hover:bg-surface-container-high">
+                            <span className="material-symbols-outlined text-[18px] leading-none">edit</span>
+                          </button>
+                        </Tooltip>
                       </div>
                     )}
                   </div>
@@ -231,9 +234,11 @@ export function SistemasPage() {
           <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-surface shadow-xl">
             <div className="flex items-center justify-between border-b border-outline-variant/30 px-6 py-5">
               <h3 className="text-title-md font-bold text-on-surface">{editando ? 'Editar Sistema' : 'Novo Sistema'}</h3>
-              <button onClick={fecharForm} title="Fechar" aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
+              <Tooltip label="Fechar">
+                <button onClick={fecharForm} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </Tooltip>
             </div>
 
             <form onSubmit={salvar} className="space-y-5 px-6 py-5">

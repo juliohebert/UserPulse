@@ -11,6 +11,7 @@ import { Button } from "../components/ui/Button";
 import { CardHeader } from "../components/ui/CardHeader";
 import { ListPageHeader } from "../components/ui/PageHeader";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
+import { Tooltip } from "../components/ui/Tooltip";
 import { useAuth } from "../hooks/useAuth";
 import {
   podeEscreverConfiguracao,
@@ -723,36 +724,39 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
                           </div>
                           <div className="flex items-center justify-end gap-0.5 shrink-0">
                             {criarCampanha && (
-                              <button
-                                onClick={() => navigate(`/campanhas/${c.id}/editar`)}
-                                title="Editar"
-                                aria-label={`Editar ${c.nome_interno}`}
-                                className="p-2 text-on-surface-variant hover:text-primary rounded-lg transition-colors"
-                              >
-                                <span className="material-symbols-outlined text-[18px]">edit</span>
-                              </button>
+                              <Tooltip label="Editar">
+                                <button
+                                  onClick={() => navigate(`/campanhas/${c.id}/editar`)}
+                                  aria-label={`Editar ${c.nome_interno}`}
+                                  className="p-2 text-on-surface-variant hover:text-primary rounded-lg transition-colors"
+                                >
+                                  <span className="material-symbols-outlined text-[18px]">edit</span>
+                                </button>
+                              </Tooltip>
                             )}
-                            <button
-                              onClick={() => navigate(`/campanhas/${c.id}/dashboard`)}
-                              title="Dashboard"
-                              aria-label={`Abrir dashboard de ${c.nome_interno}`}
-                              className="p-2 text-on-surface-variant hover:text-secondary rounded-lg transition-colors"
-                            >
-                              <span className="material-symbols-outlined text-[18px]">query_stats</span>
-                            </button>
+                            <Tooltip label="Dashboard">
+                              <button
+                                onClick={() => navigate(`/campanhas/${c.id}/dashboard`)}
+                                aria-label={`Abrir dashboard de ${c.nome_interno}`}
+                                className="p-2 text-on-surface-variant hover:text-secondary rounded-lg transition-colors"
+                              >
+                                <span className="material-symbols-outlined text-[18px]">query_stats</span>
+                              </button>
+                            </Tooltip>
                             {/* O backend só inativa o que está publicado (status ATIVA). */}
                             {criarCampanha && c.status === "ATIVA" && (
-                              <button
-                                onClick={() => {
-                                  setErroConfirmacao(null);
-                                  setCampanhaInativar(c);
-                                }}
-                                title="Inativar"
-                                aria-label={`Inativar ${c.nome_interno}`}
-                                className="p-2 text-on-surface-variant hover:text-error rounded-lg transition-colors"
-                              >
-                                <span className="material-symbols-outlined text-[18px]">block</span>
-                              </button>
+                              <Tooltip label="Inativar">
+                                <button
+                                  onClick={() => {
+                                    setErroConfirmacao(null);
+                                    setCampanhaInativar(c);
+                                  }}
+                                  aria-label={`Inativar ${c.nome_interno}`}
+                                  className="p-2 text-on-surface-variant hover:text-error rounded-lg transition-colors"
+                                >
+                                  <span className="material-symbols-outlined text-[18px]">block</span>
+                                </button>
+                              </Tooltip>
                             )}
                           </div>
                         </li>

@@ -3,6 +3,7 @@ import type { Campanha } from '../../types'
 import { getStatus, formatDate, rotaEditarCampanha } from '../../utils/campanha'
 import { TypeBadge } from '../../components/ui/TypeBadge'
 import { StatusBadge } from '../../components/ui/StatusBadge'
+import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { RichTextRenderer } from '../../components/richText/RichTextRenderer'
@@ -56,14 +57,15 @@ export function CampanhaQuickView({ campanha, onClose }: Props) {
               <span className="material-symbols-outlined text-[16px]">visibility</span>
               Prévia e teste
             </button>
-            <button
-              onClick={onClose}
-              title="Fechar"
-              className="ml-1 p-1.5 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors"
-              aria-label="Fechar"
-            >
-              <span className="material-symbols-outlined text-[20px]">close</span>
-            </button>
+            <Tooltip label="Fechar">
+              <button
+                onClick={onClose}
+                className="ml-1 p-1.5 rounded-lg text-outline hover:text-on-surface hover:bg-surface-container-high transition-colors"
+                aria-label="Fechar"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </Tooltip>
           </div>
         </div>
 

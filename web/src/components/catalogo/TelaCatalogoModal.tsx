@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import type { FormEvent } from 'react'
 import { ToggleSwitch } from '../ui/ToggleSwitch'
+import { Tooltip } from '../ui/Tooltip'
 import type { Sistema, TelaCatalogo } from '../../types'
 
 export const TELA_CATALOGO_EMPTY_FORM = {
@@ -212,14 +213,15 @@ export function TelaCatalogoModal({
           <h3 className="text-[24px] font-semibold leading-[1.25] text-[#0a1317]">
             {titulo ?? (editando ? 'Editar Tela' : 'Nova Tela')}
           </h3>
-          <button
-            onClick={onClose}
-            title="Fechar"
-            aria-label="Fechar"
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-[#dee3e9] text-[#1c1e21] active:bg-[#f1f4f7]"
-          >
-            <span className="material-symbols-outlined text-[20px] leading-none">close</span>
-          </button>
+          <Tooltip label="Fechar">
+            <button
+              onClick={onClose}
+              aria-label="Fechar"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#dee3e9] text-[#1c1e21] active:bg-[#f1f4f7]"
+            >
+              <span className="material-symbols-outlined text-[20px] leading-none">close</span>
+            </button>
+          </Tooltip>
         </div>
 
         <form onSubmit={onSubmit} className="space-y-5 px-6 py-5">

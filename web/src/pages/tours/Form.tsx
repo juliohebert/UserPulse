@@ -6,6 +6,7 @@ import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/Empt
 import { Select } from '../../components/ui/Select'
 import { CardHeader } from '../../components/ui/CardHeader'
 import { Button } from '../../components/ui/Button'
+import { Tooltip } from '../../components/ui/Tooltip'
 import { SeletorTelaCatalogo } from '../../components/catalogo/SeletorTelaCatalogo'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { buildGravadorUrl, buildPreviewUrl, comandoTestarSeletor, type GravadorUrlResultado, type PreviewUrlResultado } from '../../utils/tour'
@@ -609,10 +610,18 @@ function PassosEditor({
             <p className="mt-0.5 text-[11px] text-on-surface-variant">Conteúdo, seletor e comportamento deste passo.</p>
           </div>
           <div className="flex items-center gap-1">
-            <button type="button" onClick={() => onMover(indice, -1)} disabled={indice === 0} aria-label="Mover passo para cima" className="flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-high disabled:opacity-30"><span className="material-symbols-outlined text-[18px]">arrow_upward</span></button>
-            <button type="button" onClick={() => onMover(indice, 1)} disabled={indice === passos.length - 1} aria-label="Mover passo para baixo" className="flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-high disabled:opacity-30"><span className="material-symbols-outlined text-[18px]">arrow_downward</span></button>
-            <button type="button" onClick={() => onDuplicar(indice)} aria-label="Duplicar passo" className="flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-high"><span className="material-symbols-outlined text-[18px]">content_copy</span></button>
-            <button type="button" onClick={() => onRemover(indice)} disabled={passos.length === 1} aria-label="Excluir passo" className="flex h-11 w-11 items-center justify-center rounded-xl text-error hover:bg-error-container disabled:opacity-30"><span className="material-symbols-outlined text-[18px]">delete</span></button>
+            <Tooltip label="Mover para cima">
+              <button type="button" onClick={() => onMover(indice, -1)} disabled={indice === 0} aria-label="Mover passo para cima" className="flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-high disabled:opacity-30"><span className="material-symbols-outlined text-[18px]">arrow_upward</span></button>
+            </Tooltip>
+            <Tooltip label="Mover para baixo">
+              <button type="button" onClick={() => onMover(indice, 1)} disabled={indice === passos.length - 1} aria-label="Mover passo para baixo" className="flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-high disabled:opacity-30"><span className="material-symbols-outlined text-[18px]">arrow_downward</span></button>
+            </Tooltip>
+            <Tooltip label="Duplicar passo">
+              <button type="button" onClick={() => onDuplicar(indice)} aria-label="Duplicar passo" className="flex h-11 w-11 items-center justify-center rounded-xl text-on-surface-variant hover:bg-surface-container-high"><span className="material-symbols-outlined text-[18px]">content_copy</span></button>
+            </Tooltip>
+            <Tooltip label="Excluir passo">
+              <button type="button" onClick={() => onRemover(indice)} disabled={passos.length === 1} aria-label="Excluir passo" className="flex h-11 w-11 items-center justify-center rounded-xl text-error hover:bg-error-container disabled:opacity-30"><span className="material-symbols-outlined text-[18px]">delete</span></button>
+            </Tooltip>
           </div>
         </div>
         <div className="space-y-4 p-4">
@@ -1685,14 +1694,16 @@ export function TourForm() {
                     ? 'Abra o sistema integrado para ajustar os passos deste tour visualmente.'
                     : 'Capture os passos no sistema integrado e traga o resultado para este novo tour.'}
                   action={(
-                    <button
-                      type="button"
-                      onClick={() => setFluxoSistemaAberto(false)}
-                      aria-label="Fechar painel de gravação do fluxo"
-                      className="flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface"
-                    >
-                      <span className="material-symbols-outlined">close</span>
-                    </button>
+                    <Tooltip label="Fechar">
+                      <button
+                        type="button"
+                        onClick={() => setFluxoSistemaAberto(false)}
+                        aria-label="Fechar painel de gravação do fluxo"
+                        className="flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface"
+                      >
+                        <span className="material-symbols-outlined">close</span>
+                      </button>
+                    </Tooltip>
                   )}
                 />
                 <div className="max-w-2xl space-y-4">

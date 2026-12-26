@@ -81,7 +81,9 @@ Usar `web/src/components/ui/Tooltip.tsx` (ou `TooltipIconButton`, que delega a e
 
 Aplicado em: cabeçalho (menu móvel, sino, ajuda, marcar como lida), ações de linha de Campanhas, Jornadas e Tours, indicador de prioridade e consumidores de `TooltipIconButton`.
 
-Pendências: `title` nativos em admin, dashboards, sidebar, formulários e demais telas; `subTooltip` do dashboard de campanha; indicador de prioridade não é focável por teclado nem abre por toque.
+UX-01B acrescentou as ações só com ícone do Dashboard, QuickView (fechar), Sistemas, formulários de Jornada e Tour (inclui `+` de nova tela e fechar do modal de tela, também usados por Campanhas), Gestão SaaS (clientes, planos, permissões) e sidebar. Na sidebar, itens com rótulo mantêm o wrapper montado e só exibem a dica com o menu recolhido em `lg`; expandido, os itens de módulo usam `title` nativo (exceção à regra acima), pois o rótulo pode ser cortado. Paginação (`Pagination` e a do dashboard de campanha) ganhou apenas `aria-label`. Evidência informada pelo mentor: 345 testes web, build e 2532 testes server (sem banco real) e provas no Chrome em desktop, tablet e celular com dados fictícios. Fluxos relatados: no Dashboard, inativação só após confirmar; sidebar recolher/expandir e `data-onb`; em Sistemas, editar e fechar sem gravar; clientes/acessos da Gestão SaaS em desktop; duplicação de passo do Tour sem gravar. Não houve auditoria de todos os ícones.
+
+Pendências: editor de campanha, dashboard de tour ("Editar passo"), reordenar prioridade, prévias, Usuários e demais telas; `subTooltip` do dashboard de campanha; indicador de prioridade não é focável por teclado nem abre por toque.
 
 Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação por identidade. Não duplicar contratos: [widget interno](../funcionalidades/widget.md#onboarding-interno-do-painel), [notificações](../funcionalidades/inventario.md#notificações-do-painel). Implementado não implica flag ativa.
 

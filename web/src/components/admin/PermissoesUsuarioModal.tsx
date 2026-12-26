@@ -6,6 +6,7 @@ import { LoadingSpinner } from '../ui/EmptyState'
 import { Select } from '../ui/Select'
 import { ToggleSwitch } from '../ui/ToggleSwitch'
 import { Button } from '../ui/Button'
+import { Tooltip } from '../ui/Tooltip'
 
 const ROLE_LABEL: Record<AdminDoTenant['role'], string> = {
   SUPER_ADMIN: 'Super Admin',
@@ -50,14 +51,15 @@ export function PermissoesUsuarioModal({
       <div className="bg-surface rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
         <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
           <h3 className="text-title-md font-bold text-on-surface truncate pr-2">Permissões — {usuario.nome}</h3>
-          <button
-            onClick={onClose}
-            title="Fechar"
-            aria-label="Fechar"
-            className="shrink-0 p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-          >
-            <span className="material-symbols-outlined text-[20px]">close</span>
-          </button>
+          <Tooltip label="Fechar" className="inline-flex shrink-0">
+            <button
+              onClick={onClose}
+              aria-label="Fechar"
+              className="shrink-0 p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+            >
+              <span className="material-symbols-outlined text-[20px]">close</span>
+            </button>
+          </Tooltip>
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto">

@@ -2088,6 +2088,7 @@ function Paginacao({ total, pagina, tamPagina, onChange, onChangeTam, unidade, u
             type="button"
             onClick={() => onChange(pagina - 1)}
             disabled={pagina <= 1}
+            aria-label="Página anterior"
             className="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container-low disabled:opacity-30 transition-colors"
           >
             <span className="material-symbols-outlined text-[18px]">chevron_left</span>
@@ -2099,6 +2100,7 @@ function Paginacao({ total, pagina, tamPagina, onChange, onChangeTam, unidade, u
             type="button"
             onClick={() => onChange(pagina + 1)}
             disabled={pagina >= totalPaginas}
+            aria-label="Próxima página"
             className="p-1 rounded-lg text-on-surface-variant hover:bg-surface-container-low disabled:opacity-30 transition-colors"
           >
             <span className="material-symbols-outlined text-[18px]">chevron_right</span>
