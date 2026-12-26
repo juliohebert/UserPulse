@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { get, setUnauthorizedHandler, setForbiddenHandler } from './api'
+import { get, HttpError, setUnauthorizedHandler, setForbiddenHandler } from './api'
 
 // Fase 6 de permissões personalizadas — cobre só o roteamento de status pra
 // os handlers (401/403) e a exclusão explícita de /auth/me, sem precisar de
@@ -95,6 +95,22 @@ describe('request — 401 mantém o comportamento atual, isolado de 403', () => 
 
     await assert.rejects(get('/auth/me'))
     assert.equal(unauthorizedChamadas, 1)
+  })
+})
+
+describe('request — erro HTTP tipado', () => {
+  test('carrega o status e preserva a mensagem do campo erro', async () => {
+    mockFetch(404, { erro: 'nao_encontrado' })
+
+    await assert.rejects(get('/mcp/conexoes'), (e: unknown) =>
+      e instanceof HttpError && e.status === 404 && e.message === 'nao_encontrado')
+  })
+
+  test('sem campo erro, a mensagem continua sendo o corpo bruto', async () => {
+    mockFetch(500, { outro: 'x' })
+
+    await assert.rejects(get('/campanhas'), (e: unknown) =>
+      e instanceof HttpError && e.status === 500 && e.message === '{"outro":"x"}')
   })
 })
 
