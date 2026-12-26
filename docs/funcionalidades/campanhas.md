@@ -18,6 +18,19 @@ Criação, edição, duplicação, reordenação, encerramento, inativação, si
 - Leitura/CSV/simulação exigem CAMPANHAS/VISUALIZAR; escrita exige `requireEscritaConteudo('CAMPANHAS')`, sensível à personalização por módulo. A simulação usa POST, mas não escreve. Reordenação recebe o grupo concorrente inteiro, não todos os IDs do tenant.
 - Tenant vem da sessão no admin; limites/status e bloqueio operacional são camadas adicionais (incluindo leitura quando aplicável), não substituídas por esconder botões.
 
+## Alterações não salvas no editor (UXR-01, etapa 1)
+
+Proteção **parcial**, só no frontend (`CampanhaForm.tsx`); sem autosave ou rascunho local.
+
+- Base de comparação: campanha carregada (edição) ou formulário inicial com o sistema padrão (nova). Sem base durante carga ou erro. A reordenação de prioridade, já persistida, atualiza a base.
+- "Descartar alterações" (edição) e "Limpar" (nova) restauram a base, com confirmação; ficam desabilitados sem alterações. Não chamam a API.
+- Com alterações, "Ver outras campanhas" e os três atalhos "Gerenciar sistemas" pedem confirmação; fechar/recarregar usa o aviso do navegador, que pode não aparecer em alguns dispositivos. Durante o salvamento essas saídas internas ficam bloqueadas.
+- **Sem proteção:** menu lateral, topo, logout, voltar/avançar e demais navegações internas (fase posterior).
+- O destino só é limpo automaticamente quando o catálogo o tem em outro sistema e não no atual; a ordem dos itens não interfere (`destinoPertenceAOutroSistema`).
+- **Evidência posterior à correção dessa limpeza:** 352 testes web e build passaram. No Chrome, com dados fictícios (390/820/1366, edição e nova), foram confirmados: confirmação, Escape, sair sem salvar, `beforeunload` (evento cancelado só com alterações), restauração e a colisão de destino no catálogo, revertida ao final (`CATALOGO DUPLO true false`).
+- **Prova extra, só em desktop:** texto rico e segmentação restaurados; "Gerenciar sistemas" cancelado; erro ao salvar preserva a edição, sucesso navega e a saída fica bloqueada durante o salvamento; o preenchimento assíncrono do padrão preserva a edição.
+- **Limite da prova:** nem todas as variantes foram testadas.
+
 ## Eventos e avaliações
 
 - `/api/widget/evento` registra eventos de campanha; `visualizacao`, clique CTA, interação de badge, dispensa e fechamento manual têm semânticas distintas. Rascunho/início futuro recusam gravação; campanha inativa/vencida só admite os fluxos com prova de exibição anterior previstos em `lib/campanhaGravacao.ts`. Evento sem essa prova pode retornar sucesso silencioso sem persistir; não interpretar todo HTTP 201 como nova linha.
