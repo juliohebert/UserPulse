@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TelaCatalogo } from '../../types'
+import { Tooltip } from '../ui/Tooltip'
 
 function alvoTelaCatalogo(tela: TelaCatalogo): string {
   return tela.tela ?? tela.url_contem ?? tela.data_cy ?? 'Sem alvo definido'
@@ -70,16 +71,17 @@ export function SeletorTelaCatalogo({ telas, selecionada, disabled, onSelecionar
           </button>
         </div>
         {onCriar && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => { setAberto(false); setBusca(''); onCriar() }}
-            aria-label="Criar nova tela"
-            title="Criar nova tela"
-            className="flex w-9 shrink-0 items-center justify-center border-l border-[#dee3e9] text-[#0064e0] transition hover:bg-[#eff4ff] disabled:cursor-not-allowed disabled:bg-[#f8f9ff] disabled:text-[#8595a4]"
-          >
-            <span className="material-symbols-outlined text-[18px]">add</span>
-          </button>
+          <Tooltip label="Criar nova tela" className="flex shrink-0">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => { setAberto(false); setBusca(''); onCriar() }}
+              aria-label="Criar nova tela"
+              className="flex w-9 shrink-0 items-center justify-center border-l border-[#dee3e9] text-[#0064e0] transition hover:bg-[#eff4ff] disabled:cursor-not-allowed disabled:bg-[#f8f9ff] disabled:text-[#8595a4]"
+            >
+              <span className="material-symbols-outlined text-[18px]">add</span>
+            </button>
+          </Tooltip>
         )}
       </div>
 

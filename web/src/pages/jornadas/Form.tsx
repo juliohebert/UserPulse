@@ -7,6 +7,7 @@ import { LoadingSpinner, EmptyState } from '../../components/ui/EmptyState'
 import { Select } from '../../components/ui/Select'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { Button } from '../../components/ui/Button'
+import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
@@ -721,9 +722,11 @@ function JornadaProdutoPreview({
           <div className="absolute inset-y-0 right-0 flex w-[360px] max-w-[92%] flex-col border-l border-[#e0e2ef] bg-white shadow-[-12px_0_32px_rgba(11,28,48,.14)]">
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#e0e2ef]/70 px-[18px] py-4">
               <h3 className="m-0 text-[16px] font-extrabold text-[#0b1c30]">Central de ajuda</h3>
-              <button type="button" onClick={onFechar} aria-label="Fechar prévia" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#f1f3fa]">
-                <span className="material-symbols-outlined text-[18px]">close</span>
-              </button>
+              <Tooltip label="Fechar prévia">
+                <button type="button" onClick={onFechar} aria-label="Fechar prévia" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#f1f3fa]">
+                  <span className="material-symbols-outlined text-[18px]">close</span>
+                </button>
+              </Tooltip>
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col gap-[14px] overflow-y-auto px-4 py-[14px]">
@@ -873,9 +876,15 @@ function PreviewPacoteCard({ bloco, index, total, ativo, onOpen, onEditar, onMov
           Editar
         </button>
         <div className="flex items-center gap-1">
-          <button type="button" onClick={() => onMove(-1)} disabled={index === 0} title="Mover para cima" aria-label="Mover pacote para cima" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_upward</span></button>
-          <button type="button" onClick={() => onMove(1)} disabled={index === total - 1} title="Mover para baixo" aria-label="Mover pacote para baixo" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_downward</span></button>
-          <button type="button" onClick={onRemove} title="Remover pacote" aria-label="Remover pacote" className="flex h-11 w-11 items-center justify-center rounded-full text-error transition-colors hover:bg-error-container"><span className="material-symbols-outlined text-[16px]">delete</span></button>
+          <Tooltip label="Mover para cima">
+            <button type="button" onClick={() => onMove(-1)} disabled={index === 0} aria-label="Mover pacote para cima" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_upward</span></button>
+          </Tooltip>
+          <Tooltip label="Mover para baixo">
+            <button type="button" onClick={() => onMove(1)} disabled={index === total - 1} aria-label="Mover pacote para baixo" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_downward</span></button>
+          </Tooltip>
+          <Tooltip label="Remover pacote">
+            <button type="button" onClick={onRemove} aria-label="Remover pacote" className="flex h-11 w-11 items-center justify-center rounded-full text-error transition-colors hover:bg-error-container"><span className="material-symbols-outlined text-[16px]">delete</span></button>
+          </Tooltip>
         </div>
       </div>
     </div>
@@ -931,9 +940,15 @@ function PreviewEtapasPacote({ bloco, blocoIndex, selecionado, onVoltar, onEdita
                     Editar
                   </button>
                   <div className="flex items-center gap-1">
-                    <button type="button" onClick={() => onMoveEtapa(blocoIndex, ei, -1)} disabled={ei === 0} title="Mover para cima" aria-label="Mover etapa para cima" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_upward</span></button>
-                    <button type="button" onClick={() => onMoveEtapa(blocoIndex, ei, 1)} disabled={ei === bloco.etapas.length - 1} title="Mover para baixo" aria-label="Mover etapa para baixo" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_downward</span></button>
-                    <button type="button" onClick={() => onRemoveEtapa(blocoIndex, ei)} title="Remover etapa" aria-label="Remover etapa" className="flex h-11 w-11 items-center justify-center rounded-full text-error transition-colors hover:bg-error-container"><span className="material-symbols-outlined text-[16px]">delete</span></button>
+                    <Tooltip label="Mover para cima">
+                      <button type="button" onClick={() => onMoveEtapa(blocoIndex, ei, -1)} disabled={ei === 0} aria-label="Mover etapa para cima" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_upward</span></button>
+                    </Tooltip>
+                    <Tooltip label="Mover para baixo">
+                      <button type="button" onClick={() => onMoveEtapa(blocoIndex, ei, 1)} disabled={ei === bloco.etapas.length - 1} aria-label="Mover etapa para baixo" className="flex h-11 w-11 items-center justify-center rounded-full text-[#727785] transition-colors hover:bg-[#eef1f8] disabled:opacity-30"><span className="material-symbols-outlined text-[16px]">arrow_downward</span></button>
+                    </Tooltip>
+                    <Tooltip label="Remover etapa">
+                      <button type="button" onClick={() => onRemoveEtapa(blocoIndex, ei)} aria-label="Remover etapa" className="flex h-11 w-11 items-center justify-center rounded-full text-error transition-colors hover:bg-error-container"><span className="material-symbols-outlined text-[16px]">delete</span></button>
+                    </Tooltip>
                   </div>
                 </div>
               </div>
@@ -1178,9 +1193,11 @@ function ChipInput({ values, onChange, placeholder }: { values: string[]; onChan
       {values.map(v => (
         <span key={v} className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[12px] font-medium text-primary">
           {v}
-          <button type="button" onClick={e => { e.stopPropagation(); onChange(values.filter(x => x !== v)) }} aria-label={`Remover ${v}`} className="-my-2 ml-0.5 flex h-11 w-11 items-center justify-center leading-none hover:text-error">
-            <span className="material-symbols-outlined text-[12px]">close</span>
-          </button>
+          <Tooltip label="Remover">
+            <button type="button" onClick={e => { e.stopPropagation(); onChange(values.filter(x => x !== v)) }} aria-label={`Remover ${v}`} className="-my-2 ml-0.5 flex h-11 w-11 items-center justify-center leading-none hover:text-error">
+              <span className="material-symbols-outlined text-[12px]">close</span>
+            </button>
+          </Tooltip>
         </span>
       ))}
       <input

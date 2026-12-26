@@ -4,6 +4,7 @@ import type { AdminDoTenant, AdminRole, AsaasEventoTenant, AsaasVinculoTenant, A
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Select } from '../../components/ui/Select'
 import { Button } from '../../components/ui/Button'
+import { Tooltip } from '../../components/ui/Tooltip'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { ConfirmDialog, type ConfirmDialogVariant } from '../../components/ui/ConfirmDialog'
 import { AdminSaasTabs } from '../../components/admin/AdminSaasTabs'
@@ -1196,64 +1197,70 @@ export function AdminTenantsIndex() {
                     <div className="flex items-center justify-end gap-0.5 flex-nowrap">
                       {/* Tenant interno: sem edição comercial, cobrança Asaas nem mudança de status (só Acessos). */}
                       {!tenant.onboarding_interno && (
-                      <button
-                        onClick={() => abrirEditar(tenant)}
-                        title="Editar"
-                        aria-label={`Editar ${tenant.nome}`}
-                        className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">edit</span>
-                      </button>
-                      )}
-                      <button
-                        onClick={() => abrirAcessos(tenant)}
-                        title="Acessos"
-                        aria-label={`Gerenciar acessos de ${tenant.nome}`}
-                        className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">group</span>
-                      </button>
-                      {!tenant.onboarding_interno && (<>
-                      <button
-                        onClick={() => abrirAsaas(tenant)}
-                        title="Cobrança Asaas"
-                        aria-label={`Abrir cobrança Asaas de ${tenant.nome}`}
-                        className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">payments</span>
-                      </button>
-                      {tenant.status !== 'SUSPENDED' && (
+                      <Tooltip label="Editar">
                         <button
-                          onClick={() => pedirMudarStatus(tenant, 'SUSPENDED')}
-                          disabled={mudandoStatus === tenant.id}
-                          title="Suspender"
-                          aria-label={`Suspender ${tenant.nome}`}
-                          className="p-1.5 rounded-lg text-error hover:bg-error-container transition-colors disabled:opacity-50"
+                          onClick={() => abrirEditar(tenant)}
+                          aria-label={`Editar ${tenant.nome}`}
+                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
                         >
-                          <span className="material-symbols-outlined text-[18px]">pause_circle</span>
+                          <span className="material-symbols-outlined text-[18px]">edit</span>
                         </button>
+                      </Tooltip>
+                      )}
+                      <Tooltip label="Acessos">
+                        <button
+                          onClick={() => abrirAcessos(tenant)}
+                          aria-label={`Gerenciar acessos de ${tenant.nome}`}
+                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">group</span>
+                        </button>
+                      </Tooltip>
+                      {!tenant.onboarding_interno && (<>
+                      <Tooltip label="Cobrança Asaas">
+                        <button
+                          onClick={() => abrirAsaas(tenant)}
+                          aria-label={`Abrir cobrança Asaas de ${tenant.nome}`}
+                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+                        >
+                          <span className="material-symbols-outlined text-[18px]">payments</span>
+                        </button>
+                      </Tooltip>
+                      {tenant.status !== 'SUSPENDED' && (
+                        <Tooltip label="Suspender">
+                          <button
+                            onClick={() => pedirMudarStatus(tenant, 'SUSPENDED')}
+                            disabled={mudandoStatus === tenant.id}
+                            aria-label={`Suspender ${tenant.nome}`}
+                            className="p-1.5 rounded-lg text-error hover:bg-error-container transition-colors disabled:opacity-50"
+                          >
+                            <span className="material-symbols-outlined text-[18px]">pause_circle</span>
+                          </button>
+                        </Tooltip>
                       )}
                       {(tenant.status === 'SUSPENDED' || tenant.status === 'EXPIRED') && (
-                        <button
-                          onClick={() => pedirMudarStatus(tenant, 'ACTIVE')}
-                          disabled={mudandoStatus === tenant.id}
-                          title="Reativar"
-                          aria-label={`Reativar ${tenant.nome}`}
-                          className="p-1.5 rounded-lg text-tertiary hover:bg-tertiary/10 transition-colors disabled:opacity-50"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">play_circle</span>
-                        </button>
+                        <Tooltip label="Reativar">
+                          <button
+                            onClick={() => pedirMudarStatus(tenant, 'ACTIVE')}
+                            disabled={mudandoStatus === tenant.id}
+                            aria-label={`Reativar ${tenant.nome}`}
+                            className="p-1.5 rounded-lg text-tertiary hover:bg-tertiary/10 transition-colors disabled:opacity-50"
+                          >
+                            <span className="material-symbols-outlined text-[18px]">play_circle</span>
+                          </button>
+                        </Tooltip>
                       )}
                       {tenant.status !== 'CANCELED' && (
-                        <button
-                          onClick={() => pedirMudarStatus(tenant, 'CANCELED')}
-                          disabled={mudandoStatus === tenant.id}
-                          title="Cancelar"
-                          aria-label={`Cancelar ${tenant.nome}`}
-                          className="p-1.5 rounded-lg text-error hover:bg-error-container transition-colors disabled:opacity-50"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">cancel</span>
-                        </button>
+                        <Tooltip label="Cancelar">
+                          <button
+                            onClick={() => pedirMudarStatus(tenant, 'CANCELED')}
+                            disabled={mudandoStatus === tenant.id}
+                            aria-label={`Cancelar ${tenant.nome}`}
+                            className="p-1.5 rounded-lg text-error hover:bg-error-container transition-colors disabled:opacity-50"
+                          >
+                            <span className="material-symbols-outlined text-[18px]">cancel</span>
+                          </button>
+                        </Tooltip>
                       )}
                       </>)}
                     </div>
@@ -1273,9 +1280,11 @@ export function AdminTenantsIndex() {
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
               <h3 className="text-title-md font-bold text-on-surface">{editando ? 'Editar Cliente' : modoInterno ? 'Provisionar cliente UserPulse' : 'Novo Cliente'}</h3>
-              <button onClick={fecharForm} title="Fechar" aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
+              <Tooltip label="Fechar">
+                <button onClick={fecharForm} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </Tooltip>
             </div>
 
             <form onSubmit={salvar} className="flex flex-col min-h-0 flex-1">
@@ -1448,9 +1457,11 @@ export function AdminTenantsIndex() {
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
               <h3 className="text-title-md font-bold text-on-surface">Acessos — {acessosModalTenant.nome}</h3>
-              <button onClick={fecharAcessos} title="Fechar" aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
+              <Tooltip label="Fechar">
+                <button onClick={fecharAcessos} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </Tooltip>
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
@@ -1587,31 +1598,34 @@ export function AdminTenantsIndex() {
                             <span className="material-symbols-outlined text-[18px]">tune</span>
                           </TooltipIconButton>
                         )}
-                        <button
-                          onClick={() => abrirEditarAcesso(acesso)}
-                          title="Editar"
-                          aria-label={`Editar acesso de ${acesso.nome}`}
-                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">edit</span>
-                        </button>
-                        <button
-                          onClick={() => abrirResetSenha(acesso)}
-                          title="Resetar senha"
-                          aria-label={`Resetar senha de ${acesso.nome}`}
-                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">lock_reset</span>
-                        </button>
-                        <button
-                          onClick={() => pedirAlternarAtivoAcesso(acesso)}
-                          disabled={togglingAcesso === acesso.id}
-                          title={acesso.ativo ? 'Desativar' : 'Ativar'}
-                          aria-label={`${acesso.ativo ? 'Desativar' : 'Ativar'} acesso de ${acesso.nome}`}
-                          className={`p-1.5 rounded-lg transition-colors disabled:opacity-50 ${acesso.ativo ? 'text-error hover:bg-error-container' : 'text-tertiary hover:bg-tertiary/10'}`}
-                        >
-                          <span className="material-symbols-outlined text-[18px]">{acesso.ativo ? 'block' : 'check_circle'}</span>
-                        </button>
+                        <Tooltip label="Editar">
+                          <button
+                            onClick={() => abrirEditarAcesso(acesso)}
+                            aria-label={`Editar acesso de ${acesso.nome}`}
+                            className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+                          >
+                            <span className="material-symbols-outlined text-[18px]">edit</span>
+                          </button>
+                        </Tooltip>
+                        <Tooltip label="Resetar senha">
+                          <button
+                            onClick={() => abrirResetSenha(acesso)}
+                            aria-label={`Resetar senha de ${acesso.nome}`}
+                            className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+                          >
+                            <span className="material-symbols-outlined text-[18px]">lock_reset</span>
+                          </button>
+                        </Tooltip>
+                        <Tooltip label={acesso.ativo ? 'Desativar' : 'Ativar'}>
+                          <button
+                            onClick={() => pedirAlternarAtivoAcesso(acesso)}
+                            disabled={togglingAcesso === acesso.id}
+                            aria-label={`${acesso.ativo ? 'Desativar' : 'Ativar'} acesso de ${acesso.nome}`}
+                            className={`p-1.5 rounded-lg transition-colors disabled:opacity-50 ${acesso.ativo ? 'text-error hover:bg-error-container' : 'text-tertiary hover:bg-tertiary/10'}`}
+                          >
+                            <span className="material-symbols-outlined text-[18px]">{acesso.ativo ? 'block' : 'check_circle'}</span>
+                          </button>
+                        </Tooltip>
                       </div>
                     </div>
                   ))}
@@ -1633,9 +1647,11 @@ export function AdminTenantsIndex() {
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
               <h3 className="text-title-md font-bold text-on-surface">Cobrança Asaas — {asaasModalTenant.nome}</h3>
-              <button onClick={fecharAsaas} title="Fechar" aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
+              <Tooltip label="Fechar">
+                <button onClick={fecharAsaas} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </Tooltip>
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
@@ -2039,9 +2055,11 @@ export function AdminTenantsIndex() {
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-sm">
             <div className="flex items-center justify-between px-5 py-4 border-b border-outline-variant">
               <h3 className="text-title-md font-bold text-on-surface">Resetar senha</h3>
-              <button onClick={fecharResetSenha} title="Fechar" aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
+              <Tooltip label="Fechar">
+                <button onClick={fecharResetSenha} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </Tooltip>
             </div>
 
             {resetSucesso ? (

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
+import { Tooltip } from '../ui/Tooltip'
 import { podeEscreverConfiguracao, podeVisualizarModulo } from '../../utils/permissions'
 
 type LinkItem = { icon: string; label: string; to: string }
@@ -40,84 +41,100 @@ function itemAtivo(pathname: string, item: LinkItem): boolean {
   return pathname === item.to || pathname.startsWith(`${item.to}/`)
 }
 
+// Nos itens com rótulo, a dica só aparece com o menu recolhido no desktop; o
+// wrapper fica sempre montado para não recriar o item ao recolher.
+function dicaRecolhida(collapsed: boolean): string {
+  return collapsed ? 'hidden w-max max-w-[min(280px,calc(100vw-16px))] lg:block' : 'hidden'
+}
+
 function NavItem({ icon, label, to, collapsed, onClick }: LinkItem & { collapsed: boolean; onClick?: () => void }) {
   return (
-    <NavLink
-      to={to}
-      data-onb={`nav-${to === '/' ? 'dashboard' : to.slice(1).replace(/\//g, '-')}`}
-      end={to === '/'}
-      title={label}
-      onClick={onClick}
-      className={({ isActive }) =>
-        `group flex items-center justify-start rounded-2xl transition-all text-body-md ${
-          isActive
-            ? 'bg-primary text-white font-bold'
-            : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'
-        }`
-      }
-    >
-      {({ isActive }) => (
-        <>
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
-            <span
-              className="material-symbols-outlined text-[21px]"
-              style={isActive ? { fontVariationSettings: "'FILL' 1" } : undefined}
-            >
-              {icon}
+    <Tooltip label={label} className="block" tooltipClassName={dicaRecolhida(collapsed)}>
+      <NavLink
+        to={to}
+        data-onb={`nav-${to === '/' ? 'dashboard' : to.slice(1).replace(/\//g, '-')}`}
+        end={to === '/'}
+        onClick={onClick}
+        aria-label={label}
+        title={collapsed ? undefined : label}
+        className={({ isActive }) =>
+          `group flex items-center justify-start rounded-2xl transition-all text-body-md ${
+            isActive
+              ? 'bg-primary text-white font-bold'
+              : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'
+          }`
+        }
+      >
+        {({ isActive }) => (
+          <>
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
+              <span
+                className="material-symbols-outlined text-[21px]"
+                style={isActive ? { fontVariationSettings: "'FILL' 1" } : undefined}
+              >
+                {icon}
+              </span>
             </span>
-          </span>
-          <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
-            {label}
-          </span>
-        </>
-      )}
-    </NavLink>
+            <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
+              {label}
+            </span>
+          </>
+        )}
+      </NavLink>
+    </Tooltip>
   )
 }
 
 function NavAction({ icon, label, collapsed, active, onClick }: { icon: string; label: string; collapsed: boolean; active?: boolean; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={label}
-      className={`group flex w-full items-center justify-start rounded-2xl text-body-md transition-all ${active ? 'bg-primary text-white font-bold' : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'}`}
-    >
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
-        <span className="material-symbols-outlined text-[21px]" style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}>{icon}</span>
-      </span>
-      <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
-        {label}
-      </span>
-    </button>
+    <Tooltip label={label} className="block" tooltipClassName={dicaRecolhida(collapsed)}>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={label}
+        title={collapsed ? undefined : label}
+        className={`group flex w-full items-center justify-start rounded-2xl text-body-md transition-all ${active ? 'bg-primary text-white font-bold' : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'}`}
+      >
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
+          <span className="material-symbols-outlined text-[21px]" style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}>{icon}</span>
+        </span>
+        <span className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>
+          {label}
+        </span>
+      </button>
+    </Tooltip>
   )
 }
 
 function RailLink({ item, active, onClick }: { item: LinkItem; active: boolean; onClick?: () => void }) {
   return (
-    <NavLink
-      to={item.to}
-      data-onb={`nav-${item.to === '/' ? 'dashboard' : item.to.slice(1).replace(/\//g, '-')}`}
-      end={item.to === '/'}
-      title={item.label}
-      onClick={onClick}
-      className={`flex h-10 w-10 items-center justify-center rounded-full transition-all ${active ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'}`}
-    >
-      <span className="material-symbols-outlined text-[21px]" style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}>{item.icon}</span>
-    </NavLink>
+    <Tooltip label={item.label} className="flex">
+      <NavLink
+        to={item.to}
+        data-onb={`nav-${item.to === '/' ? 'dashboard' : item.to.slice(1).replace(/\//g, '-')}`}
+        end={item.to === '/'}
+        aria-label={item.label}
+        onClick={onClick}
+        className={`flex h-10 w-10 items-center justify-center rounded-full transition-all ${active ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'}`}
+      >
+        <span className="material-symbols-outlined text-[21px]" style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}>{item.icon}</span>
+      </NavLink>
+    </Tooltip>
   )
 }
 
 function RailAction({ item, active, onClick }: { item: ActionItem; active: boolean; onClick: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={item.label}
-      className={`flex h-10 w-10 items-center justify-center rounded-full transition-all ${active ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'}`}
-    >
-      <span className="material-symbols-outlined text-[21px]" style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}>{item.icon}</span>
-    </button>
+    <Tooltip label={item.label} className="flex">
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={item.label}
+        className={`flex h-10 w-10 items-center justify-center rounded-full transition-all ${active ? 'bg-primary text-white' : 'text-on-surface-variant hover:bg-surface hover:text-on-surface'}`}
+      >
+        <span className="material-symbols-outlined text-[21px]" style={active ? { fontVariationSettings: "'FILL' 1" } : undefined}>{item.icon}</span>
+      </button>
+    </Tooltip>
   )
 }
 
@@ -187,16 +204,17 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
         <div className="flex w-16 flex-col items-center px-2.5 py-4">
           <div className="mb-7 flex h-10 items-center justify-center">
             {collapsed ? (
-              <button
-                type="button"
-                onClick={onToggle}
-                title="Expandir sidebar"
-                aria-label="Expandir sidebar"
-                className="group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white"
-              >
-                <span className="material-symbols-outlined ms-fill text-[18px] transition-opacity group-hover:opacity-0">pulse_alert</span>
-                <span className="material-symbols-outlined absolute text-[20px] opacity-0 transition-opacity group-hover:opacity-100">left_panel_open</span>
-              </button>
+              <Tooltip label="Expandir sidebar">
+                <button
+                  type="button"
+                  onClick={onToggle}
+                  aria-label="Expandir sidebar"
+                  className="group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white"
+                >
+                  <span className="material-symbols-outlined ms-fill text-[18px] transition-opacity group-hover:opacity-0">pulse_alert</span>
+                  <span className="material-symbols-outlined absolute text-[20px] opacity-0 transition-opacity group-hover:opacity-100">left_panel_open</span>
+                </button>
+              </Tooltip>
             ) : (
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-white">
                 <span className="material-symbols-outlined ms-fill text-[18px]">pulse_alert</span>
@@ -210,15 +228,16 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
                 : <RailAction key={item.action} item={item} active onClick={abrirSubmoduloConfiguracoes} />
             ))}
           </nav>
-          <button
-            type="button"
-            onClick={() => logout()}
-            title="Sair"
-            aria-label="Sair"
-            className="mt-4 flex h-10 w-10 items-center justify-center rounded-2xl text-on-surface-variant transition-colors hover:bg-surface hover:text-error"
-          >
-            <span className="material-symbols-outlined text-[21px]">logout</span>
-          </button>
+          <Tooltip label="Sair" className="flex">
+            <button
+              type="button"
+              onClick={() => logout()}
+              aria-label="Sair"
+              className="mt-4 flex h-10 w-10 items-center justify-center rounded-2xl text-on-surface-variant transition-colors hover:bg-surface hover:text-error"
+            >
+              <span className="material-symbols-outlined text-[21px]">logout</span>
+            </button>
+          </Tooltip>
         </div>
 
         <div className={`${collapsed ? 'hidden lg:hidden' : 'flex'} w-[200px] flex-col border-l border-outline-variant bg-surface px-3 py-4`}>
@@ -226,19 +245,20 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
             <div className="min-w-0">
               <p className="truncate text-title-md font-bold text-on-surface">Configurações</p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setSubmoduloAberto(null)
-                setExpandiuParaSubmodulo(false)
-                if (!collapsed) onToggle()
-              }}
-              title="Recolher sidebar"
-              aria-label="Recolher sidebar"
-              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex"
-            >
-              <span className="material-symbols-outlined text-[20px]">left_panel_close</span>
-            </button>
+            <Tooltip label="Recolher sidebar" className="hidden shrink-0 lg:flex">
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmoduloAberto(null)
+                  setExpandiuParaSubmodulo(false)
+                  if (!collapsed) onToggle()
+                }}
+                aria-label="Recolher sidebar"
+                className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-low hover:text-on-surface lg:flex"
+              >
+                <span className="material-symbols-outlined text-[20px]">left_panel_close</span>
+              </button>
+            </Tooltip>
           </div>
 
           <nav className="space-y-1.5">
@@ -285,16 +305,17 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
       <div className={`mb-7 flex h-10 items-center ${collapsed ? 'justify-center' : 'justify-center lg:justify-between lg:px-1'}`}>
         <div className="flex h-10 min-w-0 items-center gap-3">
           {collapsed ? (
-            <button
-              type="button"
-              onClick={onToggle}
-              title="Expandir sidebar"
-              aria-label="Expandir sidebar"
-              className="group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white"
-            >
-              <span className="material-symbols-outlined ms-fill text-[18px] transition-opacity group-hover:opacity-0">pulse_alert</span>
-              <span className="material-symbols-outlined absolute text-[20px] opacity-0 transition-opacity group-hover:opacity-100">left_panel_open</span>
-            </button>
+            <Tooltip label="Expandir sidebar">
+              <button
+                type="button"
+                onClick={onToggle}
+                aria-label="Expandir sidebar"
+                className="group relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white"
+              >
+                <span className="material-symbols-outlined ms-fill text-[18px] transition-opacity group-hover:opacity-0">pulse_alert</span>
+                <span className="material-symbols-outlined absolute text-[20px] opacity-0 transition-opacity group-hover:opacity-100">left_panel_open</span>
+              </button>
+            </Tooltip>
           ) : (
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white">
               <span className="material-symbols-outlined ms-fill text-[18px]">pulse_alert</span>
@@ -305,14 +326,15 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
             <p className="text-label-md font-medium text-outline whitespace-nowrap truncate max-w-[170px]" title={user?.tenant.nome}>{user?.tenant.nome ?? 'UserPulse'}</p>
           </div>
         </div>
-        <button
-          onClick={onToggle}
-          title="Recolher sidebar"
-          aria-label="Recolher sidebar"
-          className={`p-2 rounded-full text-on-surface-variant hover:bg-surface transition-colors shrink-0 ${collapsed ? 'hidden' : 'hidden lg:flex'}`}
-        >
-          <span className="material-symbols-outlined text-[20px]">left_panel_close</span>
-        </button>
+        <Tooltip label="Recolher sidebar" className={`shrink-0 ${collapsed ? 'hidden' : 'hidden lg:flex'}`}>
+          <button
+            onClick={onToggle}
+            aria-label="Recolher sidebar"
+            className={`p-2 rounded-full text-on-surface-variant hover:bg-surface transition-colors shrink-0 ${collapsed ? 'hidden' : 'hidden lg:flex'}`}
+          >
+            <span className="material-symbols-outlined text-[20px]">left_panel_close</span>
+          </button>
+        </Tooltip>
       </div>
 
       <nav className="flex-1 overflow-y-auto overflow-x-hidden pr-0.5">
@@ -348,18 +370,19 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
             <p className="truncate text-label-md text-outline">Central de engajamento</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => logout()}
-          title="Sair"
-          aria-label="Sair"
-          className="w-full flex items-center justify-start rounded-2xl text-on-surface-variant hover:bg-surface hover:text-error transition-colors"
-        >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
-            <span className="material-symbols-outlined text-[21px]">logout</span>
-          </span>
-          <span className={`text-body-md overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>Sair</span>
-        </button>
+        <Tooltip label="Sair" className="block" tooltipClassName={dicaRecolhida(collapsed)}>
+          <button
+            type="button"
+            onClick={() => logout()}
+            aria-label="Sair"
+            className="w-full flex items-center justify-start rounded-2xl text-on-surface-variant hover:bg-surface hover:text-error transition-colors"
+          >
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl">
+              <span className="material-symbols-outlined text-[21px]">logout</span>
+            </span>
+            <span className={`text-body-md overflow-hidden whitespace-nowrap transition-[max-width,opacity,margin] duration-300 ease-out ${collapsed ? 'max-w-[170px] opacity-100 ml-2 lg:max-w-0 lg:opacity-0 lg:ml-0' : 'max-w-[170px] opacity-100 ml-2'}`}>Sair</span>
+          </button>
+        </Tooltip>
       </div>
     </aside>
   )

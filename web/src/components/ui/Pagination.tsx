@@ -28,6 +28,7 @@ export function Pagination({ page, total, perPage, onChange }: Props) {
         <button
           onClick={() => onChange(page - 1)}
           disabled={page === 1}
+          aria-label="Página anterior"
           className="flex h-10 w-10 items-center justify-center rounded-full border border-outline-variant text-on-surface-variant transition-colors hover:bg-surface-container-low disabled:opacity-30"
         >
           <span className="material-symbols-outlined text-[20px]">chevron_left</span>
@@ -56,6 +57,7 @@ export function Pagination({ page, total, perPage, onChange }: Props) {
         <button
           onClick={() => onChange(page + 1)}
           disabled={page === totalPages}
+          aria-label="Próxima página"
           className="flex h-10 w-10 items-center justify-center rounded-full border border-outline-variant text-on-surface-variant transition-colors hover:bg-surface-container-low disabled:opacity-30"
         >
           <span className="material-symbols-outlined text-[20px]">chevron_right</span>
