@@ -6,6 +6,7 @@ import fs from 'fs'
 import path from 'path'
 import campanhasRouter from './routes/campanhas'
 import reguaFeedbackRouter from './routes/reguaFeedback'
+import notificacoesRouter from './routes/notificacoes'
 import widgetRouter from './routes/widget'
 import dashboardRouter from './routes/dashboard'
 import sistemasRouter from './routes/sistemas'
@@ -143,6 +144,7 @@ app.use('/api/auth', corsAdmin, authRouter)
 // Asaas continuam acessíveis mesmo com o trial vencido).
 app.use('/api/campanhas', corsAdmin, requireAdminAuth, requireAcessoOperacional, campanhasRouter)
 app.use('/api/regua-feedback', corsAdmin, requireAdminAuth, requireAcessoOperacional, reguaFeedbackRouter)
+app.use('/api/notificacoes', corsAdmin, requireAdminAuth, requireAcessoOperacional, notificacoesRouter)
 app.use('/api/sistemas', corsAdmin, requireAdminAuth, requireAcessoOperacional, sistemasRouter)
 app.use('/api/catalogo-telas', corsAdmin, requireAdminAuth, requireAcessoOperacional, catalogoTelasRouter)
 app.use('/api/tours', corsAdmin, requireAdminAuth, requireAcessoOperacional, toursRouter)

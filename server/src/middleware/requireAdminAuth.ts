@@ -38,6 +38,9 @@ export interface AdminAuthPayload {
   // requireEscritaTenant.ts só leem daqui, nunca tocam Prisma).
   permissoes_personalizadas: boolean
   permissoes: PermissaoModuloLinha[]
+  // Caixa de notificações (NOT-02): uso interno, já no mesmo SELECT (sem query extra). Não exposto por usuarioPublico.
+  notificacoes_lidas_ate?: Date | null
+  notificacoes_preferencias?: unknown
 }
 
 declare global {
@@ -102,6 +105,8 @@ export async function requireAdminAuth(req: Request, res: Response, next: NextFu
       tenant: usuario.tenant,
       permissoes_personalizadas: usuario.permissoes_personalizadas,
       permissoes: usuario.permissoes,
+      notificacoes_lidas_ate: usuario.notificacoes_lidas_ate,
+      notificacoes_preferencias: usuario.notificacoes_preferencias,
     }
     next()
   } catch (err) {
