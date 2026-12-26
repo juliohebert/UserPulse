@@ -23,6 +23,23 @@ Painel React 18, TypeScript, Vite 6 e React Router 7 conforme `web/package.json`
 - Atualizar `web/src/utils/permissions.ts` e guards ao mudar regra backend; Sets, níveis personalizados e exceções têm contrato em [multi-tenant](multi-tenant.md#rbac-efetivo-e-exceções). Não usar o antigo `RequireEscritaConteudo` como descrição geral da árvore atual.
 - Cookie httpOnly vai pelo cliente HTTP; não armazenar JWT/segredos no frontend. Ao mudar payload Prisma/controller, revisar `types.ts`, serviço, preview e widget quando consumidores, não apenas a página.
 
+## Dashboard inicial (DASH-01)
+
+`web/src/pages/Dashboard.tsx`: cabeçalho (`ListPageHeader`, "Nova campanha" e "Gravar fluxo"), indicadores (campanhas ativas de total; respostas e avaliações; tours cadastrados, inclusive inativos), card de ativação, "O que merece atenção" e listas recentes (5 campanhas, 3 tours). Sem filtro de período nem gráficos.
+
+- Só requisita o autorizado: `/campanhas` e `/dashboard/primeira-exibicao` (CAMPANHAS), `/tours` (TOURS). Cada um tem loading/erro/retry próprio; módulo sem acesso é omitido; falha não vira zero.
+- A tela é remontada ao mudar usuário, tenant, papel, visualização dos módulos, bloqueio de leitura ou permissão efetiva de escrita em campanhas, descartando dados, respostas tardias e confirmação de inativação pendente.
+- `web/src/utils/dashboard.ts` espelha o bloqueio comercial (só UX): leitura bloqueada não faz GET; escrita bloqueada oculta criar, gravar, editar e inativar. CTAs de criação aplicam o limite de trial das listagens; em trial com limite, total ainda desconhecido (carregando ou erro) não navega e mostra aviso.
+- Alerta "sem resposta": campanhas ativas com `feedback_habilitado`. Alerta global: nenhuma resposta, havendo campanha encerrada/inativa com feedback. Inativar só aparece para status `ATIVA`.
+
+Testes: `web/src/utils/dashboard.test.ts`.
+
+Validação confirmada pelo mentor (DASH-01), anterior aos ajustes de total desconhecido no trial e de descarte da confirmação por permissão de escrita:
+
+- 336/336 testes web, type-check e build.
+- Chrome com fixture e fonte existente local em 360, 375, 768, 1024, 1280 e 1440 px; visual aprovado.
+- Cenários: leitor, `onlyTours`, sem módulo, sem config, suspenso, trial vencido, vazio, retry independente, inativação e downgrade de permissão via 403 com resposta antiga atrasada descartada.
+
 ## Componentes e responsividade
 
 Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwind e padrões da página antes de criar variantes/dependências. `DESIGN.md` descreve comércio Meta/e-commerce, não especifica o painel; direção visual é do PO.
