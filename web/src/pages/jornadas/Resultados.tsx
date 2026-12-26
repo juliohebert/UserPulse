@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { get } from '../../services/api'
 import type { JornadaResultados } from '../../types'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 
 const fmt = (n: number) => n.toLocaleString('pt-BR')
 const fmtTaxa = (t: number | null) => (t === null ? 'n/d' : `${t.toLocaleString('pt-BR')}%`)
@@ -23,6 +24,7 @@ function Kpi({ icon, label, value, sub }: { icon: string, label: string, value: 
 export function JornadaResultados() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const [dados, setDados] = useState<JornadaResultados | null>(null)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string | null>(null)
@@ -49,7 +51,7 @@ export function JornadaResultados() {
   return (
     <section className="px-4 lg:px-margin-desktop py-5 overflow-x-hidden">
       <div className="mb-4 flex items-center gap-2">
-        <button type="button" onClick={() => navigate('/jornadas')} className="text-label-md font-bold text-primary hover:underline">← Jornadas</button>
+        <button type="button" onClick={() => navigate('/jornadas', retornoLista)} className="text-label-md font-bold text-primary hover:underline">← Jornadas</button>
       </div>
       <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm">
         <div className="px-5 py-4 border-b border-outline-variant/30">

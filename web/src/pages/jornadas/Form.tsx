@@ -9,6 +9,7 @@ import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
 import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour } from './jornadaForm.utils'
@@ -178,6 +179,7 @@ export function JornadaForm() {
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   const location = useLocation()
+  const retornoLista = useRetornoLista()
   const { user } = useAuth()
   const podeGerenciarTours = podeGerenciarModulo(user, 'TOURS')
   const podeVisualizarTours = podeVisualizarModulo(user, 'TOURS')
@@ -207,7 +209,7 @@ export function JornadaForm() {
   useEffect(() => {
     if (isEdit && (location.state as { justSaved?: boolean } | null)?.justSaved) {
       setSuccessMsg('Jornada criada com sucesso.')
-      navigate(location.pathname, { replace: true, state: null })
+      navigate(location.pathname, { replace: true, state: retornoLista?.state ?? null })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEdit, location.state])
@@ -390,7 +392,7 @@ export function JornadaForm() {
         assinaturaSalvaRef.current = assinaturaRascunho(form, blocosSalvos)
         setSuccessMsg('Jornada atualizada com sucesso.')
       }
-      else navigate(`/jornadas/${saved.id}/editar`, { state: { justSaved: true } })
+      else navigate(`/jornadas/${saved.id}/editar`, { state: { ...retornoLista?.state, justSaved: true } })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível salvar a jornada. Tente novamente.')
     } finally {
@@ -443,7 +445,7 @@ export function JornadaForm() {
             icon="lock"
             title="Limite do teste grátis atingido"
             description={limite.mensagem!}
-            action={<Button onClick={() => navigate('/jornadas')}>Voltar para Jornadas</Button>}
+            action={<Button onClick={() => navigate('/jornadas', retornoLista)}>Voltar para Jornadas</Button>}
           />
         </div>
       )
@@ -469,7 +471,7 @@ export function JornadaForm() {
         <div className="px-4 lg:px-margin-desktop py-4">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0">
-              <button type="button" onClick={() => navigate('/jornadas')} className="mb-2 inline-flex items-center gap-1 text-label-md font-bold text-on-surface-variant transition-colors hover:text-primary">
+              <button type="button" onClick={() => navigate('/jornadas', retornoLista)} className="mb-2 inline-flex items-center gap-1 text-label-md font-bold text-on-surface-variant transition-colors hover:text-primary">
                 <span className="material-symbols-outlined text-[16px]">arrow_back</span>
                 Jornadas
               </button>
@@ -482,7 +484,7 @@ export function JornadaForm() {
 
             <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:justify-end">
               <Button type="button" onClick={addBloco} variant="secondary" disabled={submitting} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>Adicionar pacote</Button>
-              <Button type="button" onClick={() => navigate('/jornadas')} variant="ghost" disabled={submitting}>Cancelar</Button>
+              <Button type="button" onClick={() => navigate('/jornadas', retornoLista)} variant="ghost" disabled={submitting}>Cancelar</Button>
               <Button form="jornada-form" type="submit" disabled={submitting} size="md" variant="gradient">
                 {submitting ? 'Salvando...' : isEdit ? 'Salvar alterações' : 'Salvar como rascunho'}
               </Button>

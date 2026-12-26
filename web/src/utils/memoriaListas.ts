@@ -7,9 +7,11 @@ import { podeVisualizarModulo } from './permissions'
 
 export const LIMITE_ESTADOS = 50
 
-export function escopoListas(user: AdminUser | null): string | null {
-  if (!user || !podeVisualizarModulo(user, 'CAMPANHAS') || acessoComercial(user).leituraBloqueada) return null
-  return [user.id, user.tenant.id, user.role, user.permissoes_efetivas.CAMPANHAS].join(':')
+export type ModuloLista = 'CAMPANHAS' | 'JORNADAS'
+
+export function escopoListas(user: AdminUser | null, modulo: ModuloLista): string | null {
+  if (!user || !podeVisualizarModulo(user, modulo) || acessoComercial(user).leituraBloqueada) return null
+  return [user.id, user.tenant.id, user.role, user.permissoes_efetivas[modulo]].join(':')
 }
 
 export function criarMemoriaListas() {
@@ -41,4 +43,8 @@ export function criarMemoriaListas() {
   }
 }
 
-export const memoriaListas = criarMemoriaListas()
+// Uma memória por módulo: escopo, descarte e limite de um não afetam o outro.
+export const memoriaListas: Record<ModuloLista, ReturnType<typeof criarMemoriaListas>> = {
+  CAMPANHAS: criarMemoriaListas(),
+  JORNADAS: criarMemoriaListas(),
+}

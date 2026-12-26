@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { get, del, post } from '../../services/api'
 import type { Jornada } from '../../types'
 import { formatDateTime } from '../../utils/campanha'
@@ -10,6 +10,7 @@ import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
+import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { abrirPreviewJornada } from './abrirPreviewJornada'
@@ -22,6 +23,13 @@ type ColumnKey = SortKey | 'acoes'
 type FiltroStatus = 'todos' | 'ativos' | 'inativos'
 type FiltroEtapas = 'todas' | 'com' | 'sem'
 const FILTRO_STATUS_PADRAO: FiltroStatus = 'ativos'
+const LISTA_PADRAO: {
+  busca: string
+  status: FiltroStatus
+  etapas: FiltroEtapas
+  sort: { key: SortKey; direction: SortDirection } | null
+  page: number
+} = { busca: '', status: FILTRO_STATUS_PADRAO, etapas: 'todas', sort: null, page: 1 }
 
 const TABLE_COLUMNS: Array<{ label: string; key: ColumnKey; sortKey: SortKey | null }> = [
   { label: 'Jornada', key: 'jornada', sortKey: 'jornada' },
@@ -144,16 +152,16 @@ export function JornadasIndex() {
   const [jornadas, setJornadas] = useState<Jornada[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [page, setPage] = useState(1)
-  const [searchParams, setSearchParams] = useSearchParams()
-  const [busca, setBusca] = useState(() => searchParams.get('busca') ?? '')
+  const [lista, atualizarLista, origem] = useMemoriaLista('JORNADAS', LISTA_PADRAO)
+  const { busca, status: filterAtivo, etapas: filterEtapas, sort, page } = lista
+  const setPage = (page: number) => atualizarLista({ page })
+  const setBusca = (busca: string) => atualizarLista({ busca })
+  const setFilterAtivo = (status: FiltroStatus) => atualizarLista({ status })
+  const setFilterEtapas = (etapas: FiltroEtapas) => atualizarLista({ etapas })
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [colunasAberto, setColunasAberto] = useState(false)
   const [filtrosAberto, setFiltrosAberto] = useState(false)
   const [colunasVisiveis, setColunasVisiveis] = useState(COLUNAS_INICIAIS)
-  const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection } | null>(null)
-  const [filterAtivo, setFilterAtivo] = useState<FiltroStatus>(FILTRO_STATUS_PADRAO)
-  const [filterEtapas, setFilterEtapas] = useState<FiltroEtapas>('todas')
   const [excluindoId, setExcluindoId] = useState<string | null>(null)
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
   const [testandoId, setTestandoId] = useState<string | null>(null)
@@ -162,6 +170,8 @@ export function JornadasIndex() {
   const colunasRef = useRef<HTMLDivElement | null>(null)
   const filtrosRef = useRef<HTMLDivElement | null>(null)
   const navigate = useNavigate()
+  // Toda saída da listagem leva a referência dela, para o cadastro poder voltar ao mesmo estado.
+  const abrir = (to: string) => navigate(to, origem)
 
   const load = () => {
     setLoading(true)
@@ -173,21 +183,6 @@ export function JornadasIndex() {
   }
 
   useEffect(() => { load() }, [])
-
-  useEffect(() => {
-    const buscaUrl = searchParams.get('busca') ?? ''
-    setBusca(prev => (prev === buscaUrl ? prev : buscaUrl))
-  }, [searchParams])
-
-  useEffect(() => {
-    const termo = busca.trim()
-    const atual = searchParams.get('busca') ?? ''
-    if (termo === atual) return
-    const next = new URLSearchParams(searchParams)
-    if (termo) next.set('busca', termo)
-    else next.delete('busca')
-    setSearchParams(next, { replace: true })
-  }, [busca, searchParams, setSearchParams])
 
   useEffect(() => {
     if (!colunasAberto) return
@@ -228,7 +223,11 @@ export function JornadasIndex() {
   })
 
   const ordered = sort ? [...filtered].sort((a, b) => compararJornadas(a, b, sort.key, sort.direction)) : filtered
-  const paginated = ordered.slice((page - 1) * PER_PAGE, page * PER_PAGE)
+  // Página além do fim (item excluído ou desativado, lista menor no retorno): corrige só depois de carregar com sucesso.
+  const ultimaPagina = Math.max(1, Math.ceil(filtered.length / PER_PAGE))
+  const pagina = !loading && !error ? Math.min(page, ultimaPagina) : page
+  useEffect(() => { if (pagina !== page) setPage(pagina) }, [pagina, page])
+  const paginated = ordered.slice((pagina - 1) * PER_PAGE, pagina * PER_PAGE)
 
   const ativas = jornadas.filter(j => j.ativo).length
   const inativas = jornadas.length - ativas
@@ -238,10 +237,8 @@ export function JornadasIndex() {
   // sem endpoint novo.
   const limiteJornadas = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_jornadas_ativas, jornadas.length, 'jornada')
   const clearFilters = () => {
-    setBusca('')
-    setFilterAtivo('todos') // igual a campanhas: "Limpar" remove também o status (o padrão Ativas só vale na entrada)
-    setFilterEtapas('todas')
-    setPage(1)
+    // igual a campanhas: "Limpar" remove também o status (o padrão Ativas só vale na entrada)
+    atualizarLista({ busca: '', status: 'todos', etapas: 'todas', page: 1 })
   }
   // O filtro de status conta sempre que restringe a lista (inclusive o padrão Ativas), para nunca ficar oculto.
   const totalFiltrosAtivos = [filterAtivo !== 'todos', filterEtapas !== 'todas'].filter(Boolean).length
@@ -249,11 +246,7 @@ export function JornadasIndex() {
   const totalColunasSelecionadas = TABLE_COLUMNS.filter(col => colunasVisiveis[col.key]).length
 
   const ordenarPor = (key: SortKey) => {
-    setSort(prev => {
-      if (prev?.key === key) return { key, direction: prev.direction === 'asc' ? 'desc' : 'asc' }
-      return { key, direction: 'asc' }
-    })
-    setPage(1)
+    atualizarLista({ sort: { key, direction: sort?.key === key && sort.direction === 'asc' ? 'desc' : 'asc' }, page: 1 })
   }
 
   const limparBusca = () => {
@@ -274,7 +267,7 @@ export function JornadasIndex() {
     setMensagem(null)
     try {
       const copia = await post<Jornada>(`/jornadas/${jornada.id}/duplicar`, {})
-      navigate(`/jornadas/${copia.id}/editar`)
+      abrir(`/jornadas/${copia.id}/editar`)
     } catch (e) {
       setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível duplicar a jornada. Tente novamente.' })
     } finally {
@@ -326,7 +319,7 @@ export function JornadasIndex() {
         <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-visible">
           <ListPageHeader
             title="Jornadas"
-            secondaryActions={[{ label: 'Central de Ajuda', icon: 'help', onClick: () => navigate('/jornadas/central-ajuda') }]}
+            secondaryActions={[{ label: 'Central de Ajuda', icon: 'help', onClick: () => abrir('/jornadas/central-ajuda') }]}
             primaryAction={podeEscrever ? {
               label: 'Nova Jornada',
               onClick: () => {
@@ -334,7 +327,7 @@ export function JornadasIndex() {
                 // avisa (mesma mensagem do backend). Continua permitido
                 // editar/desativar/excluir jornadas existentes.
                 if (limiteJornadas.atingido) { setMensagem({ tipo: 'erro', texto: limiteJornadas.mensagem! }); return }
-                navigate('/jornadas/novo')
+                abrir('/jornadas/novo')
               },
             } : undefined}
           />
@@ -506,7 +499,7 @@ export function JornadasIndex() {
                   <Button variant="secondary" size="md" onClick={clearFilters}>Limpar filtros</Button>
                 ) : jornadas.length === 0 && podeEscrever ? (
                   <Button
-                    onClick={() => navigate('/jornadas/novo')}
+                    onClick={() => abrir('/jornadas/novo')}
                     variant="gradient"
                     size="md"
                   >
@@ -548,7 +541,7 @@ export function JornadasIndex() {
                         {colunasVisiveis.jornada && <td className="px-4 py-4 align-middle max-w-[360px]">
                           {podeEscrever ? (
                             <button
-                              onClick={() => navigate(`/jornadas/${jornada.id}/editar`)}
+                              onClick={() => abrir(`/jornadas/${jornada.id}/editar`)}
                               className="text-body-md font-bold text-on-surface hover:text-primary transition-colors text-left truncate max-w-full"
                             >
                               {jornada.titulo}
@@ -572,7 +565,7 @@ export function JornadasIndex() {
                         {colunasVisiveis.atualizado && <td className="px-4 py-4 align-middle text-body-md text-on-surface-variant whitespace-nowrap hidden xl:table-cell">{formatDateTime(jornada.atualizado_em)}</td>}
                         {colunasVisiveis.acoes && <td className="px-4 py-4 align-middle whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                            <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
+                            <JornadaActions jornada={jornada} abrir={abrir} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
                           </div>
                         </td>}
                       </tr>
@@ -587,7 +580,7 @@ export function JornadasIndex() {
                     <div className="flex items-start justify-between gap-3 mb-1.5">
                       {podeEscrever ? (
                         <button
-                          onClick={() => navigate(`/jornadas/${jornada.id}/editar`)}
+                          onClick={() => abrir(`/jornadas/${jornada.id}/editar`)}
                           className="text-body-md font-bold text-on-surface hover:text-primary transition-colors text-left min-w-0 truncate"
                         >
                           {jornada.titulo}
@@ -611,14 +604,14 @@ export function JornadasIndex() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-label-sm text-outline">Atualizado {formatDateTime(jornada.atualizado_em)}</span>
                       <div className="flex flex-wrap items-center justify-end gap-1">
-                        <JornadaActions jornada={jornada} navigate={navigate} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
+                        <JornadaActions jornada={jornada} abrir={abrir} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
                       </div>
                     </div>
                   </div>
                 ))}
               </div>
 
-              <Pagination page={page} total={filtered.length} perPage={PER_PAGE} onChange={setPage} />
+              <Pagination page={pagina} total={filtered.length} perPage={PER_PAGE} onChange={setPage} />
             </>
           )}
           </div>
@@ -639,9 +632,9 @@ export function JornadasIndex() {
   )
 }
 
-function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, testandoId, onTestar, onDuplicar, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
+function JornadaActions({ jornada, abrir, excluindoId, duplicandoId, testandoId, onTestar, onDuplicar, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
   jornada: Jornada
-  navigate: (path: string) => void
+  abrir: (path: string) => void
   excluindoId: string | null
   duplicandoId: string | null
   testandoId: string | null
@@ -658,7 +651,7 @@ function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, testando
     <>
       {/* F05: resultados ficam visíveis a qualquer papel com JORNADAS:VISUALIZAR (a própria listagem já exige). */}
       <Tooltip label="Ver resultados">
-        <button onClick={() => navigate(`/jornadas/${jornada.id}/resultados`)} aria-label={`Ver resultados de ${jornada.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
+        <button onClick={() => abrir(`/jornadas/${jornada.id}/resultados`)} aria-label={`Ver resultados de ${jornada.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
           <span className="material-symbols-outlined text-[18px]">query_stats</span>
         </button>
       </Tooltip>
@@ -672,7 +665,7 @@ function JornadaActions({ jornada, navigate, excluindoId, duplicandoId, testando
       </Tooltip>
       {podeEscrever && (
         <Tooltip label="Editar">
-          <button onClick={() => navigate(`/jornadas/${jornada.id}/editar`)} aria-label={`Editar ${jornada.titulo}`} className={btnCls}>
+          <button onClick={() => abrir(`/jornadas/${jornada.id}/editar`)} aria-label={`Editar ${jornada.titulo}`} className={btnCls}>
             <span className="material-symbols-outlined text-[18px]">edit</span>
           </button>
         </Tooltip>

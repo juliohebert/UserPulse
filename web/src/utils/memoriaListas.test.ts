@@ -1,17 +1,17 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import type { AdminUser } from '../types'
-import { criarMemoriaListas, escopoListas, LIMITE_ESTADOS } from './memoriaListas'
+import { criarMemoriaListas, escopoListas, LIMITE_ESTADOS, memoriaListas } from './memoriaListas'
 
-const user = (dados: { tenant?: string; campanhas?: string; role?: string; situacao?: string } = {}) =>
+const user = (dados: { tenant?: string; campanhas?: string; jornadas?: string; role?: string; situacao?: string } = {}) =>
   ({
     id: 'u1',
     role: dados.role ?? 'ADMIN',
     tenant: { id: dados.tenant ?? 't1', situacao_comercial: dados.situacao ?? 'licenca_ativa' },
-    permissoes_efetivas: { CAMPANHAS: dados.campanhas ?? 'GERENCIAR' },
+    permissoes_efetivas: { CAMPANHAS: dados.campanhas ?? 'GERENCIAR', JORNADAS: dados.jornadas ?? 'GERENCIAR' },
   }) as unknown as AdminUser
 
-const escopo = escopoListas(user())
+const escopo = escopoListas(user(), 'CAMPANHAS')
 
 const nova = () => {
   const memoria = criarMemoriaListas()
@@ -43,12 +43,13 @@ describe('memória das listagens', () => {
   })
 
   test('escopo muda com tenant, papel, permissão ou bloqueio e nada antigo ressuscita', () => {
-    assert.notEqual(escopoListas(user({ tenant: 't2' })), escopo)
-    assert.notEqual(escopoListas(user({ role: 'VIEWER' })), escopo)
-    assert.notEqual(escopoListas(user({ campanhas: 'VISUALIZAR' })), escopo)
-    assert.equal(escopoListas(user({ campanhas: 'NENHUM' })), null)
-    assert.equal(escopoListas(user({ situacao: 'trial_vencido' })), null)
-    assert.equal(escopoListas(null), null)
+    assert.notEqual(escopoListas(user({ tenant: 't2' }), 'CAMPANHAS'), escopo)
+    assert.notEqual(escopoListas(user({ role: 'VIEWER' }), 'CAMPANHAS'), escopo)
+    assert.notEqual(escopoListas(user({ campanhas: 'VISUALIZAR' }), 'CAMPANHAS'), escopo)
+    assert.equal(escopoListas(user({ campanhas: 'NENHUM' }), 'CAMPANHAS'), null)
+    assert.equal(escopoListas(user({ situacao: 'trial_vencido' }), 'CAMPANHAS'), null)
+    assert.equal(escopoListas(user({ situacao: 'trial_vencido' }), 'JORNADAS'), null)
+    assert.equal(escopoListas(null, 'CAMPANHAS'), null)
 
     const m = nova()
     m.salvar(escopo, 'lista', { busca: 'x' })
@@ -58,8 +59,33 @@ describe('memória das listagens', () => {
     assert.equal(m.restaurar('lista'), undefined)
 
     // Efeito atrasado da conta anterior não grava na nova.
-    m.definirEscopo(escopoListas(user({ tenant: 't2' })))
+    m.definirEscopo(escopoListas(user({ tenant: 't2' }), 'CAMPANHAS'))
     m.salvar(escopo, 'lista', { busca: 'z' })
     assert.equal(m.restaurar('lista'), undefined)
+  })
+
+  test('cada módulo segue o próprio nível de permissão', () => {
+    const soJornadas = user({ campanhas: 'NENHUM' })
+    assert.equal(escopoListas(soJornadas, 'CAMPANHAS'), null)
+    assert.notEqual(escopoListas(soJornadas, 'JORNADAS'), null)
+    assert.equal(escopoListas(user({ jornadas: 'NENHUM' }), 'JORNADAS'), null)
+    assert.equal(escopoListas(user({ jornadas: 'VISUALIZAR' }), 'CAMPANHAS'), escopo)
+    assert.notEqual(escopoListas(user({ jornadas: 'VISUALIZAR' }), 'JORNADAS'), escopoListas(user(), 'JORNADAS'))
+  })
+
+  test('limite e descarte de um módulo não afetam o outro', () => {
+    const { CAMPANHAS, JORNADAS } = memoriaListas
+    const doUsuario = escopoListas(user(), 'JORNADAS')
+    CAMPANHAS.definirEscopo(escopo)
+    JORNADAS.definirEscopo(doUsuario)
+    CAMPANHAS.salvar(escopo, 'lista', { page: 2 })
+    for (let i = 0; i <= LIMITE_ESTADOS; i++) JORNADAS.salvar(doUsuario, `e${i}`, { page: i })
+    assert.deepEqual(CAMPANHAS.restaurar('lista'), { page: 2 })
+    assert.equal(JORNADAS.restaurar('e0'), undefined)
+    assert.equal(JORNADAS.restaurar('lista'), undefined)
+
+    JORNADAS.definirEscopo(null)
+    assert.deepEqual(CAMPANHAS.restaurar('lista'), { page: 2 })
+    CAMPANHAS.definirEscopo(null)
   })
 })

@@ -286,7 +286,7 @@ export function CampanhasIndex() {
   const [campanhas, setCampanhas] = useState<Campanha[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [lista, atualizarLista, origem] = useMemoriaLista(LISTA_PADRAO)
+  const [lista, atualizarLista, origem] = useMemoriaLista('CAMPANHAS', LISTA_PADRAO)
   const { busca: buscaNome, status: filtroStatus, tipo: filtroTipo, sistema: filtroSistema, respostas: filtroRespostas, sort, page } = lista
   const setPage = (page: number) => atualizarLista({ page })
   const setBuscaNome = (busca: string) => atualizarLista({ busca })
