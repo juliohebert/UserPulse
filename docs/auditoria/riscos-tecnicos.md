@@ -29,6 +29,16 @@ Auditoria independente por leitura dirigida dos guias DOC-02/03 e trechos essenc
 - **Classificação/impacto:** ausência de paginação de servidor **confirmada nesse fluxo**, não em toda API; degradação é hipótese dependente de cardinalidade/plano. Paginação visual não limita payload, memória ou trabalho do banco. Relações incluídas não provam uma única query SQL nem latência constante.
 - **Menor passo/critério:** medir lista completa com cardinalidades representativas e máximo permitido por plano, registrando bytes, consultas, plano SQL e p50/p95. Se exceder orçamento acordado pelo PO, propor paginação compatível com filtros/ordem estáveis e contadores globais; validar sem omissões/duplicações e com tenant preservado.
 - **Não mudar:** não truncar silenciosamente o array, transformar métricas globais em métricas da página, impor cache de autorização ou criar índices sem plano/medida. Revisar serviço/tipos/UI antes de qualquer evolução de contrato.
+- **Medição ARQ-02 (dezembro/2026):** execução do mentor em PostgreSQL descartável, com dados fictícios (3 pacotes e 12 etapas por jornada), chamando o controller sem HTTP; não reproduzida pelo executor. Igualdade da primeira página, contagens e isolamento entre tenants passaram. Script temporário, fora do repositório.
+
+  | Jornadas | Real: p50 / JSON | Limitada: p50 / JSON |
+  |---|---|---|
+  | 10 | 1,3 ms / 7.994 B | 3,4 ms / 5.555 B |
+  | 100 | 9,5 ms / 80.111 B | 4,1 ms / 7.903 B |
+  | 1.000 | 37,9 ms / 803.081 B | 8,8 ms / 7.925 B |
+
+  Com 1.000 jornadas, p95 de 45,6 ms (real) contra 10 ms (limitada). Payload da listagem atual cresce quase linearmente; com 10, a referência limitada foi mais lenta. A limitada cobre só Ativas, mais recentes, 10 itens e contadores: não prova busca, filtro de etapas nem outras ordenações. Não são tempos de API (sem rede, autenticação ou compressão); orçamento aceitável não definido.
+- **Recomendação (proposta, não implementada):** em evolução futura, paginação de servidor **opt-in**, mantendo o array atual para quem não pedir. Preservar filtros de status e etapas; contadores globais (total, ativas, inativas, usados também no limite do trial) e total filtrado; busca combinada sobre título+slug como na tela; ordenação por título (collation pt-BR, numérica), etapas, status e atualização, com desempate estável; padrão atual quando não houver ordenação escolhida. Adaptar ou manter explicitamente os outros consumidores da lista completa: busca global (`Topbar.tsx`) e formulário/limite (`jornadas/Form.tsx`). Contrato atual inalterado.
 
 ### DOC04-A4 — Réplicas repetem varreduras dos schedulers; deduplicação não elimina custo — P2
 
