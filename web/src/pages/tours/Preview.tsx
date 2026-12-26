@@ -6,6 +6,7 @@ import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
 import { comandoIniciarTour, comandoTestarSeletor, downloadJson, testEmbedUrl } from '../../utils/tour'
 import { useAuth } from '../../hooks/useAuth'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
 
 const card = 'w-full bg-surface rounded-3xl border border-outline-variant overflow-hidden mb-5'
 const codeChip = 'bg-surface-container px-1 py-0.5 rounded text-[12px] font-mono'
@@ -13,6 +14,7 @@ const codeChip = 'bg-surface-container px-1 py-0.5 rounded text-[12px] font-mono
 export function TourPreview() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
   const { user } = useAuth()
   const [tour, setTour] = useState<TourGuiado | null>(null)
   const [loading, setLoading] = useState(true)
@@ -89,7 +91,7 @@ export function TourPreview() {
           </Button>
           <Button
             type="button"
-            onClick={() => navigate(`/tours/${tour.id}/editar`)}
+            onClick={() => navigate(`/tours/${tour.id}/editar`, retornoLista)}
           >
             Editar
           </Button>

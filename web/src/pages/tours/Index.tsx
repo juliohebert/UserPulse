@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams, type NavigateFunction } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { del, get, post, put } from '../../services/api'
 import type { TourDependenciaJornada, TourExportEnvelope, TourGuiado, TourGuiadoListaPaginada } from '../../types'
 import { downloadJson } from '../../utils/tour'
@@ -9,13 +9,14 @@ import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
+import { useMemoriaLista } from '../../hooks/useMemoriaLista'
+import { memoriaListas } from '../../utils/memoriaListas'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 
 const PAGE_SIZE = 10
-// Só a busca dispara a cada tecla (sistema/passos são clique único, sem
-// motivo pra atraso) — debounce simples evita 1 request por caractere digitado.
+// Só a digitação da busca espera; as demais mudanças (cliques) carregam na hora.
 const BUSCA_DEBOUNCE_MS = 300
 
 type SortKey = 'tour' | 'sistema' | 'status' | 'passos'
@@ -31,6 +32,15 @@ type FiltroPassos = 'todos' | 'com' | 'sem'
 // usados via Jornada, mesmo estando em uso normal.
 type StatusFiltro = 'todos' | 'ativos' | 'inativos' | 'somente_jornada'
 const STATUS_FILTRO_PADRAO: StatusFiltro = 'todos'
+const LISTA_PADRAO: {
+  busca: string
+  sistema: string
+  status: StatusFiltro
+  passos: FiltroPassos
+  origem: string
+  sort: { key: SortKey; direction: SortDirection } | null
+  page: number
+} = { busca: '', sistema: '', status: STATUS_FILTRO_PADRAO, passos: 'todos', origem: '', sort: null, page: 1 }
 
 const TABLE_COLUMNS: Array<{ label: string; key: ColumnKey; sortKey: SortKey | null }> = [
   { label: 'Tour', key: 'tour', sortKey: 'tour' },
@@ -138,20 +148,21 @@ export function ToursIndex() {
   // exige GERENCIAR e continua limitado a ADMIN/SUPER_ADMIN, mesmo com
   // GERENCIAR personalizado (ver podeExcluirOuImportarModulo).
   const podeExcluirOuImportar = podeExcluirOuImportarModulo(user, 'TOURS')
-  const [data, setData] = useState<TourGuiadoListaPaginada | null>(null)
+  // Cada resultado guarda o escopo em que foi pedido: dado de outra conta/permissão nunca é exibido.
+  const [resposta, setResposta] = useState<{ escopo: string | null; dados: TourGuiadoListaPaginada } | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [recarga, setRecarga] = useState(0)
+  const [lista, atualizarLista, retorno] = useMemoriaLista('TOURS', LISTA_PADRAO)
+  const { busca, sistema: filterSistema, status: filterAtivo, passos: filterPassos, origem: filterOrigem, sort, page } = lista
+  const escopo = memoriaListas.TOURS.escopo()
+  const data = resposta && resposta.escopo === escopo ? resposta.dados : null
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [busca, setBusca] = useState(() => searchParams.get('busca') ?? '')
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [colunasAberto, setColunasAberto] = useState(false)
   const [filtrosAberto, setFiltrosAberto] = useState(false)
   const [colunasVisiveis, setColunasVisiveis] = useState(COLUNAS_INICIAIS)
-  const [sort, setSort] = useState<{ key: SortKey; direction: SortDirection } | null>(null)
-  const [filterSistema, setFilterSistema] = useState('')
-  const [filterAtivo, setFilterAtivo] = useState<StatusFiltro>(STATUS_FILTRO_PADRAO)
-  const [filterPassos, setFilterPassos] = useState<FiltroPassos>('todos')
-  const [filterOrigem, setFilterOrigem] = useState('')
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
   const [exportandoId, setExportandoId] = useState<string | null>(null)
   const [removendoId, setRemovendoId] = useState<string | null>(null)
@@ -163,35 +174,49 @@ export function ToursIndex() {
   const [importarViaGravador, setImportarViaGravador] = useState(false)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const navigate = useNavigate()
+  // Toda saída da listagem leva a referência dela, para o fluxo poder voltar ao mesmo estado.
+  const abrir = (to: string) => navigate(to, retorno)
   const redirectTimer = useRef<number | null>(null)
-  const buscaTimerRef = useRef<number | null>(null)
-  const loadGeracaoRef = useRef(0)
+  // Entrada do histórico + escopo em vigor; null depois de desmontar.
+  const vigenteRef = useRef<{ escopo: string | null } | null>(null)
+  const importarPendenteRef = useRef(false)
+  const digitandoRef = useRef(false)
   const colunasRef = useRef<HTMLDivElement | null>(null)
   const filtrosRef = useRef<HTMLDivElement | null>(null)
-  // Ignora o primeiro disparo do efeito de debounce da busca — a carga
-  // inicial (mount) já é feita à parte, logo abaixo.
-  const primeiraRenderRef = useRef(true)
 
-  useEffect(() => () => {
-    if (redirectTimer.current) window.clearTimeout(redirectTimer.current)
-    if (buscaTimerRef.current) window.clearTimeout(buscaTimerRef.current)
-    loadGeracaoRef.current += 1
-  }, [])
+  useLayoutEffect(() => {
+    vigenteRef.current = { escopo }
+    return () => {
+      vigenteRef.current = null
+      if (redirectTimer.current) window.clearTimeout(redirectTimer.current)
+    }
+  }, [escopo, location.key])
 
-  useEffect(() => {
-    const buscaUrl = searchParams.get('busca') ?? ''
-    setBusca(prev => (prev === buscaUrl ? prev : buscaUrl))
-  }, [searchParams])
+  // Outra entrada (menu na própria lista) ou outro escopo sem remontar: mensagem e modais não passam adiante.
+  const contexto = `${escopo} ${location.key}`
+  const [contextoTela, setContextoTela] = useState(contexto)
+  if (contextoTela !== contexto) {
+    setContextoTela(contexto)
+    setMensagem(null)
+    setTourRemover(null)
+    setDependenciasRemocao([])
+    setModalImportarAberto(false)
+    setImportarViaGravador(false)
+  }
 
-  useEffect(() => {
-    const termo = busca.trim()
-    const atual = searchParams.get('busca') ?? ''
-    if (termo === atual) return
-    const next = new URLSearchParams(searchParams)
-    if (termo) next.set('busca', termo)
-    else next.delete('busca')
-    setSearchParams(next, { replace: true })
-  }, [busca, searchParams, setSearchParams])
+  // Chamado no início de cada ação assíncrona, para conferir depois se o resultado ainda vale.
+  const capturarContexto = () => {
+    const inicio = vigenteRef.current
+    return {
+      mesmaEntrada: () => inicio !== null && vigenteRef.current === inicio,
+      mesmaIdentidade: () => inicio !== null && vigenteRef.current?.escopo === inicio.escopo,
+    }
+  }
+
+  // Espera o feedback aparecer antes de sair da listagem; reconfere ao disparar.
+  const abrirEditorDepois = (id: string, mesmaEntrada: () => boolean) => {
+    redirectTimer.current = window.setTimeout(() => { if (mesmaEntrada()) abrir(`/tours/${id}/editar`) }, 900)
+  }
 
   useEffect(() => {
     if (!colunasAberto) return
@@ -224,8 +249,10 @@ export function ToursIndex() {
   // Vindo do Gravador de Fluxo ("Copiar e abrir importação" no widget): o JSON
   // já foi copiado pra área de transferência lá — aqui só abre o modal
   // sozinho, pra o usuário colar. O parâmetro nunca carrega o JSON em si (só
-  // um sinal de "abra o modal"), e é removido da URL logo em seguida via
-  // replaceState pra não reabrir o modal num refresh ou ao voltar a página.
+  // um sinal de "abra o modal"), e é removido da URL logo em seguida (replace
+  // pelo router) pra não reabrir o modal num refresh ou ao voltar a página.
+  // O replace troca location.key: retornoLista aponta pra entrada anterior
+  // pra o estado da listagem não se perder.
   //
   // Ajuste pós-revisão (Fase 5) — o Gravador é gate GERENCIAR em TOURS, mas
   // importar exige o teto mais restrito de podeExcluirOuImportar (ADMIN/
@@ -234,47 +261,71 @@ export function ToursIndex() {
   // bloquearia com 403 — sem essa checagem aqui, o link do widget abria o
   // modal mesmo assim, inconsistente com o botão "Importar JSON" (já
   // corretamente escondido pra EDITOR, ver podeExcluirOuImportar acima).
+  // O modal só abre já na entrada substituída, pois a troca de entrada fecha modais.
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('importarJson') !== '1') return
-    window.history.replaceState({}, '', window.location.pathname)
+    if (searchParams.get('importarJson') === '1') {
+      importarPendenteRef.current = true
+      setSearchParams({}, { replace: true, state: { ...location.state, retornoLista: location.key } })
+      return
+    }
+    if (!importarPendenteRef.current) return
+    importarPendenteRef.current = false
     if (!podeExcluirOuImportar) return
     setModalImportarAberto(true)
     setImportarViaGravador(true)
-  }, [podeExcluirOuImportar])
+  }, [searchParams, setSearchParams, location.state, location.key, podeExcluirOuImportar])
 
-  // page é sempre o pedido explicitamente por quem chama load() — nunca lido
-  // de volta de `data` no meio do caminho, pra não haver corrida entre um
-  // clique de página e um filtro mudando ao mesmo tempo.
-  const load = (buscaAtual: string, sistemaAtual: string, statusAtual: StatusFiltro, pagina: number, sortAtual = sort, passosAtual = filterPassos, origemAtual = filterOrigem) => {
-    if (buscaTimerRef.current) window.clearTimeout(buscaTimerRef.current)
-    const geracao = ++loadGeracaoRef.current
+  // Única fonte de carga. Mudança de consulta, recarga ou escopo aborta a
+  // anterior (inclusive a que ainda espera o debounce).
+  const query = montarQueryTours(busca, filterSistema, filterAtivo, filterPassos, filterOrigem, page, sort)
+  useEffect(() => {
+    const controller = new AbortController()
+    const atraso = digitandoRef.current ? BUSCA_DEBOUNCE_MS : 0
+    digitandoRef.current = false
     setLoading(true)
     setError(null)
-    get<TourGuiadoListaPaginada>(`/tours${montarQueryTours(buscaAtual, sistemaAtual, statusAtual, passosAtual, origemAtual, pagina, sortAtual)}`)
-      .then(resultado => { if (geracao === loadGeracaoRef.current) setData(resultado) })
-      .catch(e => { if (geracao === loadGeracaoRef.current) setError(e.message) })
-      .finally(() => { if (geracao === loadGeracaoRef.current) setLoading(false) })
-  }
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { load(busca, '', STATUS_FILTRO_PADRAO, 1, null, 'todos', '') }, [])
-
-  // Busca e origem compartilham o debounce para que uma troca de origem
-  // cancele a busca pendente antes de recriá-la com todos os filtros atuais.
-  useEffect(() => {
-    if (primeiraRenderRef.current) { primeiraRenderRef.current = false; return }
-    // Invalida imediatamente a resposta anterior, inclusive durante os 300ms
-    // anteriores ao início da nova requisição.
-    loadGeracaoRef.current += 1
-    buscaTimerRef.current = window.setTimeout(() => load(busca, filterSistema, filterAtivo, 1), BUSCA_DEBOUNCE_MS)
+    const timer = window.setTimeout(() => {
+      get<TourGuiadoListaPaginada>(`/tours${query}`, { signal: controller.signal })
+        .then(dados => {
+          if (controller.signal.aborted) return
+          // Página além do fim (exclusão, desativação, lista menor no retorno):
+          // vai para a última e carrega de novo. Só diminui, então não há loop.
+          const ultima = Math.max(1, Math.ceil(dados.total / dados.per_page))
+          if (page > ultima) { atualizarLista({ page: ultima }); return }
+          setResposta({ escopo, dados })
+          setLoading(false)
+        })
+        .catch(e => {
+          if (controller.signal.aborted) return
+          setError(e.message)
+          setLoading(false)
+        })
+    }, atraso)
     return () => {
-      if (buscaTimerRef.current) window.clearTimeout(buscaTimerRef.current)
+      window.clearTimeout(timer)
+      controller.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busca, filterOrigem])
+  }, [query, recarga, escopo])
 
+  // Recarrega com os filtros e a página de agora, não os de quando a ação começou.
+  const recarregar = () => {
+    digitandoRef.current = false
+    setRecarga(n => n + 1)
+  }
+  const aplicar = (parcial: Partial<typeof LISTA_PADRAO>) => {
+    digitandoRef.current = false
+    atualizarLista(parcial)
+  }
+  const digitarBusca = (valor: string) => {
+    if (valor.trim() === busca.trim()) { atualizarLista({ busca: valor }); return }
+    digitandoRef.current = true
+    atualizarLista({ busca: valor, page: 1 })
+  }
+
+  // O sistema filtrado continua visível mesmo que tenha saído das opções.
   const sistemas = data?.sistemas ?? []
+  const opcoesSistema = filterSistema && !sistemas.includes(filterSistema) ? [...sistemas, filterSistema] : sistemas
   const items = data?.items ?? []
   const resumo = data?.resumo ?? { total: 0, ativos: 0, inativos: 0, somente_jornada: 0, total_passos: 0 }
   // Fase 6E — resumo.total já é o TOTAL cadastrado do tenant, sem depender
@@ -282,47 +333,41 @@ export function ToursIndex() {
   // reaproveitado direto, sem endpoint novo.
   const limiteTours = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_tours_ativos, resumo.total, 'tour')
   const totalFiltrado = data?.total ?? 0
-  const paginaAtual = data?.page ?? 1
   const perPageAtual = data?.per_page ?? PAGE_SIZE
 
-  const clearFilters = () => {
-    setBusca('')
-    setFilterSistema('')
-    setFilterAtivo(STATUS_FILTRO_PADRAO)
-    setFilterPassos('todos')
-    setFilterOrigem('')
-    load('', '', STATUS_FILTRO_PADRAO, 1, sort, 'todos', '')
-  }
+  const clearFilters = () => aplicar({ busca: '', sistema: '', status: STATUS_FILTRO_PADRAO, passos: 'todos', origem: '', page: 1 })
   const totalFiltrosAtivos = [Boolean(filterSistema), filterAtivo !== STATUS_FILTRO_PADRAO, filterPassos !== 'todos', Boolean(filterOrigem)].filter(Boolean).length
   const hasFilters = Boolean(busca || totalFiltrosAtivos > 0)
   const totalColunasSelecionadas = TABLE_COLUMNS.filter(col => colunasVisiveis[col.key]).length
 
-  const mudarSistema = (v: string) => { setFilterSistema(v); load(busca, v, filterAtivo, 1) }
-  const mudarStatus = (v: StatusFiltro) => { setFilterAtivo(v); load(busca, filterSistema, v, 1) }
-  const mudarPagina = (p: number) => load(busca, filterSistema, filterAtivo, p)
-  const limparBusca = () => { setBusca(''); setBuscaAberta(false); load('', filterSistema, filterAtivo, 1) }
+  const mudarSistema = (v: string) => aplicar({ sistema: v, page: 1 })
+  const mudarStatus = (v: StatusFiltro) => aplicar({ status: v, page: 1 })
+  const mudarPagina = (p: number) => aplicar({ page: p })
+  const limparBusca = () => { setBuscaAberta(false); aplicar({ busca: '', page: 1 }) }
   const alternarColuna = (key: ColumnKey) => {
     if (key === 'tour') return
     setColunasVisiveis(prev => ({ ...prev, [key]: !prev[key] }))
   }
-  const mudarPassos = (v: FiltroPassos) => { setFilterPassos(v); load(busca, filterSistema, filterAtivo, 1, sort, v, filterOrigem) }
-  const mudarOrigem = (v: string) => setFilterOrigem(v)
+  const mudarPassos = (v: FiltroPassos) => aplicar({ passos: v, page: 1 })
+  const mudarOrigem = (v: string) => aplicar({ origem: v, page: 1 })
   const ordenarPor = (key: SortKey) => {
-    const next = sort?.key === key ? { key, direction: sort.direction === 'asc' ? 'desc' as const : 'asc' as const } : { key, direction: 'asc' as const }
-    setSort(next)
-    load(busca, filterSistema, filterAtivo, 1, next)
+    aplicar({ sort: { key, direction: sort?.key === key && sort.direction === 'asc' ? 'desc' : 'asc' }, page: 1 })
   }
 
   const duplicarTour = async (tour: TourGuiado) => {
+    const { mesmaEntrada, mesmaIdentidade } = capturarContexto()
     setDuplicandoId(tour.id)
     setMensagem(null)
     try {
       const copia = await post<TourGuiado>(`/tours/${tour.id}/duplicar`, {})
+      if (!mesmaEntrada()) {
+        if (mesmaIdentidade()) recarregar()
+        return
+      }
       setMensagem({ tipo: 'sucesso', texto: `Tour duplicado com sucesso: "${copia.titulo}".` })
-      // Mostra o feedback antes de sair da listagem, para não perdê-lo no redirecionamento.
-      redirectTimer.current = window.setTimeout(() => navigate(`/tours/${copia.id}/editar`), 900)
+      abrirEditorDepois(copia.id, mesmaEntrada)
     } catch (e) {
-      setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível duplicar o tour. Tente novamente.' })
+      if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível duplicar o tour. Tente novamente.' })
     } finally {
       setDuplicandoId(null)
     }
@@ -333,16 +378,15 @@ export function ToursIndex() {
       setMensagem({ tipo: 'erro', texto: 'Este tour está configurado somente para Jornadas. Habilite a execução independente na edição para ativá-lo.' })
       return
     }
+    const { mesmaEntrada, mesmaIdentidade } = capturarContexto()
     setAlternandoId(tour.id)
     setMensagem(null)
     try {
       await put<TourGuiado>(`/tours/${tour.id}`, { ativo })
-      setMensagem({ tipo: 'sucesso', texto: `Exibição autônoma ${ativo ? 'ativada' : 'desativada'} para "${tour.titulo}".` })
-      const saiDoFiltro = (filterAtivo === 'ativos' && !ativo) || (filterAtivo === 'inativos' && ativo)
-      const proximaPagina = saiDoFiltro && items.length === 1 && paginaAtual > 1 ? paginaAtual - 1 : paginaAtual
-      load(busca, filterSistema, filterAtivo, proximaPagina)
+      if (mesmaEntrada()) setMensagem({ tipo: 'sucesso', texto: `Exibição autônoma ${ativo ? 'ativada' : 'desativada'} para "${tour.titulo}".` })
+      if (mesmaIdentidade()) recarregar()
     } catch (e) {
-      setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível alterar a exibição do tour.' })
+      if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível alterar a exibição do tour.' })
     } finally {
       setAlternandoId(null)
     }
@@ -351,56 +395,69 @@ export function ToursIndex() {
   const removerTour = async () => {
     if (!tourRemover) return
     const tour = tourRemover
+    const { mesmaEntrada, mesmaIdentidade } = capturarContexto()
     setRemovendoId(tour.id)
     setMensagem(null)
     try {
       await del(`/tours/${tour.id}?confirmar=true`)
-      setMensagem({ tipo: 'sucesso', texto: 'Tour removido com sucesso.' })
-      setTourRemover(null)
-      setDependenciasRemocao([])
+      if (mesmaEntrada()) {
+        setMensagem({ tipo: 'sucesso', texto: 'Tour removido com sucesso.' })
+        setTourRemover(null)
+        setDependenciasRemocao([])
+      }
       // Recarrega a página atual — remover muda o total/paginação (não dá pra
       // só tirar o item da lista local sem também reconferir total/resumo).
-      load(busca, filterSistema, filterAtivo, paginaAtual)
+      if (mesmaIdentidade()) recarregar()
     } catch (e) {
-      setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível remover o tour. Tente novamente.' })
+      if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível remover o tour. Tente novamente.' })
     } finally {
       setRemovendoId(null)
     }
   }
 
   const prepararRemocao = async (tour: TourGuiado) => {
+    const { mesmaEntrada } = capturarContexto()
     setMensagem(null)
     setConsultandoImpactoId(tour.id)
     try {
       const dependencias = await get<TourDependenciaJornada[]>(`/tours/${tour.id}/dependencias`)
+      if (!mesmaEntrada()) return
       setDependenciasRemocao(dependencias)
       setTourRemover(tour)
     } catch (e) {
-      setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível consultar o impacto da remoção.' })
+      if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível consultar o impacto da remoção.' })
     } finally {
       setConsultandoImpactoId(null)
     }
   }
 
   const exportarTour = async (tour: TourGuiado) => {
+    const { mesmaEntrada, mesmaIdentidade } = capturarContexto()
     setExportandoId(tour.id)
     setMensagem(null)
     try {
       const envelope = await get<TourExportEnvelope>(`/tours/${tour.id}/exportar`)
-      downloadJson(`${tour.slug}.json`, envelope)
+      if (mesmaIdentidade()) downloadJson(`${tour.slug}.json`, envelope)
     } catch (e) {
-      setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível exportar o tour. Tente novamente.' })
+      if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível exportar o tour. Tente novamente.' })
     } finally {
       setExportandoId(null)
     }
   }
 
-  const tourImportado = (tour: TourGuiado) => {
-    setModalImportarAberto(false)
-    setImportarViaGravador(false)
-    setMensagem({ tipo: 'sucesso', texto: 'Tour importado com sucesso.' })
-    // Mostra o feedback antes de sair da listagem, para não perdê-lo no redirecionamento.
-    redirectTimer.current = window.setTimeout(() => navigate(`/tours/${tour.id}/editar`), 900)
+  // Chamado antes do POST; devolve o que fazer com a resposta.
+  const iniciarImportacao = () => {
+    const { mesmaEntrada, mesmaIdentidade } = capturarContexto()
+    return (tour: TourGuiado) => {
+      if (!mesmaEntrada()) {
+        if (mesmaIdentidade()) recarregar()
+        return
+      }
+      setModalImportarAberto(false)
+      setImportarViaGravador(false)
+      setMensagem({ tipo: 'sucesso', texto: 'Tour importado com sucesso.' })
+      abrirEditorDepois(tour.id, mesmaEntrada)
+    }
   }
 
   // Mesmo padrão de web/src/pages/tours/Dashboard.tsx: spinner de tela cheia
@@ -408,15 +465,13 @@ export function ToursIndex() {
   // nenhum pra mostrar. Trocas de página/filtro depois disso mantêm a
   // listagem atual visível (esmaecida) enquanto a próxima página carrega —
   // ver o wrapper com opacity-50 mais abaixo.
-  if (loading && !data) return <div className="px-4 lg:px-margin-desktop py-5"><LoadingSpinner /></div>
-  if (error && !data) {
+  if (!data) {
     return (
       <div className="px-4 lg:px-margin-desktop py-5">
-        <ErrorState message={error} onRetry={() => load(busca, filterSistema, filterAtivo, 1)} />
+        {error ? <ErrorState message={error} onRetry={recarregar} /> : <LoadingSpinner />}
       </div>
     )
   }
-  if (!data) return null
 
   return (
     <div>
@@ -434,7 +489,7 @@ export function ToursIndex() {
           <ListPageHeader
             title="Tours Guiados"
             secondaryActions={[
-              { label: 'Guia de Uso', icon: 'menu_book', onClick: () => navigate('/tours/guia') },
+              { label: 'Guia de Uso', icon: 'menu_book', onClick: () => abrir('/tours/guia') },
               ...(podeExcluirOuImportar ? [{
                 label: 'Importar JSON',
                 icon: 'upload_file',
@@ -455,7 +510,7 @@ export function ToursIndex() {
                 // só avisa (mesma mensagem do backend). Continua
                 // permitido editar/excluir tours existentes.
                 if (limiteTours.atingido) { setMensagem({ tipo: 'erro', texto: limiteTours.mensagem! }); return }
-                navigate('/tours/novo')
+                abrir('/tours/novo')
               },
             } : undefined}
           />
@@ -485,7 +540,7 @@ export function ToursIndex() {
                   <input
                     autoFocus
                     value={busca}
-                    onChange={e => setBusca(e.target.value)}
+                    onChange={e => digitarBusca(e.target.value)}
                     placeholder="Filtrar por título ou sistema..."
                     className="h-9 w-full rounded-xl border border-outline-variant bg-surface-bright pl-9 pr-9 text-body-md focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                   />
@@ -568,7 +623,7 @@ export function ToursIndex() {
                       <FilterSelect
                         label="Sistema"
                         value={filterSistema}
-                        options={[{ value: '', label: 'Todos os sistemas' }, ...sistemas.map(s => ({ value: s, label: s }))]}
+                        options={[{ value: '', label: 'Todos os sistemas' }, ...opcoesSistema.map(s => ({ value: s, label: s }))]}
                         onChange={mudarSistema}
                       />
                       <FilterSelect
@@ -591,7 +646,7 @@ export function ToursIndex() {
 
           {hasFilters && (
             <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-outline-variant/30 bg-surface-container-low/30">
-              {busca && <FilterChip label={busca} onRemove={() => { setBusca(''); load('', filterSistema, filterAtivo, 1) }} />}
+              {busca && <FilterChip label={busca} onRemove={limparBusca} />}
               {filterSistema && <FilterChip label={filterSistema} onRemove={() => mudarSistema('')} />}
               {filterAtivo !== STATUS_FILTRO_PADRAO && (
                 <FilterChip label={filterAtivo === 'ativos' ? 'Ativas' : filterAtivo === 'inativos' ? 'Inativas' : 'Somente em jornadas'} onRemove={() => mudarStatus(STATUS_FILTRO_PADRAO)} />
@@ -610,6 +665,7 @@ export function ToursIndex() {
             <p className="px-5 py-3 text-label-md text-error flex items-center gap-1.5 border-b border-outline-variant/30">
               <span className="material-symbols-outlined text-[16px]">error</span>
               {error}
+              <button type="button" onClick={recarregar} className="ml-auto font-bold underline">Tentar novamente</button>
             </p>
           )}
 
@@ -622,7 +678,7 @@ export function ToursIndex() {
               action={
                 resumo.total === 0 && podeEscrever ? (
                   <button
-                    onClick={() => navigate('/tours/novo')}
+                    onClick={() => abrir('/tours/novo')}
                     className="px-6 py-2.5 bg-primary text-on-primary rounded-xl font-bold text-label-md"
                   >
                     Novo Tour Guiado
@@ -665,7 +721,7 @@ export function ToursIndex() {
                         {colunasVisiveis.tour && <td className="px-4 py-4 align-middle max-w-[360px]">
                           {podeEscrever ? (
                             <button
-                              onClick={() => navigate(`/tours/${tour.id}/editar`)}
+                              onClick={() => abrir(`/tours/${tour.id}/editar`)}
                               className="text-body-md font-bold text-on-surface hover:text-primary transition-colors text-left"
                             >
                               {tour.titulo}
@@ -694,7 +750,7 @@ export function ToursIndex() {
                           <div className="flex items-center justify-end opacity-70 group-hover:opacity-100 transition-opacity">
                             <TourActions
                               tour={tour}
-                              navigate={navigate}
+                              abrir={abrir}
                               duplicandoId={duplicandoId}
                               onDuplicar={duplicarTour}
                               exportandoId={exportandoId}
@@ -720,7 +776,7 @@ export function ToursIndex() {
                     <div className="flex items-start justify-between gap-3 mb-1.5">
                       {podeEscrever ? (
                         <button
-                          onClick={() => navigate(`/tours/${tour.id}/editar`)}
+                          onClick={() => abrir(`/tours/${tour.id}/editar`)}
                           className="text-body-md font-bold text-on-surface hover:text-primary transition-colors text-left min-w-0 truncate"
                         >
                           {tour.titulo}
@@ -744,7 +800,7 @@ export function ToursIndex() {
                       <div className="flex items-center gap-1 shrink-0">
                         <TourActions
                           tour={tour}
-                          navigate={navigate}
+                          abrir={abrir}
                           duplicandoId={duplicandoId}
                           onDuplicar={duplicarTour}
                           exportandoId={exportandoId}
@@ -762,17 +818,17 @@ export function ToursIndex() {
                 ))}
               </div>
 
-              <Pagination page={paginaAtual} total={totalFiltrado} perPage={perPageAtual} onChange={mudarPagina} />
+              <Pagination page={page} total={totalFiltrado} perPage={perPageAtual} onChange={mudarPagina} />
             </>
           )}
           </div>
         </div>
       </section>
 
-      {modalImportarAberto && (
+      {modalImportarAberto && podeExcluirOuImportar && (
         <ImportarTourModal
           onClose={() => { setModalImportarAberto(false); setImportarViaGravador(false) }}
-          onImported={tourImportado}
+          onImportar={iniciarImportacao}
           avisoColar={importarViaGravador}
         />
       )}
@@ -855,10 +911,10 @@ function StatusBadge({ ativo }: { ativo: boolean }) {
 }
 
 function TourActions({
-  tour, navigate, duplicandoId, onDuplicar, exportandoId, onExportar, removendoId, onRemover, consultandoImpactoId, podeEscrever, podeExcluir, size = 'md',
+  tour, abrir, duplicandoId, onDuplicar, exportandoId, onExportar, removendoId, onRemover, consultandoImpactoId, podeEscrever, podeExcluir, size = 'md',
 }: {
   tour: TourGuiado
-  navigate: NavigateFunction
+  abrir: (to: string) => void
   duplicandoId: string | null
   onDuplicar: (tour: TourGuiado) => void
   exportandoId: string | null
@@ -875,18 +931,18 @@ function TourActions({
   return (
     <>
       <Tooltip label="Preview">
-        <button onClick={() => navigate(`/tours/${tour.id}/preview`)} aria-label={`Abrir preview de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
+        <button onClick={() => abrir(`/tours/${tour.id}/preview`)} aria-label={`Abrir preview de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
           <span className="material-symbols-outlined text-[18px]">visibility</span>
         </button>
       </Tooltip>
       <Tooltip label="Ver dashboard">
-        <button onClick={() => navigate(`/tours/${tour.id}/dashboard`)} aria-label={`Abrir dashboard de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
+        <button onClick={() => abrir(`/tours/${tour.id}/dashboard`)} aria-label={`Abrir dashboard de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
           <span className="material-symbols-outlined text-[18px]">query_stats</span>
         </button>
       </Tooltip>
       {podeEscrever && (
         <Tooltip label="Editar">
-          <button onClick={() => navigate(`/tours/${tour.id}/editar`)} aria-label={`Editar ${tour.titulo}`} className={btnCls}>
+          <button onClick={() => abrir(`/tours/${tour.id}/editar`)} aria-label={`Editar ${tour.titulo}`} className={btnCls}>
             <span className="material-symbols-outlined text-[18px]">edit</span>
           </button>
         </Tooltip>
@@ -925,9 +981,9 @@ function TourActions({
   )
 }
 
-function ImportarTourModal({ onClose, onImported, avisoColar = false }: {
+function ImportarTourModal({ onClose, onImportar, avisoColar = false }: {
   onClose: () => void
-  onImported: (tour: TourGuiado) => void
+  onImportar: () => (tour: TourGuiado) => void
   // true quando aberto via /tours?importarJson=1 (botão "Copiar e abrir
   // importação" do Gravador de Fluxo) — o JSON já foi copiado lá, então só
   // orienta o usuário a colar e foca o campo de texto pra facilitar.
@@ -1004,9 +1060,10 @@ function ImportarTourModal({ onClose, onImported, avisoColar = false }: {
       return
     }
     setEnviando(true)
+    const concluir = onImportar()
     try {
       const tour = await post<TourGuiado>('/tours/importar', json)
-      onImported(tour)
+      concluir(tour)
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível importar o tour. Tente novamente.')
     } finally {

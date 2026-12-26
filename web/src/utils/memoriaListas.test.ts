@@ -73,6 +73,25 @@ describe('memória das listagens', () => {
     assert.notEqual(escopoListas(user({ jornadas: 'VISUALIZAR' }), 'JORNADAS'), escopoListas(user(), 'JORNADAS'))
   })
 
+  test('TOURS tem escopo e memória próprios', () => {
+    const comTours = (nivel: string, tenant = 't1') => {
+      const u = user({ tenant })
+      return { ...u, permissoes_efetivas: { ...u.permissoes_efetivas, TOURS: nivel } } as AdminUser
+    }
+    const doUsuario = escopoListas(comTours('GERENCIAR'), 'TOURS')
+    assert.equal(escopoListas(comTours('NENHUM'), 'TOURS'), null)
+    assert.notEqual(escopoListas(comTours('VISUALIZAR'), 'TOURS'), doUsuario)
+    assert.notEqual(escopoListas(comTours('GERENCIAR', 't2'), 'TOURS'), doUsuario)
+
+    const { TOURS, JORNADAS } = memoriaListas
+    TOURS.definirEscopo(doUsuario)
+    TOURS.salvar(doUsuario, 'lista', { page: 2 })
+    assert.equal(JORNADAS.restaurar('lista'), undefined)
+    TOURS.definirEscopo(escopoListas(comTours('GERENCIAR', 't2'), 'TOURS'))
+    assert.equal(TOURS.restaurar('lista'), undefined)
+    TOURS.definirEscopo(null)
+  })
+
   test('limite e descarte de um módulo não afetam o outro', () => {
     const { CAMPANHAS, JORNADAS } = memoriaListas
     const doUsuario = escopoListas(user(), 'JORNADAS')

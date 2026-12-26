@@ -36,6 +36,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // No render (idempotente), antes de qualquer tela filha ler: logout, troca de identidade ou de acesso descarta tudo.
   memoriaListas.CAMPANHAS.definirEscopo(escopoListas(user, 'CAMPANHAS'))
   memoriaListas.JORNADAS.definirEscopo(escopoListas(user, 'JORNADAS'))
+  memoriaListas.TOURS.definirEscopo(escopoListas(user, 'TOURS'))
 
   useEffect(() => {
     // Qualquer 401 de rota admin (sessão expirou, cookie foi limpo em outra
