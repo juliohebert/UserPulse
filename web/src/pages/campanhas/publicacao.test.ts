@@ -2,7 +2,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { HttpError } from '../../services/api'
 import type { Campanha } from '../../types'
-import { ERRO_INCERTO, inicioAgendado, mensagemErroPublicacao, podeConfirmarPublicacao } from './publicacao'
+import { ERRO_INCERTO, inicioAgendado, mensagemErroPublicacao, podeConfirmarPublicacao, resultadoConferencia } from './publicacao'
 
 const campanha = (data_inicio: string | null) => ({ status: 'RASCUNHO', data_inicio, data_fim: null }) as Campanha
 
@@ -11,6 +11,16 @@ describe('inicioAgendado', () => {
     assert.equal(inicioAgendado(campanha('2999-09-01T12:00:00.000Z')), '01/09/2999 às 09:00')
     assert.equal(inicioAgendado(campanha('2000-01-01T12:00:00.000Z')), null)
     assert.equal(inicioAgendado(campanha(null)), null)
+  })
+})
+
+describe('resultadoConferencia', () => {
+  test('só status ATIVA confirma a publicação', () => {
+    for (const status of ['RASCUNHO', 'INATIVA'] as const) {
+      assert.equal(resultadoConferencia({ ...campanha(null), status }).tipo, 'aviso')
+    }
+    assert.equal(resultadoConferencia({ ...campanha(null), status: 'ATIVA' }).tipo, 'sucesso')
+    assert.match(resultadoConferencia({ ...campanha('2999-09-01T12:00:00.000Z'), status: 'ATIVA' }).texto, /01\/09\/2999/)
   })
 })
 
