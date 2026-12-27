@@ -64,6 +64,18 @@ Eventos comuns de jornada exigem execução e chave idempotente compatíveis com
 
 Fechamento manual suprime reabertura de rotina na mesma URL/config; navegação real limpa essa supressão transitória. Elegibilidade futura segue política de frequência: histórico servidor para identificado e `localStorage` nos fluxos anônimos aplicáveis. `reexibir_a_cada_24h` está implementada. Detalhes em [`../funcionalidades/reexibicao.md`](../funcionalidades/reexibicao.md).
 
+## Isolamento entre identidades (JORN-AUD01)
+
+Identidade no runtime = `public_key` (ou o fallback sem chave), `sistema` e `usuario_id` do `init()`; no modo interno, também o `contexto_documento`. É isolamento de UX no cliente: não autentica o usuário final nem substitui as validações do servidor.
+
+- Trocar a identidade, inclusive A→B→A, descarta sucesso e erro do clique em "Ajuda" ainda em voo (e o painel na fila), a resposta atrasada de aparência, a marcação de etapa de link e o botão flutuante anterior. Navegação legítima, `updateContext` e `init()` da mesma identidade preservam o clique no fluxo legado, desde que `jornadaContextoValido()` siga verdadeiro: se o contexto estiver em rota pré-login quando a resposta chega ou quando o painel for aberto pela fila, a resposta/item é descartado. A checagem vale nesses momentos; navegar ao pré-login e voltar antes da resposta pode deixar o clique continuar. O modo Central mantém as regras próprias.
+- A resposta de `POST /jornada/evento` não regrava `execucao_jornada_id`: o widget salva o ID antes do envio e o servidor apenas o ecoa. Se o servidor passar a gerar outro ID, este contrato precisa ser revisto.
+- A continuação de tour (`userpulse:tour_resume:v1`, 60 s) guarda o dono: `public_key` (sem ela, também o `sistema`), `usuario_id` e o documento interno. Com `public_key`, trocar de sistema não impede a retomada. Sem `usuario_id` no `init()`, a continuação identificada não retoma e é preservada; com outro usuário identificado, é descartada. Continuação sem dono (formato anterior) não retoma. Tour anônimo retoma somente sem usuário. A prévia do gravador não usa dono.
+- Um `init()` aplicado durante a retomada invalida a anterior: o GET antigo não sobrescreve a lista, não limpa a continuação nem roda o callback do `init()` antigo.
+- Limite: enquanto a continuação identificada espera o `usuario_id`, um tour automático anônimo iniciado nesse intervalo ocupa o mesmo slot e a substitui.
+
+Regressões em `server/src/widgetIsolamentoContexto.test.ts` (runtime em `vm`, sem DOM, rede ou banco reais).
+
 ## Cache e versionamento
 
 `/widget-loader.js` usa `no-cache, must-revalidate`; `/widget.js` usa `max-age=31536000, immutable`; loader injeta `?v=` (`server/src/index.ts`, `web/public/widget-loader.js`). `widgetVersion.ts` prioriza `WIDGET_VERSION`, `.widget-version`, `npm_package_version`, timestamp. Determinismo depende do artefato/pipeline utilizado; arquivos versionados não provam o deployment efetivo.
@@ -73,5 +85,11 @@ Fechamento manual suprime reabertura de rotina na mesma URL/config; navegação 
 Formato `Object.assign({ sistema: "QuarkClinic", contexto: contextoUserPulse }, contextoUserPulse)` informado pelo PO e análise plana/aninhada estão em [`quarkclinic.md`](quarkclinic.md). Não é confirmação do código implantado no host.
 
 ## Limitações
+
+Problema em aberto, separado da JORN-AUD01: tour exclusivo de jornada recebe 404 em `GET /tour?slug=`, rota usada na retomada após reload, que por isso não o recupera. Endpoint e autorização não foram alterados.
+
+O cache local de aparência é indexado só por `sistema`, sem tenant; a resposta atrasada não é aplicada na sessão atual, mas ainda atualiza esse cache.
+
+No fluxo legado, um painel de jornadas já aberto pode continuar visível após navegação SPA sem novo `init()`, inclusive para rota pré-login: a revalidação acima não fecha painel aberto. Constatação por leitura de código, ainda sem prova em execução.
 
 Não há contrato OpenAPI identificado. Rate limiting, CSP, limites de payload, navegadores suportados e domínio ativo requerem validação operacional.
