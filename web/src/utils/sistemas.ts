@@ -18,9 +18,6 @@ export const ERRO_INCERTO =
 
 export const CONFERENCIA_FALHOU = 'Não foi possível conferir o resultado. Nada foi reenviado; confira novamente.'
 
-export const REGISTRO_MUDOU =
-  'O registro mudou ou não existe mais desde a abertura do editor. Nada foi enviado agora. Seu rascunho fica aqui até fechar; copie o que precisar e reabra para revisar o registro atual.'
-
 const RECUSA: Record<number, string> = {
   400: 'Não foi possível salvar. Revise os dados informados.',
   403: 'Você não tem permissão para esta ação, ou o plano não permite.',

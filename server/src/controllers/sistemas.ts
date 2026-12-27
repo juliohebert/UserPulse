@@ -163,9 +163,14 @@ export async function atualizar(req: Request, res: Response) {
 
       await gravarSistema(tx, existente, { nome, slug, identificador, descricao, url_base: urlBase, ativo: ativo !== undefined ? ativo === true : existente.ativo, padrao, dominios })
       if (identificador !== existente.identificador) {
-        const filhas = { where: { tenant_id: tenantId, sistema_id: id }, data: { sistema: identificador } }
-        await tx.telaCatalogo.updateMany(filhas)
-        await tx.aparenciaWidget.updateMany(filhas)
+        // CONS-02F: o carimbo da tela avança sempre (é o token do editor do catálogo), mesmo se o atual estiver adiante
+        // do relógio; um único UPDATE, só nas telas cujo texto de fato muda.
+        await tx.$executeRaw`
+          UPDATE telas_catalogo
+             SET sistema = ${identificador},
+                 atualizado_em = GREATEST((clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3), atualizado_em + interval '1 millisecond')
+           WHERE tenant_id = ${tenantId} AND sistema_id = ${id} AND sistema IS DISTINCT FROM ${identificador}`
+        await tx.aparenciaWidget.updateMany({ where: { tenant_id: tenantId, sistema_id: id }, data: { sistema: identificador } })
       }
       if (padrao) await rebaixarOutrosPadroes(tx, tenantId, id)
 

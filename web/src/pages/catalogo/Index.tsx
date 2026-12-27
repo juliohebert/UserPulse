@@ -6,13 +6,15 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { Button } from '../../components/ui/Button'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
+import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, formTelaCatalogoDeTela, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo } from '../../utils/permissions'
-import { CONFERENCIA_FALHOU, ERRO_INCERTO, REGISTRO_MUDOU, type Resultado } from '../../utils/sistemas'
+import { CONFERENCIA_FALHOU, ERRO_INCERTO, type Resultado } from '../../utils/sistemas'
 import {
-  AVISO_CRIACAO_INCERTA, CRIACAO_INCERTA, conferirStatusTela, mensagemLeituraCatalogo, mesmaTela,
-  payloadDaTela, prepararStatusTela, recusaTela, textoImpactoTela, type PayloadTela,
+  AVISO_CRIACAO_INCERTA, CRIACAO_INCERTA, TELA_MUDOU, conferirEdicaoTela, conferirStatusTela, mensagemLeituraCatalogo,
+  mesmaVersaoTela, prepararStatusTela, recusaTela, textoImpactoTela, type PayloadTela,
 } from '../../utils/catalogoTelas'
 
 const MODO_ICONE: Record<string, string> = {
@@ -34,14 +36,15 @@ type Dialogo =
 
 const FOCAVEL = 'button:not(:disabled), input:not(:disabled), [tabindex="0"]'
 
-// Mantém o Tab dentro do modal.
-function prenderFoco(e: KeyboardEvent<HTMLElement>) {
+// Mantém o Tab dentro do modal (`area`: diálogo aninhado, quando houver).
+function prenderFoco(e: KeyboardEvent<HTMLElement>, area: HTMLElement = e.currentTarget) {
   if (e.key !== 'Tab') return
-  const itens = e.currentTarget.querySelectorAll<HTMLElement>(FOCAVEL)
+  const itens = area.querySelectorAll<HTMLElement>(FOCAVEL)
   const primeiro = itens[0]
   const ultimo = itens[itens.length - 1]
   if (!primeiro) { e.preventDefault(); return }
-  if (e.shiftKey && (document.activeElement === primeiro || document.activeElement === e.currentTarget)) {
+  if (!area.contains(document.activeElement)) { e.preventDefault(); primeiro.focus(); return }
+  if (e.shiftKey && (document.activeElement === primeiro || document.activeElement === area)) {
     e.preventDefault()
     ultimo.focus()
   } else if (!e.shiftKey && document.activeElement === ultimo) {
@@ -91,8 +94,8 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
   const [formError, setFormError] = useState<string | null>(null)
   // Envio sem resultado confirmado: o rascunho fica congelado.
   const [incerto, setIncerto] = useState(false)
-  // O registro em edição mudou no servidor: só salva depois de fechar e reabrir.
-  const [desatualizado, setDesatualizado] = useState(false)
+  // O registro em edição mudou no servidor: só salva depois de descartar e recarregar (ou reabrir).
+  const [conflito, setConflito] = useState<string | null>(null)
   const [dialogo, setDialogo] = useState<Dialogo | null>(null)
   const [ocupado, setOcupado] = useState(false)
 
@@ -118,13 +121,13 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
   }
 
   // Só leitura. Devolve null se falhou, foi superada ou a tela saiu.
-  const load = async (): Promise<TelaCatalogo[] | null> => {
+  const load = async (signal?: AbortSignal): Promise<TelaCatalogo[] | null> => {
     const leitura = ++leituraRef.current
     const vigente = () => montadoRef.current && leituraRef.current === leitura
     setLoading(true)
     setErroLista(null)
     try {
-      const lista = await get<TelaCatalogo[]>('/catalogo-telas')
+      const lista = await get<TelaCatalogo[]>('/catalogo-telas', { signal })
       if (!vigente()) return null
       setTelas(lista)
       return lista
@@ -137,16 +140,19 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
   }
 
   // Inclui inativos: a edição precisa mostrar o sistema atual da tela.
-  const loadSistemas = async () => {
+  const loadSistemas = async (signal?: AbortSignal): Promise<Sistema[] | null> => {
     const leitura = ++leituraSistemasRef.current
     const vigente = () => montadoRef.current && leituraSistemasRef.current === leitura
     setLoadingSistemas(true)
     setErroSistemas(null)
     try {
-      const lista = await get<Sistema[]>('/sistemas')
-      if (vigente()) setSistemas(lista)
+      const lista = await get<Sistema[]>('/sistemas', { signal })
+      if (!vigente()) return null
+      setSistemas(lista)
+      return lista
     } catch (e) {
       if (vigente()) setErroSistemas(mensagemLeituraCatalogo(e, 'os sistemas'))
+      return null
     } finally {
       if (vigente()) setLoadingSistemas(false)
     }
@@ -177,14 +183,19 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
   const semLeitura = loading || erroLista !== null
   const semSistemas = loadingSistemas || erroSistemas !== null || sistemas === null
 
-  const abrirForm = (tela: TelaCatalogo | null) => {
-    if (travaRef.current || semLeitura || semSistemas) return
-    origemRef.current = document.activeElement as HTMLElement | null
+  // `tela` é a versão vista: seu `atualizado_em` é o token do envio.
+  const preencherForm = (tela: TelaCatalogo | null) => {
     setEditando(tela)
     setForm(tela ? formTelaCatalogoDeTela(tela) : TELA_CATALOGO_EMPTY_FORM)
     setFormError(null)
     setIncerto(false)
-    setDesatualizado(false)
+    setConflito(null)
+  }
+
+  const abrirForm = (tela: TelaCatalogo | null) => {
+    if (travaRef.current || semLeitura || semSistemas) return
+    origemRef.current = document.activeElement as HTMLElement | null
+    preencherForm(tela)
     setAviso(null)
     setShowForm(true)
   }
@@ -194,15 +205,32 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
     setEditando(null)
     setFormError(null)
     setIncerto(false)
-    setDesatualizado(false)
+    setConflito(null)
   }
 
   const fecharForm = () => {
     if (travaRef.current || dialogo) return
     limparForm()
-    if (!incerto) return
+    if (!incerto && !conflito) return
     if (!editando) setAviso({ tipo: 'aviso', texto: AVISO_CRIACAO_INCERTA })
     void load()
+  }
+
+  // Descarte confirmado no aviso: só troca o rascunho se telas E sistemas forem relidos (a falha sobe para o diálogo).
+  const recarregarVersaoAtual = async () => {
+    if (!editando || !travar()) throw new Error('Ação indisponível.')
+    const controller = new AbortController()
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
+    try {
+      const [lista, listaSistemas] = await Promise.all([load(controller.signal), loadSistemas(controller.signal)])
+      if (!montadoRef.current) return
+      const atual = lista?.find(t => t.id === editando.id)
+      if (!atual || !listaSistemas) throw new Error('Versão atual indisponível.')
+      preencherForm(atual)
+    } finally {
+      window.clearTimeout(limite)
+      destravar()
+    }
   }
 
   const enviar = async () => {
@@ -218,16 +246,15 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
     enviadoRef.current = payload
     try {
       if (editando) {
-        // Reduz, sem eliminar, a chance de sobrescrever alteração feita depois de abrir o editor.
+        // Releitura evita um envio já sabidamente obsoleto; quem garante é o token conferido no servidor.
         const lista = await load()
         if (!montadoRef.current) return
         if (!lista) { setFormError('Não foi possível reler a tela. Nada foi enviado; tente salvar novamente.'); return }
-        if (!mesmaTela(lista.find(t => t.id === editando.id), payloadDaTela(editando))) {
-          setDesatualizado(true)
-          setFormError(REGISTRO_MUDOU)
+        if (!mesmaVersaoTela(lista.find(t => t.id === editando.id), editando)) {
+          setConflito(TELA_MUDOU)
           return
         }
-        await put(`/catalogo-telas/${editando.id}`, payload)
+        await put(`/catalogo-telas/${editando.id}`, { ...payload, atualizado_em: editando.atualizado_em })
       } else {
         await post('/catalogo-telas', payload)
       }
@@ -237,6 +264,7 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
       void load()
     } catch (e) {
       if (!montadoRef.current) return
+      if (editando && ehEdicaoConcorrente(e)) { setConflito(e.message); return }
       const recusa = recusaTela(e)
       setIncerto(!recusa)
       setFormError(recusa ?? ERRO_INCERTO)
@@ -248,7 +276,7 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
   const salvar = (e: FormEvent) => {
     e.preventDefault()
     // Na edição, uma releitura falha não impede tentar de novo: o envio relê antes do PUT.
-    if (dialogo || incerto || desatualizado || travaRef.current || loading || (!editando && erroLista)) return
+    if (dialogo || incerto || conflito || travaRef.current || loading || (!editando && erroLista)) return
     if (form.modo_identificacao === 'url_contem' && !pathUrlValido(normalizarPathUrl(form.url_contem))) {
       setFormError('Informe apenas um caminho relativo, como /app/faturamento. A URL completa vem do embed do widget no sistema.')
       return
@@ -275,18 +303,18 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
       if (!lista) { setFormError(CONFERENCIA_FALHOU); return }
       // Criação incerta não tem id nem unicidade: este formulário nunca volta a enviar.
       if (!editando) { setFormError(CRIACAO_INCERTA); return }
-      const atual = lista.find(t => t.id === editando.id)
-      if (mesmaTela(atual, enviado)) {
+      const resultado = conferirEdicaoTela(lista.find(t => t.id === editando.id), enviado, editando)
+      if (resultado === 'aplicado') {
         limparForm()
         setAviso({ tipo: 'sucesso', texto: 'Resultado conferido: as alterações estão salvas.' })
-      } else if (mesmaTela(atual, payloadDaTela(editando))) {
+      } else if (resultado === 'intacto') {
         setIncerto(false)
         setFormError('O registro continua como antes do envio. Revise o rascunho e, se quiser, salve novamente.')
       } else {
         // Rascunho preservado, sem trocar a base em silêncio.
         setIncerto(false)
-        setDesatualizado(true)
-        setFormError(REGISTRO_MUDOU)
+        setFormError(null)
+        setConflito(TELA_MUDOU)
       }
     } finally {
       destravar()
@@ -316,14 +344,22 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
         setAviso({ tipo: 'aviso', texto: preparo.motivo })
         return
       }
-      if (alvo.ativo) await del(`/catalogo-telas/${alvo.id}`)
-      else await put(`/catalogo-telas/${alvo.id}`, preparo.payload)
+      // Token do registro confirmado no diálogo.
+      if (alvo.ativo) await del(`/catalogo-telas/${alvo.id}?atualizado_em=${encodeURIComponent(alvo.atualizado_em)}`)
+      else await put(`/catalogo-telas/${alvo.id}`, { ...preparo.payload, atualizado_em: alvo.atualizado_em })
       if (!montadoRef.current) return
       setDialogo(null)
       setAviso({ tipo: 'sucesso', texto: alvo.ativo ? 'Tela desativada.' : 'Tela ativada.' })
       void load()
     } catch (e) {
       if (!montadoRef.current) return
+      if (ehEdicaoConcorrente(e)) {
+        // O alvo ficou velho: fecha, mostra, relê e exige nova confirmação.
+        setDialogo(null)
+        setAviso({ tipo: 'aviso', texto: e.message })
+        void load()
+        return
+      }
       const recusa = recusaTela(e)
       falhar(recusa ?? ERRO_INCERTO, !recusa)
     } finally {
@@ -555,7 +591,10 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
           tabIndex={-1}
           onKeyDown={e => {
             // Com a lista de sistemas aberta, Esc fecha só ela.
-            if (e.key !== 'Escape') prenderFoco(e)
+            // Com o diálogo de descarte aberto, Escape é dele e o Tab fica nele.
+            const aninhado = e.currentTarget.querySelector<HTMLElement>('[role="alertdialog"]')
+            if (aninhado) prenderFoco(e, aninhado)
+            else if (e.key !== 'Escape') prenderFoco(e)
             else if (!formRef.current?.querySelector('[aria-expanded="true"]')) fecharForm()
           }}
         >
@@ -569,8 +608,11 @@ function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
             bloqueado={formBloqueado}
             // Com envio incerto o rascunho fica congelado: é o que será conferido.
             camposBloqueados={formBloqueado || incerto}
-            submitDisabled={desatualizado}
-            fecharLabel={incerto || desatualizado ? 'Fechar' : undefined}
+            submitDisabled={conflito !== null}
+            fecharLabel={incerto || conflito ? 'Fechar' : undefined}
+            aviso={conflito && (
+              <AvisoEdicaoConcorrente mensagem={conflito} orientacao="Copie o que precisar ou descarte e recarregue." onRecarregar={recarregarVersaoAtual} />
+            )}
             onConferir={incerto ? () => void conferirForm() : undefined}
             onClose={fecharForm}
             onSubmit={salvar}

@@ -22,14 +22,18 @@ function falso(existente: object | null) {
   const filhas = (nome: string) => ({ updateMany: async () => { ev.push(nome); return { count: 1 } } })
   const tx: any = {
     $queryRaw: async () => [{ valor: '0' }],
-    $executeRaw: async (s: any, chave: string) => { if (String(s.join('?')).includes('pg_advisory_xact_lock')) ev.push(`lock:${chave}`); return 0 },
+    $executeRaw: async (s: any, chave: string) => {
+      const comando = String(s.join('?'))
+      if (comando.includes('pg_advisory_xact_lock')) ev.push(`lock:${chave}`)
+      if (comando.includes('UPDATE telas_catalogo')) ev.push('telas')
+      return 0
+    },
     sistema: {
       findFirst: async () => { ev.push('le'); return registro },
       findMany: async () => [],
       count: async () => 1,
       updateMany: async (a: any) => { ev.push('grava'); gravacoes.push(a); return { count: 1 } },
     },
-    telaCatalogo: filhas('telas'),
     aparenciaWidget: filhas('aparencias'),
   }
   p.$transaction = async (fn: any) => fn(tx)
