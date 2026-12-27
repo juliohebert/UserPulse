@@ -211,7 +211,8 @@ export async function registrarConfirmacao(req: Request, res: Response) {
 
     const resultado = await prisma.$transaction(async tx => {
       // A4: uma confirmação por usuário e campanha. Lock + consulta + create no mesmo tx; reenvio/concorrência
-      // devolve a existente (mesmo 201), sem nova linha e sem reaplicar a conclusão de Jornada.
+      // devolve a existente (mesmo 201), sem nova linha. Com contexto de Jornada, a etapa é concluída mesmo assim
+      // (upsert idempotente por execução); contexto inválido recusa pelo contrato abaixo.
       await bloquearPorCampanhaUsuario(tx, NAMESPACE_CONFIRMACAO_LEITURA, campanha_id, String(usuario_id))
       // REX-01: só com `reexibir_apos_dias` positivo (e fora de Jornada) a confirmação é por CICLO: a mais recente é
       // reutilizada enquanto a regra pura de dias ainda bloqueia; passada a janela, uma nova confirmação é legítima.
@@ -222,10 +223,8 @@ export async function registrarConfirmacao(req: Request, res: Response) {
         where: { campanha_id, usuario_id: String(usuario_id) },
         ...(porCiclo ? { orderBy: { criado_em: 'desc' as const } } : {}),
       })
-      if (existente && (!porCiclo || avaliarReexibicaoPorDias(dias, existente.criado_em, new Date(), 'confirmacao').bloqueado)) {
-        return { confirmacao: existente, conclusao: false, progresso: undefined }
-      }
-      const confirmacao = await tx.confirmacaoLeitura.create({
+      const reaproveitar = existente && (!porCiclo || avaliarReexibicaoPorDias(dias, existente.criado_em, new Date(), 'confirmacao').bloqueado)
+      const confirmacao = reaproveitar ? existente : await tx.confirmacaoLeitura.create({
         data: {
           campanha_id,
           usuario_id: String(usuario_id),

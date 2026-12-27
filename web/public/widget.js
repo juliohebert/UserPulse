@@ -2292,12 +2292,15 @@
           ].join('');
         }
       }
+      var confirmouLeitura = !!campanha.exige_confirmacao_leitura;
       return [
-        '<div class="' + modalClass + '" role="dialog" aria-modal="true" aria-label="Feedback enviado">',
+        '<div class="' + modalClass + '" role="dialog" aria-modal="true" aria-label="' + (confirmouLeitura ? 'Leitura confirmada' : 'Feedback enviado') + '">',
         '<div class="up-thanks">',
         '<div class="up-check">' + icon('check') + '</div>',
         '<h4>Obrigado!</h4>',
-        '<p>Seu feedback foi registrado e nos ajudara a melhorar.</p>',
+        confirmouLeitura
+          ? '<p>Sua confirmação de leitura foi registrada.</p>'
+          : '<p>Seu feedback foi registrado e nos ajudara a melhorar.</p>',
         phoneSection,
         '<button type="button" class="up-secondary" data-up-close="true">Fechar</button>',
         '</div>',
@@ -2328,6 +2331,10 @@
         '<button type="button" class="up-submit" data-up-confirm="true"' + (!state.confirmacaoMarcada || state.submitting ? ' disabled' : '') + '>',
         state.submitting ? 'Aguarde…' : 'Li e entendi',
         '</button>',
+        // Modal obrigatório sem identidade não pode prender o usuário: após o aviso, oferece saída sem registrar nada.
+        state.error && campanha.permitir_fechar_modal === false && !(state.config && state.config.usuario_id)
+          ? '<button type="button" class="up-secondary" data-up-close="true">Fechar</button>'
+          : '',
         '</div>',
       ].join('');
     } else if (campanha.feedback_habilitado !== false) {
@@ -4602,13 +4609,14 @@
       return;
     }
 
+    // Sem identidade não há o que registrar: nunca simular sucesso fora do preview (tratado acima).
     if (!config.usuario_id) {
-      state.submitted = true;
-      if (jornadaState && jornadaState.modoTeste) concluirCampanhaJornadaAtual();
+      state.error = 'Não foi possível confirmar a leitura porque o sistema não identificou o seu usuário. Nada foi registrado.';
       render();
       return;
     }
 
+    var falhaConfirmacao = 'Não foi possível concluir a confirmação de leitura. Tente novamente.';
     state.submitting = true;
     state.error = '';
     if (state.root) {
@@ -4635,9 +4643,10 @@
       .then(function (response) {
         if (!response.ok) {
           return response.text().then(function (text) {
-            var message = 'Erro ao confirmar leitura.';
-            try { message = JSON.parse(text).erro || message; } catch (_err) {}
-            throw new Error(message);
+            // Só a mensagem `erro` da API chega à tela; corpo não JSON (HTML de proxy) nunca.
+            var erro = new Error('confirmacao');
+            try { erro.mensagemApi = JSON.parse(text).erro; } catch (_err) {}
+            throw erro;
           });
         }
         return response.json();
@@ -4647,7 +4656,8 @@
         if (data && data.etapa_concluida) concluirCampanhaJornadaAtual(data);
       })
       .catch(function (error) {
-        state.error = error && error.message ? error.message : 'Erro ao confirmar leitura.';
+        // Rede ou resposta ilegível: mensagem própria, sem o texto técnico do navegador. Reenvio é idempotente.
+        state.error = (error && error.mensagemApi) || falhaConfirmacao;
       })
       .finally(function () {
         state.submitting = false;
