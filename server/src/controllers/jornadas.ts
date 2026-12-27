@@ -10,6 +10,7 @@ import { buscarResultadosJornada } from '../lib/jornadaResultados'
 import { adquirirLockTenant, OPCOES_TRANSACAO } from '../lib/campanhaCadastro'
 import { blocosParaValidacao, dadosJornadaCopia, tituloCopiaJornada } from '../lib/jornadaDuplicacao'
 import { motivoSistemaJornadaInvalido, referenciaCompativelComSistema } from '../lib/jornadaConclusao'
+import { ErroEdicaoConcorrente, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
 
 const TIPOS_ETAPA = ['tour', 'campanha', 'link']
 
@@ -300,6 +301,8 @@ function montarDadosBloco(b: BlocoValidado, ordem: number) {
 // Inclui só campos básicos do Tour/Campanha referenciado.
 // — o suficiente pro admin mostrar "aponta para: X" sem trazer o cadastro inteiro.
 const ERRO_SISTEMA_CONCORRENCIA = 'SISTEMA_JORNADA_CONCORRENCIA'
+const ERRO_JORNADA_REMOVIDA = 'JORNADA_REMOVIDA'
+const MENSAGEM_EDICAO_CONCORRENTE = 'Esta jornada foi alterada por outra pessoa ou em outra aba depois que você a abriu. Suas alterações não foram salvas.'
 const SELECT_SISTEMA ={ select: { id: true, nome: true, identificador: true, ativo: true } }
 const INCLUDE_BLOCOS = {
   sistema: SELECT_SISTEMA,
@@ -541,6 +544,11 @@ export async function atualizar(req: Request, res: Response) {
     const existente = await prisma.jornada.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id } })
     if (!existente) return res.status(404).json({ erro: 'Jornada não encontrada.' })
 
+    // CONS-02: antes das validações de conteúdo, para o rascunho antigo não receber erro de um estado que já mudou.
+    const { invalido: tokenInvalido, token } = lerTokenEdicao(req.body.atualizado_em)
+    if (tokenInvalido) return res.status(400).json({ erro: 'atualizado_em deve ser a data ISO UTC devolvida pela API.' })
+    if (tokenDivergente(token, existente.atualizado_em)) throw new ErroEdicaoConcorrente()
+
     const { titulo, descricao, ativo, permitir_refazer, permitir_pacotes_fora_ordem, feedback_habilitado, blocos } = req.body
     const {
       segmentar_cliente_ids, segmentar_unidade_ids, segmentar_perfis,
@@ -626,12 +634,24 @@ export async function atualizar(req: Request, res: Response) {
     // Slug é gerado só no POST e nunca muda depois — estável pra não quebrar
     // referências/URLs internas e debug, mesmo que o título seja editado.
     const jornada = await prisma.$transaction(async tx => {
+      // CONS-02: PRIMEIRA escrita — trava a linha e confere que ninguém salvou desde a leitura acima (o token, quando
+      // enviado, é igual a ela; sem token vale a própria leitura). Perdeu: nada é tocado em pacotes e etapas.
+      const carimbo = proximoCarimbo(existente.atualizado_em)
+      const reserva = await tx.jornada.updateMany({
+        where: { id, tenant_id: req.adminUser!.tenant_id, atualizado_em: existente.atualizado_em },
+        data: { atualizado_em: carimbo },
+      })
+      if (reserva.count === 0) {
+        const aindaExiste = await tx.jornada.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id }, select: { id: true } })
+        if (!aindaExiste) throw new Error(ERRO_JORNADA_REMOVIDA)
+        throw new ErroEdicaoConcorrente()
+      }
       if (sistemaMudou) {
         // Guarda atômica ANTES de mexer em pacotes/etapas: perde a corrida se a jornada ficou ativa, ganhou evento ou o
         // vínculo mudou entre a validação e aqui (sem lock; relacional `eventos: { none }`).
         const guarda = await tx.jornada.updateMany({
           where: { id, tenant_id: req.adminUser!.tenant_id, sistema_id: existente.sistema_id, ativo: false, eventos: { none: {} } },
-          data: { sistema_id: sistemaEncontrado?.id ?? null },
+          data: { sistema_id: sistemaEncontrado?.id ?? null, atualizado_em: carimbo },
         })
         if (guarda.count === 0) throw new Error(ERRO_SISTEMA_CONCORRENCIA)
       }
@@ -670,6 +690,7 @@ export async function atualizar(req: Request, res: Response) {
       return tx.jornada.update({
         where: { id },
         data: {
+          atualizado_em: carimbo, // explícito: @updatedAt poderia repetir ou regredir o token
           ...(titulo !== undefined && { titulo: titulo.trim() }),
           ...(descricao !== undefined && { descricao: descricao?.trim() || null }),
           ...(ativo !== undefined && { ativo }),
@@ -690,6 +711,12 @@ export async function atualizar(req: Request, res: Response) {
 
     res.json(jornada)
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) {
+      return res.status(409).json({ codigo: err.codigo, erro: MENSAGEM_EDICAO_CONCORRENTE })
+    }
+    if (err instanceof Error && err.message === ERRO_JORNADA_REMOVIDA) {
+      return res.status(404).json({ erro: 'Jornada não encontrada.' })
+    }
     if (err instanceof Error && (err.message.includes('não pertence') || err.message.includes('não correspond'))) {
       return res.status(400).json({ erro: err.message })
     }

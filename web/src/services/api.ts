@@ -30,10 +30,13 @@ export class HttpError extends Error {
   readonly status: number
   // true só quando `message` veio do campo textual `erro` de um JSON.
   readonly daApi: boolean
-  constructor(message: string, status: number, daApi = false) {
+  // Campo textual `codigo` do JSON de erro, quando a API envia um.
+  readonly codigo?: string
+  constructor(message: string, status: number, daApi = false, codigo?: string) {
     super(message)
     this.status = status
     this.daApi = daApi
+    this.codigo = codigo
   }
 }
 
@@ -52,12 +55,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const text = await res.text()
     let message = text
     let daApi = false
+    let codigo: string | undefined
     try {
-      const { erro } = JSON.parse(text)
+      const corpo = JSON.parse(text)
+      const { erro } = corpo
       daApi = typeof erro === 'string'
       message = erro ?? text
+      if (typeof corpo.codigo === 'string') codigo = corpo.codigo
     } catch { /* use raw text */ }
-    throw new HttpError(message, res.status, daApi)
+    throw new HttpError(message, res.status, daApi, codigo)
   }
   if (res.status === 204) return undefined as T
   return res.json()

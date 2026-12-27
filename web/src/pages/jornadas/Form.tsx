@@ -8,6 +8,8 @@ import { Select } from '../../components/ui/Select'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
+import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
@@ -215,6 +217,11 @@ function JornadaEditor() {
   const [criandoTourInline, setCriandoTourInline] = useState(false)
   const [erroTourInline, setErroTourInline] = useState<string | null>(null)
   const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(() => (id ? null : assinaturaRascunho(EMPTY, [])))
+  // CONS-02: carimbo da versão sobre a qual o rascunho foi montado (só muda em carga ou save bem-sucedido).
+  const [tokenEdicao, setTokenEdicao] = useState<string | null>(null)
+  const [conflito, setConflito] = useState<string | null>(null)
+  const [recarregando, setRecarregando] = useState(false)
+  const tituloRef = useRef<HTMLHeadingElement>(null)
   const emAcaoRef = useRef(false) // guarda síncrona contra duplo envio
   const montadoRef = useRef(true)
   useEffect(() => {
@@ -224,7 +231,7 @@ function JornadaEditor() {
 
   const pronto = !isEdit || idCarregado === id
   const sujo = pronto && assinaturaSalva !== null && assinaturaSalva !== assinaturaRascunho(form, blocos)
-  const ocupado = submitting || criandoTourInline
+  const ocupado = submitting || criandoTourInline || recarregando
   const pedirSaida = useProtecaoSaida(sujo, ocupado)
   const voltarParaLista = () => pedirSaida(() => navigate('/jornadas', retornoLista))
 
@@ -261,7 +268,37 @@ function JornadaEditor() {
     get<Jornada[]>('/jornadas').then(setTodasJornadas).catch(() => {}).finally(() => setCarregandoLimite(false))
   }, [])
 
+  // Única entrada de uma versão lida no editor: rascunho, referência de "sujo" e token mudam juntos.
+  const aplicarJornada = (j: Jornada) => {
+    const proximoForm: FormState = {
+      titulo: j.titulo,
+      descricao: j.descricao ?? '',
+      ativo: j.ativo,
+      permitir_refazer: j.permitir_refazer ?? false,
+      permitir_pacotes_fora_ordem: j.permitir_pacotes_fora_ordem ?? true,
+      feedback_habilitado: j.feedback_habilitado ?? false,
+      segmentar_cliente_ids: j.segmentar_cliente_ids ?? [],
+      segmentar_unidade_ids: j.segmentar_unidade_ids ?? [],
+      segmentar_perfis: j.segmentar_perfis ?? [],
+      segmentar_usuario_tipos: j.segmentar_usuario_tipos ?? [],
+      segmentar_estados: j.segmentar_estados ?? [],
+      segmentar_dominios: j.segmentar_dominios ?? [],
+      sistema_id: j.sistema_id ?? '',
+    }
+    const proximosBlocos = blocosDaJornada(j)
+    setSistemaVinculado(j.sistema ?? null)
+    setForm(proximoForm)
+    setSlug(j.slug)
+    setBlocos(proximosBlocos)
+    setAssinaturaSalva(assinaturaRascunho(proximoForm, proximosBlocos))
+    setTokenEdicao(j.atualizado_em)
+    setConflito(null)
+    setIdCarregado(j.id)
+  }
+
   useEffect(() => {
+    setTokenEdicao(null)
+    setConflito(null)
     if (!id) return
     const controller = new AbortController()
     const { signal } = controller
@@ -269,28 +306,7 @@ function JornadaEditor() {
     get<Jornada>(`/jornadas/${id}`, { signal })
       .then(j => {
         if (signal.aborted) return
-        const proximoForm: FormState = {
-          titulo: j.titulo,
-          descricao: j.descricao ?? '',
-          ativo: j.ativo,
-          permitir_refazer: j.permitir_refazer ?? false,
-          permitir_pacotes_fora_ordem: j.permitir_pacotes_fora_ordem ?? true,
-          feedback_habilitado: j.feedback_habilitado ?? false,
-          segmentar_cliente_ids: j.segmentar_cliente_ids ?? [],
-          segmentar_unidade_ids: j.segmentar_unidade_ids ?? [],
-          segmentar_perfis: j.segmentar_perfis ?? [],
-          segmentar_usuario_tipos: j.segmentar_usuario_tipos ?? [],
-          segmentar_estados: j.segmentar_estados ?? [],
-          segmentar_dominios: j.segmentar_dominios ?? [],
-          sistema_id: j.sistema_id ?? '',
-        }
-        const proximosBlocos = blocosDaJornada(j)
-        setSistemaVinculado(j.sistema ?? null)
-        setForm(proximoForm)
-        setSlug(j.slug)
-        setBlocos(proximosBlocos)
-        setAssinaturaSalva(assinaturaRascunho(proximoForm, proximosBlocos))
-        setIdCarregado(id)
+        aplicarJornada(j)
       })
       .catch(e => {
         if (signal.aborted) return
@@ -298,6 +314,30 @@ function JornadaEditor() {
       })
     return () => controller.abort()
   }, [id, tentativa])
+
+  // Descartar após conflito: o rascunho só é trocado se a leitura der certo (a falha sobe para o diálogo).
+  const recarregarVersaoAtual = async () => {
+    if (emAcaoRef.current) throw new Error('Outra ação em andamento.') // o diálogo oferece tentar de novo
+    emAcaoRef.current = true
+    setRecarregando(true)
+    // Sem limite, uma leitura pendurada manteria o editor travado; o abort rejeita e o diálogo oferece tentar de novo.
+    const controller = new AbortController()
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
+    try {
+      const atual = await get<Jornada>(`/jornadas/${id}`, { signal: controller.signal })
+      if (!montadoRef.current) return // trocou de registro ou saiu: resposta obsoleta
+      aplicarJornada(atual)
+      setSelecionado({ tipo: 'jornada' })
+      setPreviewBlocoIndex(null)
+      setError(null)
+      setSuccessMsg('Versão atual carregada.')
+      tituloRef.current?.focus() // o aviso (dono do foco) sai da tela
+    } finally {
+      window.clearTimeout(limite)
+      emAcaoRef.current = false
+      if (montadoRef.current) setRecarregando(false)
+    }
+  }
 
   const set = (key: keyof FormState, value: string | boolean | string[]) =>
     setForm(prev => ({ ...prev, [key]: value }))
@@ -362,7 +402,7 @@ function JornadaEditor() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!pronto || emAcaoRef.current) return
+    if (!pronto || conflito || emAcaoRef.current) return
 
     const pendencias = [
       ...pendenciasJornada(form, blocos),
@@ -415,13 +455,14 @@ function JornadaEditor() {
       }
 
       const saved = isEdit
-        ? await put<Jornada>(`/jornadas/${id}`, payload)
+        ? await put<Jornada>(`/jornadas/${id}`, { ...payload, atualizado_em: tokenEdicao ?? undefined })
         : await post<Jornada>('/jornadas', payload)
 
       if (!montadoRef.current) return // saiu durante o envio: não puxa de volta
       if (isEdit) {
         const blocosSalvos = blocosDaJornada(saved)
         setBlocos(blocosSalvos)
+        setTokenEdicao(saved.atualizado_em)
         setAssinaturaSalva(assinaturaRascunho(form, blocosSalvos))
         setSuccessMsg('Jornada atualizada com sucesso.')
       } else {
@@ -429,7 +470,8 @@ function JornadaEditor() {
         navigate(`/jornadas/${saved.id}/editar`, { state: { ...retornoLista?.state, justSaved: true } })
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível salvar a jornada. Tente novamente.')
+      if (ehEdicaoConcorrente(e)) setConflito(e.message)
+      else setError(e instanceof Error ? e.message : 'Não foi possível salvar a jornada. Tente novamente.')
     } finally {
       emAcaoRef.current = false
       setSubmitting(false)
@@ -522,7 +564,7 @@ function JornadaEditor() {
                 <span className="material-symbols-outlined text-[16px]">arrow_back</span>
                 Jornadas
               </button>
-              <h2 className="text-headline-sm font-semibold text-on-surface">{isEdit ? 'Editar jornada' : 'Criar jornada'}</h2>
+              <h2 ref={tituloRef} tabIndex={-1} className="text-headline-sm font-semibold text-on-surface">{isEdit ? 'Editar jornada' : 'Criar jornada'}</h2>
               <p className="mt-1 max-w-2xl text-body-md text-on-surface-variant">
                 Monte uma experiência de onboarding em pacotes. Organize a sequência no centro e edite cada detalhe no painel lateral.
               </p>
@@ -530,9 +572,9 @@ function JornadaEditor() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:justify-end">
-              <Button type="button" onClick={addBloco} variant="secondary" disabled={submitting} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>Adicionar pacote</Button>
+              <Button type="button" onClick={addBloco} variant="secondary" disabled={ocupado} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>Adicionar pacote</Button>
               <Button type="button" onClick={voltarParaLista} variant="ghost" disabled={ocupado}>Cancelar</Button>
-              <Button form="jornada-form" type="submit" disabled={ocupado} size="md" variant="gradient">
+              <Button form="jornada-form" type="submit" disabled={ocupado || Boolean(conflito)} size="md" variant="gradient">
                 {submitting ? 'Salvando...' : isEdit ? 'Salvar alterações' : 'Salvar como rascunho'}
               </Button>
             </div>
@@ -541,6 +583,9 @@ function JornadaEditor() {
       </div>
 
       <section className="px-4 lg:px-margin-desktop py-5">
+        {conflito && (
+          <AvisoEdicaoConcorrente mensagem={conflito} urlVersaoAtual={`/jornadas/${id}/editar`} onRecarregar={recarregarVersaoAtual} />
+        )}
         {successMsg && (
           <div className="mb-5 rounded-2xl border border-tertiary/20 bg-tertiary/10 p-4 text-tertiary">
             <p className="flex items-center gap-2 text-body-md font-bold"><span className="material-symbols-outlined text-[18px]">check_circle</span>{successMsg}</p>
@@ -553,7 +598,7 @@ function JornadaEditor() {
         )}
 
         <form id="jornada-form" onSubmit={handleSubmit} aria-busy={submitting} className="grid grid-cols-1 gap-5 xl:grid-cols-[420px_minmax(0,1fr)]">
-          <fieldset disabled={submitting} className="contents">
+          <fieldset disabled={submitting || recarregando} className="contents">
             <div className="order-2 space-y-5 xl:order-2">
               <div className="rounded-[28px] border border-outline-variant bg-surface p-4 shadow-sm sm:p-5">
               <div className="border-b border-outline-variant/50 pb-4">

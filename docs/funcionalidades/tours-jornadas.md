@@ -31,6 +31,32 @@ Só frontend, nos editores de Tour e Jornada. Aprovado pelo PO; mecânica em [fr
 - Há alteração quando o que seria persistido difere do lido ou salvo. Jornada: formulário e pacotes. Tour: corpo do `POST`/`PUT`, sem contar a ordem das regras de segmentação. Aba, seleção, URL do gravador e JSON colado ainda não aplicado não contam.
 - Confirmam antes de sair: "+ Novo", busca global, Cancelar, voltar do editor e, no Tour, Guia, Testar tour e Dashboard. Durante salvamento ou criação inline, essas saídas e um segundo envio ficam bloqueados.
 
+## Edição concorrente da Jornada (CONS-02A)
+
+Vale só para `PUT /api/jornadas/:id`. Sem migration: o token é o próprio `atualizado_em`.
+
+**Problema reproduzido** (PG descartável, via HTTP autenticado, informado pelo mentor): dois admins leram a mesma versão; o save antigo recebeu 200, reativou a jornada, substituiu o título, apagou a etapa nova e zerou o vínculo do evento (`SetNull`).
+
+**Contrato**
+- `atualizado_em` é opcional no corpo. Só a forma ISO UTC canônica devolvida pela API (`2026-12-27T10:00:00.123Z`); `null` ou outro formato dá 400.
+- Token diferente da versão do tenant: 409 `{ codigo: "EDICAO_CONCORRENTE", erro }`, antes das validações de conteúdo. O 409 de troca de sistema não tem esse código.
+- A primeira escrita da transação é um update condicional (id, tenant e carimbo), antes de pacotes e etapas. Zero linhas: 404 se a jornada sumiu, senão 409. Falha posterior desfaz tudo, inclusive o carimbo.
+- Todo save avança o carimbo (`max(agora, anterior + 1 ms)`), mesmo mudando só etapas; a resposta sai da própria transação.
+- **Sem token** (consumidor legado): saves em sequência continuam como antes (o último vence). Só há 409 se outra escrita acontecer durante a própria requisição.
+- O token cobre escritas por este `PUT`. Exclusão de Tour/Campanha referenciados não muda o carimbo.
+
+**Editor:** envia o token da carga e o troca só pela resposta de um save. No conflito, o rascunho permanece editável, Salvar fica bloqueado e há "Abrir versão atual em nova aba" e "Descartar e recarregar" (com confirmação; se a leitura falhar, nada é descartado). A recarga tem timeout de 15 s: sem resposta, falha e o rascunho é preservado. Não há sobrescrever nem merge. Se um save for gravado mas a resposta se perder na rede, a nova tentativa acusa conflito.
+
+**Rollout:** enquanto houver instância antiga do servidor, ela aceita `PUT` sem conferir o token. A proteção só vale com todas atualizadas; reverter o código a remove.
+
+Provas: `server/src/lib/edicaoConcorrente.test.ts`, `web/src/utils/edicaoConcorrente.test.ts` e `server/src/controllers/jornadasEdicaoConcorrencia.pgitest.ts` (`CONS02_PG_URL`, banco local descartável).
+
+**Evidência** (validação concluída, confirmada pelo mentor; registrada em 27/12/2026):
+- `npm` no server: 2.599 testes. Suíte completa server+web: 3.009/3.009. TypeScript de server e web e build concluídos.
+- PG descartável, 9 testes: 20 rodadas simultâneas, sempre um vencedor (200/409); rollback, outro tenant, save sem token e exclusão.
+- Reprodução do problema reexecutada: status 409, com título, ativo, etapa e evento de A preservados.
+- Navegador real em 390, 820 e 1366 px, com dois admins, sem rolagem horizontal: novo save de A usa o token novo; B é bloqueado com o rascunho intacto; outra aba; cancelar; GET 500 com nova tentativa; novo save de B.
+
 ## Resultados e Central
 
 `GET /api/jornadas/:id/resultados` exige JORNADAS/VISUALIZAR e escopo da sessão. Funil acumulado por usuários distintos: abriram, iniciaram, concluíram e interseção de início/conclusão; taxa = iniciaram e concluíram / iniciaram (sem denominador: `null`, UI “n/d”). “Ainda não concluíram” não significa abandono. Conclusões sem início e pacotes removidos são apresentados sem inventar histórico. Avaliação fica separada. PRs #299/#300 são otimizações sem mudança de regras, segundo o mentor (ver índice).
