@@ -225,6 +225,22 @@ describe('sistemas: concorrência e edição concorrente', { skip: !url && 'CONS
     assert.equal((await chamar('adminA', 'DELETE', `/sistemas/${y.id}`)).code, 204)
   })
 
+  test(`configuração do botão x opt-in com o mesmo token: um 200 e um 409; isolamento e RBAC (${RODADAS} rodadas)`, async () => {
+    const cfg = { central_botao_posicao: 'esquerda', central_botao_inferior: 120, central_botao_lateral: 40, central_abas_com_conteudo: true }
+    const configurar = (s: any, usuario = 'adminA') => chamar(usuario, 'PUT', `/ajuda/sistemas/${s.id}/central-config`, { ...cfg, atualizado_em: s.atualizado_em })
+    for (let i = 0; i < RODADAS; i++) {
+      const [, x] = await trio()
+      const [config, optin] = await Promise.all([configurar(x), central(x, true, x.atualizado_em, 'adminA2')])
+      assert.deepEqual([config.code, optin.code].sort(), [200, 409], `rodada ${i}`)
+      const depois = await ler(x.id)
+      assert.deepEqual([depois.central_botao_posicao, depois.central_ajuda], config.code === 200 ? ['esquerda', false] : [null, true])
+    }
+    const [, x] = await trio()
+    assert.equal((await configurar(x, 'adminB')).code, 404)
+    assert.equal((await configurar(x, 'viewerA')).code, 403)
+    assert.deepEqual(await ler(x.id), x)
+  })
+
   test('outro tenant 404 (token certo ou errado), VIEWER 403, token inválido 400', async () => {
     const [, x] = await trio()
     const doB = (await novo('b', {}, 'adminB')).body

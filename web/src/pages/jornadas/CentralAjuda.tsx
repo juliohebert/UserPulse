@@ -15,7 +15,8 @@ import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { podeAtivarCentralAjuda, podeGerenciarModulo } from '../../utils/permissions'
 import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
-import { aplicarOptIn, conferirConteudo, recusaAjuda, registroDoItem, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
+import { ConfigBotaoCentral } from './ConfigBotaoCentral'
+import { aplicarConfigCentral, aplicarOptIn, conferirConteudo,recusaAjuda, registroDoItem, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
 import type { CamposConteudo, Conferencia, RetornoOptIn } from '../../utils/centralAjuda'
 
 // HELP-06 — gestão da Central de Ajuda dentro do módulo Jornadas. As regras (RBAC, tenant, estados, URL https) são do
@@ -120,6 +121,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
   const montadoRef = useRef(true)
   const [descarte, setDescarte] = useState<(() => void) | null>(null) // saída aguardando confirmação de descarte
   const [abertura, setAbertura] = useState(0) // muda só ao abrir o formulário (foco/rolagem uma vez)
+  const [config, setConfig] = useState({ sujo: false, ocupado: false }) // rascunho/envio da configuração do botão
   const formRef = useRef<HTMLDivElement>(null)
   const tituloRef = useRef<HTMLInputElement>(null)
   const focoAnterior = useRef<HTMLElement | null>(null)
@@ -144,14 +146,15 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
   const voltarFoco = () => { const alvo = focoAnterior.current; requestAnimationFrame(() => alvo?.focus()) }
 
   // Toda saída explícita que substituiria o formulário passa por aqui. Menu lateral, topo e histórico do navegador não.
-  const pedirSaida = (acao: () => void) => {
-    if (emAcao.current) return
-    if (!exigeAviso) { acao(); return }
+  // `deixaSistema`: a ação também desmonta a configuração do botão (trocar de sistema ou sair da tela).
+  const pedirSaida = (acao: () => void, deixaSistema = false) => {
+    if (emAcao.current || (deixaSistema && config.ocupado)) return
+    if (!exigeAviso && !(deixaSistema && config.sujo)) { acao(); return }
     lembrarFoco()
     setDescarte(() => acao)
   }
 
-  useAvisoAoSair(exigeAviso)
+  useAvisoAoSair(exigeAviso || config.sujo)
 
   useEffect(() => {
     if (!abertura) return
@@ -402,7 +405,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
       {/* Com diálogo aberto, o conteúdo atrás não recebe foco nem cliques (o ConfirmDialog não prende o Tab). */}
       <div ref={el => { el?.toggleAttribute('inert', dialogoAberto) }}>
       <div className="mb-4 flex items-center gap-2">
-        <button type="button" disabled={salvando} onClick={() => pedirSaida(() => navigate('/jornadas', retornoLista))} className="text-label-md font-bold text-primary hover:underline disabled:opacity-60">← Jornadas</button>
+        <button type="button" disabled={salvando} onClick={() => pedirSaida(() => navigate('/jornadas', retornoLista), true)} className="text-label-md font-bold text-primary hover:underline disabled:opacity-60">← Jornadas</button>
       </div>
       <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm">
         <div className="px-5 py-4 border-b border-outline-variant/30">
@@ -439,8 +442,8 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
             <div className="grid gap-3 md:grid-cols-[minmax(0,320px)_1fr] md:items-end">
               <div className="block">
                 <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Sistema (obrigatório)</span>
-                <Select ariaLabel="Sistema (obrigatório)" value={sistemaId} disabled={salvando}
-                  onChange={id => { if (id !== sistemaId) pedirSaida(() => trocarSistema(id)) }}
+                <Select ariaLabel="Sistema (obrigatório)" value={sistemaId} disabled={salvando || config.ocupado}
+                  onChange={id => { if (id !== sistemaId) pedirSaida(() => trocarSistema(id), true) }}
                   options={[{ value: '', label: 'Selecione um sistema…' }, ...sistemas.map(s => ({ value: s.id, label: `${s.nome}${s.ativo ? '' : ' (inativo)'}` }))]} />
               </div>
               {sistema && (
@@ -452,7 +455,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
                   {!sistema.ativo ? (
                     <span className="text-label-md text-outline">Sistema inativo: conteúdo preservado, sem publicação nem ativação.</span>
                   ) : podeAtivar ? (
-                    <Button size="sm" variant={sistema.central_ajuda ? 'secondary' : 'primary'} disabled={salvando}
+                    <Button size="sm" variant={sistema.central_ajuda ? 'secondary' : 'primary'} disabled={salvando || config.ocupado}
                       onClick={() => abrirConfirmacao({ tipo: 'optin', sistemaId: sistema.id, nome: sistema.nome, valor: !sistema.central_ajuda, token: sistema.atualizado_em })}>
                       {sistema.central_ajuda ? 'Desativar' : 'Ativar Central'}
                     </Button>
@@ -464,6 +467,12 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
             </div>
           )}
         </div>
+
+        {sistema?.ativo && podeAtivar && (
+          <ConfigBotaoCentral key={sistema.id} sistema={sistema} bloqueado={salvando || sistemasPendentes} onEstado={setConfig}
+            onSalvo={retorno => setSistemas(prev => aplicarConfigCentral(prev, retorno))}
+            onRecarregado={atual => setSistemas(prev => prev.map(s => (s.id === atual.id ? atual : s)))} />
+        )}
 
         {!sistemaId && !carregandoSistemas && !erroSistemas && (
           <EmptyState icon="help" title="Selecione um sistema" description="Os conteúdos da Central são gerenciados por sistema." />

@@ -275,6 +275,12 @@ model Sistema {
   // HELP-06: opt-in da Central de Ajuda nova POR SISTEMA (fonte de verdade; default false = legado). Só vale com
   // CENTRAL_AJUDA_ENABLED=true. Não depende de aparência (cor/logo ficam intactos) e nunca propaga entre sistemas.
   central_ajuda Boolean  @default(false)
+  // UX-AJUDA-04: botão flutuante da Central externa e modo das abas. NULL = padrão do widget (direita, 88, 24);
+  // limites e valores aceitos em lib/centralAjuda.ts.
+  central_botao_posicao     String?
+  central_botao_inferior    Int?
+  central_botao_lateral     Int?
+  central_abas_com_conteudo Boolean @default(false)
   criado_em     DateTime @default(now())
   atualizado_em DateTime @updatedAt
 

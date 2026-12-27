@@ -29,6 +29,8 @@ let h: any; let janela: any; let chamadas: string[]; let seletores: Record<strin
 let abortados = 0
 let catalogoResp: (url: string) => unknown; let segurarCatalogo: Array<() => void> | null
 let timers: Array<() => void>; let segurarJornadas: Array<() => void> | null; let jornadasResp: unknown[]
+let statusResp: (url: string) => number; let retidos: Array<{ url: string; liberar: () => void }> | null
+let corpoErro: ((url: string) => unknown) | null; let doc: any // corpo das respostas não-2xx; document da VM
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)) }
 const qtd = (trecho: string) => chamadas.filter((u) => u.includes(trecho)).length
 const FAB = 'userpulse-jornada-fab'
@@ -38,9 +40,11 @@ const decidir = async (resp: unknown) => { h.centralIniciarDecisao(Promise.resol
 beforeEach(() => {
   catalogoResp = () => ({ itens: [], proximo_cursor: null }); segurarCatalogo = null
   abortados = 0; chamadas = []; body = new El('body'); seletores = {}; timers = []; segurarJornadas = null; jornadasResp = []
+  statusResp = () => 200; retidos = null; corpoErro = null
   const fakeFetch = (url: string) => {
     chamadas.push(url)
-    const entregar = () => ({ ok: true, status: 200, json: async () => (url.includes('/api/widget/jornadas') ? jornadasResp : url.includes('/api/widget/ajuda/conteudos') ? catalogoResp(url) : []) })
+    const entregar = () => { const status = statusResp(url); return { ok: status < 300, status, json: async () => (status >= 300 && corpoErro ? corpoErro(url) : url.includes('/api/widget/jornadas') ? jornadasResp : url.includes('/api/widget/ajuda/conteudos') ? catalogoResp(url) : []) } }
+    if (retidos && (url.includes('/api/widget/jornadas') || url.includes('/api/widget/ajuda/conteudos'))) return new Promise((resolve) => retidos!.push({ url, liberar: () => resolve(entregar()) }))
     if (segurarJornadas && url.includes('/api/widget/jornadas')) return new Promise((resolve) => segurarJornadas!.push(() => resolve(entregar())))
     if (segurarCatalogo && url.includes('/api/widget/ajuda/conteudos')) return new Promise((resolve) => segurarCatalogo!.push(() => resolve(entregar())))
     return Promise.resolve(entregar())
@@ -59,6 +63,7 @@ beforeEach(() => {
     AbortController: class { signal = {}; abort() { abortados++ } },
   }
   janela = window
+  doc = fakeDocument
   const context = vm.createContext({ window, document: fakeDocument, console, URL, URLSearchParams, Date, Math, JSON, Promise, fetch: fakeFetch })
   vm.runInContext(fs.readFileSync(path.resolve(process.cwd(), '../web/public/widget.js'), 'utf8'), context)
   h = (window.UserPulse as { _internal: unknown })._internal
@@ -219,6 +224,57 @@ test('help_selector: ícone próprio ao lado do host (intocado), sem FAB; invál
   }
 })
 
+// ---- UX-AJUDA-04: posição do botão flutuante ----
+const CUSTOM = { central_ajuda: true, central_botao_posicao: 'esquerda', central_botao_inferior: 120, central_botao_lateral: 40 }
+const fab = () => achar(body, FAB)!
+const semEstilo = () => assert.deepEqual(Object.values(fab().style).filter(Boolean), [])
+
+test('posição: padrão e valores inválidos não põem estilo inline (CSS 88/24 intacto)', async () => {
+  for (const extra of [{}, { central_botao_posicao: 'direita', central_botao_inferior: 88, central_botao_lateral: 24 }, { central_botao_posicao: 'cima', central_botao_inferior: 9999, central_botao_lateral: '40' }]) {
+    h.presentationResetTestState(); body.children = []; configurar(); await decidir({ central_ajuda: true, ...extra })
+    assert.deepEqual(fab().style, {}, JSON.stringify(extra))
+  }
+})
+
+test('posição: lado e distâncias com clamp/safe area; painel e aviso seguem o lado', async () => {
+  configurar(); await decidir(CUSTOM)
+  const s = fab().style
+  assert.equal(s.right, 'auto')
+  assert.equal(s.left, 'max(0px, min(calc(40px + env(safe-area-inset-left, 0px)), calc(100% - 120px - env(safe-area-inset-right, 0px))))')
+  assert.equal(s.bottom, 'max(0px, min(calc(120px + env(safe-area-inset-bottom, 0px)), calc(100% - 52px - env(safe-area-inset-top, 0px))))')
+  janela.UserPulse.abrirCentral(); await flush()
+  assert.ok(achar(body, PAINEL)!.className.includes('up-jorn-esquerda'))
+})
+
+test('posição: FAB já montado é atualizado na troca de configuração/sistema e volta ao padrão no legado', async () => {
+  configurar(); await decidir({ central_ajuda: true })
+  const botao = fab(); semEstilo()
+  await decidir(CUSTOM); assert.equal(fab(), botao); assert.ok(botao.style.left.includes('40px'))
+  await decidir({ central_ajuda: true, central_botao_inferior: 200 })
+  assert.ok(botao.style.right.includes('24px') && botao.style.left === 'auto' && botao.style.bottom.includes('200px'))
+
+  h.presentationReiniciarRuntime(); configurar({ sistema: 'OUTRO', public_key: 'pk-2' }); await decidir({ central_ajuda: true })
+  assert.equal(fab(), botao); semEstilo()
+
+  await decidir(CUSTOM); assert.ok(botao.style.left.includes('40px'))
+  jornadasResp = [{ id: 'j1' }]; await decidir({}) // legado com jornadas: o mesmo botão permanece, sem estilo próprio
+  assert.equal(fab(), botao); semEstilo()
+})
+
+test('posição: help_selector tem precedência; sem alvo válido o FAB usa a configuração', async () => {
+  const header = new El('header'); const alvo = new El('button'); header.appendChild(alvo); body.appendChild(header)
+  seletores['#a'] = alvo
+  configurar({ help_selector: '#a' }); await decidir(CUSTOM)
+  assert.equal(achar(body, FAB), null)
+  assert.ok(!header.children[1].style.left && !header.children[1].style.bottom, 'ícone do host não recebe posição')
+  janela.UserPulse.abrirCentral(); await flush()
+  assert.ok(!achar(body, PAINEL)!.className.includes('up-jorn-esquerda'))
+  clicar('data-up-jorn-fechar')
+
+  h.presentationResetTestState(); body.children = []; configurar({ help_selector: '#nao-existe' }); await decidir(CUSTOM)
+  assert.ok(fab().style.left.includes('40px'))
+})
+
 // ---- HELP-05: abas da Central (catálogo público sob demanda) ----
 const PAINEL = 'userpulse-jornada-painel'
 const html = () => (achar(body, PAINEL)?.innerHTML ?? '')
@@ -327,4 +383,280 @@ test('troca de aba/contexto/fechar invalidam pedidos obsoletos (abort + resposta
   janela.UserPulse.abrirCentral(); await flush()
   assert.ok(html().includes('aria-selected="true" data-up-central-aba="jornadas"'), 'reabrir começa em Jornadas, sem cache anterior')
   assert.equal(qtd('/ajuda/conteudos'), 4, 'abrir/navegar/fechar não disparam catálogo sozinhos (só as 4 escolhas explícitas acima)')
+})
+
+// ---- UX-AJUDA-04 etapa 2: somente abas com conteúdo ----
+const FILTRADO = { central_ajuda: true, central_abas_com_conteudo: true }
+const UMA_JORNADA = [{ id: 'j1', titulo: 'JORNADA-1', blocos: [] }]
+const comItem = { itens: [item()], proximo_cursor: null }
+const semItem = { itens: [], proximo_cursor: null }
+const abas = () => Array.from(html().matchAll(/data-up-central-aba="(\w+)"/g), (m) => m[1])
+const selecionada = () => /aria-selected="true" data-up-central-aba="(\w+)"/.exec(html())?.[1] ?? null
+const pedidos = () => [qtd('/api/widget/jornadas'), qtd('tipo=DOCUMENTACAO'), qtd('tipo=NOVIDADE')]
+const abrirFiltrado = async () => { configurar(); await decidir(FILTRADO); janela.UserPulse.abrirCentral(); await flush() }
+const reiniciarCenario = () => { if (achar(body, PAINEL)) clicar('data-up-jorn-fechar'); h.presentationResetTestState(); body.children = []; chamadas = []; retidos = null }
+const liberar = async (trecho: string) => { retidos!.filter((r) => r.url.includes(trecho)).forEach((r) => r.liberar()); await flush() }
+
+test('filtradas: desligado (ou valor que não é true) mantém as três abas e nenhum catálogo é pedido ao abrir', async () => {
+  for (const valor of [undefined, false, 'true', 1]) {
+    reiniciarCenario(); configurar(); await decidir({ central_ajuda: true, central_abas_com_conteudo: valor })
+    janela.UserPulse.abrirCentral(); await flush()
+    assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE'], String(valor))
+    assert.deepEqual(pedidos(), [1, 0, 0])
+  }
+})
+
+test('filtradas: nada antes do clique; o clique pede as três seções uma vez e trocar de aba não pede de novo', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  configurar(); await decidir(FILTRADO); h.jornadaReavaliarAposNavegacao(); await flush()
+  assert.equal(chamadas.length, 0)
+  janela.UserPulse.abrirCentral(); janela.UserPulse.abrirCentral(); await flush()
+  assert.deepEqual(pedidos(), [1, 1, 1])
+  for (const aba of ['DOCUMENTACAO', 'NOVIDADE', 'jornadas', 'DOCUMENTACAO']) clicar('data-up-central-aba', aba)
+  await flush()
+  assert.deepEqual(pedidos(), [1, 1, 1])
+})
+
+test('filtradas: todas as combinações (0 a 3 abas), primeira elegível na ordem, mensagem única e botão Ajuda mantido', async () => {
+  for (let n = 0; n < 8; n++) {
+    reiniciarCenario()
+    const [j, d, nov] = [Boolean(n & 1), Boolean(n & 2), Boolean(n & 4)]
+    jornadasResp = j ? UMA_JORNADA : []
+    catalogoResp = (url) => ((url.includes('tipo=DOCUMENTACAO') ? d : nov) ? comItem : semItem)
+    await abrirFiltrado()
+    const esperadas = [j && 'jornadas', d && 'DOCUMENTACAO', nov && 'NOVIDADE'].filter(Boolean)
+    assert.deepEqual(abas(), esperadas, `combinação ${n}`)
+    assert.equal(selecionada(), esperadas[0] ?? null)
+    assert.equal(html().split('Nenhum conteúdo disponível no momento.').length - 1, esperadas.length ? 0 : 1)
+    clicar('data-up-jorn-fechar'); await flush()
+    assert.ok(achar(body, FAB), 'botão Ajuda permanece')
+  }
+})
+
+test('filtradas: a escolha não depende da ordem das respostas e trocar de aba não cancela cargas em voo', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  configurar(); await decidir(FILTRADO); retidos = []
+  janela.UserPulse.abrirCentral(); await flush()
+  assert.ok(html().includes('Carregando…')); assert.deepEqual(abas(), [])
+  await liberar('tipo=NOVIDADE')
+  assert.deepEqual(abas(), ['NOVIDADE']); assert.equal(selecionada(), null, 'espera as anteriores')
+  await liberar('tipo=DOCUMENTACAO')
+  assert.equal(selecionada(), null)
+  clicar('data-up-central-aba', 'NOVIDADE'); clicar('data-up-central-aba', 'DOCUMENTACAO')
+  assert.equal(abortados, 0)
+  await liberar('/api/widget/jornadas')
+  assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE'])
+  assert.equal(selecionada(), 'DOCUMENTACAO', 'escolha do usuário é mantida')
+})
+
+test('filtradas: jornada_aberta uma vez por abertura e só com a aba Jornadas em tela', async () => {
+  jornadasResp = [...UMA_JORNADA, { id: 'j2', titulo: 'J2', blocos: [] }]; catalogoResp = () => comItem
+  configurar(); await decidir(FILTRADO); retidos = []
+  janela.UserPulse.abrirCentral(); await flush()
+  await liberar('tipo=NOVIDADE'); clicar('data-up-central-aba', 'NOVIDADE')
+  await liberar('/api/widget/jornadas')
+  assert.equal(qtd('/jornada/evento'), 0, 'usuário está em Novidades')
+  clicar('data-up-central-aba', 'jornadas'); await flush()
+  assert.equal(qtd('/jornada/evento'), 2)
+  await liberar('tipo=DOCUMENTACAO')
+  clicar('data-up-central-aba', 'NOVIDADE'); clicar('data-up-central-aba', 'jornadas'); await flush()
+  assert.equal(qtd('/jornada/evento'), 2)
+})
+
+test('filtradas: falha mantém a aba com retry só daquela seção; jornadas vazias após o retry saem das abas', async () => {
+  catalogoResp = () => comItem; statusResp = () => 500
+  await abrirFiltrado()
+  assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE'])
+  assert.ok(html().includes('Tentar novamente') && !html().includes('Nenhuma jornada'), 'erro distinto de vazio')
+  statusResp = () => 200; chamadas = []
+  clicar('data-up-central-retry'); await flush()
+  assert.deepEqual(pedidos(), [1, 0, 0])
+  assert.deepEqual(abas(), ['DOCUMENTACAO', 'NOVIDADE']); assert.equal(selecionada(), 'DOCUMENTACAO')
+  assert.ok(html().includes('Tentar novamente')); chamadas = []
+  clicar('data-up-central-retry'); await flush()
+  assert.deepEqual(pedidos(), [0, 1, 0]); assert.ok(html().includes('Guia'))
+  assert.equal(qtd('/jornada/evento'), 0)
+})
+
+test('filtradas: corpo inválido é erro (não vazio) e timeout mantém as abas com nova tentativa', async () => {
+  jornadasResp = { erro: 'x' } as any; catalogoResp = () => ({})
+  await abrirFiltrado()
+  assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE']); assert.ok(html().includes('Tentar novamente'))
+  reiniciarCenario(); configurar(); await decidir(FILTRADO); retidos = []; abortados = 0
+  janela.UserPulse.abrirCentral(); await flush()
+  timers.slice(-3).forEach((estourar) => estourar()); await flush()
+  assert.equal(abortados, 3); assert.equal(h.centralGetTestSnapshot().emVoo, false)
+  assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE']); assert.ok(html().includes('Tentar novamente'))
+  await liberar('/api/widget/')
+  assert.ok(html().includes('Tentar novamente'), 'resposta tardia descartada')
+})
+
+test('filtradas: recusa de acesso esconde a seção sem retry nem dados; todas recusadas têm mensagem própria', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  statusResp = (url) => (url.includes('tipo=NOVIDADE') ? 404 : 200); corpoErro = () => RECUSA_CATALOGO
+  await abrirFiltrado()
+  assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO']); assert.ok(!html().includes('Tentar novamente'))
+  reiniciarCenario(); corpoErro = null; statusResp = () => 401
+  await abrirFiltrado()
+  assert.deepEqual(abas(), [])
+  reiniciarCenario(); statusResp = () => 403
+  await abrirFiltrado()
+  assert.deepEqual(abas(), []); assert.ok(html().includes('A Ajuda não está disponível no momento.'))
+  assert.ok(!html().includes('JORNADA-1') && !html().includes('Guia') && !html().includes('Tentar novamente'))
+})
+
+test('filtradas: página vazia com próximo cursor mantém a aba e a navegação, inclusive na última página vazia', async () => {
+  catalogoResp = (url) => (url.includes('tipo=DOCUMENTACAO') ? semItem : url.includes('cursor=C1') ? semItem : { itens: [], proximo_cursor: 'C1' })
+  await abrirFiltrado()
+  assert.deepEqual(abas(), ['NOVIDADE']); assert.ok(html().includes('Nenhum item nesta página.'))
+  clicar('data-up-central-pag', 'prox'); await flush()
+  assert.deepEqual(abas(), ['NOVIDADE']); assert.ok(html().includes('Página 2') && html().includes('Voltar ao início'))
+  assert.deepEqual(pedidos(), [1, 1, 2])
+})
+
+test('filtradas: fechar, contexto novo e reinit abortam as três cargas e a resposta velha não altera a tela', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  for (const mudar of [() => clicar('data-up-jorn-fechar'), () => h.presentationNovoContexto(), () => h.presentationReiniciarRuntime()]) {
+    reiniciarCenario(); configurar(); await decidir(FILTRADO); retidos = []; abortados = 0
+    janela.UserPulse.abrirCentral(); await flush()
+    mudar(); await flush()
+    assert.equal(abortados, 3)
+    const antes = html()
+    await liberar('/api/widget/')
+    assert.equal(html(), antes); assert.equal(qtd('/jornada/evento'), 0); assert.equal(h.centralGetTestSnapshot().emVoo, false)
+    assert.equal(Array.from(h.presentationGetTestSnapshot().aguardando).length, 0)
+  }
+})
+
+test('filtradas: com outro conteúdo em foco, um só conjunto de pedidos; o painel abre pronto quando chega a vez', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  configurar(); await decidir(FILTRADO)
+  h.presentationEnfileirar({ key: 'campanha:x', tipo: 'campanha', abrir() {} })
+  janela.UserPulse.abrirCentral(); await flush(); janela.UserPulse.abrirCentral(); await flush()
+  assert.deepEqual(pedidos(), [1, 1, 1]); assert.equal(achar(body, PAINEL), null); assert.equal(qtd('/jornada/evento'), 0)
+  h.presentationLiberar('campanha:x'); await flush()
+  assert.equal(selecionada(), 'jornadas'); assert.equal(qtd('/jornada/evento'), 1)
+})
+
+// ---- UX-AJUDA-04 revisão: respostas ambíguas e atualização em segundo plano ----
+const RECUSA_CATALOGO = { erro: 'Conteúdo de ajuda indisponível.' }
+const paginaHtml = () => Promise.reject(new SyntaxError('Unexpected token <'))
+
+test('filtradas: 404 HTML/JSON alheio e outros erros ambíguos mantêm a aba com retry manual', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  for (const [status, corpo] of [[404, paginaHtml], [404, () => ({ erro: 'Not Found' })], [404, () => null], [410, () => RECUSA_CATALOGO]] as const) {
+    reiniciarCenario(); corpoErro = corpo; statusResp = (url) => (url.includes('tipo=NOVIDADE') ? status : 200)
+    await abrirFiltrado()
+    assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE'], String(status))
+    clicar('data-up-central-aba', 'NOVIDADE'); await flush()
+    assert.ok(html().includes('Tentar novamente'))
+    assert.deepEqual(pedidos(), [1, 1, 1], 'sem nova tentativa automática')
+    statusResp = () => 200; clicar('data-up-central-retry'); await flush()
+    assert.ok(html().includes('Guia'))
+    assert.deepEqual(pedidos(), [1, 1, 2])
+  }
+  // a rota de jornadas não responde 404: qualquer 404 nela é erro
+  reiniciarCenario(); corpoErro = () => RECUSA_CATALOGO; statusResp = (url) => (url.includes('/api/widget/jornadas') ? 404 : 200)
+  await abrirFiltrado()
+  assert.equal(selecionada(), 'jornadas'); assert.ok(html().includes('Tentar novamente'))
+})
+
+test('todas as abas: 404 HTML e 404 JSON seguem como erro com retry, sem esconder aba', async () => {
+  for (const corpo of [paginaHtml, () => RECUSA_CATALOGO]) {
+    reiniciarCenario(); corpoErro = corpo; statusResp = (url) => (url.includes('/ajuda/conteudos') ? 404 : 200)
+    await abrirPainel(); clicar('data-up-central-aba', 'DOCUMENTACAO'); await flush()
+    assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE'])
+    assert.ok(html().includes('Tentar novamente'))
+    assert.equal(qtd('/ajuda/conteudos'), 1)
+  }
+})
+
+test('filtradas: corpo de 404 que chega depois de fechar e reabrir não altera a nova sessão', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  let entregarCorpo!: (v: unknown) => void
+  corpoErro = () => new Promise((r) => { entregarCorpo = r })
+  statusResp = (url) => (url.includes('tipo=NOVIDADE') ? 404 : 200)
+  await abrirFiltrado()
+  clicar('data-up-jorn-fechar'); statusResp = () => 200
+  janela.UserPulse.abrirCentral(); await flush()
+  const antes = html()
+  entregarCorpo(RECUSA_CATALOGO); await flush()
+  assert.equal(html(), antes); assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE'])
+})
+
+// Painel com tablist próprio, foco observável e contagem de recriações (innerHTML do painel).
+function instrumentar() {
+  const painel = achar(body, PAINEL)! as any
+  const tela = { recriacoes: 0, focos: [] as string[], lista: { innerHTML: '', contains: (el: any) => Boolean(el?.aba) } }
+  let conteudo = ''
+  const lerLista = () => { tela.lista.innerHTML = /role="tablist"[^>]*>(.*?)<\/div>/.exec(conteudo)?.[1] ?? '' }
+  conteudo = painel.innerHTML; lerLista()
+  Object.defineProperty(painel, 'innerHTML', { get: () => conteudo, set: (v: string) => { conteudo = v; tela.recriacoes++; lerLista() } })
+  const foco = (nome: string) => ({ focus: () => tela.focos.push(nome) })
+  painel.contains = () => true
+  painel.querySelector = (s: string) => {
+    if (s === '.up-central-abas') return tela.lista.innerHTML ? tela.lista : null
+    if (s === '[data-up-jorn-fechar]') return foco('fechar')
+    const aba = /data-up-central-aba="(\w+)"/.exec(s)?.[1]
+    return aba && tela.lista.innerHTML.includes(s.slice(1, -1)) ? foco(aba) : null
+  }
+  return tela
+}
+const elemento = (aba: string | null = null) => ({ aba, getAttribute: (k: string) => (k === 'data-up-central-aba' ? aba : null), hasAttribute: () => false })
+const nasAbas = (tela: ReturnType<typeof instrumentar>) => Array.from(tela.lista.innerHTML.matchAll(/data-up-central-aba="(\w+)"/g), (m) => m[1])
+
+test('filtradas: resposta de outra aba troca só o tablist; corpo, link focado e foco na aba são preservados', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => comItem
+  configurar(); await decidir(FILTRADO); retidos = []
+  janela.UserPulse.abrirCentral(); await flush()
+  const tela = instrumentar()
+  await liberar('/api/widget/jornadas')
+  assert.equal(tela.recriacoes, 1); assert.deepEqual(nasAbas(tela), ['jornadas'])
+
+  const link = elemento(); doc.activeElement = link
+  await liberar('tipo=DOCUMENTACAO')
+  assert.equal(tela.recriacoes, 1, 'corpo da aba ativa não é recriado')
+  assert.deepEqual(nasAbas(tela), ['jornadas', 'DOCUMENTACAO'])
+  assert.deepEqual(tela.focos, [], 'foco do link fica onde está')
+
+  doc.activeElement = elemento('DOCUMENTACAO')
+  await liberar('tipo=NOVIDADE')
+  assert.equal(tela.recriacoes, 1)
+  assert.deepEqual(nasAbas(tela), ['jornadas', 'DOCUMENTACAO', 'NOVIDADE'])
+  assert.deepEqual(tela.focos, ['DOCUMENTACAO'])
+  assert.ok(tela.lista.innerHTML.includes('aria-selected="true" data-up-central-aba="jornadas"'))
+  assert.equal(qtd('/jornada/evento'), 1)
+})
+
+test('filtradas: aba que some ou seleção que muda deixam o foco em uma aba existente', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = () => ({ itens: [item()], proximo_cursor: 'C1' })
+  for (const [antesDaResposta, focado] of [['jornadas', 'DOCUMENTACAO'], ['DOCUMENTACAO', null]] as const) {
+    reiniciarCenario(); statusResp = () => 200; doc.activeElement = null
+    await abrirFiltrado()
+    const tela = instrumentar()
+    clicar('data-up-central-aba', 'DOCUMENTACAO'); retidos = []
+    clicar('data-up-central-pag', 'prox'); await flush()
+    clicar('data-up-central-aba', antesDaResposta); await flush()
+    const recriacoes = tela.recriacoes
+    tela.focos.length = 0; doc.activeElement = elemento(focado)
+    statusResp = () => 403; await liberar('cursor=C1')
+    assert.deepEqual(nasAbas(tela), ['jornadas', 'NOVIDADE'])
+    assert.deepEqual(tela.focos, ['jornadas'])
+    // some só outra aba: corpo intacto; some a selecionada: corpo novo, sem os itens negados
+    assert.equal(tela.recriacoes, recriacoes + (antesDaResposta === 'jornadas' ? 0 : 1))
+    assert.ok(html().includes('JORNADA-1') && !html().includes('up-central-item'))
+  }
+})
+
+test('posição: painel já montado e FAB em reinit não ficam com posição antiga', async () => {
+  configurar({ help_selector: '#h' }); await decidir(CUSTOM)
+  janela.UserPulse.abrirCentral(); await flush()
+  assert.ok(achar(body, PAINEL)!.className.includes('up-jorn-esquerda'))
+  const header = new El('header'); const alvo = new El('button'); header.appendChild(alvo); body.appendChild(header); seletores['#h'] = alvo
+  h.jornadaReavaliarAposNavegacao()
+  assert.ok(!achar(body, PAINEL)!.className.includes('up-jorn-esquerda'), 'ícone do host passa a valer')
+
+  reiniciarCenario(); seletores = {}; configurar(); await decidir(CUSTOM)
+  const botao = fab(); h.presentationReiniciarRuntime()
+  assert.deepEqual(Object.values(botao.style).filter(Boolean), [])
 })

@@ -103,6 +103,54 @@ export function aplicarOptIn(sistemas: Sistema[], retorno: RetornoOptIn): Sistem
     : s))
 }
 
+// UX-AJUDA-04 — espelho dos limites e padrões do servidor (lib/centralAjuda.ts), que é a autoridade.
+export const BOTAO_CENTRAL = {
+  inferior: { min: 16, max: 240, padrao: 88 },
+  lateral: { min: 16, max: 160, padrao: 24 },
+} as const
+
+export interface FormConfigCentral {
+  posicao: 'direita' | 'esquerda'
+  inferior: string // texto do input; vazio/inválido não é salvo
+  lateral: string
+  abasComConteudo: boolean
+}
+
+export type ConfigCentral = Required<Pick<Sistema, 'central_botao_posicao' | 'central_botao_inferior' | 'central_botao_lateral' | 'central_abas_com_conteudo'>>
+export type RetornoConfigCentral = ConfigCentral & { id: string; atualizado_em: string }
+
+export function formConfigCentral(s: Partial<ConfigCentral>): FormConfigCentral {
+  return {
+    posicao: s.central_botao_posicao === 'esquerda' ? 'esquerda' : 'direita',
+    inferior: String(s.central_botao_inferior ?? BOTAO_CENTRAL.inferior.padrao),
+    lateral: String(s.central_botao_lateral ?? BOTAO_CENTRAL.lateral.padrao),
+    abasComConteudo: s.central_abas_com_conteudo === true,
+  }
+}
+
+export function mesmaConfigCentral(a: FormConfigCentral, b: FormConfigCentral): boolean {
+  return a.posicao === b.posicao && a.inferior === b.inferior && a.lateral === b.lateral && a.abasComConteudo === b.abasComConteudo
+}
+
+export function medidaBotao(campo: keyof typeof BOTAO_CENTRAL, texto: string): number | null {
+  const v = Number(texto)
+  const { min, max } = BOTAO_CENTRAL[campo]
+  return /^\d+$/.test(texto.trim()) && v >= min && v <= max ? v : null
+}
+
+export function corpoConfigCentral(f: FormConfigCentral): { erro: string } | { valor: ConfigCentral } {
+  const inferior = medidaBotao('inferior', f.inferior)
+  const lateral = medidaBotao('lateral', f.lateral)
+  if (inferior === null) return { erro: `Distância da base: informe um número inteiro entre ${BOTAO_CENTRAL.inferior.min} e ${BOTAO_CENTRAL.inferior.max}.` }
+  if (lateral === null) return { erro: `Distância da lateral: informe um número inteiro entre ${BOTAO_CENTRAL.lateral.min} e ${BOTAO_CENTRAL.lateral.max}.` }
+  return { valor: { central_botao_posicao: f.posicao, central_botao_inferior: inferior, central_botao_lateral: lateral, central_abas_com_conteudo: f.abasComConteudo } }
+}
+
+/** Atualiza só os campos desta configuração e o carimbo; o opt-in em tela não é tocado. */
+export function aplicarConfigCentral(sistemas: Sistema[], retorno: RetornoConfigCentral): Sistema[] {
+  return sistemas.map(s => (s.id === retorno.id ? { ...s, ...retorno } : s))
+}
+
 export function recusaAjuda(erro: unknown): string | null {
   return motivoRecusa(erro, RECUSA)
 }

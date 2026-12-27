@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { HttpError } from '../services/api'
-import { aplicarOptIn, conferirConteudo, recusaAjuda, temAlteracoes, textoImpactoArquivar } from './centralAjuda'
+import { aplicarConfigCentral, aplicarOptIn, conferirConteudo, corpoConfigCentral, formConfigCentral,recusaAjuda, temAlteracoes, textoImpactoArquivar } from './centralAjuda'
 import type { Sistema } from '../types'
 
 const base = { titulo: 'Guia', resumo: 'Resumo', categoria: '', url: 'https://exemplo.com' }
@@ -90,6 +90,23 @@ describe('aplicarOptIn (CONS-02E)', () => {
   })
   test('retorno sem carimbo mantém o anterior', () => {
     assert.equal(aplicarOptIn(lista, { id: 'a', central_ajuda: true })[0].atualizado_em, 'v1')
+  })
+})
+
+describe('configuração do botão (UX-AJUDA-04)', () => {
+  test('ausência = padrão; fora do limite ou não inteiro não é enviado', () => {
+    const padrao = formConfigCentral({})
+    assert.deepEqual(padrao, { posicao: 'direita', inferior: '88', lateral: '24', abasComConteudo: false })
+    assert.ok('valor' in corpoConfigCentral(padrao))
+    for (const ruim of [{ inferior: '' }, { inferior: '15' }, { inferior: '241' }, { lateral: '161' }, { lateral: '20.5' }, { lateral: '1e2' }]) {
+      assert.ok('erro' in corpoConfigCentral({ ...padrao, ...ruim }), JSON.stringify(ruim))
+    }
+  })
+  test('retorno atualiza a configuração sem tocar o opt-in', () => {
+    const lista = [{ id: 'a', central_ajuda: true, atualizado_em: 'v1' }, { id: 'b', atualizado_em: 'v1' }] as Sistema[]
+    const [a, b] = aplicarConfigCentral(lista, { id: 'a', central_botao_posicao: 'esquerda', central_botao_inferior: null, central_botao_lateral: null, central_abas_com_conteudo: true, atualizado_em: 'v2' })
+    assert.deepEqual([a.central_ajuda, a.central_botao_posicao, a.atualizado_em], [true, 'esquerda', 'v2'])
+    assert.equal(b, lista[1])
   })
 })
 
