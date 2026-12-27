@@ -781,6 +781,19 @@ describe('resolverEncerramentoCampanha', () => {
     assert.deepEqual(resolverEncerramentoCampanha('ATIVA', PASSADA, AGORA), { tipo: 'ja_encerrada' })
   })
 
+  test('ATIVA agendada (início futuro) -> recusa sem data_fim para gravar, com ou sem término', () => {
+    for (const fim of [null, new Date('2026-08-01T00:00:00.000Z')]) {
+      const resultado = resolverEncerramentoCampanha('ATIVA', fim, AGORA, FUTURA)
+      assert.equal(resultado.tipo, 'erro')
+      assert.equal('data_fim' in resultado, false)
+    }
+  })
+
+  test('ATIVA já iniciada -> encerra; já encerrada continua idempotente mesmo com início futuro', () => {
+    assert.deepEqual(resolverEncerramentoCampanha('ATIVA', null, AGORA, PASSADA), { tipo: 'encerrada', data_fim: AGORA })
+    assert.deepEqual(resolverEncerramentoCampanha('ATIVA', PASSADA, AGORA, FUTURA), { tipo: 'ja_encerrada' })
+  })
+
   test('RASCUNHO -> bloqueia, nunca encerra', () => {
     assert.deepEqual(resolverEncerramentoCampanha('RASCUNHO', null, AGORA), {
       tipo: 'erro',

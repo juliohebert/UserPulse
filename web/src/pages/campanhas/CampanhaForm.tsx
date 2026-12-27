@@ -7,10 +7,13 @@ import { Button } from '../../components/ui/Button'
 import { LoadingSpinner } from '../../components/ui/EmptyState'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
-import { useAvisoAoSair } from '../../hooks/useProtecaoSaida'
+import { useAvisoAoSair, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import { usePublicacaoCampanha } from './usePublicacaoCampanha'
+import { useAcaoStatusCampanha } from './useAcaoStatusCampanha'
+import { ConferenciasPendentes } from './ConferenciasPendentes'
+import type { AcaoStatus } from './publicacao'
 import { ResumoConfiguracao } from './ResumoConfiguracao'
-import { del, get, post, put } from '../../services/api'
+import { get, post, put } from '../../services/api'
 import type { AparenciaWidget, Campanha, Sistema, TelaCatalogo } from '../../types'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { SeletorTelaCatalogo } from '../../components/catalogo/SeletorTelaCatalogo'
@@ -45,6 +48,9 @@ import {
   resolverModoSegmentacao,
   hidratarFormState,
   montarPayloadCampanha,
+  montarPayloadEdicao,
+  validarVigenciaForm,
+  reconciliarVigencia,
   resolverConteudosPreview,
   corSistemaValida,
   getStatus,
@@ -53,34 +59,6 @@ import {
 
 type SecaoDock = 'agendamento' | 'destino' | 'exibicao' | 'feedback' | 'segmentacao'
 
-// Validação client-side da vigência — a validação final é do backend
-// (parseDataVigencia / validarPeriodoVigencia em campanhas.ts). Só impede
-// submeter combinações obviamente incompletas/inválidas, com mensagem clara.
-// Início e fim são independentes: nenhum obriga o outro. Quando o usuário
-// escolhe "Em uma data e horário", data E hora são obrigatórias — nunca se
-// assume 00:00 aqui (o submit não deve chegar em combinarDataHoraISO com
-// hora vazia nesses modos).
-function validarVigenciaForm(form: Pick<FormState,
-  'modo_inicio' | 'modo_fim' | 'data_inicio_data' | 'data_inicio_hora' | 'data_fim_data' | 'data_fim_hora'
->): string | null {
-  if (form.modo_inicio === 'agendado') {
-    if (!form.data_inicio_data.trim()) return 'Escolha a data de início da campanha ou selecione "Ao publicar".'
-    if (!form.data_inicio_hora.trim()) return 'Informe a hora de início da campanha.'
-  }
-  if (form.modo_fim === 'em_data') {
-    if (!form.data_fim_data.trim()) return 'Escolha a data de término da campanha ou selecione "Sem data final".'
-    if (!form.data_fim_hora.trim()) return 'Informe a hora de término da campanha.'
-  }
-  // Chega aqui só com data+hora preenchidas nos dois lados.
-  if (form.modo_inicio === 'agendado' && form.modo_fim === 'em_data') {
-    const inicio = new Date(combinarDataHoraISO(form.data_inicio_data, form.data_inicio_hora)).getTime()
-    const fim = new Date(combinarDataHoraISO(form.data_fim_data, form.data_fim_hora)).getTime()
-    if (Number.isFinite(inicio) && Number.isFinite(fim) && inicio >= fim) {
-      return 'A data de início deve ser anterior à data de término.'
-    }
-  }
-  return null
-}
 type PosicaoMidia = 'topo' | 'antes_cta'
 type FrequenciaExibicao = 'uma_vez' | 'ate_responder' | 'reexibir_depois' | 'a_cada_24h'
 type AcaoFinalCampanha = 'feedback' | 'confirmacao' | 'visualizacao'
@@ -2526,7 +2504,15 @@ function PreviewCampanhaModal({ form, aparencia, onClose }: {
   )
 }
 
+// Um editor por campanha/usuário/tenant/permissão: estados, diálogos e respostas pendentes
+// de um não alcançam o outro.
 export function CampanhaFormIndex() {
+  const { id } = useParams<{ id: string }>()
+  const sessao = useSessaoEditor(id, 'CAMPANHAS')
+  return <CampanhaEditor key={sessao} />
+}
+
+function CampanhaEditor() {
   const navigate = useNavigate()
   const location = useLocation()
   const retornoLista = useRetornoLista()
@@ -2691,13 +2677,14 @@ export function CampanhaFormIndex() {
   // carregado do backend só pra saber o status/vigência atual e reagir às
   // ações abaixo, nunca é usado pra hidratar o formulário.
   const [campanhaAtual, setCampanhaAtual] = useState<Campanha | null>(null)
-  const [sucessoStatus, setSucessoStatus] = useState<string | null>(null)
-  const [confirmarDesativar, setConfirmarDesativar] = useState(false)
-  const [desativando, setDesativando] = useState(false)
-  const [erroDesativar, setErroDesativar] = useState<string | null>(null)
-  const [confirmarEncerrar, setConfirmarEncerrar] = useState(false)
-  const [encerrando, setEncerrando] = useState(false)
-  const [erroEncerrar, setErroEncerrar] = useState<string | null>(null)
+  const salvandoRef = useRef(false)
+  const entradaRef = useRef(location.key)
+  entradaRef.current = location.key
+  const montadoRef = useRef(true)
+  useEffect(() => {
+    montadoRef.current = true
+    return () => { montadoRef.current = false }
+  }, [])
   // Base de comparação: campanha carregada (edição) ou form inicial com o
   // sistema padrão (nova). null enquanto carrega ou se a carga falhar. Usada
   // pelas ações de status, por Descartar/Limpar e pelos avisos de saída.
@@ -2821,7 +2808,6 @@ export function CampanhaFormIndex() {
     setFormBase(null)
     setCarregandoCampanha(true)
     setErroCarregarCampanha(null)
-    setSucessoStatus(null)
 
     get<Campanha>(`/campanhas/${id}`)
       .then(c => {
@@ -2953,23 +2939,34 @@ export function CampanhaFormIndex() {
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
-    // Nem por Enter: não salva com a confirmação de publicação aberta ou pendente.
-    if (publicacao.bloqueado()) return
+    // Nem por Enter: um envio por vez e nada com confirmação de status aberta ou pendente.
+    if (salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada()) return
     setErro(null)
-    const erroVigencia = validarVigenciaForm(form)
+    const base = id ? formBase : null
+    if (id && !base) return
+    if (id && acaoStatus.incertaDe(id)) {
+      setErro('Confira o status da campanha antes de salvar.')
+      return
+    }
+    const erroVigencia = validarVigenciaForm(form, base)
     if (erroVigencia) {
       setErro(erroVigencia)
       setSecaoDock('agendamento')
       return
     }
+    salvandoRef.current = true
     setSalvando(true)
+    const entrada = entradaRef.current
     try {
-      const payload = montarPayloadCampanha(form)
-      const salva = id ? await put<Campanha>(`/campanhas/${id}`, payload) : await post<Campanha>('/campanhas', payload)
-      navigate(`/campanhas/${salva.id}/preview`, retornoLista)
+      const salva = base
+        ? await put<Campanha>(`/campanhas/${id}`, montarPayloadEdicao(form, base))
+        : await post<Campanha>('/campanhas', montarPayloadCampanha(form))
+      // Quem já saiu deste editor não é puxado de volta.
+      if (montadoRef.current && entradaRef.current === entrada) navigate(`/campanhas/${salva.id}/preview`, retornoLista)
     } catch (err) {
       setErro(err instanceof Error ? err.message : (id ? 'Erro ao salvar campanha.' : 'Erro ao criar campanha.'))
     } finally {
+      salvandoRef.current = false
       setSalvando(false)
     }
   }
@@ -3013,7 +3010,7 @@ export function CampanhaFormIndex() {
   // do navegador ficam fora deste recorte. Durante o salvamento não sai, pra o
   // navigate do salvar não puxar de volta quem já saiu.
   function sairDoEditor(destino: string) {
-    if (salvando || publicacao.bloqueado()) return
+    if (salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada()) return
     if (possuiAlteracoes) setSaidaPendente(destino)
     else irPara(destino)
   }
@@ -3021,6 +3018,26 @@ export function CampanhaFormIndex() {
   function irPara(destino: string) {
     navigate(destino, destino === '/campanhas' ? retornoLista : undefined)
   }
+
+  // Desativar (DELETE só marca INATIVA) e Encerrar (endpoint próprio), ver useAcaoStatusCampanha.
+  // Datas que mudaram no servidor vão também para base e form, sem sobrescrever edição pendente.
+  const acaoStatus = useAcaoStatusCampanha({
+    rota: `editor:${id}`,
+    podeEscrever: podeGerenciarModulo(user, 'CAMPANHAS'),
+    impedimento: () => (possuiAlteracoes ? AVISO_ALTERACOES_PENDENTES : null),
+    aplicar: (alvoId, dados) => {
+      if (campanhaAtual?.id !== alvoId) return
+      setCampanhaAtual(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev))
+      if (!formBase) return
+      const mudou = {
+        ...(dados.data_inicio !== campanhaAtual.data_inicio && { data_inicio: dados.data_inicio }),
+        ...(dados.data_fim !== campanhaAtual.data_fim && { data_fim: dados.data_fim }),
+      }
+      setForm(prev => reconciliarVigencia(prev, formBase, mudou).form)
+      setFormBase(reconciliarVigencia(formBase, formBase, mudou).base)
+    },
+  })
+  const statusIncerto = Boolean(id && acaoStatus.incertaDe(id))
 
   // Publicar (RASCUNHO -> ATIVA) e Reativar (INATIVA -> ATIVA), com confirmação
   // (ver usePublicacaoCampanha). Só o status é enviado: o `form` e a base de
@@ -3030,14 +3047,15 @@ export function CampanhaFormIndex() {
     rotaId: id,
     // A rota do editor já exige CAMPANHAS.GERENCIAR; isto espelha a perda de acesso.
     podeEscrever: podeGerenciarModulo(user, 'CAMPANHAS'),
-    ocupadoFora: salvando || desativando || encerrando || confirmarDesativar || confirmarEncerrar
+    ocupadoFora: salvando || acaoStatus.ocupado || statusIncerto
       || confirmarDescarte || saidaPendente !== null || reordenarAberto,
     impedimento: () => (possuiAlteracoes ? AVISO_ALTERACOES_PENDENTES : null),
     aplicar: (alvoId, dados) => setCampanhaAtual(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev)),
   })
 
   function solicitarPublicacao() {
-    setSucessoStatus(null)
+    if (salvandoRef.current || acaoStatus.ocupada() || (id && acaoStatus.incertaDe(id))) return
+    acaoStatus.limparAviso()
     publicacao.solicitar()
   }
 
@@ -3047,59 +3065,13 @@ export function CampanhaFormIndex() {
         : publicacao.incerto ? 'Conferir status' : rotulo
 
   // Aviso único do topo: publicação ou desativar/encerrar.
-  const avisoStatus = publicacao.aviso ?? (sucessoStatus ? { tipo: 'sucesso' as const, texto: sucessoStatus } : null)
+  const avisoStatus = publicacao.aviso ?? acaoStatus.aviso
 
-  // Desativar/encerrar não abrem sobre a confirmação ou a conferência da publicação.
-  function pedirConfirmacao(abrir: (aberto: boolean) => void) {
-    if (publicacao.bloqueado()) return
+  // Desativar/encerrar não abrem sobre o salvamento, a publicação ou outra confirmação.
+  function pedirAcaoStatus(acao: AcaoStatus) {
+    if (!campanhaAtual || salvandoRef.current || publicacao.bloqueado()) return
     publicacao.limparAviso()
-    abrir(true)
-  }
-
-  // Desativar — mesmo endpoint de campanhas/Index.tsx (DELETE /campanhas/:id
-  // não é exclusão real, só marca INATIVA, ver comentário em
-  // routes/campanhas.ts).
-  async function desativarCampanha() {
-    if (!campanhaAtual) return
-    if (possuiAlteracoes) {
-      setErroDesativar(AVISO_ALTERACOES_PENDENTES)
-      return
-    }
-    setDesativando(true)
-    setErroDesativar(null)
-    try {
-      await del(`/campanhas/${campanhaAtual.id}`)
-      setCampanhaAtual(prev => (prev ? { ...prev, status: 'INATIVA' } : prev))
-      setSucessoStatus('Campanha desativada com sucesso.')
-      setConfirmarDesativar(false)
-    } catch (err) {
-      setErroDesativar(err instanceof Error ? err.message : 'Erro ao desativar campanha. Tente novamente.')
-    } finally {
-      setDesativando(false)
-    }
-  }
-
-  // Encerrar — ação própria com endpoint dedicado, mesma regra de
-  // campanhas/Index.tsx (só disponível pra ATIVA ainda não encerrada; o
-  // backend valida de novo e devolve a campanha com data_fim atualizado).
-  async function encerrarCampanha() {
-    if (!campanhaAtual) return
-    if (possuiAlteracoes) {
-      setErroEncerrar(AVISO_ALTERACOES_PENDENTES)
-      return
-    }
-    setEncerrando(true)
-    setErroEncerrar(null)
-    try {
-      const atualizada = await post<Campanha>(`/campanhas/${campanhaAtual.id}/encerrar`, {})
-      setCampanhaAtual(prev => (prev ? { ...prev, ...atualizada } : atualizada))
-      setSucessoStatus('Campanha encerrada com sucesso.')
-      setConfirmarEncerrar(false)
-    } catch (err) {
-      setErroEncerrar(err instanceof Error ? err.message : 'Erro ao encerrar campanha. Tente novamente.')
-    } finally {
-      setEncerrando(false)
-    }
+    acaoStatus.solicitar(acao, campanhaAtual)
   }
 
   if (carregandoCampanha) return <div className="px-4 py-8"><LoadingSpinner /></div>
@@ -3135,24 +3107,24 @@ export function CampanhaFormIndex() {
               </Button>
             )}
             {campanhaAtual?.status === 'RASCUNHO' && (
-              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || salvando}>
+              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || acaoStatus.ocupado || statusIncerto || salvando}>
                 {rotuloPublicacao('Publicar campanha', 'Publicando...')}
               </Button>
             )}
             {campanhaAtual?.status === 'ATIVA' && (
               <>
-                <Button type="button" variant="ghost" onClick={() => pedirConfirmacao(setConfirmarDesativar)} disabled={desativando || publicacao.ocupado}>
+                <Button type="button" variant="ghost" onClick={() => pedirAcaoStatus('desativar')} disabled={salvando || acaoStatus.ocupado || publicacao.ocupado}>
                   Desativar campanha
                 </Button>
-                {getStatus(campanhaAtual) !== 'encerrada' && (
-                  <Button type="button" variant="ghost" onClick={() => pedirConfirmacao(setConfirmarEncerrar)} disabled={encerrando || publicacao.ocupado}>
+                {getStatus(campanhaAtual) === 'ativa' && (
+                  <Button type="button" variant="ghost" onClick={() => pedirAcaoStatus('encerrar')} disabled={salvando || acaoStatus.ocupado || publicacao.ocupado}>
                     Encerrar campanha
                   </Button>
                 )}
               </>
             )}
             {campanhaAtual?.status === 'INATIVA' && (
-              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || salvando}>
+              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || acaoStatus.ocupado || statusIncerto || salvando}>
                 {rotuloPublicacao('Reativar campanha', 'Reativando...')}
               </Button>
             )}
@@ -3161,6 +3133,11 @@ export function CampanhaFormIndex() {
             </Button>
           </div>
         </div>
+        {campanhaAtual && getStatus(campanhaAtual) === 'agendada' && (
+          <p className="mt-4 text-[13px] leading-5 text-[#5d6c7b]">
+            Esta campanha ainda não começou, por isso não pode ser encerrada. Para impedir a exibição, desative-a.
+          </p>
+        )}
         {avisoStatus && (
           <div
             role={avisoStatus.tipo === 'erro' ? 'alert' : 'status'}
@@ -3168,6 +3145,11 @@ export function CampanhaFormIndex() {
           >
             <span className="material-symbols-outlined text-[18px] shrink-0">{avisoStatus.tipo === 'erro' ? 'error' : avisoStatus.tipo === 'sucesso' ? 'check_circle' : 'info'}</span>
             {avisoStatus.texto}
+          </div>
+        )}
+        {acaoStatus.incertas.length > 0 && (
+          <div className="mt-3">
+            <ConferenciasPendentes incertas={acaoStatus.incertas} conferindo={acaoStatus.conferindo} onConferir={acaoStatus.conferir} />
           </div>
         )}
       </div>
@@ -3213,7 +3195,7 @@ export function CampanhaFormIndex() {
           sistemasConfig={sistemasConfig}
           temSistemas={sistemasConfig.length > 0}
           salvando={salvando}
-          bloqueado={publicacao.ocupado}
+          bloqueado={publicacao.ocupado || acaoStatus.ocupado || statusIncerto}
           editando={Boolean(id)}
           podeDescartar={possuiAlteracoes}
           temGrupoConcorrente={grupoAtual !== null}
@@ -3223,9 +3205,9 @@ export function CampanhaFormIndex() {
           onSelecionarTela={selecionarTelaCatalogo}
           onAdicionarTela={podeGerenciarConfiguracoes ? abrirModalNovaTela : undefined}
           onGerenciarSistemas={podeGerenciarConfiguracoes ? () => sairDoEditor('/configuracoes/sistemas') : undefined}
-          onLimpar={() => { if (!publicacao.bloqueado()) setConfirmarDescarte(true) }}
+          onLimpar={() => { if (!publicacao.bloqueado() && !acaoStatus.ocupada()) setConfirmarDescarte(true) }}
           onPreview={() => setPreviewAberto(true)}
-          onDefinirPrioridade={() => { if (!publicacao.bloqueado()) setReordenarAberto(true) }}
+          onDefinirPrioridade={() => { if (!publicacao.bloqueado() && !acaoStatus.ocupada() && !(id && acaoStatus.incertaDe(id))) setReordenarAberto(true) }}
           conteudoAtivo={conteudoAtivo}
           onSelecionarConteudo={setConteudoAtivo}
           conteudosMax={CONTEUDOS_MAX}
@@ -3329,31 +3311,7 @@ export function CampanhaFormIndex() {
         />
       )}
 
-      {confirmarDesativar && campanhaAtual && (
-        <ConfirmDialog
-          title={`Desativar "${campanhaAtual.nome_interno}"?`}
-          description="Ela deixará de ser exibida para os usuários, mas o histórico de respostas será preservado."
-          confirmLabel="Desativar campanha"
-          variant="danger"
-          loading={desativando}
-          erro={erroDesativar}
-          onConfirm={desativarCampanha}
-          onCancel={() => { setConfirmarDesativar(false); setErroDesativar(null) }}
-        />
-      )}
-
-      {confirmarEncerrar && campanhaAtual && (
-        <ConfirmDialog
-          title={`Encerrar "${campanhaAtual.nome_interno}"?`}
-          description="A vigência termina agora — ela para de ser exibida para os usuários, mas continua ATIVA (diferente de desativar) e o histórico de respostas é preservado."
-          confirmLabel="Encerrar campanha"
-          variant="danger"
-          loading={encerrando}
-          erro={erroEncerrar}
-          onConfirm={encerrarCampanha}
-          onCancel={() => { setConfirmarEncerrar(false); setErroEncerrar(null) }}
-        />
-      )}
+      {acaoStatus.dialogo && <ConfirmDialog {...acaoStatus.dialogo} />}
     </div>
   )
 }

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { get, del, post, put } from '../../services/api'
+import { get, post, put } from '../../services/api'
+import { useAcaoStatusCampanha } from './useAcaoStatusCampanha'
+import { ConferenciasPendentes } from './ConferenciasPendentes'
+import type { AcaoStatus } from './publicacao'
 import type { Campanha, StatusCampanha } from '../../types'
 import { getStatus, rotaEditarCampanha } from '../../utils/campanha'
 import { useAuth } from '../../hooks/useAuth'
@@ -255,7 +258,7 @@ function CampanhaCard({
                 <span className="material-symbols-outlined text-[20px]">block</span>
                 <span className="text-[9px] font-semibold leading-none">Desativar</span>
               </button>
-              {status !== 'encerrada' && (
+              {status === 'ativa' && (
                 <button
                   onClick={() => onEncerrar(c.id)}
                   aria-label={`Encerrar ${c.nome_interno}`}
@@ -300,13 +303,7 @@ export function CampanhasIndex() {
   const setFiltroRespostas = (respostas: FiltroRespostas) => atualizarLista({ respostas })
 
   const [quickView, setQuickView] = useState<Campanha | null>(null)
-  const [campanhaInativar, setCampanhaInativar] = useState<Campanha | null>(null)
-  const [inativandoId, setInativandoId] = useState<string | null>(null)
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
-  const [erroConfirmacao, setErroConfirmacao] = useState<string | null>(null)
-  const [campanhaEncerrar, setCampanhaEncerrar] = useState<Campanha | null>(null)
-  const [encerrandoId, setEncerrandoId] = useState<string | null>(null)
-  const [erroEncerramento, setErroEncerramento] = useState<string | null>(null)
   const [reordenarAberto, setReordenarAberto] = useState(false)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [colunasAberto, setColunasAberto] = useState(false)
@@ -340,7 +337,22 @@ export function CampanhasIndex() {
   const cargaRef = useRef(0)
   // Uma confirmação por vez: os botões atrás do diálogo seguem alcançáveis por teclado.
   const confirmacaoAbertaRef = useRef(false)
-  confirmacaoAbertaRef.current = Boolean(campanhaPublicar || campanhaInativar || campanhaEncerrar || reordenarAberto)
+  confirmacaoAbertaRef.current = Boolean(campanhaPublicar || reordenarAberto)
+
+  const carregandoRef = useRef(false)
+
+  // Desativar e Encerrar (ver useAcaoStatusCampanha). Mescla só status e datas: `_count` fica.
+  const acaoStatus = useAcaoStatusCampanha({
+    rota: 'lista',
+    podeEscrever,
+    aplicar: (id, dados) => {
+      setCampanhas(prev => prev.map(c => (c.id === id ? { ...c, ...dados } : c)))
+      setQuickView(prev => (prev?.id === id ? { ...prev, ...dados } : prev))
+      // Um GET da lista em voo pode trazer o estado anterior: recomeça.
+      if (carregandoRef.current) load()
+    },
+  })
+  const avisoLista = avisoPublicacao ?? acaoStatus.aviso?.texto
 
   // Mudou permissão, escopo, identidade ou entrada: fecha o diálogo (com ou sem envio)
   // e descarta as mensagens do contexto anterior.
@@ -375,6 +387,7 @@ export function CampanhasIndex() {
     const carga = ++cargaRef.current
     // Só um GET iniciado sem envio pendente confirma a lista.
     const confirma = !envioPendenteRef.current
+    carregandoRef.current = true
     setLoading(true)
     setError(null)
     get<Campanha[]>('/campanhas')
@@ -384,7 +397,11 @@ export function CampanhasIndex() {
         if (confirma && !envioPendenteRef.current) listaSuspeitaRef.current = null
       })
       .catch(e => { if (carga === cargaRef.current) setError(e.message) })
-      .finally(() => { if (carga === cargaRef.current) setLoading(false) })
+      .finally(() => {
+        if (carga !== cargaRef.current) return
+        carregandoRef.current = false
+        setLoading(false)
+      })
   }
 
   useEffect(() => { load() }, [])
@@ -510,50 +527,44 @@ export function CampanhasIndex() {
     }
   }
 
-  const solicitarInativacao = (id: string) => {
-    if (confirmacaoAbertaRef.current) return
-    const campanha = campanhas.find(c => c.id === id)
-    if (campanha) {
-      confirmacaoAbertaRef.current = true
-      setAvisoPublicacao(null)
-      setErroConfirmacao(null)
-      setCampanhaInativar(campanha)
+  // Publicação em voo ou sem resultado: nenhuma outra escrita até a lista ser relida.
+  const publicacaoPendente = () => {
+    // Nunca age sobre lista antiga: espera o envio anterior ou recarrega antes.
+    if (envioPendenteRef.current) {
+      setAvisoPublicacao('Há uma publicação anterior sem resposta. Aguarde e tente novamente.')
+      return true
     }
+    if (listaSuspeitaRef.current) {
+      setAvisoPublicacao('Atualizando a lista. Confira o status antes de tentar de novo.')
+      load()
+      return true
+    }
+    return false
   }
 
-  const confirmarInativacao = async () => {
-    if (!campanhaInativar) return
-    const id = campanhaInativar.id
-    setInativandoId(id)
-    setErroConfirmacao(null)
-    try {
-      await del(`/campanhas/${id}`)
-      setCampanhas(prev => prev.map(c => c.id === id ? { ...c, status: 'INATIVA' } : c))
-      if (quickView?.id === id) setQuickView(prev => prev ? { ...prev, status: 'INATIVA' } : null)
-      setCampanhaInativar(null)
-    } catch (e) {
-      setErroConfirmacao(e instanceof Error ? e.message : 'Erro ao desativar campanha. Tente novamente.')
-    } finally {
-      setInativandoId(null)
-    }
+  const solicitarAcaoStatus = (acao: AcaoStatus, id: string) => {
+    if (!podeEscrever || loading || confirmacaoAbertaRef.current || acaoStatus.ocupada() || publicacaoPendente()) return
+    const campanha = campanhas.find(c => c.id === id)
+    if (!campanha) return
+    setAvisoPublicacao(null)
+    acaoStatus.solicitar(acao, campanha)
   }
+  const solicitarInativacao = (id: string) => solicitarAcaoStatus('desativar', id)
+  const solicitarEncerramento = (id: string) => solicitarAcaoStatus('encerrar', id)
 
   // Publicar (RASCUNHO -> ATIVA) e Reativar (INATIVA -> ATIVA) são a mesma
   // chamada — o backend decide se a transição é válida (ver
   // validarTransicaoStatusCampanha em server/src/controllers/campanhas.ts);
   // o botão certo já é escolhido por status na renderização abaixo.
   const solicitarPublicacao = (id: string) => {
-    if (!podeEscrever || loading || tentativaRef.current || confirmacaoAbertaRef.current) return
+    if (!podeEscrever || loading || tentativaRef.current || confirmacaoAbertaRef.current || acaoStatus.ocupada()) return
+    acaoStatus.limparAviso()
     const campanha = campanhas.find(c => c.id === id)
     if (!campanha) return
-    // Nunca reabre sobre lista antiga: espera o envio anterior ou recarrega antes.
-    if (envioPendenteRef.current) {
-      setAvisoPublicacao('Há uma publicação anterior sem resposta. Aguarde e tente novamente.')
-      return
-    }
-    if (listaSuspeitaRef.current) {
-      setAvisoPublicacao('Atualizando a lista. Confira o status antes de tentar de novo.')
-      load()
+    if (publicacaoPendente()) return
+    // Desativar/Encerrar sem resultado nesta campanha: só confere.
+    if (acaoStatus.incertaDe(id)) {
+      acaoStatus.conferir(id)
       return
     }
     confirmacaoAbertaRef.current = true
@@ -562,6 +573,17 @@ export function CampanhasIndex() {
     setAvisoPublicacao(null)
     setErroPublicacao(null)
     setDialogoPublicacao({ campanha, contexto })
+  }
+
+  const abrirReordenacao = () => {
+    if (!podeEscrever || loading || tentativaRef.current || confirmacaoAbertaRef.current || acaoStatus.ocupada()) return
+    if (acaoStatus.incertas.length > 0) {
+      setAvisoPublicacao('Confira o status pendente antes de reordenar.')
+      return
+    }
+    if (publicacaoPendente()) return
+    confirmacaoAbertaRef.current = true
+    setReordenarAberto(true)
   }
 
   const fecharPublicacao = () => {
@@ -634,41 +656,6 @@ export function CampanhasIndex() {
     }
   }
 
-  // Encerrar (Fase 2) — ação própria, endpoint dedicado (nunca reaproveita
-  // DELETE/publicação). Só disponível pra ATIVA ainda não encerrada (botão
-  // já filtra isso na renderização); o backend valida de novo e devolve a
-  // campanha com data_fim atualizado (ver encerrar() em
-  // server/src/controllers/campanhas.ts).
-  const solicitarEncerramento = (id: string) => {
-    if (confirmacaoAbertaRef.current) return
-    const campanha = campanhas.find(c => c.id === id)
-    if (campanha) {
-      confirmacaoAbertaRef.current = true
-      setAvisoPublicacao(null)
-      setErroEncerramento(null)
-      setCampanhaEncerrar(campanha)
-    }
-  }
-
-  const confirmarEncerramento = async () => {
-    if (!campanhaEncerrar) return
-    const id = campanhaEncerrar.id
-    setEncerrandoId(id)
-    setErroEncerramento(null)
-    try {
-      const atual = campanhas.find(x => x.id === id)
-      const atualizada = await post<Campanha>(`/campanhas/${id}/encerrar`, {})
-      const merged: Campanha = atual ? { ...atual, ...atualizada, _count: atual._count } : atualizada
-      setCampanhas(prev => prev.map(c => (c.id === id ? merged : c)))
-      if (quickView?.id === id) setQuickView(merged)
-      setCampanhaEncerrar(null)
-    } catch (e) {
-      setErroEncerramento(e instanceof Error ? e.message : 'Erro ao encerrar campanha. Tente novamente.')
-    } finally {
-      setEncerrandoId(null)
-    }
-  }
-
   return (
     <section className="px-4 lg:px-margin-desktop py-5 overflow-x-hidden">
       {/* Listagem — tabela no desktop/tablet largo, cards no mobile */}
@@ -676,7 +663,7 @@ export function CampanhasIndex() {
         <ListPageHeader
           title="Campanhas"
           secondaryActions={podeEscrever && gruposConcorrentes.length > 0
-            ? [{ label: 'Reordenar prioridade', icon: 'swap_vert', onClick: () => setReordenarAberto(true) }]
+            ? [{ label: 'Reordenar prioridade', icon: 'swap_vert', onClick: abrirReordenacao }]
             : []}
           primaryAction={podeEscrever ? {
             label: 'Nova Campanha',
@@ -693,15 +680,21 @@ export function CampanhasIndex() {
 
         {/* Sempre montada para leitores de tela anunciarem o texto. */}
         <div role="status">
-          {avisoPublicacao && (
-            <div className="mx-5 my-3 flex items-start justify-between gap-2 rounded-xl bg-tertiary/10 p-3 text-body-md text-tertiary">
-              <span className="min-w-0 break-words">{avisoPublicacao}</span>
-              <button type="button" onClick={() => setAvisoPublicacao(null)} aria-label="Fechar aviso" className="shrink-0">
+          {avisoLista && (
+            <div className={`mx-5 my-3 flex items-start justify-between gap-2 rounded-xl p-3 text-body-md ${!avisoPublicacao && acaoStatus.aviso?.tipo === 'erro' ? 'bg-error-container text-on-error-container' : 'bg-tertiary/10 text-tertiary'}`}>
+              <span className="min-w-0 break-words">{avisoLista}</span>
+              <button type="button" onClick={() => { setAvisoPublicacao(null); acaoStatus.limparAviso() }} aria-label="Fechar aviso" className="shrink-0">
                 <span className="material-symbols-outlined text-[18px]">close</span>
               </button>
             </div>
           )}
         </div>
+
+        {acaoStatus.incertas.length > 0 && (
+          <div className="mx-5 my-3">
+            <ConferenciasPendentes incertas={acaoStatus.incertas} conferindo={acaoStatus.conferindo} onConferir={acaoStatus.conferir} />
+          </div>
+        )}
 
         {!loading && !error && (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
@@ -1109,7 +1102,7 @@ export function CampanhasIndex() {
                                     >
                                       <span className="material-symbols-outlined text-[18px]">block</span>
                                     </TooltipIconButton>
-                                    {status !== 'encerrada' && (
+                                    {status === 'ativa' && (
                                       <TooltipIconButton
                                         label="Encerrar"
                                         onClick={() => solicitarEncerramento(c.id)}
@@ -1179,18 +1172,7 @@ export function CampanhasIndex() {
         />
       )}
 
-      {campanhaInativar && (
-        <ConfirmDialog
-          title={`Desativar "${campanhaInativar.nome_interno}"?`}
-          description="Ela deixará de ser exibida para os usuários, mas o histórico de respostas será preservado."
-          confirmLabel="Desativar campanha"
-          variant="danger"
-          loading={inativandoId === campanhaInativar.id}
-          erro={erroConfirmacao}
-          onConfirm={confirmarInativacao}
-          onCancel={() => { setCampanhaInativar(null); setErroConfirmacao(null) }}
-        />
-      )}
+      {acaoStatus.dialogo && <ConfirmDialog {...acaoStatus.dialogo} />}
 
       {campanhaPublicar && (
         <ConfirmDialog
@@ -1211,19 +1193,6 @@ export function CampanhasIndex() {
           grupos={gruposConcorrentes}
           onClose={() => setReordenarAberto(false)}
           onSaved={() => { setReordenarAberto(false); load() }}
-        />
-      )}
-
-      {campanhaEncerrar && (
-        <ConfirmDialog
-          title={`Encerrar "${campanhaEncerrar.nome_interno}"?`}
-          description="A vigência termina agora — ela para de ser exibida para os usuários, mas continua ATIVA (diferente de desativar) e o histórico de respostas é preservado."
-          confirmLabel="Encerrar campanha"
-          variant="danger"
-          loading={encerrandoId === campanhaEncerrar.id}
-          erro={erroEncerramento}
-          onConfirm={confirmarEncerramento}
-          onCancel={() => { setCampanhaEncerrar(null); setErroEncerramento(null) }}
         />
       )}
     </section>

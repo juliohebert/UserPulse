@@ -93,6 +93,7 @@ Testes: `web/src/utils/memoriaListas.test.ts` (escritos, não executados pelo ex
 
 - `ProtecaoSaidaProvider` (no `Layout`) guarda o editor montado e mostra o `ConfirmDialog`. `useProtecaoSaida(sujo, ocupado)` registra o editor; `useSaidaProtegida()` atende a Topbar. Só Tours e Jornadas se registram.
 - `useSessaoEditor` define a `key` do formulário. Exceção: o pós-criação (`justSaved`) mantém a instância e o padrão anterior de consultas, sem novas requisições; o Tour ainda relê o catálogo (`/sistemas` e `/catalogo-telas`) na passagem para edição.
+- O editor de Campanhas também usa `useSessaoEditor` (CONS-01B, [vigência, desativar e encerrar](../funcionalidades/campanhas.md#vigência-desativar-e-encerrar-cons-01b)), sem registrar proteção de saída.
 - `useAvisoAoSair` é o único `beforeunload` do painel (Tours, Jornadas, Campanhas, Central de Ajuda). Logout, 401 ou troca de identidade que recarregam o documento (`encerrarRuntimeInterno`) liberam a saída.
 - **Não cobertos:** menu lateral, voltar/avançar do navegador, "Minha conta", sino de notificações, avisos comerciais e demais links fora da lista acima saem sem confirmar. `beforeunload` só cobre recarregar e fechar. Modais filhos (ex.: nova tela) não entram na comparação. Histórico não é interceptado.
 - Uma requisição de escrita já enviada não é cancelada ao sair por um caminho não coberto; o editor desmontado não redireciona.
