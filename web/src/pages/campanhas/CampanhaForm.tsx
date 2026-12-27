@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { LoadingSpinner } from '../../components/ui/EmptyState'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { usePublicacaoCampanha } from './usePublicacaoCampanha'
 import { ResumoConfiguracao } from './ResumoConfiguracao'
 import { del, get, post, put } from '../../services/api'
 import type { AparenciaWidget, Campanha, Sistema, TelaCatalogo } from '../../types'
@@ -396,7 +397,7 @@ function IconeCheck() {
 }
 
 function DockLateral({
-  secao, form, catalogoTelas, sistemasConfig, temSistemas, salvando, editando, podeDescartar, temGrupoConcorrente, campanhaEncerrada, setCampo, setSecao,
+  secao, form, catalogoTelas, sistemasConfig, temSistemas, salvando, bloqueado, editando, podeDescartar, temGrupoConcorrente, campanhaEncerrada, setCampo, setSecao,
   onSelecionarTela, onAdicionarTela, onGerenciarSistemas, onLimpar, onPreview, onDefinirPrioridade,
   conteudoAtivo, onSelecionarConteudo, conteudosMax, adicionarConteudo, removerConteudo, moverConteudo, selecionarModoNavegacao, camposConteudo, resolverIdConteudo,
 }: {
@@ -406,6 +407,7 @@ function DockLateral({
   sistemasConfig: Sistema[]
   temSistemas: boolean
   salvando: boolean
+  bloqueado: boolean
   editando: boolean
   // Há alterações em relação à base — habilita Descartar/Limpar.
   podeDescartar: boolean
@@ -1518,7 +1520,7 @@ function DockLateral({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2">
           <Button type="button" variant="ghost" fullWidthMobile onClick={onPreview} disabled={salvando} iconLeft={<span className="material-symbols-outlined text-[18px]">visibility</span>}>Simular</Button>
           <Button type="button" variant="ghost" fullWidthMobile onClick={onLimpar} disabled={salvando || !podeDescartar} iconLeft={<span className="material-symbols-outlined text-[18px]">restart_alt</span>}>{editando ? 'Descartar alterações' : 'Limpar'}</Button>
-          <Button type="submit" variant="gradient" size="md" fullWidthMobile disabled={salvando} className="sm:col-span-2 shadow-[0_10px_24px_rgba(0,100,224,0.22)]">{salvando ? 'Salvando...' : (editando ? 'Salvar alterações' : 'Criar campanha')}</Button>
+          <Button type="submit" variant="gradient" size="md" fullWidthMobile disabled={salvando || bloqueado} className="sm:col-span-2shadow-[0_10px_24px_rgba(0,100,224,0.22)]">{salvando ? 'Salvando...' : (editando ? 'Salvar alterações' : 'Criar campanha')}</Button>
         </div>
       </div>
     </aside>
@@ -2674,8 +2676,6 @@ export function CampanhaFormIndex() {
   // carregado do backend só pra saber o status/vigência atual e reagir às
   // ações abaixo, nunca é usado pra hidratar o formulário.
   const [campanhaAtual, setCampanhaAtual] = useState<Campanha | null>(null)
-  const [publicando, setPublicando] = useState(false)
-  const [erroPublicar, setErroPublicar] = useState<string | null>(null)
   const [sucessoStatus, setSucessoStatus] = useState<string | null>(null)
   const [confirmarDesativar, setConfirmarDesativar] = useState(false)
   const [desativando, setDesativando] = useState(false)
@@ -2800,7 +2800,6 @@ export function CampanhaFormIndex() {
     setFormBase(null)
     setCarregandoCampanha(true)
     setErroCarregarCampanha(null)
-    setErroPublicar(null)
     setSucessoStatus(null)
 
     get<Campanha>(`/campanhas/${id}`)
@@ -2928,6 +2927,8 @@ export function CampanhaFormIndex() {
 
   async function salvar(e: FormEvent) {
     e.preventDefault()
+    // Nem por Enter: não salva com a confirmação de publicação aberta ou pendente.
+    if (publicacao.bloqueado()) return
     setErro(null)
     const erroVigencia = validarVigenciaForm(form)
     if (erroVigencia) {
@@ -2954,7 +2955,7 @@ export function CampanhaFormIndex() {
   // um "Salvar alterações" logo em seguida reenviaria via PUT o
   // form.prioridade antigo (ver montarPayloadCampanha) e sobrescreveria a
   // ordem que acabou de ser definida. Nunca troca o resto do form, mesmo
-  // princípio de publicarOuReativarCampanha acima.
+  // princípio das ações de status.
   async function aoSalvarPrioridade() {
     setReordenarAberto(false)
     if (!id) return
@@ -2995,7 +2996,7 @@ export function CampanhaFormIndex() {
   // do navegador ficam fora deste recorte. Durante o salvamento não sai, pra o
   // navigate do salvar não puxar de volta quem já saiu.
   function sairDoEditor(destino: string) {
-    if (salvando) return
+    if (salvando || publicacao.bloqueado()) return
     if (possuiAlteracoes) setSaidaPendente(destino)
     else irPara(destino)
   }
@@ -3004,32 +3005,38 @@ export function CampanhaFormIndex() {
     navigate(destino, destino === '/campanhas' ? retornoLista : undefined)
   }
 
-  // Publicar (RASCUNHO -> ATIVA) e Reativar (INATIVA -> ATIVA) são a mesma
-  // chamada — mesmo endpoint/regra de campanhas/Index.tsx e Preview.tsx (o
-  // backend decide se a transição é válida, ver
-  // validarTransicaoStatusCampanha em server/src/controllers/campanhas.ts).
-  // Nunca envia o resto do `form` junto: só o status muda, edições ainda não
-  // salvas no builder continuam intactas na tela.
-  async function publicarOuReativarCampanha() {
-    if (!campanhaAtual) return
-    if (possuiAlteracoes) {
-      setErroPublicar(AVISO_ALTERACOES_PENDENTES)
-      setSucessoStatus(null)
-      return
-    }
-    const eraRascunho = campanhaAtual.status === 'RASCUNHO'
-    setPublicando(true)
-    setErroPublicar(null)
+  // Publicar (RASCUNHO -> ATIVA) e Reativar (INATIVA -> ATIVA), com confirmação
+  // (ver usePublicacaoCampanha). Só o status é enviado: o `form` e a base de
+  // comparação nunca são reescritos.
+  const publicacao = usePublicacaoCampanha({
+    campanha: campanhaAtual,
+    rotaId: id,
+    // A rota do editor já exige CAMPANHAS.GERENCIAR; isto espelha a perda de acesso.
+    podeEscrever: podeGerenciarModulo(user, 'CAMPANHAS'),
+    ocupadoFora: salvando || desativando || encerrando || confirmarDesativar || confirmarEncerrar
+      || confirmarDescarte || saidaPendente !== null || reordenarAberto,
+    impedimento: () => (possuiAlteracoes ? AVISO_ALTERACOES_PENDENTES : null),
+    aplicar: (alvoId, dados) => setCampanhaAtual(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev)),
+  })
+
+  function solicitarPublicacao() {
     setSucessoStatus(null)
-    try {
-      const atualizada = await put<Campanha>(`/campanhas/${campanhaAtual.id}`, { status: 'ATIVA' })
-      setCampanhaAtual(prev => (prev ? { ...prev, ...atualizada } : atualizada))
-      setSucessoStatus(eraRascunho ? 'Campanha publicada com sucesso.' : 'Campanha reativada com sucesso.')
-    } catch (err) {
-      setErroPublicar(err instanceof Error ? err.message : 'Erro ao atualizar status da campanha.')
-    } finally {
-      setPublicando(false)
-    }
+    publicacao.solicitar()
+  }
+
+  const rotuloPublicacao = (rotulo: string, enviando: string) =>
+    publicacao.publicando ? enviando
+      : publicacao.conferindo ? 'Conferindo...'
+        : publicacao.incerto ? 'Conferir status' : rotulo
+
+  // Aviso único do topo: publicação ou desativar/encerrar.
+  const avisoStatus = publicacao.aviso ?? (sucessoStatus ? { tipo: 'sucesso' as const, texto: sucessoStatus } : null)
+
+  // Desativar/encerrar não abrem sobre a confirmação ou a conferência da publicação.
+  function pedirConfirmacao(abrir: (aberto: boolean) => void) {
+    if (publicacao.bloqueado()) return
+    publicacao.limparAviso()
+    abrir(true)
   }
 
   // Desativar — mesmo endpoint de campanhas/Index.tsx (DELETE /campanhas/:id
@@ -3111,36 +3118,39 @@ export function CampanhaFormIndex() {
               </Button>
             )}
             {campanhaAtual?.status === 'RASCUNHO' && (
-              <Button type="button" variant="gradient" onClick={publicarOuReativarCampanha} disabled={publicando}>
-                {publicando ? 'Publicando...' : 'Publicar campanha'}
+              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || salvando}>
+                {rotuloPublicacao('Publicar campanha', 'Publicando...')}
               </Button>
             )}
             {campanhaAtual?.status === 'ATIVA' && (
               <>
-                <Button type="button" variant="ghost" onClick={() => setConfirmarDesativar(true)} disabled={desativando}>
+                <Button type="button" variant="ghost" onClick={() => pedirConfirmacao(setConfirmarDesativar)} disabled={desativando || publicacao.ocupado}>
                   Desativar campanha
                 </Button>
                 {getStatus(campanhaAtual) !== 'encerrada' && (
-                  <Button type="button" variant="ghost" onClick={() => setConfirmarEncerrar(true)} disabled={encerrando}>
+                  <Button type="button" variant="ghost" onClick={() => pedirConfirmacao(setConfirmarEncerrar)} disabled={encerrando || publicacao.ocupado}>
                     Encerrar campanha
                   </Button>
                 )}
               </>
             )}
             {campanhaAtual?.status === 'INATIVA' && (
-              <Button type="button" variant="gradient" onClick={publicarOuReativarCampanha} disabled={publicando}>
-                {publicando ? 'Reativando...' : 'Reativar campanha'}
+              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || salvando}>
+                {rotuloPublicacao('Reativar campanha', 'Reativando...')}
               </Button>
             )}
-            <Button type="button" variant="primary" onClick={() => sairDoEditor('/campanhas')} disabled={salvando} className="shadow-[0_10px_24px_rgba(0,100,224,0.18)]">
+            <Button type="button" variant="primary" onClick={() => sairDoEditor('/campanhas')} disabled={salvando || publicacao.ocupado} className="shadow-[0_10px_24px_rgba(0,100,224,0.18)]">
               Ver outras campanhas
             </Button>
           </div>
         </div>
-        {(erroPublicar || sucessoStatus) && (
-          <div className={`mt-4 flex items-center gap-2 rounded-xl px-4 py-3 text-[14px] font-semibold ${erroPublicar ? 'bg-[#fdecef] text-[#e41e3f]' : 'bg-[#e9f7ee] text-[#1e7e34]'}`}>
-            <span className="material-symbols-outlined text-[18px] shrink-0">{erroPublicar ? 'error' : 'check_circle'}</span>
-            {erroPublicar || sucessoStatus}
+        {avisoStatus && (
+          <div
+            role={avisoStatus.tipo === 'erro' ? 'alert' : 'status'}
+            className={`mt-4 flex items-center gap-2 rounded-xl px-4 py-3 text-[14px] font-semibold ${avisoStatus.tipo === 'erro' ? 'bg-[#fdecef] text-[#e41e3f]' : avisoStatus.tipo === 'sucesso' ? 'bg-[#e9f7ee] text-[#1e7e34]' : 'bg-[#fff8e1] text-[#0a1317]'}`}
+          >
+            <span className="material-symbols-outlined text-[18px] shrink-0">{avisoStatus.tipo === 'erro' ? 'error' : avisoStatus.tipo === 'sucesso' ? 'check_circle' : 'info'}</span>
+            {avisoStatus.texto}
           </div>
         )}
       </div>
@@ -3185,6 +3195,7 @@ export function CampanhaFormIndex() {
           sistemasConfig={sistemasConfig}
           temSistemas={sistemasConfig.length > 0}
           salvando={salvando}
+          bloqueado={publicacao.ocupado}
           editando={Boolean(id)}
           podeDescartar={possuiAlteracoes}
           temGrupoConcorrente={grupoAtual !== null}
@@ -3194,9 +3205,9 @@ export function CampanhaFormIndex() {
           onSelecionarTela={selecionarTelaCatalogo}
           onAdicionarTela={podeGerenciarConfiguracoes ? abrirModalNovaTela : undefined}
           onGerenciarSistemas={podeGerenciarConfiguracoes ? () => sairDoEditor('/configuracoes/sistemas') : undefined}
-          onLimpar={() => setConfirmarDescarte(true)}
+          onLimpar={() => { if (!publicacao.bloqueado()) setConfirmarDescarte(true) }}
           onPreview={() => setPreviewAberto(true)}
-          onDefinirPrioridade={() => setReordenarAberto(true)}
+          onDefinirPrioridade={() => { if (!publicacao.bloqueado()) setReordenarAberto(true) }}
           conteudoAtivo={conteudoAtivo}
           onSelecionarConteudo={setConteudoAtivo}
           conteudosMax={CONTEUDOS_MAX}
@@ -3285,6 +3296,8 @@ export function CampanhaFormIndex() {
           onCancel={() => setConfirmarDescarte(false)}
         />
       )}
+
+      {publicacao.dialogo && <ConfirmDialog {...publicacao.dialogo} />}
 
       {saidaPendente && (
         <ConfirmDialog

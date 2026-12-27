@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { get, post, put } from '../../services/api'
+import { get, post } from '../../services/api'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { usePublicacaoCampanha } from './usePublicacaoCampanha'
 import type { AparenciaWidget, Campanha, Criterio, ResultadoElegibilidade } from '../../types'
 import { NpsScale } from '../../components/widget/NpsScale'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
@@ -60,9 +62,14 @@ export function CampanhaPreview() {
   // no widget). Reseta pra 0 sempre que a campanha recarrega/reabre (ver
   // load()/resetSimulation abaixo), assim como nota/observacao/etc.
   const [indiceConteudo, setIndiceConteudo] = useState(0)
-  const [publicando, setPublicando] = useState(false)
-  const [erroPublicar, setErroPublicar] = useState<string | null>(null)
   const podeEscrever = podeGerenciarModulo(user, 'CAMPANHAS')
+  // Atualiza só status/datas, sem load(): a simulação em andamento é preservada.
+  const publicacao = usePublicacaoCampanha({
+    campanha,
+    rotaId: id,
+    podeEscrever,
+    aplicar: (alvoId, dados) => setCampanha(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev)),
+  })
 
   // Eligibility test
   const [eligForm, setEligForm] = useState({
@@ -136,7 +143,8 @@ export function CampanhaPreview() {
 
     const timer = window.setTimeout(() => setOpen(true), Math.max(0, campanha.atraso_ms ?? 800))
     return () => window.clearTimeout(timer)
-  }, [campanha])
+    // Mudança só de status/datas (publicação) não reabre a simulação.
+  }, [campanha?.id, campanha?.modo_exibicao, campanha?.gatilho, campanha?.atraso_ms])
 
   const resetSimulation = () => {
     setOpen(false)
@@ -189,23 +197,6 @@ export function CampanhaPreview() {
       setEligError(err instanceof Error ? err.message : 'Erro ao testar elegibilidade.')
     } finally {
       setEligLoading(false)
-    }
-  }
-
-  // Ação explícita de publicar (Fase 2 dos 3 status) — RASCUNHO -> ATIVA é a
-  // única transição possível a partir daqui (o backend valida de novo, ver
-  // validarTransicaoStatusCampanha em server/src/controllers/campanhas.ts);
-  // nunca existe um caminho de volta pra RASCUNHO depois de publicada.
-  const publicarCampanha = async () => {
-    setPublicando(true)
-    setErroPublicar(null)
-    try {
-      const atualizada = await put<Campanha>(`/campanhas/${campanha.id}`, { status: 'ATIVA' })
-      setCampanha(prev => (prev ? { ...prev, ...atualizada } : atualizada))
-    } catch (err) {
-      setErroPublicar(err instanceof Error ? err.message : 'Erro ao publicar campanha.')
-    } finally {
-      setPublicando(false)
     }
   }
 
@@ -281,7 +272,8 @@ export function CampanhaPreview() {
           </Button>
           <Button
             type="button"
-            onClick={() => navigate(rotaEditarCampanha(campanha), retornoLista)}
+            onClick={() => { if (!publicacao.bloqueado()) navigate(rotaEditarCampanha(campanha), retornoLista) }}
+            disabled={publicacao.ocupado}
           >
             Editar
           </Button>
@@ -289,21 +281,33 @@ export function CampanhaPreview() {
             <Button
               type="button"
               variant="gradient"
-              onClick={publicarCampanha}
-              disabled={publicando}
+              onClick={publicacao.solicitar}
+              disabled={publicacao.ocupado}
             >
-              {publicando ? 'Publicando...' : 'Publicar campanha'}
+              {publicacao.publicando ? 'Publicando...'
+                : publicacao.conferindo ? 'Conferindo...'
+                  : publicacao.incerto ? 'Conferir status' : 'Publicar campanha'}
             </Button>
           )}
         </div>
       </div>
 
-      {erroPublicar && (
-        <div className="mb-5 p-4 bg-error-container text-on-error-container rounded-xl text-body-md flex items-center gap-2">
-          <span className="material-symbols-outlined text-[18px] shrink-0">error</span>
-          {erroPublicar}
+      {publicacao.aviso && (
+        <div
+          role={publicacao.aviso.tipo === 'erro' ? 'alert' : 'status'}
+          className={`mb-5 p-4 rounded-xl text-body-md flex items-center gap-2 ${
+            publicacao.aviso.tipo === 'erro' ? 'bg-error-container text-on-error-container'
+              : publicacao.aviso.tipo === 'sucesso' ? 'bg-[#e6f4ea] text-[#1e7e34]' : 'bg-[#fff8e1] text-on-surface'
+          }`}
+        >
+          <span className="material-symbols-outlined text-[18px] shrink-0">
+            {publicacao.aviso.tipo === 'erro' ? 'error' : publicacao.aviso.tipo === 'sucesso' ? 'check_circle' : 'info'}
+          </span>
+          {publicacao.aviso.texto}
         </div>
       )}
+
+      {publicacao.dialogo && <ConfirmDialog {...publicacao.dialogo} />}
 
       <div className={`relative min-h-[560px] rounded-xl border border-outline-variant bg-gradient-to-br from-surface-container-lowest to-surface-container shadow-sm${open ? '' : ' overflow-hidden'}`}>
         <div className={`absolute inset-0 p-8 transition-all ${open ? 'blur-sm scale-[0.99] opacity-70' : ''}`}>

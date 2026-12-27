@@ -29,9 +29,23 @@ Só frontend (`campanhas/Index.tsx`, textos em `publicacao.ts`); contrato `PUT /
 - Se a entrada ou o escopo mudar com envio pendente ou incerto, na mesma conta a listagem faz o GET (se pendente, só quando o envio terminar), sem PUT nem resultado antigo. Publicar/Reativar fica bloqueado até um GET posterior dar certo; o clique avisa para aguardar ou dispara a recarga. Sem envio anterior, a navegação não gera chamada extra.
 - O diálogo exige permissão de gestão; perder a permissão ou trocar escopo, identidade ou entrada da lista o fecha, com ou sem envio pendente, descarta mensagens e a resposta atrasada. Se só o acesso mudou, fica um aviso genérico. O backend continua sendo a autoridade.
 - Com uma confirmação aberta (ou a reordenação), a listagem não abre outra, inclusive por teclado. O diálogo compartilhado segue sem contenção de foco.
-- **Fora:** editor e Prévia ainda publicam em um clique.
+- Editor e Prévia têm fluxo próprio (seção seguinte).
 - **Limites:** não há timeout próprio no cliente; uma lista desatualizada ainda pode reativar campanha desativada por outra pessoa. O bloqueio vale só enquanto a listagem está montada: ao sair da tela e voltar com envio pendente, o GET inicial pode chegar antes do resultado.
 - **Prova:** testes e validação em navegador pendentes.
+
+## Publicar e reativar pelo editor e pela Prévia (UXR-04B)
+
+Só frontend (`campanhas/usePublicacaoCampanha.ts`, textos em `publicacao.ts`); mesmo `PUT` e mesmas regras do backend.
+
+- Editor: Publicar (rascunho) e Reativar (inativa) pedem confirmação. Prévia: só Publicar (rascunho). Salvar e publicar continuam ações separadas; salvar uma campanha ativa não pede confirmação.
+- Editor com alterações não salvas não abre a confirmação, e a verificação se repete ao confirmar. Com diálogo aberto ou envio pendente, ficam bloqueados salvar (inclusive Enter), descartar, prioridade, desativar, encerrar e sair pelos botões do editor.
+- Cancelar, Escape ou fundo antes do envio não enviam nada; confirmações nos primeiros 400 ms são ignoradas; um `PUT` por vez. Sucesso permanece na tela, com aviso `role="status"` e a data se houver início futuro.
+- Recusas 400/403/404 seguem a regra de mensagem segura da listagem; 401 segue o login.
+- Resultado incerto (500, rede etc.): "Conferir status" faz só `GET /campanhas/:id`; Cancelar, Escape e fundo fecham e fazem o mesmo GET. Até um GET dar certo, o botão apenas confere. Se o status não for `ATIVA`, a tela avisa que não houve confirmação e permite nova tentativa manual. Nunca há reenvio automático.
+- Envio e conferência atualizam só `status`, `data_inicio` e `data_fim`: formulário, alterações digitadas durante o envio e simulação da Prévia são preservados.
+- Trocar identidade, tenant, permissão, campanha ou entrada fecha o diálogo e descarta a resposta atrasada.
+- **Limites:** sem timeout próprio no cliente; o bloqueio vale só com a tela montada; o menu e o histórico do navegador continuam permitindo sair; uma tela desatualizada ainda pode reativar campanha desativada por outra pessoa.
+- **Prova:** testes, build e validação em navegador pendentes.
 
 ## Alterações não salvas no editor (UXR-01, etapa 1)
 

@@ -1,9 +1,9 @@
 import { HttpError } from '../../services/api'
 import type { Campanha } from '../../types'
 import { getStatus } from './campanhaForm.utils'
-import { formatarInicioSP } from './campanhaStatusCopy'
+import { STATUS_LABEL, formatarInicioSP } from './campanhaStatusCopy'
 
-// Textos da publicação/reativação pela listagem. Módulo puro (testável com node:test).
+// Textos e regras da publicação/reativação (listagem, editor e Prévia). Módulo puro (testável com node:test).
 
 // Início futuro já formatado (America/Sao_Paulo), ou null se a campanha não ficará agendada.
 export function inicioAgendado(campanha: Campanha): string | null {
@@ -22,6 +22,31 @@ export const ERRO_INCERTO =
 
 export const AVISO_ACESSO_ALTERADO =
   'Seu acesso mudou e a confirmação foi fechada. Confira o status na lista.'
+
+// Editor e Prévia: mesma situação, sem mandar o usuário para a lista.
+export const ERRO_INCERTO_CAMPANHA =
+  'Não foi possível confirmar o resultado. Confira o status antes de tentar de novo.'
+
+export const AVISO_ACESSO_ALTERADO_CAMPANHA =
+  'Seu acesso mudou e a confirmação foi fechada. Confira o status da campanha.'
+
+export const CONFERENCIA_FALHOU =
+  'Não foi possível conferir o status. Nada foi reenviado; confira novamente.'
+
+// Leitura após resultado incerto: só `ATIVA` confirma que a campanha está no ar.
+export function resultadoConferencia(persistida: Campanha): { tipo: 'sucesso' | 'aviso'; texto: string } {
+  if (persistida.status !== 'ATIVA') {
+    return {
+      tipo: 'aviso',
+      texto: `Status conferido: ${STATUS_LABEL[getStatus(persistida)]}. A publicação não foi confirmada; se quiser, tente novamente.`,
+    }
+  }
+  const inicio = inicioAgendado(persistida)
+  return {
+    tipo: 'sucesso',
+    texto: `Status conferido: a campanha está ativa.${inicio ? ` Início programado para ${inicio} (horário de Brasília).` : ''}`,
+  }
+}
 
 // Só confirma com permissão, no mesmo contexto em que o diálogo abriu e sem resultado
 // incerto pendente. É defesa de UX: a autoridade continua sendo o backend.
