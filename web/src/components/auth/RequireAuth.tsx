@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { LoadingSpinner } from '../ui/EmptyState'
+import { raizVaiParaApresentacao } from '../../utils/dominioPublico'
 
 // Envolve o grupo de rotas do painel (ver App.tsx) — nunca as rotas públicas
 // (apresentacao, login). Sem sessão válida, redireciona pra /login guardando
@@ -18,6 +19,10 @@ export function RequireAuth() {
   }
 
   if (!user) {
+    // DOM-01: na raiz do domínio próprio, o visitante vê a apresentação em vez do login.
+    if (raizVaiParaApresentacao(window.location.hostname, location.pathname, false)) {
+      return <Navigate to="/apresentacao" replace />
+    }
     return <Navigate to="/login" state={{ from: location }} replace />
   }
 

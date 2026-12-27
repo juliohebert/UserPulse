@@ -118,6 +118,7 @@ Testes de regra: `web/src/utils/protecaoSaida.test.ts`.
 - Não levar a rotas autenticadas como `/integracao`: usar âncoras, `/login` e `/cadastro`.
 - A duração do trial vem só de `useCadastroConfig`; sem resposta, o texto fica neutro.
 - O snippet segue `web/src/pages/Integracao.tsx`, com chave fictícia.
+- **DOM-01:** as regras por hostname ficam em `web/src/utils/dominioPublico.ts` (lista exata, testada em `dominioPublico.test.ts`). Sem sessão, `userpulse.com.br/` navega (`replace`) para `/apresentacao`; com sessão, `/` segue no painel. Demais rotas e hosts não mudam. O loader dos snippets desta página e de Integração usa o próprio endereço em `userpulse.com.br` e `userpulse-866c.onrender.com`; nos demais hosts, mantém `userpulse-prod.onrender.com`. Os snippets por campanha (`utils/campanha.ts`) não mudaram.
 
 Prévia revisada pelo PO em 27/12/2026; validação local em 320/390/768/1024/1440 px, cinco demonstrações interativas, navegação por teclado, typecheck e build aprovados. A publicação é confirmada separadamente no ambiente Render.
 

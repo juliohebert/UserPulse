@@ -25,6 +25,15 @@ Widget: versão determinística por build/instância deve corresponder ao `widge
 
 Antes de solicitar publicação, relatar arquivos, verificações realmente executadas, estado Git disponível, riscos, hipóteses e pendências; distinguir revisão inspecionada, integração e publicação. Se Git/infra estiverem inacessíveis ou fora do escopo, marcar “não verificado” em vez de inferir estado limpo/live.
 
+## Domínio próprio (DOM-01)
+
+Autorizado pelo PO: `userpulse.com.br` no mesmo serviço Render Free, sem custo novo, mantendo `userpulse-866c.onrender.com` para painel, widget e MCP OAuth existentes. **O código não comprova domínio, DNS ou TLS configurados.**
+
+- O redirect de `www` para o apex é configuração do Render; o servidor não redireciona.
+- O cookie de sessão é host-only (sem `Domain`): o login em um endereço não vale no outro.
+- Os links de e-mail (redefinição de senha, convite, boas-vindas e trial) vêm de `APP_URL`, não do endereço acessado. Apontar `APP_URL` para `https://userpulse.com.br` só depois do TLS validado; é mudança de variável, com autorização própria. O envio depende ainda do DNS do Resend, à parte.
+- O comportamento da raiz e dos snippets está em [frontend](../arquitetura/frontend.md#página-pública-de-apresentação-mkt-01).
+
 ## Referências
 
 `Dockerfile`, `.dockerignore`, `.gitlab-ci.yml`, `docs/render-deploy.md`, `docs/deploy-producao.md`, `server/src/index.ts`, `server/src/lib/widgetVersion.ts`, `web/scripts/gerar-widget-version.mjs`.
