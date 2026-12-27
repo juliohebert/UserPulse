@@ -302,6 +302,12 @@ describe('administração de campanhas (status, vigência, elegibilidade): statu
       assert.equal(por(rm, n).code, 403)
       assert.deepEqual(por(rm, n).chamadas, [])
     }
+    const en = await executar('encerrar')
+    const agendada = por(en, 'ATIVA não iniciada (data_inicio futura)')
+    assert.equal(agendada.code, 400)
+    assert.deepEqual(agendada.body, { erro: 'Esta campanha ainda não começou e não pode ser encerrada. Para impedir a exibição, desative-a.' })
+    // Só a leitura filtrada por tenant: nenhuma escrita nem outra operação Prisma.
+    assert.deepEqual(agendada.chamadas, [{ modelo: 'campanha', metodo: 'findFirst', args: { where: { id: 'c1', tenant_id: 'tenantA' } } }])
     const du = await executar('duplicar')
     const cr = por(du, 'cópia nasce RASCUNHO sem vigência (original com datas)').chamadas.find((c: any) => c.metodo === 'create')!.args as any
     assert.deepEqual([cr.data.status, cr.data.ativo, cr.data.data_inicio, cr.data.data_fim], ['RASCUNHO', false, null, null])
@@ -312,7 +318,7 @@ describe('administração de campanhas (status, vigência, elegibilidade): statu
     assert.equal((por(te, 'INATIVA bloqueia com outra mensagem').body as any).motivo, 'A campanha está inativa.')
     assert.equal(por(te, 'bloqueada não consulta concorrentes').chamadas.filter((c: any) => c.modelo === 'campanha' && c.metodo === 'findMany').length, 0)
     assert.equal(por(te, 'concorrente de maior prioridade aparece primeiro').chamadas.filter((c: any) => c.modelo === 'campanha' && c.metodo === 'findMany').length, 1)
-    for (const l of [rm, du, te]) for (const x of l) assert.ok(x.code !== 500 || x.cenario.includes('erro'), `${x.cenario} → ${x.code}`)
+    for (const l of [rm, en, du, te])for (const x of l) assert.ok(x.code !== 500 || x.cenario.includes('erro'), `${x.cenario} → ${x.code}`)
   })
 })
 
@@ -320,7 +326,8 @@ const GOLDEN: Record<string, string> = {
   atualizar: '44f0b4ea4775cb13109b21d308c50e82cac86d389d9eae0391739c283e5b2293',
   criar: '09245d500339025c606a422b6463b28934d4beccd54d9a7e9ac69c2b376e533b',
   duplicar: 'bcb96aa555867605b20e4d0d76da45a67e2a1f15f94e78ab3b801e4edd4db654',
-  encerrar: '178d102952fca0570544c8aa9cef87c345ae0f44895d7a4147d4134d4a6866e0',
+  // Delta deliberado sobre 178d1029…: só 'ATIVA não iniciada (data_inicio futura)' (agora HTTP 400, sem escrita).
+  encerrar: 'a8002cf799f7c19c6617de6a86f757f4a4aed337f3ca7affefa51656b8c2a7fa',
   remover: '8a8d104caa26e9ac5b7f50a090cbcc7eabebe4ceab845ac240cb359b2c67c6a4',
   // ELG-003: delta deliberado sobre d42cf8ec…: só 'apos_evento sem evento configurado' (agora bloqueia, sem consultar concorrentes).
   testarElegibilidade: 'b162c690865b718b61da4faf102a09cd1eabfbdadb8527f6286abfefbff7d101',

@@ -21,7 +21,8 @@ export type ResultadoEncerrarCampanha =
 export function resolverEncerramentoCampanha(
   statusAtual: CampanhaStatus,
   dataFimAtual: Date | null,
-  agora: Date
+  agora: Date,
+  dataInicioAtual: Date | null = null
 ): ResultadoEncerrarCampanha {
   if (statusAtual !== 'ATIVA') {
     return { tipo: 'erro', mensagem: 'Só uma campanha ativa pode ser encerrada.' }
@@ -32,6 +33,11 @@ export function resolverEncerramentoCampanha(
   // agora, nunca preservar uma data futura antiga).
   if (dataFimAtual !== null && dataFimAtual < agora) {
     return { tipo: 'ja_encerrada' }
+  }
+  // Agendada: encerrar gravaria término anterior ao início. Vem depois de `ja_encerrada`
+  // para manter a idempotência.
+  if (dataInicioAtual !== null && dataInicioAtual >= agora) {
+    return { tipo: 'erro', mensagem: 'Esta campanha ainda não começou e não pode ser encerrada. Para impedir a exibição, desative-a.' }
   }
   return { tipo: 'encerrada', data_fim: agora }
 }
@@ -83,9 +89,9 @@ export function motivoBloqueioPublicarComDataFimPassada(dataFimEfetivo: Date | n
 // - Só age em campanha ATIVA que AINDA NÃO está encerrada — o `data_fim` de
 //   uma campanha já encerrada é governado só por motivoBloqueioReaberturaEncerrada
 //   (que permite reenviar a mesma data passada, ou trocar por outra data
-//   passada, e bloqueia null/futuro). Reenviar a data passada ao salvar
-//   outros campos (montarPayloadCampanha sempre reenvia `data_fim`) continua
-//   passando por aqui sem erro.
+//   passada, e bloqueia null/futuro). Um cliente que reenvie a data passada ao
+//   salvar outros campos continua passando por aqui sem erro (o painel omite
+//   as datas inalteradas).
 // - `data_fim` nulo ou no futuro/presente: nunca encerra, sempre válido.
 // Função pura — `agora` sempre injetado pelo caller.
 export function motivoBloqueioEncerramentoSilencioso(

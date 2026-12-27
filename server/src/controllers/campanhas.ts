@@ -1021,7 +1021,7 @@ export async function encerrar(req: Request, res: Response) {
     const existente = await prisma.campanha.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id } })
     if (!existente) return res.status(404).json({ erro: 'Campanha não encontrada.' })
 
-    const resultado = resolverEncerramentoCampanha(existente.status, existente.data_fim, new Date())
+    const resultado = resolverEncerramentoCampanha(existente.status, existente.data_fim, new Date(), existente.data_inicio)
     if (resultado.tipo === 'erro') {
       return res.status(400).json({ erro: resultado.mensagem })
     }

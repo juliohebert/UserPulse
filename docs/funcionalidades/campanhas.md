@@ -11,7 +11,7 @@ Criação, edição, duplicação, reordenação, encerramento, inativação, si
 ## Regras relevantes
 
 - Status persistido: `RASCUNHO`, `ATIVA`, `INATIVA`. Transições `RASCUNHO→ATIVA`, `ATIVA→INATIVA`, `INATIVA→ATIVA`.
-- `DELETE /api/campanhas/:id` inativa; `POST /:id/encerrar` ajusta vigência sem trocar status.
+- `DELETE /api/campanhas/:id` inativa; `POST /:id/encerrar` ajusta vigência sem trocar status. Campanha agendada (`ATIVA` com início futuro) não pode ser encerrada: 400 sem escrita; pode ser desativada. Já encerrada continua respondendo sem alteração.
 - `ativo` é legado/compatibilidade; `status` é fonte do ciclo de vida.
 - Datas de vigência não criam status separado `agendada`/`encerrada`.
 - Regras/conteúdo novos coexistem com campos legados para compatibilidade.
@@ -45,6 +45,22 @@ Só frontend (`campanhas/usePublicacaoCampanha.ts`, textos em `publicacao.ts`); 
 - Envio e conferência atualizam só `status`, `data_inicio` e `data_fim`: formulário, alterações digitadas durante o envio e simulação da Prévia são preservados.
 - Trocar identidade, tenant, permissão, campanha ou entrada fecha o diálogo e descarta a resposta atrasada.
 - **Limites:** sem timeout próprio no cliente; o bloqueio vale só com a tela montada; o menu e o histórico do navegador continuam permitindo sair; uma tela desatualizada ainda pode reativar campanha desativada por outra pessoa.
+- **Prova:** testes, build e validação em navegador pendentes.
+
+## Vigência, desativar e encerrar (CONS-01B)
+
+Editor, listagem e Dashboard (`campanhas/useAcaoStatusCampanha.ts`); no backend, só a recusa de campanha agendada.
+
+- `PUT` de edição envia `data_inicio` e `data_fim` apenas quando cada uma muda (modo ou campos visíveis; inputs ocultos não contam). Modo com data incompleto é recusado. A omitida mantém o valor salvo, com segundos, e é esse valor que o cliente compara com a data alterada (`validarVigenciaForm`), como o backend. A criação envia as duas.
+- Datas que mudaram no servidor atualizam campanha exibida e base; o formulário só no lado sem edição pendente (`reconciliarVigencia`). Salvar depois, inclusive após Desativar, não apaga o encerramento; reativar segue bloqueado com término no passado.
+- "Encerrar" só aparece para campanha ativa em exibição. Na agendada, o editor e a confirmação de Desativar explicam o motivo.
+- Salvar, Desativar, Encerrar e Publicar/Reativar não se sobrepõem, inclusive por Enter.
+- Resposta 400/403/404 é recusa e mostra o motivo seguro. Demais falhas são incertas: "Conferir status", Cancelar, Escape e fundo fazem só `GET /campanhas/:id`; a ação nunca é reenviada automaticamente. Até um GET dar certo, abrir de novo a ação apenas confere.
+- Enquanto não conferido, a tela mostra "Conferir status". No editor ficam bloqueados salvar, publicar/reativar e prioridade da campanha; na listagem, publicar/reativar o alvo e reordenar.
+- Na listagem, publicação em voo ou incerta também bloqueia Desativar, Encerrar e reordenar.
+- Se conta, tenant, permissão ou alvo mudarem, a resposta não é aplicada nem reconsultada. Se só a entrada da rota mudar, há apenas o GET.
+- O editor é remontado por campanha, usuário, tenant, papel e permissão (`useSessaoEditor`): diálogo, estados e resposta atrasada de um não alcançam outro.
+- **Limites:** não trata edição simultânea entre usuários (uma tela antiga ainda pode sobrescrever ou reativar); a marcação de resultado incerto e o bloqueio valem só com a tela montada (sair, abrir a Prévia ou outra tela os perde, sem store global); menu, topo e histórico seguem sem proteção de saída.
 - **Prova:** testes, build e validação em navegador pendentes.
 
 ## Alterações não salvas no editor (UXR-01, etapa 1)

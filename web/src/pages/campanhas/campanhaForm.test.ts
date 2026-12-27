@@ -26,8 +26,104 @@ import {
   preencherSistemaPadrao,
   destinoPertenceAOutroSistema,
   avisoTelaForaDoCatalogo,
+  montarPayloadEdicao,
+  vigenciaAlterada,
+  aplicarFimPersistido,
+  reconciliarVigencia,
+  validarVigenciaForm,
   type FormState,
 } from './campanhaForm.utils'
+
+describe('vigência na edição (CONS-01B)', () => {
+  const base: FormState = {
+    ...formInicial,
+    modo_inicio: 'agendado', data_inicio: '2026-05-01T12:30:45.000Z', data_inicio_data: '2026-05-01', data_inicio_hora: '09:30',
+    modo_fim: 'em_data', data_fim: '2026-06-30T21:00:59.000Z', data_fim_data: '2026-06-30', data_fim_hora: '18:00',
+  }
+
+  test('vigência intocada não vai no PUT; o restante vai', () => {
+    const payload = montarPayloadEdicao({ ...base, titulo: 'Novo título' }, base)
+    assert.equal('data_inicio' in payload, false)
+    assert.equal('data_fim' in payload, false)
+    assert.equal(payload.titulo, 'Novo título')
+  })
+
+  test('cada data vai sozinha quando muda, inclusive para remover', () => {
+    const fim = montarPayloadEdicao({ ...base, data_fim_hora: '19:00' }, base)
+    assert.equal('data_inicio' in fim, false)
+    assert.equal(fim.data_fim, '2026-06-30T19:00:00-03:00')
+
+    const inicio = montarPayloadEdicao({ ...base, modo_inicio: 'imediato' }, base)
+    assert.equal(inicio.data_inicio, null)
+    assert.equal('data_fim' in inicio, false)
+
+    assert.equal(montarPayloadEdicao({ ...base, modo_fim: 'sem_data' }, base).data_fim, null)
+  })
+
+  test('mudar para um modo com data incompleta conta como alteração e é recusado', () => {
+    const semFim: FormState = { ...base, modo_fim: 'sem_data', data_fim: '', data_fim_data: '', data_fim_hora: '' }
+    for (const form of [
+      { ...semFim, modo_fim: 'em_data' as const },
+      { ...semFim, modo_fim: 'em_data' as const, data_fim_data: '2026-07-01' },
+    ]) {
+      assert.equal(vigenciaAlterada(form, semFim).fim, true)
+      assert.match(validarVigenciaForm(form, semFim) ?? '', /término/)
+    }
+    const imediato: FormState = { ...base, modo_inicio: 'imediato', data_inicio: '', data_inicio_data: '', data_inicio_hora: '' }
+    assert.match(validarVigenciaForm({ ...imediato, modo_inicio: 'agendado' }, imediato) ?? '', /início/)
+  })
+
+  test('inputs ocultos não contam como alteração', () => {
+    const semFim: FormState = { ...base, modo_fim: 'sem_data' }
+    assert.equal(vigenciaAlterada({ ...semFim, data_fim_hora: '10:00' }, semFim).fim, false)
+  })
+
+  test('ordem no mesmo minuto usa os segundos persistidos do lado intocado', () => {
+    // Início salvo 09:30:45 e término salvo 18:00:59 (America/Sao_Paulo).
+    const noDia = { data_fim_data: '2026-05-01' }
+    assert.match(validarVigenciaForm({ ...base, ...noDia, data_fim_hora: '09:30' }, base) ?? '', /anterior/)
+    assert.equal(validarVigenciaForm({ ...base, ...noDia, data_fim_hora: '09:31' }, base), null)
+    const inicioNoFim = { ...base, data_inicio_data: '2026-06-30', data_inicio_hora: '18:00' }
+    assert.equal(validarVigenciaForm(inicioNoFim, base), null)
+    // Os dois digitados no mesmo minuto são iguais.
+    assert.match(validarVigenciaForm({ ...inicioNoFim, data_fim_hora: '18:00', data_fim_data: '2026-06-30' }) ?? '', /anterior/)
+  })
+
+  test('data do servidor não sobrescreve edição pendente nem o lado que não mudou', () => {
+    const editado = { ...base, data_fim_hora: '20:00', data_inicio_hora: '08:00' }
+    const fim = reconciliarVigencia(editado, base, { data_fim: '2026-05-10T15:20:37.000Z' })
+    assert.equal(fim.form.data_fim_hora, '20:00')
+    assert.equal(fim.form.data_inicio_hora, '08:00')
+    assert.equal(fim.base.data_fim, '2026-05-10T15:20:37.000Z')
+    assert.equal(fim.base.data_inicio, base.data_inicio)
+
+    const inicio = reconciliarVigencia(base, base, { data_inicio: null })
+    assert.equal(inicio.form.modo_inicio, 'imediato')
+    assert.equal(inicio.form.data_fim, base.data_fim)
+  })
+
+  test('criação continua enviando as duas datas', () => {
+    const payload = montarPayloadCampanha(formInicial)
+    assert.equal(payload.data_inicio, null)
+    assert.equal(payload.data_fim, null)
+  })
+
+  test('término do backend reconcilia form e base, com segundos, sem perder outras edições', () => {
+    const persistido = '2026-05-10T15:20:37.000Z'
+    for (const anterior of [base, { ...base, modo_fim: 'sem_data' as const, data_fim: '', data_fim_data: '', data_fim_hora: '' }]) {
+      const novaBase = aplicarFimPersistido(anterior, persistido)
+      const form = aplicarFimPersistido({ ...anterior, titulo: 'Rascunho' }, persistido)
+      assert.equal(novaBase.data_fim, persistido)
+      assert.equal(novaBase.modo_fim, 'em_data')
+      assert.equal(novaBase.data_fim_data, '2026-05-10')
+      assert.equal(novaBase.data_fim_hora, '12:20')
+      assert.equal(novaBase.data_inicio, anterior.data_inicio)
+      assert.equal(form.titulo, 'Rascunho')
+      assert.deepEqual(vigenciaAlterada(form, novaBase), { inicio: false, fim: false })
+      assert.equal('data_fim' in montarPayloadEdicao(form, novaBase), false)
+    }
+  })
+})
 
 describe('destino de outro sistema no catálogo', () => {
   const item = (sistema: string) => ({ sistema, modo_identificacao: 'sistema_tela', tela: 'Faturamento', url_contem: null, data_cy: null })

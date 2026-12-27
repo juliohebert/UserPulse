@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { get, del } from "../services/api";
+import { get } from "../services/api";
+import { useAcaoStatusCampanha } from "./campanhas/useAcaoStatusCampanha";
+import { ConferenciasPendentes } from "./campanhas/ConferenciasPendentes";
 import type { AdminUser, Campanha, PrimeiraExibicao, TourGuiado } from "../types";
 import { getStatus, formatDateTime } from "../utils/campanha";
 import { estadoAtivacao, type AcaoAtivacao } from "../utils/ativacao";
@@ -473,31 +475,17 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
     } catch {}
   };
 
-  const [campanhaInativar, setCampanhaInativar] = useState<Campanha | null>(null);
-  const [inativando, setInativando] = useState(false);
-  const [erroConfirmacao, setErroConfirmacao] = useState<string | null>(null);
-  const inativandoRef = useRef(false);
-
-  const confirmarInativacao = async () => {
-    if (!campanhaInativar || inativandoRef.current) return;
-    const id = campanhaInativar.id;
-    inativandoRef.current = true;
-    setInativando(true);
-    setErroConfirmacao(null);
-    try {
-      await del(`/campanhas/${id}`);
-      // Mesmo efeito persistido pelo DELETE (status INATIVA); indicadores, badge e alertas derivam dele.
+  // Mesmo fluxo de desativar da listagem: sem resposta, só GET (ver useAcaoStatusCampanha).
+  // A troca de identidade/permissão remonta a tela (ver `key` em Dashboard).
+  const acaoStatus = useAcaoStatusCampanha({
+    rota: "dashboard",
+    podeEscrever: criarCampanha,
+    // Indicadores, badge e alertas derivam do status.
+    aplicar: (id, dados) =>
       campanhasReq.atualizar((lista) =>
-        lista.map((c) => (c.id === id ? { ...c, status: "INATIVA", ativo: false } : c)),
-      );
-      setCampanhaInativar(null);
-    } catch {
-      setErroConfirmacao("Erro ao inativar campanha. Tente novamente.");
-    } finally {
-      inativandoRef.current = false;
-      setInativando(false);
-    }
-  };
+        lista.map((c) => (c.id === id ? { ...c, ...dados } : c)),
+      ),
+  });
 
   // "O que merece atenção" — só a partir dos módulos já carregados.
   const insights: Insight[] = [];
@@ -697,6 +685,15 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
                     title="Campanhas recentes"
                     action={<VerTodos rotulo="Ver todas" onClick={() => navigate("/campanhas")} />}
                   />
+                  {/* Sempre montada para leitores de tela anunciarem o texto. */}
+                  <p role="status" className="text-body-md text-on-surface-variant break-words">
+                    {acaoStatus.aviso?.texto}
+                  </p>
+                  <ConferenciasPendentes
+                    incertas={acaoStatus.incertas}
+                    conferindo={acaoStatus.conferindo}
+                    onConferir={acaoStatus.conferir}
+                  />
                   {campanhasReq.estado.status !== "ok" ? (
                     <AvisoModulo
                       estado={campanhasReq.estado.status}
@@ -745,13 +742,10 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
                             </Tooltip>
                             {/* O backend só inativa o que está publicado (status ATIVA). */}
                             {criarCampanha && c.status === "ATIVA" && (
-                              <Tooltip label="Inativar">
+                              <Tooltip label="Desativar">
                                 <button
-                                  onClick={() => {
-                                    setErroConfirmacao(null);
-                                    setCampanhaInativar(c);
-                                  }}
-                                  aria-label={`Inativar ${c.nome_interno}`}
+                                  onClick={() => acaoStatus.solicitar("desativar", c)}
+                                  aria-label={`Desativar ${c.nome_interno}`}
                                   className="p-2 text-on-surface-variant hover:text-error rounded-lg transition-colors"
                                 >
                                   <span className="material-symbols-outlined text-[18px]">block</span>
@@ -833,21 +827,7 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
           onClose={fecharModalTrial}
         />
       )}
-      {campanhaInativar && criarCampanha && (
-        <ConfirmDialog
-          title={`Inativar "${campanhaInativar.nome_interno}"?`}
-          description="Ela deixará de ser exibida para os usuários, mas o histórico de respostas será preservado."
-          confirmLabel="Inativar campanha"
-          variant="danger"
-          loading={inativando}
-          erro={erroConfirmacao}
-          onConfirm={confirmarInativacao}
-          onCancel={() => {
-            setCampanhaInativar(null);
-            setErroConfirmacao(null);
-          }}
-        />
-      )}
+      {acaoStatus.dialogo && criarCampanha && <ConfirmDialog {...acaoStatus.dialogo} />}
     </section>
   );
 }

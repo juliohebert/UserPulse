@@ -2,7 +2,30 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { HttpError } from '../../services/api'
 import type { Campanha } from '../../types'
-import { ERRO_INCERTO, inicioAgendado, mensagemErroPublicacao, podeConfirmarPublicacao, resultadoConferencia } from './publicacao'
+import { ERRO_INCERTO, inicioAgendado, mensagemErroPublicacao, motivoRecusaStatus, podeConfirmarPublicacao, resultadoConferencia, resultadoConferenciaStatus } from './publicacao'
+
+describe('desativar e encerrar', () => {
+  const persistida = (status: Campanha['status'], data_inicio: string | null, data_fim: string | null) =>
+    ({ status, data_inicio, data_fim }) as Campanha
+
+  test('a conferência só confirma o estado que a ação produz', () => {
+    const passada = '2000-01-01T12:00:00.000Z'
+    const futura = '2999-01-01T12:00:00.000Z'
+    assert.equal(resultadoConferenciaStatus('desativar', persistida('INATIVA', null, null)).tipo, 'sucesso')
+    assert.equal(resultadoConferenciaStatus('desativar', persistida('ATIVA', null, null)).tipo, 'aviso')
+    assert.equal(resultadoConferenciaStatus('encerrar', persistida('ATIVA', null, passada)).tipo, 'sucesso')
+    assert.equal(resultadoConferenciaStatus('encerrar', persistida('ATIVA', null, futura)).tipo, 'aviso')
+    assert.equal(resultadoConferenciaStatus('encerrar', persistida('ATIVA', futura, null)).tipo, 'aviso')
+    assert.equal(resultadoConferenciaStatus('encerrar', persistida('INATIVA', null, passada)).tipo, 'aviso')
+  })
+
+  test('só 400/403/404 são recusa; o resto é incerto', () => {
+    assert.equal(motivoRecusaStatus('encerrar', new HttpError('Motivo da recusa.', 400, true)), 'Motivo da recusa.')
+    assert.equal(motivoRecusaStatus('desativar', new HttpError('Motivo da recusa.', 403, true)), 'Motivo da recusa.')
+    assert.equal(motivoRecusaStatus('encerrar', new HttpError('Erro ao encerrar campanha.', 500, true)), null)
+    assert.equal(motivoRecusaStatus('desativar', new TypeError('Failed to fetch')), null)
+  })
+})
 
 const campanha = (data_inicio: string | null) => ({ status: 'RASCUNHO', data_inicio, data_fim: null }) as Campanha
 

@@ -65,6 +65,34 @@ const RECUSA: Record<number, string> = {
   404: 'Campanha não encontrada. Atualize a página.',
 }
 
+// ─── Desativar e Encerrar (listagem, editor e Dashboard) ───────────────────
+
+export type AcaoStatus = 'desativar' | 'encerrar'
+
+export const ERRO_INCERTO_STATUS =
+  'Não foi possível confirmar o resultado. Confira o status; a ação não será reenviada.'
+
+const recusaStatus = (verbo: string): Record<number, string> => ({
+  400: `Não foi possível ${verbo} a campanha no estado atual. Atualize a página.`,
+  403: `Você não tem permissão para ${verbo}, ou o plano não permite esta ação.`,
+  404: 'Campanha não encontrada. Atualize a página.',
+})
+
+// `null` = resultado incerto: só conferir por GET.
+export function motivoRecusaStatus(acao: AcaoStatus, erro: unknown): string | null {
+  return motivoRecusa(erro, recusaStatus(acao))
+}
+
+export function resultadoConferenciaStatus(acao: AcaoStatus, persistida: Campanha): { tipo: 'sucesso' | 'aviso'; texto: string } {
+  const status = getStatus(persistida)
+  const aplicada = status === (acao === 'desativar' ? 'inativa' : 'encerrada')
+  return {
+    tipo: aplicada ? 'sucesso' : 'aviso',
+    texto: `Status conferido: ${STATUS_LABEL[status]}.` +
+      (aplicada ? '' : ` Não foi confirmado que a campanha foi ${acao === 'desativar' ? 'desativada' : 'encerrada'}; se quiser, tente novamente.`),
+  }
+}
+
 // 400/403/404 são recusas (ver motivoRecusa). Qualquer outra falha deixa o resultado incerto.
 export function mensagemErroPublicacao(erro: unknown): string {
   return motivoRecusa(erro, RECUSA) ?? ERRO_INCERTO

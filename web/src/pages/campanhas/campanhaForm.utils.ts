@@ -732,6 +732,96 @@ export function rotaEditarCampanha(c: Pick<Campanha, 'id'>): string {
   return `/campanhas/${c.id}/editar`
 }
 
+// ─── Vigência na edição ────────────────────────────────────────────────────
+
+type VigenciaForm = Pick<FormState,
+  'modo_inicio' | 'modo_fim' | 'data_inicio_data' | 'data_inicio_hora' | 'data_fim_data' | 'data_fim_hora'>
+
+function vigenciaPayload(form: VigenciaForm): { data_inicio: string | null; data_fim: string | null } {
+  return {
+    data_inicio: form.modo_inicio === 'agendado'
+      ? (combinarDataHoraISO(form.data_inicio_data, form.data_inicio_hora) || null)
+      : null,
+    data_fim: form.modo_fim === 'em_data'
+      ? (combinarDataHoraISO(form.data_fim_data, form.data_fim_hora) || null)
+      : null,
+  }
+}
+
+// Compara modo e, só no modo com data, os campos digitados (inputs ocultos não contam). Comparar o
+// payload não serve: um lado incompleto viraria `null`, igual a "sem data".
+export function vigenciaAlterada(form: VigenciaForm, base: VigenciaForm): { inicio: boolean; fim: boolean } {
+  const inicio = (f: VigenciaForm) => (f.modo_inicio === 'agendado' ? `${f.data_inicio_data.trim()}T${f.data_inicio_hora.trim()}` : '')
+  const fim = (f: VigenciaForm) => (f.modo_fim === 'em_data' ? `${f.data_fim_data.trim()}T${f.data_fim_hora.trim()}` : '')
+  return { inicio: inicio(form) !== inicio(base), fim: fim(form) !== fim(base) }
+}
+
+// Sem base (criação) valida os dois lados. Na edição, só o que mudou; a ordem usa o valor persistido,
+// com segundos, do lado intocado (o mesmo par que o backend valida com o PUT parcial).
+export function validarVigenciaForm(
+  form: VigenciaForm,
+  base: (VigenciaForm & Pick<FormState, 'data_inicio' | 'data_fim'>) | null = null,
+): string | null {
+  const alterada = base ? vigenciaAlterada(form, base) : { inicio: true, fim: true }
+  if (!alterada.inicio && !alterada.fim) return null
+  if (alterada.inicio && form.modo_inicio === 'agendado') {
+    if (!form.data_inicio_data.trim()) return 'Escolha a data de início da campanha ou selecione "Ao publicar".'
+    if (!form.data_inicio_hora.trim()) return 'Informe a hora de início da campanha.'
+  }
+  if (alterada.fim && form.modo_fim === 'em_data') {
+    if (!form.data_fim_data.trim()) return 'Escolha a data de término da campanha ou selecione "Sem data final".'
+    if (!form.data_fim_hora.trim()) return 'Informe a hora de término da campanha.'
+  }
+  const digitada = vigenciaPayload(form)
+  const inicio = base && !alterada.inicio ? base.data_inicio : digitada.data_inicio
+  const fim = base && !alterada.fim ? base.data_fim : digitada.data_fim
+  if (inicio && fim && new Date(inicio).getTime() >= new Date(fim).getTime()) {
+    return 'A data de início deve ser anterior à data de término.'
+  }
+  return null
+}
+
+// PUT de edição: cada data só vai se mudou. O campo ausente mantém o valor salvo no backend,
+// com os segundos que os inputs (minuto) descartam. A criação usa montarPayloadCampanha inteiro.
+export function montarPayloadEdicao(form: FormState, base: FormState): Record<string, unknown> {
+  const payload = montarPayloadCampanha(form)
+  const alterada = vigenciaAlterada(form, base)
+  if (!alterada.inicio) delete payload.data_inicio
+  if (!alterada.fim) delete payload.data_fim
+  return payload
+}
+
+// Término gravado pelo backend (ex.: Encerrar) aplicado ao form/base, sem tocar nos demais campos.
+export function aplicarFimPersistido(form: FormState, dataFim: string | null | undefined): FormState {
+  const { data, hora } = separarDataHora(dataFim)
+  return { ...form, data_fim: dataFim ?? '', modo_fim: resolverModoFim(dataFim), data_fim_data: data, data_fim_hora: hora }
+}
+
+// Datas que mudaram no servidor: a base recebe sempre; o form, só no lado sem edição pendente.
+export function reconciliarVigencia(
+  form: FormState,
+  base: FormState,
+  mudou: { data_inicio?: string | null; data_fim?: string | null },
+): { form: FormState; base: FormState } {
+  const editado = vigenciaAlterada(form, base)
+  let novo = { form, base }
+  if (mudou.data_inicio !== undefined) {
+    const { data, hora } = separarDataHora(mudou.data_inicio)
+    const inicio = {
+      data_inicio: mudou.data_inicio ?? '', modo_inicio: resolverModoInicio(mudou.data_inicio),
+      data_inicio_data: data, data_inicio_hora: hora,
+    }
+    novo = { form: editado.inicio ? novo.form : { ...novo.form, ...inicio }, base: { ...novo.base, ...inicio } }
+  }
+  if (mudou.data_fim !== undefined) {
+    novo = {
+      form: editado.fim ? novo.form : aplicarFimPersistido(novo.form, mudou.data_fim),
+      base: aplicarFimPersistido(novo.base, mudou.data_fim),
+    }
+  }
+  return novo
+}
+
 // ─── Status de exibição (Fase 2 dos 3 status) ──────────────────────────────
 // `status` persistido é sempre a fonte de verdade: RASCUNHO e INATIVA nunca
 // viram "Agendada"/"Encerrada" — essas duas são só uma leitura de período
@@ -814,12 +904,7 @@ export function montarPayloadCampanha(form: FormState): Record<string, unknown> 
     // "agendado" sem data; aqui só não quebra). Opcionais e independentes —
     // qualquer combinação é aceita; o backend valida início < fim quando
     // ambos existirem.
-    data_inicio: form.modo_inicio === 'agendado'
-      ? (combinarDataHoraISO(form.data_inicio_data, form.data_inicio_hora) || null)
-      : null,
-    data_fim: form.modo_fim === 'em_data'
-      ? (combinarDataHoraISO(form.data_fim_data, form.data_fim_hora) || null)
-      : null,
+    ...vigenciaPayload(form),
     pergunta_feedback: form.pergunta_feedback || null,
     intervalo_reexibicao_dias: form.intervalo_reexibicao_dias !== '' ? Number(form.intervalo_reexibicao_dias) : null,
     reexibir_apos_dias: form.reexibir_apos_dias !== '' ? Number(form.reexibir_apos_dias) : null,
