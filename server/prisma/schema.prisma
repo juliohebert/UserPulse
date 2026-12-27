@@ -736,11 +736,28 @@ model Campanha {
   destaques     CampanhaDestaqueItem[]
   conteudos     CampanhaConteudoItem[]
   regras        CampanhaRegraExibicao[]
+  cadastroChave CampanhaCadastroChave?
 
   // slug deixou de ser globalmente único (era @unique) e virou único por
   // tenant — dois clientes podem ter, cada um, uma campanha "boas-vindas".
   @@unique([tenant_id, slug])
   @@map("campanhas")
+}
+
+// CONS-04A — idempotência de criar/duplicar campanha: liga a chave enviada pelo cliente à campanha que ela gerou.
+// Tabela à parte (nunca colunas na Campanha) pra chave/hash não entrarem em resposta alguma, inclusive a pública do
+// widget. Vive enquanto a campanha existir (cascade), sem job de limpeza. Só lib/campanhaCadastro lê e grava.
+model CampanhaCadastroChave {
+  tenant_id   String
+  chave       String
+  hash_pedido String
+  campanha_id String   @unique
+  criado_em   DateTime @default(now())
+
+  campanha Campanha @relation(fields: [campanha_id], references: [id], onDelete: Cascade)
+
+  @@id([tenant_id, chave])
+  @@map("campanha_cadastro_chaves")
 }
 
 // Uma tela/URL/data_cy em que a campanha deve aparecer. Antes cada campanha

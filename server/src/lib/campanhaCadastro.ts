@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import prisma from './prisma'
 import { checarLimiteCampanhasAtivas, deveChecarLimiteCadastro, planoEfetivoParaLimite, TenantComPlano } from './tenantGuards'
 import { gerarSlugBase, slugUnico } from './campanhaSlug'
+import type { ChaveCriacao } from './campanhaChaveCriacao'
 import { ErroEdicaoConcorrente } from './edicaoConcorrente'
 import { adquirirLockTransacional, LOCK_TIMEOUT_PADRAO_MS, OPCOES_TRANSACAO_COM_LOCK } from './lockTransacional'
 
@@ -86,17 +87,40 @@ export async function ativarCampanhaNoLimite<T>(
   }, OPCOES_TRANSACAO)
 }
 
+// CONS-04A — presente só quando o cliente envia `chave_criacao`. `buscar` relê a campanha já criada, no tenant e no
+// mesmo formato de resposta de `inserir`.
+export type IdempotenciaCadastro<T> = ChaveCriacao & {
+  buscar: (tx: Prisma.TransactionClient, campanhaId: string) => Promise<T | null>
+}
+
+export type ResultadoCadastroNovo<T> = ResultadoCadastro<T> | { resultado: 'chave_em_conflito' }
+
 // `inserir` recebe a transação e o slug já escolhido e faz o insert (toda a árvore da campanha, num create aninhado).
 export async function cadastrarCampanhaNoLimite<T>(
   tenantId: string,
   tenant: TenantComPlano,
   nomeInterno: string,
   inserir: (tx: Prisma.TransactionClient, slug: string) => Promise<T>,
-): Promise<ResultadoCadastro<T>> {
+  idempotencia?: IdempotenciaCadastro<T>,
+): Promise<ResultadoCadastroNovo<T>> {
   for (let tentativa = 1; ; tentativa++) {
     try {
       return await prisma.$transaction(async tx => {
         await adquirirLockTenant(tx, tenantId)
+
+        // Chave consultada SOB o lock e antes do limite: repetir um cadastro que já consumiu a última vaga devolve a
+        // campanha, não "limite atingido". A repetição não conta, não escolhe slug e não insere.
+        if (idempotencia) {
+          const usada = await tx.campanhaCadastroChave.findUnique({
+            where: { tenant_id_chave: { tenant_id: tenantId, chave: idempotencia.chave } },
+          })
+          if (usada) {
+            if (usada.hash_pedido !== idempotencia.hash) return { resultado: 'chave_em_conflito' } as const
+            const existente = await idempotencia.buscar(tx, usada.campanha_id)
+            if (!existente) throw new Error('Campanha da chave de criação não encontrada.')
+            return { resultado: 'cadastrada', campanha: existente } as const
+          }
+        }
 
         // Fase 6D — a campanha nasce sempre em RASCUNHO, mas em trial o limite conta TOTAL cadastrado: sem esta
         // checagem criar/duplicar seria um jeito de contornar o limite (nunca dispara o bloqueio de "ativação").
@@ -107,7 +131,14 @@ export async function cadastrarCampanhaNoLimite<T>(
         }
 
         const slug = await slugUnico(tenantId, gerarSlugBase(nomeInterno), undefined, tx)
-        return { resultado: 'cadastrada', campanha: await inserir(tx, slug) } as const
+        const campanha = await inserir(tx, slug)
+        // Mesma transação do insert: ou ficam campanha e chave, ou nenhuma.
+        if (idempotencia) {
+          await tx.campanhaCadastroChave.create({
+            data: { tenant_id: tenantId, chave: idempotencia.chave, hash_pedido: idempotencia.hash, campanha_id: (campanha as { id: string }).id },
+          })
+        }
+        return { resultado: 'cadastrada', campanha } as const
       }, OPCOES_TRANSACAO)
     } catch (err) {
       if (tentativa < TENTATIVAS_SLUG && conflitoDeSlug(err)) continue

@@ -16,6 +16,8 @@ import type { AcaoStatus } from './publicacao'
 import { reordenacaoNoRascunho, versaoDoRascunho, VERSAO_MUDOU, type DadosReordenacao, type OrigemStatus } from './versaoCampanha'
 import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
+import { avaliarFalhaCadastro, montarTentativa, type TentativaCadastro } from '../../utils/cadastroCampanha'
+import { AvisoCadastroPendente } from './AvisoCadastroPendente'
 import { ResumoConfiguracao } from './ResumoConfiguracao'
 import { get, post, put } from '../../services/api'
 import type { AparenciaWidget, Campanha, Sistema, TelaCatalogo } from '../../types'
@@ -2691,6 +2693,10 @@ function CampanhaEditor() {
   const abrindoReordenacaoRef = useRef(false)
   const [abrindoReordenacao, setAbrindoReordenacao] = useState(false)
   const salvandoRef = useRef(false)
+  // CONS-04A — só em memória, só na criação: chave e corpo do envio pendente.
+  const tentativaRef = useRef<TentativaCadastro | null>(null)
+  const [pendencia, setPendencia] = useState<'incerta' | 'editando' | 'conflito' | null>(null)
+  const cadastroTravado = pendencia === 'incerta' || pendencia === 'conflito'
   const entradaRef = useRef(location.key)
   entradaRef.current = location.key
   const montadoRef = useRef(true)
@@ -3014,32 +3020,77 @@ function CampanhaEditor() {
       setErro('Confira o status da campanha antes de salvar.')
       return
     }
+    // Resultado incerto ou conflito: só o aviso decide o próximo passo.
+    if (cadastroTravado) return
     const erroVigencia = validarVigenciaForm(form, base)
     if (erroVigencia) {
       setErro(erroVigencia)
       setSecaoDock('agendamento')
       return
     }
+    if (!base) {
+      await enviarCadastro(montarTentativa(montarPayloadCampanha(form), tentativaRef.current))
+      return
+    }
     salvandoRef.current = true
     setSalvando(true)
     const entrada = entradaRef.current
     try {
-      const salva = base
-        ? await put<Campanha>(`/campanhas/${id}`, { ...montarPayloadEdicao(form, base), atualizado_em: versao })
-        : await post<Campanha>('/campanhas', montarPayloadCampanha(form))
+      const salva = await put<Campanha>(`/campanhas/${id}`, { ...montarPayloadEdicao(form, base), atualizado_em: versao })
       // Quem já saiu deste editor não é puxado de volta.
       if (montadoRef.current && entradaRef.current === entrada) navigate(`/campanhas/${salva.id}/preview`, retornoLista)
     } catch (err) {
-      // Na criação o 409 de versão não existe; qualquer outro erro segue como antes.
-      if (id && ehEdicaoConcorrente(err)) {
+      if (ehEdicaoConcorrente(err)) {
         if (montadoRef.current && entradaRef.current === entrada) setConflito(err.message)
       } else if (montadoRef.current && entradaRef.current === entrada) {
-        setErro(err instanceof Error ? err.message : (id ? 'Erro ao salvar campanha.' : 'Erro ao criar campanha.'))
+        setErro(err instanceof Error ? err.message : 'Erro ao salvar campanha.')
       }
     } finally {
       salvandoRef.current = false
       setSalvando(false)
     }
+  }
+
+  // CONS-04A — criação: envio novo (salvar) ou repetição do mesmo corpo (aviso), sempre por clique.
+  async function enviarCadastro(tentativa: TentativaCadastro) {
+    if (salvandoRef.current || !podeGerenciarModulo(user, 'CAMPANHAS')) return
+    salvandoRef.current = true
+    setSalvando(true)
+    setErro(null)
+    tentativaRef.current = tentativa
+    const entrada = entradaRef.current
+    // Troca de conta/permissão remonta o editor: a resposta atrasada não é aplicada.
+    const vigente = () => montadoRef.current && entradaRef.current === entrada
+    try {
+      const salva = await post<Campanha>('/campanhas', tentativa.corpo)
+      tentativaRef.current = null
+      if (vigente()) {
+        setPendencia(null)
+        navigate(`/campanhas/${salva.id}/preview`, retornoLista)
+      }
+    } catch (err) {
+      const falha = avaliarFalhaCadastro(tentativa, err)
+      tentativaRef.current = falha.tentativa
+      if (!vigente()) return
+      setErro(falha.mensagem)
+      if (falha.tipo === 'conflito') setPendencia('conflito')
+      else if (falha.tipo === 'incerto') setPendencia('incerta')
+      else if (!falha.tentativa) setPendencia(null)
+    } finally {
+      salvandoRef.current = false
+      setSalvando(false)
+    }
+  }
+
+  function repetirCadastro() {
+    if (tentativaRef.current) enviarCadastro(tentativaRef.current)
+  }
+
+  function liberarFormulario() {
+    // Após conflito, a chave antiga já tem campanha: descartar é a decisão explícita de criar outra.
+    if (pendencia === 'conflito') tentativaRef.current = null
+    setPendencia(pendencia === 'incerta' ? 'editando' : null)
+    setErro(null)
   }
 
   // A reordenação grava o grupo inteiro: relê a lista para o modal mostrar (e
@@ -3112,14 +3163,14 @@ function CampanhaEditor() {
   // cada ação de status contra isso (ver formBase acima).
   const possuiAlteracoes = formDivergeDaBase(form, formBase)
 
-  useAvisoAoSair(possuiAlteracoes)
+  useAvisoAoSair(possuiAlteracoes || pendencia !== null)
 
   // Só as saídas explícitas do editor passam por aqui; menu, topo e histórico
   // do navegador ficam fora deste recorte. Durante o salvamento não sai, pra o
   // navigate do salvar não puxar de volta quem já saiu.
   function sairDoEditor(destino: string) {
     if (salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada() || reordenacaoEmCurso()) return
-    if (possuiAlteracoes) setSaidaPendente(destino)
+    if (possuiAlteracoes || pendencia) setSaidaPendente(destino)
     else irPara(destino)
   }
 
@@ -3281,9 +3332,20 @@ function CampanhaEditor() {
         </div>
       )}
 
-      <form key={versaoRestauracao} onSubmit={salvar} className="grid items-start gap-8 xl:grid-cols-[minmax(0,580px)_minmax(460px,520px)] xl:justify-center">
+      {pendencia && (
+        <AvisoCadastroPendente
+          estado={pendencia}
+          mensagem={pendencia === 'incerta' ? erro : null}
+          enviando={salvando}
+          onRepetir={repetirCadastro}
+          onLiberar={liberarFormulario}
+        />
+      )}
+
+      {/* `inert` com resultado incerto: o rascunho fica visível, mas não muda nem é reenviado. */}
+      <form key={versaoRestauracao} ref={el => { el?.toggleAttribute('inert', cadastroTravado) }} onSubmit={salvar} className={`grid items-start gap-8 xl:grid-cols-[minmax(0,580px)_minmax(460px,520px)] xl:justify-center ${cadastroTravado ? 'opacity-60' : ''}`}>
         <div className="mx-auto w-full max-w-[580px] min-w-0">
-          {erro && <div className="mb-5 rounded-lg border border-[#f0284a] bg-white px-4 py-3 text-[14px] font-semibold text-[#e41e3f]">{erro}</div>}
+          {erro && !cadastroTravado && <div className="mb-5 rounded-lg border border-[#f0284a] bg-white px-4 py-3 text-[14px] font-semibold text-[#e41e3f]">{erro}</div>}
 
           <div className="flex justify-center" onDragEnd={() => setArrastandoMidia(false)}>
             {form.modo_exibicao === FORMATO_DESTAQUE_ELEMENTO ? (
@@ -3434,7 +3496,9 @@ function CampanhaEditor() {
       {saidaPendente && (
         <ConfirmDialog
           title="Sair sem salvar?"
-          description="As alterações desta campanha ainda não foram salvas e serão perdidas."
+          description={pendencia
+            ? 'Há um envio sem confirmação e a campanha pode já ter sido criada. Ao sair, o rascunho e o envio se perdem: confira os rascunhos na lista antes de criar de novo.'
+            : 'As alterações desta campanha ainda não foram salvas e serão perdidas.'}
           confirmLabel="Sair sem salvar"
           cancelLabel="Continuar editando"
           variant="danger"
