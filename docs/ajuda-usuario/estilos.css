@@ -1,0 +1,104 @@
+/* Gerado por docs/ajuda-usuario/gerar_guias.py; edite a fonte. */
+/* Fonte do CSS: docs/ajuda-usuario/estilos.css. Sem recursos externos. */
+:root {
+  color-scheme: light;
+  --blue: #0064e0;
+  --blue-dark: #0457cb;
+  --ink: #0a1317;
+  --muted: #444950;
+  --line: #dee3e9;
+  --soft: #f1f4f7;
+  --blue-soft: #e8f1ff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  font-size: 100%;
+  line-height: 1.7;
+  color: var(--ink);
+  background: #fff;
+  -webkit-text-size-adjust: 100%;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; }
+body, p, h1, h2, h3, li, th, td, a, code { overflow-wrap: anywhere; }
+a { color: var(--blue-dark); text-decoration-thickness: .09em; text-underline-offset: .2em; }
+a:hover { color: #003e91; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; border-radius: .2rem; }
+main:focus { outline: none; }
+.skip-link { position: absolute; top: .75rem; left: 1rem; z-index: 2; padding: .75rem 1rem; background: #fff; border: 2px solid var(--blue); transform: translateY(-200%); }
+.skip-link:focus { transform: translateY(0); }
+.site-header { border-bottom: 1px solid var(--line); }
+.header-inner { max-width: 70rem; margin: auto; padding: 1rem; display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: center; }
+.brand { font-size: 1.5rem; font-weight: 800; letter-spacing: -.04em; color: var(--ink); text-decoration: none; min-height: 2.75rem; display: inline-flex; align-items: center; }
+.brand span { color: var(--blue); }
+.header-label { color: var(--muted); }
+.edition { font-size: .875rem; color: var(--muted); margin-left: auto; }
+.page-shell { width: 100%; max-width: 55rem; margin: auto; padding: 1.25rem 1rem 2.5rem; }
+.breadcrumbs { font-size: .875rem; color: var(--muted); margin-bottom: 1.25rem; }
+.breadcrumbs ol { display: flex; flex-wrap: wrap; gap: .25rem .5rem; list-style: none; padding: 0; margin: 0; }
+.breadcrumbs li { min-width: 0; }
+.breadcrumbs li + li::before { content: "/"; padding-right: .5rem; color: var(--muted); }
+.breadcrumbs a { display: inline-block; padding: .5rem 0; }
+.breadcrumbs [aria-current] { padding-top: .5rem; padding-bottom: .5rem; }
+.article-header { margin: 2.25rem 0 1.75rem; }
+.eyebrow { font-size: .875rem; font-weight: 700; color: var(--blue-dark); margin: 0 0 .65rem; }
+h1, h2, h3 { line-height: 1.25; text-wrap: pretty; }
+h1 { margin: 0 0 1rem; font-size: clamp(1.875rem, 5vw, 2.75rem); letter-spacing: -.035em; }
+h2 { margin: 2.5rem 0 1rem; font-size: 1.45rem; letter-spacing: -.02em; scroll-margin-top: 1rem; }
+h3 { font-size: 1.15rem; }
+p { margin: 0 0 1.1rem; }
+.lead { font-size: 1.125rem; color: var(--muted); }
+.audience { font-size: .9rem; color: var(--muted); margin-bottom: 0; }
+.toc { padding: .6rem 1rem; border: 1px solid var(--line); border-radius: 1rem; margin-bottom: 2rem; background: #fff; }
+.toc summary { cursor: pointer; font-weight: 700; min-height: 2.75rem; padding: .5rem 0; }
+.toc ul { margin: .25rem 0 .5rem; padding-left: 1.5rem; }
+.toc a { display: inline-block; padding: .35rem 0; }
+.prose { font-size: 1.0625rem; }
+.prose ul, .prose ol { margin: 1rem 0 1.5rem; padding-left: 1.6rem; }
+.prose li { padding-left: .25rem; margin-bottom: .8rem; }
+.prose ol > li::marker { font-weight: 700; color: var(--blue-dark); }
+.prose code { white-space: normal; background: var(--soft); border-radius: .25rem; padding: .1rem .3rem; font-size: .9em; }
+table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 1.25rem 0 1.75rem; font-size: .95rem; }
+th, td { text-align: left; vertical-align: top; border: 1px solid var(--line); padding: .75rem; white-space: normal; }
+th { font-weight: 700; color: #003e91; background: var(--blue-soft); }
+th:first-child, td:first-child { width: 34%; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+.article-navigation { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; border-top: 1px solid var(--line); padding-top: 1.75rem; margin-top: 2.5rem; }
+.neighbour { padding: 1rem 1.25rem; border: 1px solid var(--line); border-radius: 1rem; text-decoration: none; }
+.neighbour:hover { background: var(--blue-soft); border-color: var(--blue); }
+.neighbour span { display: block; color: var(--muted); font-size: .875rem; margin-bottom: .35rem; }
+.neighbour strong { display: block; line-height: 1.4; text-decoration: underline; text-underline-offset: .2em; }
+.back-index { margin: 1.5rem 0 0; }
+.back-index a, .site-footer a { display: inline-block; padding: .5rem 0; min-height: 2.75rem; }
+.site-footer { border-top: 1px solid var(--line); padding-top: 1.5rem; margin-top: 2rem; color: var(--muted); font-size: .85rem; }
+.site-footer p { margin-bottom: .4rem; }
+.guide-category { margin-top: 2.5rem; }
+.guide-grid { list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin: 0; padding: 0; }
+.guide-grid li { min-width: 0; }
+.guide-grid a { display: flex; flex-direction: column; height: 100%; padding: 1.25rem; border: 1px solid var(--line); border-radius: 1.25rem; text-decoration: none; }
+.guide-grid a:hover { border-color: var(--blue); background: var(--blue-soft); }
+.guide-grid h3 { margin: .6rem 0 .75rem; text-decoration: underline; text-underline-offset: .2em; }
+.guide-grid p { color: var(--muted); font-size: .95rem; }
+.guide-number { color: var(--muted); font-size: .8rem; font-weight: 700; }
+.read-label { margin-top: auto; font-size: .9rem; font-weight: 700; }
+@media (min-width: 40rem) {
+  .header-inner { padding: 1rem 2rem; }
+  .page-shell { padding: 1.75rem 2rem 3rem; }
+  .article-navigation { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .guide-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 25rem) {
+  .edition { margin-left: 0; }
+  th, td { padding: .6rem; }
+}
+@media print {
+  :root { font-size: 11pt; color: #000; }
+  @page { margin: 18mm; }
+  .page-shell { max-width: none; padding: 0; }
+  .site-header, .breadcrumbs, .toc, .article-navigation, .back-index, .skip-link, .site-footer a { display: none; }
+  a { color: inherit; }
+  h1 { font-size: 23pt; }
+  h2, h3 { break-after: avoid; }
+  tr, .neighbour, .guide-grid li { break-inside: avoid; }
+  .guide-grid { display: block; }
+  .guide-grid li { margin-bottom: 1rem; }
+  th { background: #fff; }
+}

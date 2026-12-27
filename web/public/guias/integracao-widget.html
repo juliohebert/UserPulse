@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- Gerado por docs/ajuda-usuario/gerar_guias.py; edite a fonte. -->
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Organize o que a administração e o responsável técnico precisam conferir para usar o widget no sistema escolhido.">
+  <title>Preparar a integração com o widget · UserPulse</title>
+  <link rel="stylesheet" href="guias.css">
+</head>
+<body id="topo">
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html" aria-label="UserPulse — índice dos guias">User<span>Pulse</span></a>
+      <span class="header-label">Guia de uso</span>
+      <span class="edition">Versão 1.2</span>
+    </div>
+  </header>
+  <div class="page-shell">
+    <nav class="breadcrumbs" aria-label="Caminho de navegação"><ol><li><a href="index.html">Guias de uso</a></li><li><a href="index.html#categoria-configuracao-e-integracao">Configuração e integração</a></li><li aria-current="page">Preparar a integração com o widget</li></ol></nav>
+    <main id="conteudo" tabindex="-1">
+      <article aria-labelledby="titulo-artigo">
+        <header class="article-header">
+          <p class="eyebrow">Configuração e integração</p>
+          <h1 id="titulo-artigo">Preparar a integração com o widget</h1>
+          <p class="lead">Organize o que a administração e o responsável técnico precisam conferir para usar o widget no sistema escolhido.</p>
+          <p class="audience"><strong>Para quem:</strong> administração e responsável técnico pelo sistema integrado.</p>
+        </header>
+        <details class="toc" open>
+          <summary>Neste artigo</summary>
+          <nav aria-label="Seções deste artigo"><ul><li><a href="#o-que-a-administracao-precisa-organizar">O que a administração precisa organizar</a></li>
+<li><a href="#o-que-o-responsavel-tecnico-encontra-na-tela">O que o responsável técnico encontra na tela</a></li>
+<li><a href="#como-conferir-em-conjunto">Como conferir em conjunto</a></li>
+<li><a href="#ajuda-do-proprio-painel">Ajuda do próprio painel</a></li></ul></nav>
+        </details>
+        <div class="prose"><p>O widget é a parte do UserPulse que apresenta conteúdos dentro do seu sistema. A equipe de conteúdo configura as mensagens no painel; a instalação é feita pelo responsável técnico no produto que vai recebê-las.</p>
+<h2 id="o-que-a-administracao-precisa-organizar">O que a administração precisa organizar</h2>
+<ol>
+<li>Confira o cadastro em <strong>Configurações → Sistemas</strong>. Use <a href="sistemas.html">Cadastrar e organizar sistemas</a> se precisar de orientação.</li>
+<li>Combine qual sistema receberá as mensagens e quais telas serão usadas.</li>
+<li>Abra <strong>Configurações → Integração</strong> e apresente essa página ao responsável técnico.</li>
+<li>Se o conteúdo usar telas cadastradas, confira também <strong>Configurações → Catálogo de Telas</strong>.</li>
+<li>Para ajustar a identidade visual, consulte <strong>Configurações → Aparência</strong>.</li>
+</ol>
+<p>Essas telas exigem acesso a Configurações. O cadastramento de uma campanha, sozinho, não instala o widget no produto.</p>
+<h2 id="o-que-o-responsavel-tecnico-encontra-na-tela">O que o responsável técnico encontra na tela</h2>
+<p>A página <strong>Integração</strong> contém as seções <strong>Instalação do script</strong>, <strong>Inicialização</strong>, <strong>Atualização de contexto em SPA</strong> e <strong>Eventos globais</strong>, com exemplos e botão <strong>Copiar</strong>.</p>
+<p>Use os exemplos da própria conta e ajuste-os ao produto com o responsável técnico. Não copie valores de outro cliente nem inclua senhas ou informações desnecessárias.</p>
+<p>Em linguagem simples, a integração precisa informar:</p>
+<ul>
+<li><strong>Qual conta e sistema estão sendo usados.</strong> O identificador do sistema deve corresponder ao cadastrado no painel.</li>
+<li><strong>Qual pessoa está usando o produto.</strong> Uma identificação consistente é necessária para acompanhar progresso, respostas e confirmações.</li>
+<li><strong>Qual é a situação atual de uso.</strong> Se a pessoa trocar de empresa, unidade ou perfil, a integração precisa atualizar esse contexto.</li>
+<li><strong>Quais ações relevantes aconteceram.</strong> Uma campanha configurada para aparecer depois de uma ação depende do registro dessa ação pela integração.</li>
+</ul>
+<p>“SPA” é um sistema que pode trocar de tela sem recarregar toda a página. Essa particularidade é tratada pelo responsável técnico; quem prepara o conteúdo não precisa programar.</p>
+<h2 id="como-conferir-em-conjunto">Como conferir em conjunto</h2>
+<p>Antes de liberar uma campanha, peça à equipe que confira, em um cenário de teste autorizado, se o sistema, a tela, o público e a identificação da pessoa correspondem à configuração. Use conteúdo e pessoas fictícios nesse cenário.</p>
+<p><strong>Exemplo fictício:</strong> um aviso do “Portal Horizonte” deve aparecer após abrir uma tela de relatórios. O nome usado pela integração e o destino configurado no painel precisam corresponder; apenas escrever “Relatórios” no texto não define o destino.</p>
+<h2 id="ajuda-do-proprio-painel">Ajuda do próprio painel</h2>
+<p>A ajuda dentro do Painel UserPulse já tem integração própria. Para consultar ou administrar seus artigos, use a Central existente; não é necessário instalar o widget novamente no painel. A disponibilidade da Central em outro produto depende da liberação daquele sistema.</p>
+<p>Se algo não aparecer, consulte <a href="troubleshooting-faq.html">Dúvidas e problemas frequentes</a>.</p></div>
+      </article>
+      <nav class="article-navigation" aria-label="Navegação entre artigos"><a class="neighbour" href="sistemas.html"><span>Anterior</span><strong>Cadastrar e organizar sistemas</strong></a><a class="neighbour" href="campanha-aviso.html"><span>Próximo</span><strong>Criar uma campanha de aviso</strong></a></nav>
+      <p class="back-index"><a href="index.html">Ver todos os guias</a></p>
+    </main>
+    <footer class="site-footer">
+      <p>UserPulse · Guia de uso · Versão 1.2 · 27/12/2026</p>
+      <p>Para imprimir, use a opção de impressão do navegador.</p>
+      <a href="#topo">Voltar ao topo</a>
+    </footer>
+  </div>
+</body>
+</html>
