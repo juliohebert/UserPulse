@@ -7206,6 +7206,7 @@
         v: 1,
         modo: modo,
         tourSlug: tourState.tour.slug || null,
+        tourId: tourState.tour.id || null,
         tourInline: tourState.tour.slug ? null : tourState.tour,
         previewContexto: tourState.preview ? { previewIndices: recorderState.previewIndices || null } : null,
         indiceProximo: concluir ? null : indiceProximo,
@@ -7269,28 +7270,97 @@
     return { concluir: false, indice: indice };
   }
 
-  // Garante jornadaState.jornadas carregado antes de concluir um tour retomado
-  // vinculado a uma etapa de Jornada — depois de um reload completo essa lista
-  // está vazia (só é populada quando o usuário abre o painel da Central via
-  // abrirJornadasPublico()), e sem isso jornadaMarcarConcluida() não acharia a
-  // jornada/bloco/etapa pra marcar. Sempre busca de novo (não confia em
-  // jornadaState.jornadas já ter algo) — é um caminho raro, correção importa
-  // mais que evitar uma requisição extra aqui.
-  function jornadaCarregarParaResumo(callback) {
-    var config = state.config;
-    if (!config) { callback(); return; }
-    var contexto = resolveContexto();
+  // Tour embutido na etapa salva, só se o retorno ATUAL de GET /jornadas ainda permitir o clique original. O servidor já
+  // filtra ativo, permite_jornada, sistema, segmentação e passos; ordem dos pacotes e refazer são regras do cliente.
+  function jornadaTourElegivel(jornadas, dados) {
+    var ctx = dados.jornadaContexto;
+    var jornada = jornadas.filter(function (j) { return j && j.id === ctx.jornadaId; })[0];
+    var bloco = jornadaEncontrarBloco(jornada, ctx.blocoId);
+    var etapa = jornadaEncontrarEtapa(bloco, ctx.etapaId);
+    if (!etapa || bloco.ativo === false || etapa.tipo !== 'tour' || !etapa.tour) return null;
+    if (etapa.tour.id !== dados.tourId || etapa.tour.slug !== dados.tourSlug) return null;
+    if (jornadaPacoteBloqueado(jornada, bloco)) return null;
+    var refazer = Boolean(ctx.contextoExtra && ctx.contextoExtra.refazer && jornada.permitir_refazer);
+    if (etapa.status === 'concluida' && !refazer) return null;
+    return etapa.tour;
+  }
+
+  // Retomada de tour de Jornada após reload: uma consulta a GET /jornadas (serve também ao tour exclusivo, que
+  // GET /tour não devolve) e deixa jornadaState.jornadas pronto para tourConcluir(). Falha transitória repete com
+  // espera dobrada (0,5 s até 8 s) dentro da validade da continuação.
+  function tourRetomarPelaJornada(dados, storageKey, callback, prosseguir, desistir) {
     var meuInit = initSequencia;
-    fetchJornadas(config.sistema, config.tela, config.usuario_id, contexto).then(function (jornadas) {
-      if (meuInit !== initSequencia) return; // init() novo: nem sobrescreve a lista nem roda o callback antigo
-      jornadaState.jornadas = (jornadas || []).map(function (j) {
-        j._concluidaRegistrada = Boolean(j.progresso && j.progresso.concluida);
-        var execucaoSalva = jornadaLerExecucao(j.id);
-        if (execucaoSalva) jornadaState.execucoes[j.id] = execucaoSalva;
-        return j;
-      });
+    var geracao = presentationState.geracaoContexto;
+    var prazo = dados.savedAt + TOUR_RESUME_EXPIRY_MS;
+    var espera = 500;
+    function lerContinuacao() {
+      try { return window.sessionStorage.getItem(storageKey); } catch (_e) { return null; }
+    }
+    var minhaContinuacao = lerContinuacao();
+
+    function deveParar() {
+      // init() ou contexto novo: resposta e retries obsoletos, sem callback antigo.
+      if (meuInit !== initSequencia || geracao !== presentationState.geracaoContexto) return true;
+      // Outro tour, prévia ou painel assumiu: não age nem apaga o slot que pode ser novo.
+      if (lerContinuacao() !== minhaContinuacao || tourState.ativo || jornadaState.aberto || runtimeEmPreview()) {
+        callback();
+        return true;
+      }
+      return false;
+    }
+
+    function descartar() {
+      tourLimparContinuacao();
       callback();
-    }).catch(function () { if (meuInit === initSequencia) callback(); });
+    }
+
+    function falhaTransitoria() {
+      if (Date.now() + espera >= prazo) { desistir(); return; }
+      window.setTimeout(tentar, espera);
+      espera = Math.min(espera * 2, 8000);
+    }
+
+    function tentar() {
+      if (deveParar()) return;
+      var restante = prazo - Date.now();
+      if (restante <= 0) { desistir(); return; }
+      var config = state.config;
+      var ctrl = null;
+      if (typeof window.AbortController === 'function') {
+        try { ctrl = new window.AbortController(); } catch (_e) { ctrl = null; }
+      }
+      var encerrada = false; // resposta ou timeout: só o primeiro age
+      var timer = window.setTimeout(function tourRetomadaEstourou() {
+        if (encerrada) return;
+        encerrada = true;
+        if (ctrl) { try { ctrl.abort(); } catch (_e) {} }
+        if (deveParar()) return;
+        // Sem abort o pedido segue pendurado: encerra em vez de acumular outro.
+        if (!ctrl) { desistir(); return; }
+        falhaTransitoria();
+      }, Math.min(CENTRAL_TIMEOUT_MS, restante));
+      function encerrar() {
+        if (encerrada) return false;
+        encerrada = true;
+        window.clearTimeout(timer);
+        return true;
+      }
+      fetchJornadas(config.sistema, config.tela, config.usuario_id, resolveContexto(), ctrl ? ctrl.signal : undefined, true).then(function (jornadas) {
+        if (!encerrar() || deveParar()) return;
+        if (Date.now() >= prazo) { desistir(); return; }
+        var tour = jornadaTourElegivel(jornadas, dados);
+        if (!tour) { descartar(); return; }
+        jornadaState.jornadas = jornadaNormalizarLista(jornadas);
+        prosseguir(tour);
+      }, function (erro) {
+        if (!encerrar() || deveParar()) return;
+        var status = erro && erro.status;
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429) { descartar(); return; }
+        falhaTransitoria();
+      });
+    }
+
+    tentar();
   }
 
   // Tenta buscar o tour por slug com backoff até o prazo (mesmo prazo de
@@ -7437,34 +7507,30 @@
       callback();
     }
 
-    function comTourResolvido(tour) {
-      // jornadaContexto presente vale tanto pro caso "concluir" quanto pro
-      // caso "retomou no meio e vai concluir mais adiante, sem outro reload"
-      // — nos dois, jornadaState.jornadas precisa estar carregado quando
-      // tourConcluir() rodar, seja agora ou mais tarde.
-      if (jornadaContexto) {
-        jornadaCarregarParaResumo(function () { prosseguir(tour); });
-      } else {
-        prosseguir(tour);
-      }
+    // Esgotou o prazo (até a expiração da própria sessão) sem conseguir
+    // buscar o tour — desfecho real, mas não "sumir silenciosamente":
+    // mostra o mesmo fallback de erro genérico antes de limpar. tourPular()/
+    // tourPularPasso() (únicos botões desse fallback) já lidam com
+    // tourState.tour ainda null com segurança.
+    function desistir() {
+      tourState.ativo = true;
+      tourState.tour = null;
+      renderTourErroFallback();
+      tourLimparContinuacao();
+      callback();
+    }
+
+    if (jornadaContexto) {
+      // Sem tourId não há como detectar troca do tour da etapa: descarta.
+      if (!dados.tourId) { tourLimparContinuacao(); callback(); return; }
+      tourRetomarPelaJornada(dados, storageKeyRetomada, callback, prosseguir, desistir);
+      return;
     }
 
     fetchTourComRetry(dados.tourSlug, 0, function (tour) {
       if (meuInit !== initSequencia) return;
-      if (!tour) {
-        // Esgotou o prazo (até a expiração da própria sessão) sem conseguir
-        // buscar o tour — desfecho real, mas não "sumir silenciosamente":
-        // mostra o mesmo fallback de erro genérico antes de limpar. tourPular()/
-        // tourPularPasso() (únicos botões desse fallback) já lidam com
-        // tourState.tour ainda null com segurança.
-        tourState.ativo = true;
-        tourState.tour = null;
-        renderTourErroFallback();
-        tourLimparContinuacao();
-        callback();
-        return;
-      }
-      comTourResolvido(tour);
+      if (!tour) { desistir(); return; }
+      prosseguir(tour);
     }, dados.savedAt + TOUR_RESUME_EXPIRY_MS);
   }
 
@@ -12307,7 +12373,8 @@
     return true;
   }
 
-  function fetchJornadas(sistema, tela, usuario_id, contexto, signal) {
+  // estrito (só retomada de tour): erro HTTP (com status) ou corpo inválido rejeita, nunca vira lista vazia.
+  function fetchJornadas(sistema, tela, usuario_id, contexto, signal, estrito) {
     var params = new URLSearchParams();
     if (sistema) params.set('sistema', sistema);
     if (tela) params.set('tela', tela);
@@ -12315,8 +12382,19 @@
     appendContexto(params, contexto);
     appendPublicKey(params);
     var opcoes = { headers: { Accept: 'application/json' } };
-    if (signal) opcoes.signal = signal; // só o clique da Central nova passa signal
+    if (signal) opcoes.signal = signal; // clique da Central nova e retomada de tour de jornada
     return fetchApi(apiUrl('/api/widget/jornadas?' + params.toString()), opcoes).then(function (response) {
+      if (estrito) {
+        if (!response.ok) {
+          var erro = new Error('http');
+          erro.status = response.status;
+          throw erro;
+        }
+        return response.json().then(function (lista) {
+          if (!Array.isArray(lista)) throw new Error('jornadas inválidas');
+          return lista;
+        });
+      }
       if (!response.ok) {
         if (modoInterno) throw centralErroHttp(response.status); // interno: erro nunca vira lista vazia
         return [];
