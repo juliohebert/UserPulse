@@ -29,6 +29,18 @@ describe('conferirConteudo', () => {
     assert.equal(conferirConteudo(registro, { ...esperado, publicacao: true }), 'intacto')
     assert.equal(conferirConteudo({ ...publicado, resumo: 'x' }, { ...esperado, publicacao: true }), 'mudou')
   })
+  test('intacto exige a mesma versão; sem token (legado) não compara', () => {
+    const token = '2026-12-27T10:00:00.000Z'
+    const lido = { ...registro, atualizado_em: token }
+    const outro = { ...registro, atualizado_em: '2026-12-27T10:00:00.001Z' }
+    assert.equal(conferirConteudo(lido, { ...esperado, token, enviado }), 'intacto')
+    assert.equal(conferirConteudo(outro, { ...esperado, token, enviado }), 'divergiu')
+    assert.equal(conferirConteudo(outro, { ...esperado, token, publicacao: true }), 'divergiu')
+    assert.equal(conferirConteudo(outro, { ...esperado, token: null }), 'intacto')
+    // Conteúdo aplicado ou publicado confirma o estado observado, mesmo com versão nova.
+    assert.equal(conferirConteudo({ ...outro, titulo: 'Novo título' }, { ...esperado, token, enviado }), 'aplicado')
+    assert.equal(conferirConteudo({ ...outro, status: 'PUBLICADO' }, { ...esperado, token, publicacao: true }), 'publicado')
+  })
   test('arquivado e registro de outro item, sistema ou tipo', () => {
     assert.equal(conferirConteudo({ ...registro, status: 'ARQUIVADO' }, esperado), 'arquivado')
     for (const campo of ['id', 'sistema_id', 'tipo'] as const) {
