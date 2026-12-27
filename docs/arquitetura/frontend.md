@@ -110,6 +110,17 @@ Testes de regra: `web/src/utils/protecaoSaida.test.ts`.
 
 **Não provado:** logout, 401 e troca de identidade reais no Render; links fora do recorte.
 
+## Página pública de apresentação (MKT-01)
+
+`web/src/pages/Apresentacao.tsx`, rota `/apresentacao`, sem sessão. É material de marketing: ao mudar recurso, flag, papel ou snippet de integração, revisar os textos.
+
+- Separar o que está na oferta, o que é condicionado (a Central de Ajuda aparece como "quando habilitado") e o que é simulado (demonstrações e miniaturas, com dados fictícios). MCP interno, régua pós-feedback e notificações ficam fora da landing. Não anunciar e-mail/WhatsApp, preços, clientes ou promessas sem prova.
+- Não levar a rotas autenticadas como `/integracao`: usar âncoras, `/login` e `/cadastro`.
+- A duração do trial vem só de `useCadastroConfig`; sem resposta, o texto fica neutro.
+- O snippet segue `web/src/pages/Integracao.tsx`, com chave fictícia.
+
+Prévia revisada pelo PO em 27/12/2026; validação local em 320/390/768/1024/1440 px, cinco demonstrações interativas, navegação por teclado, typecheck e build aprovados. A publicação é confirmada separadamente no ambiente Render.
+
 ## Componentes e responsividade
 
 Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwind e padrões da página antes de criar variantes/dependências. `DESIGN.md` descreve comércio Meta/e-commerce, não especifica o painel; direção visual é do PO.
