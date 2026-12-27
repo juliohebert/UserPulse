@@ -16,7 +16,8 @@ export function temAlteracoes(atual: CamposConteudo, base: CamposConteudo): bool
     || atual.categoria !== base.categoria || atual.url !== base.url
 }
 
-export type Conferencia = 'aplicado' | 'publicado' | 'intacto' | 'arquivado' | 'mudou' | 'invalido'
+// `divergiu`: conteúdo e status intactos, mas a versão no servidor é outra (CONS-02D).
+export type Conferencia = 'aplicado' | 'publicado' | 'intacto' | 'divergiu' | 'arquivado' | 'mudou' | 'invalido'
 
 interface RegistroConferido {
   id: string
@@ -27,6 +28,13 @@ interface RegistroConferido {
   resumo: string
   categoria: string | null
   url: string | null
+  atualizado_em?: string
+}
+
+// A resposta é deste item (id, sistema e tipo) e tem status conhecido.
+export function registroDoItem(registro: RegistroConferido, esperado: { id: string | null; sistema_id: string; tipo: string }): boolean {
+  return registro.id === esperado.id && registro.sistema_id === esperado.sistema_id && registro.tipo === esperado.tipo
+    && ['RASCUNHO', 'PUBLICADO', 'ARQUIVADO'].includes(registro.status)
 }
 
 // O servidor apara os quatro campos e grava vazio como null.
@@ -46,16 +54,16 @@ export function conferirConteudo(
     base: CamposConteudo
     enviado: CamposConteudo | null
     publicacao: boolean
+    token?: string | null // versão carregada; ausente = legado, sem comparação
   },
 ): Conferencia {
-  if (registro.id !== esperado.id || registro.sistema_id !== esperado.sistema_id || registro.tipo !== esperado.tipo) return 'invalido'
-  if (!['RASCUNHO', 'PUBLICADO', 'ARQUIVADO'].includes(registro.status)) return 'invalido'
+  if (!registroDoItem(registro, esperado)) return 'invalido'
   if (registro.status === 'ARQUIVADO') return 'arquivado'
   const publicado = registro.status === 'PUBLICADO'
   // Salvar não muda o status: campos iguais com outro status não confirmam o envio.
   if (esperado.enviado && mesmoConteudo(registro, esperado.enviado)) return publicado === esperado.publicado ? 'aplicado' : 'mudou'
   if (!mesmoConteudo(registro, esperado.base)) return 'mudou'
-  if (publicado === esperado.publicado) return 'intacto'
+  if (publicado === esperado.publicado) return esperado.token && registro.atualizado_em !== esperado.token ? 'divergiu' : 'intacto'
   return publicado && esperado.publicacao ? 'publicado' : 'mudou'
 }
 

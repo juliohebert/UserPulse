@@ -1,8 +1,10 @@
 import { Request, Response } from 'express'
+import type { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { decodificarCursor } from '../lib/cursorPagina'
 import { ehStatus, ehTipo, listarAdmin, proximoStatus, validarConteudo, type AcaoStatus, type DadosConteudo, type StatusConteudo, type TipoConteudo } from '../lib/conteudoAjuda'
+import { CODIGO_EDICAO_CONCORRENTE, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
 
 /**
  * HELP-04 — CRUD admin do catálogo da Central de Ajuda. Tenant SEMPRE da sessão; sistema precisa ser do tenant (a FK
@@ -12,6 +14,28 @@ import { ehStatus, ehTipo, listarAdmin, proximoStatus, validarConteudo, type Aca
 const NAO_ENCONTRADO = { erro: 'Conteúdo de ajuda não encontrado.' }
 const objetoSimples = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const idTexto = (v: unknown) => (typeof v === 'string' && v.length > 0 && v.length <= 64 ? v : null)
+
+// CONS-02D — `atualizado_em` é o token de edição (opcional: cliente legado não envia).
+const TOKEN_INVALIDO = { erro: 'atualizado_em inválido.' }
+const CONFLITO = { codigo: CODIGO_EDICAO_CONCORRENTE, erro: 'Este conteúdo foi alterado por outra pessoa ou em outra aba depois que você o abriu. Nada foi gravado.' }
+const MUDOU_DE_ESTADO = { erro: 'Conteúdo mudou de estado; recarregue.' }
+
+// Grava só se a linha ainda é a lida e relê na MESMA transação: a resposta nunca traz a versão de outra pessoa.
+function gravarSeInalterado(lido: { id: string; atualizado_em: Date }, tenantId: string, status: string | { not: string }, data: Prisma.ConteudoAjudaUpdateManyMutationInput) {
+  return prisma.$transaction(async tx => {
+    const { count } = await tx.conteudoAjuda.updateMany({
+      where: { id: lido.id, tenant_id: tenantId, status, atualizado_em: lido.atualizado_em },
+      data: { ...data, atualizado_em: proximoCarimbo(lido.atualizado_em) }, // explícito: @updatedAt poderia repetir o token
+    })
+    return { gravou: count > 0, atual: await tx.conteudoAjuda.findFirst({ where: { id: lido.id, tenant_id: tenantId } }) }
+  })
+}
+
+function responderGravacao(res: Response, lido: { atualizado_em: Date }, { gravou, atual }: Awaited<ReturnType<typeof gravarSeInalterado>>) {
+  if (!atual) return res.status(404).json(NAO_ENCONTRADO)
+  if (gravou) return res.json(atual)
+  return res.status(409).json(tokenDivergente(lido.atualizado_em, atual.atualizado_em) ? CONFLITO : MUDOU_DE_ESTADO)
+}
 
 export async function listar(req: Request, res: Response) {
   try {
@@ -74,7 +98,10 @@ export async function atualizar(req: Request, res: Response) {
     if (!existente) return res.status(404).json(NAO_ENCONTRADO)
     const corpo = req.body
     if (!objetoSimples(corpo)) return res.status(400).json({ erro: 'Corpo da requisição deve ser um objeto JSON.' })
-    if ('status' in corpo || 'publicado_em' in corpo) return res.status(400).json({ erro: 'Use as ações publicar/arquivar para mudar o status.' })
+    const { invalido, token } = lerTokenEdicao(corpo.atualizado_em)
+    if (invalido) return res.status(400).json(TOKEN_INVALIDO)
+    if (tokenDivergente(token, existente.atualizado_em)) return res.status(409).json(CONFLITO)
+    if ('status' in corpo ||'publicado_em' in corpo) return res.status(400).json({ erro: 'Use as ações publicar/arquivar para mudar o status.' })
     if (('tipo' in corpo && corpo.tipo !== existente.tipo) || ('sistema_id' in corpo && corpo.sistema_id !== existente.sistema_id)) {
       return res.status(400).json({ erro: 'tipo e sistema_id não podem ser alterados.' })
     }
@@ -82,10 +109,8 @@ export async function atualizar(req: Request, res: Response) {
 
     const validado = validarConteudo(existente.tipo as TipoConteudo, corpo, existente as DadosConteudo)
     if ('erro' in validado) return res.status(400).json({ erro: validado.erro })
-    // updateMany com tenant_id no WHERE: defesa em profundidade contra corrida/ids cruzados.
-    const { count } = await prisma.conteudoAjuda.updateMany({ where: { id: existente.id, tenant_id: tenantId, status: { not: 'ARQUIVADO' }, atualizado_em: existente.atualizado_em }, data: validado.dados })
-    if (!count) return res.status(409).json({ erro: 'Conteúdo mudou de estado; recarregue.' })
-    res.json(await prisma.conteudoAjuda.findFirst({ where: { id: existente.id, tenant_id: tenantId } }))
+    // tenant_id no WHERE: defesa em profundidade contra corrida/ids cruzados.
+    responderGravacao(res, existente, await gravarSeInalterado(existente, tenantId, { not: 'ARQUIVADO' }, validado.dados))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao atualizar conteúdo de ajuda.' })
@@ -100,7 +125,10 @@ const mudarStatus = (acao: AcaoStatus) => async (req: Request, res: Response) =>
 
     const existente = await prisma.conteudoAjuda.findFirst({ where: { id: String(req.params.id), tenant_id: tenantId } })
     if (!existente) return res.status(404).json(NAO_ENCONTRADO)
-    const proximo = proximoStatus(existente.status as 'RASCUNHO' | 'PUBLICADO' | 'ARQUIVADO', acao)
+    const { invalido, token } = lerTokenEdicao(objetoSimples(req.body) ? req.body.atualizado_em : undefined)
+    if (invalido) return res.status(400).json(TOKEN_INVALIDO)
+    if (tokenDivergente(token, existente.atualizado_em)) return res.status(409).json(CONFLITO)
+    const proximo =proximoStatus(existente.status as 'RASCUNHO' | 'PUBLICADO' | 'ARQUIVADO', acao)
     if (!proximo) return res.status(409).json({ erro: acao === 'publicar' ? 'Conteúdo já está publicado.' : 'Conteúdo já está arquivado.' })
     if (acao === 'publicar') {
       // Revalida o persistido (legado inválido nunca é publicado).
@@ -110,12 +138,8 @@ const mudarStatus = (acao: AcaoStatus) => async (req: Request, res: Response) =>
       const sistema = await prisma.sistema.findFirst({ where: { id: existente.sistema_id, tenant_id: tenantId, ativo: true }, select: { id: true } })
       if (!sistema) return res.status(409).json({ erro: 'O sistema deste conteúdo está inativo.' })
     }
-    const { count } = await prisma.conteudoAjuda.updateMany({
-      where: { id: existente.id, tenant_id: tenantId, status: existente.status, atualizado_em: existente.atualizado_em },
-      data: { status: proximo, ...(acao === 'publicar' ? { publicado_em: new Date() } : {}) },
-    })
-    if (!count) return res.status(409).json({ erro: 'Conteúdo mudou de estado; recarregue.' })
-    res.json(await prisma.conteudoAjuda.findFirst({ where: { id: existente.id, tenant_id: tenantId } }))
+    const dados = { status: proximo, ...(acao === 'publicar' ? { publicado_em: new Date() } : {}) }
+    responderGravacao(res, existente, await gravarSeInalterado(existente, tenantId, existente.status, dados))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao alterar o status do conteúdo de ajuda.' })

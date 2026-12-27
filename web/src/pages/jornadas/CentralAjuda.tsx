@@ -13,7 +13,9 @@ import type { DesignStatusBadgeVariant } from '../../components/ui/DesignStatusB
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { podeAtivarCentralAjuda, podeGerenciarModulo } from '../../utils/permissions'
-import { conferirConteudo, recusaAjuda, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
+import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
+import { conferirConteudo, recusaAjuda, registroDoItem, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
 import type { CamposConteudo, Conferencia } from '../../utils/centralAjuda'
 
 // HELP-06 — gestão da Central de Ajuda dentro do módulo Jornadas. As regras (RBAC, tenant, estados, URL https) são do
@@ -43,15 +45,20 @@ interface Formulario extends CamposConteudo {
   incerto: 'salvar' | 'publicar' | 'arquivar' | null // ação sem resposta conclusiva: congelado até conferir por ID
   conflito: boolean // recusa 409 (não é incerteza): congelado até conferir por ID
   encerrado: boolean // conferido como arquivado/alterado: só consulta, copiar e fechar
+  token: string | null // `atualizado_em` da versão sobre a qual o rascunho foi montado (CONS-02D)
+  concorrencia: string | null // versão conhecida diferente: escritas bloqueadas até descartar e recarregar
 }
-const novoFormulario = (id: string | null, tipo: TipoConteudoAjuda, campos: CamposConteudo, publicado: boolean): Formulario =>
-  ({ ...campos, id, tipo, publicado, base: campos, aviso: null, criacaoIncerta: false, incerto: null, conflito: false, encerrado: false })
+const novoFormulario = (id: string | null, tipo: TipoConteudoAjuda, campos: CamposConteudo, publicado: boolean, token: string | null = null): Formulario =>
+  ({ ...campos, id, tipo, publicado, base: campos, aviso: null, criacaoIncerta: false, incerto: null, conflito: false, encerrado: false, token, concorrencia: null })
+const MENSAGEM_CONCORRENCIA = 'Este conteúdo foi alterado por outra pessoa ou em outra aba depois que você o abriu.'
+const emConcorrencia = (f: Formulario, mensagem = MENSAGEM_CONCORRENCIA): Formulario =>
+  ({ ...f, concorrencia: mensagem, aviso: null, incerto: null, conflito: false })
 const AVISO_INCERTO = {
   salvar: 'Não foi possível confirmar se o salvamento foi aplicado.',
   publicar: 'Não foi possível confirmar a publicação: o conteúdo pode estar público.',
   arquivar: 'Não foi possível confirmar o arquivamento.',
 }
-const AVISO_CONFERIDO: Record<Exclude<Conferencia, 'aplicado' | 'publicado'>, string> = {
+const AVISO_CONFERIDO: Record<Exclude<Conferencia, 'aplicado' | 'publicado' | 'divergiu'>, string> = {
   intacto: 'O servidor continua com a versão e o status anteriores. O rascunho foi preservado; repita a ação se quiser.',
   arquivado: 'Este conteúdo está arquivado e não pode ser salvo. Copie o que precisar e feche quando decidir.',
   mudou: 'O registro mudou no servidor. Copie o que precisar, feche e reabra pela lista.',
@@ -59,7 +66,7 @@ const AVISO_CONFERIDO: Record<Exclude<Conferencia, 'aplicado' | 'publicado'>, st
 }
 const FORM_VAZIO = (tipo: TipoConteudoAjuda) => novoFormulario(null, tipo, { titulo: '', resumo: '', categoria: '', url: '' }, false)
 const formDeConteudo = (c: ConteudoAjuda) =>
-  novoFormulario(c.id, c.tipo, { titulo: c.titulo, resumo: c.resumo, categoria: c.categoria ?? '', url: c.url ?? '' }, c.status === 'PUBLICADO')
+  novoFormulario(c.id, c.tipo, { titulo: c.titulo, resumo: c.resumo, categoria: c.categoria ?? '', url: c.url ?? '' }, c.status === 'PUBLICADO', c.atualizado_em)
 const ERRO_INCERTO = 'Não foi possível confirmar o resultado. Nada será reenviado automaticamente; confira a lista antes de tentar de novo.'
 // Só link https absoluto, sem credencial/controle/espaço (mesma regra do servidor); senão não renderiza href.
 function urlSegura(u: string | null): string | null {
@@ -71,8 +78,8 @@ function urlSegura(u: string | null): string | null {
 }
 type Confirmacao =
   | { tipo: 'optin'; sistemaId: string; nome: string; valor: boolean }
-  | { tipo: 'publicar'; sistemaId: string; id: string; titulo: string; reativar: boolean }
-  | { tipo: 'arquivar'; id: string; titulo: string; status: 'RASCUNHO' | 'PUBLICADO' }
+  | { tipo: 'publicar'; sistemaId: string; id: string; titulo: string; reativar: boolean; token: string }
+  | { tipo: 'arquivar'; id: string; titulo: string; status: 'RASCUNHO' | 'PUBLICADO'; token: string }
 const campo = 'w-full rounded-xl border border-outline-variant bg-surface-bright px-3 py-2 text-body-md focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20'
 
 export function CentralAjudaPage() {
@@ -123,7 +130,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
   // Sem leitura concluída (em andamento ou com falha) não se age sobre o que está na tela.
   const sistemasPendentes = carregandoSistemas || erroSistemas !== null
   const leituraPendente = sistemasPendentes || carregando || erro !== null
-  const formBloqueado = !!form && (form.incerto !== null || form.conflito || form.encerrado)
+  const formBloqueado = !!form && (form.incerto !== null || form.conflito || form.encerrado || form.concorrencia !== null)
   // Fechar sem conferir também pede confirmação, mesmo sem alterações.
   const semConferencia = !!form && (form.incerto !== null || form.conflito || form.criacaoIncerta)
   const exigeAviso = alterado || semConferencia
@@ -222,12 +229,16 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
     const corpo = { titulo: form.titulo, resumo: form.resumo, categoria: form.categoria.trim() || null, url: form.url.trim() || null }
     setSalvando(true); setMensagem(null); setForm({ ...form, aviso: null })
     try {
-      if (form.id) await put(`/ajuda/conteudos/${form.id}`, corpo)
+      if (form.id) await put(`/ajuda/conteudos/${form.id}`, { ...corpo, atualizado_em: form.token ?? undefined })
       else await post('/ajuda/conteudos', { ...corpo, tipo: form.tipo, sistema_id: sistemaId })
       if (!vigente()) return
       setMensagem({ tipo: 'sucesso', texto: form.id ? 'Conteúdo atualizado.' : 'Rascunho criado.' }); setForm(null); recarregar()
     } catch (e) {
       if (!vigente()) return
+      if (form.id && ehEdicaoConcorrente(e)) {
+        setForm(emConcorrencia(form, recusaAjuda(e) ?? undefined)); recarregar()
+        return
+      }
       const recusa = recusaAjuda(e)
       const incerto = form.id
         ? AVISO_INCERTO.salvar
@@ -252,12 +263,16 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
       // Salvamento: os campos congelados são o que foi enviado.
       const resultado = conferirConteudo(item, {
         id: form.id, sistema_id: sistemaId, tipo: form.tipo, publicado: form.publicado, base: form.base,
-        enviado: form.incerto === 'salvar' ? form : null, publicacao: form.incerto === 'publicar',
+        enviado: form.incerto === 'salvar' ? form : null, publicacao: form.incerto === 'publicar', token: form.token,
       })
       if (resultado === 'aplicado') {
         setForm(null); setMensagem({ tipo: 'sucesso', texto: 'Conteúdo atualizado (confirmado no servidor).' })
       } else if (resultado === 'publicado') {
-        setForm({ ...form, publicado: true, incerto: null, aviso: null }); setMensagem({ tipo: 'sucesso', texto: 'Publicação confirmada.' })
+        // Confirma o estado observado (não a autoria). Sem alterações, o formulário passa a ser o registro lido.
+        setForm(alterado ? { ...form, publicado: true, incerto: null, aviso: null } : formDeConteudo(item))
+        setMensagem({ tipo: 'sucesso', texto: 'Conferido no servidor: o conteúdo está publicado.' })
+      } else if (resultado === 'divergiu') {
+        setForm(emConcorrencia(form))
       } else {
         setForm({
           ...form, aviso: AVISO_CONFERIDO[resultado],
@@ -273,10 +288,43 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
     } finally { emAcao.current = false; setSalvando(false) }
   }
 
-  const permitido = (alvo: Confirmacao) => (alvo.tipo === 'optin' ? podeAtivar && !sistemasPendentes : podeEditar)
+  // Descartar após conflito: o rascunho só é trocado se a leitura der certo (a falha sobe para o diálogo).
+  const recarregarVersaoAtual = async () => {
+    if (!podeEditar || !form?.id || emAcao.current) throw new Error('Ação indisponível.')
+    emAcao.current = true
+    const minha = geracao.current
+    const vigente = () => montadoRef.current && minha === geracao.current
+    setSalvando(true); setMensagem(null)
+    const controller = new AbortController()
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
+    try {
+      const item = await get<ConteudoAjuda>(`/ajuda/conteudos/${form.id}`, { signal: controller.signal })
+      if (!vigente()) return
+      if (!registroDoItem(item, { id: form.id, sistema_id: sistemaId, tipo: form.tipo })) throw new Error('Resposta inválida.')
+      if (item.status === 'ARQUIVADO') {
+        // Não há o que editar: o rascunho fica só para cópia.
+        setForm({ ...form, concorrencia: null, encerrado: true, aviso: AVISO_CONFERIDO.arquivado })
+      } else {
+        setForm(formDeConteudo(item)); setMensagem({ tipo: 'sucesso', texto: 'Versão atual carregada.' })
+      }
+      setAbertura(n => n + 1) // o aviso (dono do foco) sai da tela
+      recarregar()
+    } finally {
+      window.clearTimeout(limite)
+      emAcao.current = false
+      if (montadoRef.current) setSalvando(false)
+    }
+  }
+
+  const permitido = (alvo: Confirmacao) =>(alvo.tipo === 'optin' ? podeAtivar && !sistemasPendentes : podeEditar)
 
   const abrirConfirmacao = (alvo: Confirmacao) => {
     if (emAcao.current || !permitido(alvo) || (alvo.tipo !== 'optin' && leituraPendente)) return
+    // A lista mostra uma versão diferente da que está no formulário aberto: não age sobre o que não foi revisado.
+    if (alvo.tipo !== 'optin' && form?.id === alvo.id && form.token && form.token !== alvo.token) {
+      setMensagem(null); setForm(emConcorrencia(form))
+      return
+    }
     lembrarFoco(); setErroConfirmar(null); setConfirmar(alvo)
   }
 
@@ -295,14 +343,14 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
         setSistemas(prev => prev.map(s => (s.id === alvo.sistemaId ? { ...s, central_ajuda: alvo.valor } : s)))
         setMensagem({ tipo: 'sucesso', texto: alvo.valor ? 'Central de Ajuda ativada para este sistema.' : 'Central de Ajuda desativada para este sistema.' })
       } else if (alvo.tipo === 'publicar') {
-        const item = await post<ConteudoAjuda>(`/ajuda/conteudos/${alvo.id}/publicar`, {})
+        const item = await post<ConteudoAjuda>(`/ajuda/conteudos/${alvo.id}/publicar`, { atualizado_em: alvo.token })
         if (!montadoRef.current) return
         // O item em edição (sem alterações: publicar fica bloqueado com elas) passa a refletir a base e o status publicados.
         setForm(f => (f?.id !== item.id ? f : temAlteracoes(f, f.base) ? { ...f, publicado: true } : formDeConteudo(item)))
         setMensagem({ tipo: 'sucesso', texto: alvo.reativar ? 'Conteúdo reativado e publicado.' : 'Conteúdo publicado.' })
         recarregar()
       } else {
-        await post(`/ajuda/conteudos/${alvo.id}/arquivar`, {})
+        await post(`/ajuda/conteudos/${alvo.id}/arquivar`, { atualizado_em: alvo.token })
         if (!montadoRef.current) return
         setForm(f => (f?.id === alvo.id ? null : f)) // arquivar outro item não fecha o formulário
         setMensagem({ tipo: 'sucesso', texto: 'Conteúdo arquivado.' })
@@ -312,7 +360,13 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
     } catch (e) {
       if (!montadoRef.current) return
       const recusa = recusaAjuda(e)
-      if (recusa && e instanceof HttpError && e.status === 409) {
+      if (alvo.tipo !== 'optin' && ehEdicaoConcorrente(e)) {
+        setConfirmar(null)
+        // Item aberto: o aviso no formulário explica; outro item: mensagem na tela.
+        if (form?.id === alvo.id) setForm(emConcorrencia(form, recusa ?? undefined))
+        else setMensagem({ tipo: 'erro', texto: recusa ?? MENSAGEM_CONCORRENCIA })
+        recarregar()
+      } else if (recusa && e instanceof HttpError && e.status === 409) {
         setConfirmar(null)
         setMensagem({ tipo: 'erro', texto: recusa })
         if (alvo.tipo === 'optin') recarregarSistemas()
@@ -438,6 +492,11 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
               </div>
             </div>
 
+            {/* Fora do contêiner do formulário: o Escape do diálogo do aviso não passa pelo descarte do formulário. */}
+            {form?.concorrencia && (
+              <AvisoEdicaoConcorrente key={form.id} mensagem={form.concorrencia} onRecarregar={recarregarVersaoAtual} />
+            )}
+
             {form && (
               <div ref={formRef} className="mb-5 scroll-mb-4 scroll-mt-24 rounded-2xl border border-outline-variant p-4"
                 onKeyDown={e => {
@@ -469,7 +528,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
                 )}
                 <div className="mt-4 flex flex-wrap gap-2">
                   <Button variant="ghost" onClick={() => pedirSaida(() => setForm(null))} disabled={salvando}>Cancelar</Button>
-                  <Button size="md" variant="gradient" onClick={() => void salvar()} disabled={salvando || leituraPendente || !podeEditar || form.criacaoIncerta || formBloqueado || !form.titulo.trim() || !form.resumo.trim() || (form.tipo === 'DOCUMENTACAO' && !form.url.trim())}>{salvando && !form.incerto && !form.conflito ? 'Salvando…' : form.id ? 'Salvar alterações' : 'Salvar como rascunho'}</Button>
+                  <Button size="md" variant="gradient" onClick={() => void salvar()} disabled={salvando || leituraPendente || !podeEditar || form.criacaoIncerta || formBloqueado || !form.titulo.trim() || !form.resumo.trim() || (form.tipo === 'DOCUMENTACAO' && !form.url.trim())}>{salvando && !form.incerto && !form.conflito && !form.concorrencia ? 'Salvando…' : form.id ? 'Salvar alterações' : 'Salvar como rascunho'}</Button>
                   {(form.incerto || form.conflito) && <Button size="md" variant="secondary" onClick={() => void conferir()} disabled={salvando}>{salvando ? 'Conferindo…' : 'Conferir resultado'}</Button>}
                 </div>
               </div>
@@ -502,11 +561,11 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
                       <div className="flex shrink-0 flex-wrap gap-2">
                         {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando || leituraPendente} onClick={() => pedirSaida(() => { setMensagem(null); setForm(formDeConteudo(c)); setAbertura(n => n + 1) })}>Editar</Button>}
                         {c.status !== 'PUBLICADO' && sistema?.ativo && (
-                          <Button size="sm" disabled={salvando || leituraPendente || ((alterado || formBloqueado) && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'publicar', sistemaId: c.sistema_id, id: c.id, titulo: c.titulo, reativar: c.status === 'ARQUIVADO' })}>
+                          <Button size="sm" disabled={salvando || leituraPendente || ((alterado || formBloqueado) && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'publicar', sistemaId: c.sistema_id, id: c.id, titulo: c.titulo, reativar: c.status === 'ARQUIVADO', token: c.atualizado_em })}>
                             {c.status === 'ARQUIVADO' ? 'Reativar' : 'Publicar'}
                           </Button>
                         )}
-                        {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando || leituraPendente || (formBloqueado && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'arquivar', id: c.id, titulo: c.titulo, status: c.status as 'RASCUNHO' | 'PUBLICADO' })}>Arquivar</Button>}
+                        {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando || leituraPendente || (formBloqueado && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'arquivar', id: c.id, titulo: c.titulo, status: c.status as 'RASCUNHO' | 'PUBLICADO', token: c.atualizado_em })}>Arquivar</Button>}
                       </div>
                     )}
                   </li>
