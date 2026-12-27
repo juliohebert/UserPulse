@@ -31,6 +31,8 @@ import {
   formDivergeDaBase,
   preencherSistemaPadrao,
   destinoPertenceAOutroSistema,
+  avisoTelaForaDoCatalogo,
+  type StatusCatalogoTelas,
   regraExtraVazia,
   CATEGORIAS_NPS,
   CATEGORIA_NPS_LABEL,
@@ -397,13 +399,14 @@ function IconeCheck() {
 }
 
 function DockLateral({
-  secao, form, catalogoTelas, sistemasConfig, temSistemas, salvando, bloqueado, editando, podeDescartar, temGrupoConcorrente, campanhaEncerrada, setCampo, setSecao,
+  secao, form, catalogoTelas, statusCatalogo, sistemasConfig, temSistemas, salvando, bloqueado, editando, podeDescartar, temGrupoConcorrente, campanhaEncerrada, setCampo, setSecao,
   onSelecionarTela, onAdicionarTela, onGerenciarSistemas, onLimpar, onPreview, onDefinirPrioridade,
   conteudoAtivo, onSelecionarConteudo, conteudosMax, adicionarConteudo, removerConteudo, moverConteudo, selecionarModoNavegacao, camposConteudo, resolverIdConteudo,
 }: {
   secao: SecaoDock
   form: FormState
   catalogoTelas: TelaCatalogo[]
+  statusCatalogo: StatusCatalogoTelas
   sistemasConfig: Sistema[]
   temSistemas: boolean
   salvando: boolean
@@ -524,6 +527,7 @@ function DockLateral({
     (tela.url_contem ?? '') === form.url_contem &&
     (tela.data_cy ?? '') === form.data_cy
   )
+  const avisoTela = avisoTelaForaDoCatalogo(form, Boolean(telaSelecionada), statusCatalogo)
   const frequenciaExibicao: FrequenciaExibicao = form.politica_reexibicao === 'reexibir_apos_dias'
     ? 'reexibir_depois'
     : form.politica_reexibicao === 'reexibir_a_cada_24h'
@@ -786,6 +790,15 @@ function DockLateral({
               })}
             </div>
           </div>
+
+          {(tipoDestino === 'tela' || tipoDestino === 'acao') && avisoTela && (
+            <p role="status" className="break-words rounded-2xl border border-[#dee3e9] bg-[#f8f9ff] px-4 py-3 text-[12px] font-semibold leading-4 text-[#5d6c7b]">
+              Tela mantida no destino: <strong>{form.tela}</strong>.{' '}
+              {avisoTela === 'catalogo_indisponivel'
+                ? 'O catálogo está indisponível, então não foi possível conferir essa tela.'
+                : 'Ela não corresponde a uma tela ativa deste sistema no catálogo (pode estar inativa ou fora dele).'}
+            </p>
+          )}
 
           {tipoDestino === 'tela' && (
             <>
@@ -2535,6 +2548,7 @@ export function CampanhaFormIndex() {
   const [aparencias, setAparencias] = useState<Record<string, AparenciaCard>>({})
   const [aparenciaDefault, setAparenciaDefault] = useState<AparenciaCard | null>(null)
   const [catalogoTelas, setCatalogoTelas] = useState<TelaCatalogo[]>([])
+  const [statusCatalogo, setStatusCatalogo] = useState<StatusCatalogoTelas>('carregando')
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [arrastandoMidia, setArrastandoMidia] = useState(false)
@@ -2759,7 +2773,13 @@ export function CampanhaFormIndex() {
     carregarSistemas().catch(() => {})
     carregarSistemasDeCampanhasExistentes().catch(() => {})
     carregarAparenciaPadrao().catch(() => {})
-    get<TelaCatalogo[]>('/catalogo-telas?ativo=true').then(telas => { if (!cancelado) setCatalogoTelas(telas) }).catch(() => {})
+    get<TelaCatalogo[]>('/catalogo-telas?ativo=true')
+      .then(telas => {
+        if (cancelado) return
+        setCatalogoTelas(telas)
+        setStatusCatalogo('carregado')
+      })
+      .catch(() => { if (!cancelado) setStatusCatalogo('erro') })
     return () => { cancelado = true }
   }, [])
 
@@ -2904,10 +2924,15 @@ export function CampanhaFormIndex() {
   }
 
   useEffect(() => {
-    if (destinoPertenceAOutroSistema(form, catalogoTelas)) {
-      setForm(prev => ({ ...prev, tela: '', url_contem: '', data_cy: '' }))
-    }
-  }, [catalogoTelas, form.data_cy, form.modo_identificacao, form.sistema, form.tela, form.url_contem])
+    // Na edição, sem base (carregando ou erro) ainda não se sabe o que é salvo.
+    if (id && !formBase) return
+    const salvo = id ? formBase : null
+    if (!destinoPertenceAOutroSistema(form, catalogoTelas, salvo)) return
+    // Reconfere em `prev`: na troca de rota o form desta execução é o anterior.
+    setForm(prev => destinoPertenceAOutroSistema(prev, catalogoTelas, salvo)
+      ? { ...prev, tela: '', url_contem: '', data_cy: '' }
+      : prev)
+  }, [id, formBase, catalogoTelas, form.data_cy, form.modo_identificacao, form.sistema, form.tela, form.url_contem])
 
   // Etapa 9 — opera sobre o conteúdo ATIVO (form.conteudos[indiceAtivo]),
   // nunca mais os campos legados soltos. Mesmo clamp defensivo de
@@ -3192,6 +3217,7 @@ export function CampanhaFormIndex() {
           secao={secaoDock}
           form={form}
           catalogoTelas={catalogoTelas}
+          statusCatalogo={statusCatalogo}
           sistemasConfig={sistemasConfig}
           temSistemas={sistemasConfig.length > 0}
           salvando={salvando}

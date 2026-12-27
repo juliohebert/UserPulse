@@ -55,7 +55,7 @@ Proteção **parcial**, só no frontend (`CampanhaForm.tsx`); sem autosave ou ra
 - "Descartar alterações" (edição) e "Limpar" (nova) restauram a base, com confirmação; ficam desabilitados sem alterações. Não chamam a API.
 - Com alterações, "Ver outras campanhas" e os três atalhos "Gerenciar sistemas" pedem confirmação; fechar/recarregar usa o aviso do navegador, que pode não aparecer em alguns dispositivos. Durante o salvamento essas saídas internas ficam bloqueadas.
 - **Sem proteção:** menu lateral, topo, logout, voltar/avançar e demais navegações internas (fase posterior).
-- O destino só é limpo automaticamente quando o catálogo o tem em outro sistema e não no atual; a ordem dos itens não interfere (`destinoPertenceAOutroSistema`).
+- O destino só é limpo automaticamente quando o catálogo o tem em outro sistema e não no atual, e ele difere do destino salvo (ou a campanha é nova); a ordem dos itens não interfere (`destinoPertenceAOutroSistema`).
 - **Evidência posterior à correção dessa limpeza:** 352 testes web e build passaram. No Chrome, com dados fictícios (390/820/1366, edição e nova), foram confirmados: confirmação, Escape, sair sem salvar, `beforeunload` (evento cancelado só com alterações), restauração e a colisão de destino no catálogo, revertida ao final (`CATALOGO DUPLO true false`).
 - **Prova extra, só em desktop:** texto rico e segmentação restaurados; "Gerenciar sistemas" cancelado; erro ao salvar preserva a edição, sucesso navega e a saída fica bloqueada durante o salvamento; o preenchimento assíncrono do padrão preserva a edição.
 - **Limite da prova:** nem todas as variantes foram testadas.
@@ -63,7 +63,10 @@ Proteção **parcial**, só no frontend (`CampanhaForm.tsx`); sem autosave ou ra
 ## Catálogo de telas e destino
 
 - Campanhas e tours copiam o destino, sem vínculo com a tela. Desativar ou reativar no catálogo ([UXR-05B](../arquitetura/frontend.md#catálogo-de-telas-erros-e-recuperação-uxr-05b)) só tira ou devolve a tela nos seletores, sem alterar o que está salvo.
-- **Hipótese a investigar, por leitura de código e não reproduzida:** o editor carrega só telas ativas. Se a tela do destino for desativada e houver, ativa em outro sistema, uma tela com modo e alvo idênticos, `destinoPertenceAOutroSistema` pode limpar o destino ao abrir a campanha; salvar persistiria a perda.
+- **Destino salvo preservado (UXR-05C, só frontend):** o editor carrega só telas ativas. Antes, se a tela do destino não estivesse entre elas e outro sistema tivesse uma com modo e alvo idênticos, o destino era limpo ao abrir a campanha, e salvar no modo tela gravava `Geral` (reproduzido pelo mentor no navegador com API fictícia). Agora, enquanto sistema, modo, tela, URL e `data_cy` forem exatamente os salvos, nada é limpo, inclusive após "Descartar alterações". Destino ou sistema alterado e campanha nova seguem a proteção anterior.
+- Na aba Destino, uma tela preenchida sem correspondência ativa no sistema é informada por um aviso, que não bloqueia o salvamento. Se o GET do catálogo falhar, o aviso diz apenas que não foi possível conferir.
+- **Limite:** campanhas já salvas como `Geral` por essa causa não são recuperadas automaticamente.
+- **Prova do UXR-05C:** 388 testes web e build aprovados. Em Chrome descartável com API fictícia, sem dados reais, em 390/820/1366: alvo ERP Faturamento preservado com catálogo próprio, ambos, vazio, com falha e com outro único CRM; atrasos alternados de GET; descarte mantém a base, sem dirty; URL e `data-cy` preservados; troca deliberada de sistema continua limpando o destino incompatível. Regressão UXR01-extra aprovada.
 
 ## Eventos e avaliações
 

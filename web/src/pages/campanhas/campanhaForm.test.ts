@@ -25,6 +25,7 @@ import {
   formDivergeDaBase,
   preencherSistemaPadrao,
   destinoPertenceAOutroSistema,
+  avisoTelaForaDoCatalogo,
   type FormState,
 } from './campanhaForm.utils'
 
@@ -44,6 +45,33 @@ describe('destino de outro sistema no catálogo', () => {
   test('destino fora do catálogo é mantido', () => {
     assert.equal(destinoPertenceAOutroSistema({ ...form, tela: 'Manual' }, [item('crm')]), false)
     assert.equal(destinoPertenceAOutroSistema(form, []), false)
+  })
+
+  test('destino idêntico ao salvo é mantido mesmo existindo só em outro sistema', () => {
+    assert.equal(destinoPertenceAOutroSistema(form, [item('crm')], { ...form }), false)
+  })
+
+  test('sistema ou alvo diferente do salvo mantém a proteção', () => {
+    assert.equal(destinoPertenceAOutroSistema(form, [item('crm')], { ...form, sistema: 'rh' }), true)
+    assert.equal(destinoPertenceAOutroSistema(form, [item('crm')], { ...form, tela: 'Agenda' }), true)
+    assert.equal(destinoPertenceAOutroSistema(form, [item('crm')], { ...form, url_contem: '/x' }), true)
+    assert.equal(destinoPertenceAOutroSistema(form, [item('crm')], null), true)
+  })
+})
+
+describe('aviso de tela fora do catálogo', () => {
+  const form = { modo_identificacao: 'sistema_tela', tela: 'Faturamento' }
+
+  test('só afirma que está fora do catálogo quando ele carregou', () => {
+    assert.equal(avisoTelaForaDoCatalogo(form, false, 'carregado'), 'fora_do_catalogo')
+    assert.equal(avisoTelaForaDoCatalogo(form, false, 'erro'), 'catalogo_indisponivel')
+    assert.equal(avisoTelaForaDoCatalogo(form, false, 'carregando'), null)
+  })
+
+  test('sem aviso com tela correspondente, vazia ou em outro modo', () => {
+    assert.equal(avisoTelaForaDoCatalogo(form, true, 'carregado'), null)
+    assert.equal(avisoTelaForaDoCatalogo({ ...form, tela: '' }, false, 'carregado'), null)
+    assert.equal(avisoTelaForaDoCatalogo({ ...form, modo_identificacao: 'url_contem' }, false, 'carregado'), null)
   })
 })
 

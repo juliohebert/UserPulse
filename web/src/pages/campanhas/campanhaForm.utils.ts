@@ -308,13 +308,25 @@ export function preencherSistemaPadrao(form: FormState, sistema: string): FormSt
   return form.sistema.trim() ? form : { ...form, sistema }
 }
 
+type DestinoForm = Pick<FormState, 'sistema' | 'modo_identificacao' | 'tela' | 'url_contem' | 'data_cy'>
+
 // O destino preenchido é só de outro sistema no catálogo? Sistemas diferentes
 // podem repetir o mesmo destino, então a ordem dos itens não pode decidir.
 // Destino fora do catálogo (digitado à mão) não é considerado de outro sistema.
+// O destino idêntico ao salvo nunca é: o catálogo só traz telas ativas, e a do
+// próprio sistema pode estar inativa.
 export function destinoPertenceAOutroSistema(
-  form: Pick<FormState, 'sistema' | 'modo_identificacao' | 'tela' | 'url_contem' | 'data_cy'>,
-  catalogo: Array<{ sistema: string; modo_identificacao: string; tela?: string | null; url_contem?: string | null; data_cy?: string | null }>
+  form: DestinoForm,
+  catalogo: Array<{ sistema: string; modo_identificacao: string; tela?: string | null; url_contem?: string | null; data_cy?: string | null }>,
+  salvo?: DestinoForm | null
 ): boolean {
+  if (salvo &&
+    form.sistema === salvo.sistema &&
+    form.modo_identificacao === salvo.modo_identificacao &&
+    form.tela === salvo.tela &&
+    form.url_contem === salvo.url_contem &&
+    form.data_cy === salvo.data_cy
+  ) return false
   const sistema = form.sistema.trim()
   if (!sistema) return false
   const correspondentes = catalogo.filter(item =>
@@ -324,6 +336,19 @@ export function destinoPertenceAOutroSistema(
     (item.data_cy ?? '') === form.data_cy
   )
   return correspondentes.length > 0 && !correspondentes.some(item => item.sistema === sistema)
+}
+
+export type StatusCatalogoTelas = 'carregando' | 'carregado' | 'erro'
+
+// Tela preenchida que o seletor não consegue mostrar. Com o catálogo em falha
+// não dá pra afirmar que ela está inativa; carregando, ainda não há o que dizer.
+export function avisoTelaForaDoCatalogo(
+  form: Pick<FormState, 'modo_identificacao' | 'tela'>,
+  temTelaCorrespondente: boolean,
+  status: StatusCatalogoTelas
+): 'fora_do_catalogo' | 'catalogo_indisponivel' | null {
+  if (form.modo_identificacao !== 'sistema_tela' || !form.tela || temTelaCorrespondente || status === 'carregando') return null
+  return status === 'erro' ? 'catalogo_indisponivel' : 'fora_do_catalogo'
 }
 
 export function normalizarUrl(valor: string): string {
