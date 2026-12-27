@@ -120,6 +120,18 @@ Pendências: editor de campanha, dashboard de tour ("Editar passo"), reordenar p
 
 Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação por identidade. Não duplicar contratos: [widget interno](../funcionalidades/widget.md#onboarding-interno-do-painel), [notificações](../funcionalidades/inventario.md#notificações-do-painel). Implementado não implica flag ativa.
 
+## Sistemas: erros e recuperação (UXR-05)
+
+- Listagem: falha na primeira carga mostra `ErrorState` com "Tentar novamente"; falha em releitura mantém a lista e avisa. O retry só faz GET.
+- Ativar e desativar pedem confirmação, na lista e no formulário quando `ativo` muda. Desativar tira do ar as jornadas vinculadas e a Central de Ajuda do sistema; campanhas, tours avulsos e jornadas globais continuam. Sistema padrão segue protegido.
+- Uma operação por vez. Troca de usuário, tenant ou permissão `CONFIGURACOES` remonta a tela, descartando rascunho e diálogo.
+- 400/403/404/409 são recusas, com o motivo sanitizado da API (`utils/erroApi.ts`, também usado na publicação de campanhas). Rede, 5xx e outros são incertos: nada é reenviado, só há conferência por GET. Criação incerta com slug ou identificador já presente continua bloqueada, pois não prova identidade.
+- Ativar/desativar pela lista relê o registro antes de enviar; se a leitura falha, o registro sumiu ou mudou status/padrão, não há DELETE/PUT. A reativação envia os dados atuais.
+- Salvar uma edição relê o registro antes do PUT. Se sumiu ou o conteúdo, status ou padrão diferem do que foi aberto, não há PUT: o rascunho fica visível e salvar só volta após fechar e reabrir o editor.
+- Com envio incerto, os campos do formulário ficam bloqueados (só Fechar e Conferir). Com a lista em releitura ou com falha, criar, editar e ativar/desativar ficam bloqueados até um GET concluir.
+- Limitações: as releituras **reduzem, mas não eliminam**, a sobrescrita concorrente (há janela entre GET e escrita; não há controle de versão). Uma requisição já enviada não é cancelada ao sair da tela. A conferência logo após falha de rede pode ocorrer antes de o servidor concluir, e uma leitura concluída não garante que a escrita incerta não chegue depois.
+- Backlog (backend, não implementado): atualização parcial ou controle de versão do sistema; garantir um único padrão por tenant.
+
 ## Referências
 
 `web/src/App.tsx`, `web/src/components/auth/`, `web/src/utils/permissions.ts`, `web/src/services/api.ts`, `web/src/types.ts`, `web/src/pages/`, `web/vite.config.ts`, `web/tailwind.config.js`, `web/src/index.css`.

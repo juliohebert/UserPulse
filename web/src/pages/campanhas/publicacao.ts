@@ -1,5 +1,5 @@
-import { HttpError } from '../../services/api'
 import type { Campanha } from '../../types'
+import { motivoRecusa } from '../../utils/erroApi'
 import { getStatus } from './campanhaForm.utils'
 import { STATUS_LABEL, formatarInicioSP } from './campanhaStatusCopy'
 
@@ -65,13 +65,7 @@ const RECUSA: Record<number, string> = {
   404: 'Campanha não encontrada. Atualize a página.',
 }
 
-// Marcas de HTML, JSON, stack (inclusive em uma linha) ou erro interno.
-const TECNICO = /[<>{}[\]\r\n]|(Error|Exception)\b|\bat \S+ \(|:\d+:\d+|prisma/i
-
-// 400/403/404 são recusas: mostra o motivo só se veio do campo `erro` da API e é uma frase
-// curta; senão, texto fixo. Qualquer outra falha deixa o resultado incerto.
+// 400/403/404 são recusas (ver motivoRecusa). Qualquer outra falha deixa o resultado incerto.
 export function mensagemErroPublicacao(erro: unknown): string {
-  if (!(erro instanceof HttpError) || !RECUSA[erro.status]) return ERRO_INCERTO
-  const texto = erro.message.trim()
-  return erro.daApi && texto && texto.length <= 300 && !TECNICO.test(texto) ? texto : RECUSA[erro.status]
+  return motivoRecusa(erro, RECUSA) ?? ERRO_INCERTO
 }
