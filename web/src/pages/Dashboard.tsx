@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { get } from "../services/api";
 import { useAcaoStatusCampanha } from "./campanhas/useAcaoStatusCampanha";
+import { mesclarStatus } from "./campanhas/versaoCampanha";
 import { ConferenciasPendentes } from "./campanhas/ConferenciasPendentes";
 import type { AdminUser, Campanha, PrimeiraExibicao, TourGuiado } from "../types";
 import { getStatus, formatDateTime } from "../utils/campanha";
@@ -481,10 +482,15 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
     rota: "dashboard",
     podeEscrever: criarCampanha,
     // Indicadores, badge e alertas derivam do status.
-    aplicar: (id, dados) =>
+    aplicar: (id, dados, origem) =>
       campanhasReq.atualizar((lista) =>
-        lista.map((c) => (c.id === id ? { ...c, ...dados } : c)),
+        lista.map((c) => (c.id === id ? mesclarStatus(c, dados, origem) : c)),
       ),
+    // Versão antiga: relê as campanhas; a ação não é reenviada.
+    aoConflito: (_id, mensagem) => {
+      campanhasReq.recarregar();
+      return `${mensagem} As campanhas serão atualizadas; confira antes de tentar de novo.`;
+    },
   });
 
   // "O que merece atenção" — só a partir dos módulos já carregados.

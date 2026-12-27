@@ -8,6 +8,8 @@ import {
   AVISO_ACESSO_ALTERADO_CAMPANHA, CONFERENCIA_FALHOU, ERRO_INCERTO, ERRO_INCERTO_CAMPANHA,
   descricaoPublicacao, inicioAgendado, mensagemErroPublicacao, podeConfirmarPublicacao, resultadoConferencia,
 } from './publicacao'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
+import type { OrigemStatus } from './versaoCampanha'
 
 // Publicação/reativação no editor e na Prévia. A listagem (Index.tsx) tem fluxo próprio.
 
@@ -16,7 +18,7 @@ export type AvisoPublicacao = { tipo: 'sucesso' | 'erro' | 'aviso'; texto: strin
 
 const datasStatus = ({ status, data_inicio, data_fim }: Campanha): DatasStatus => ({ status, data_inicio, data_fim })
 
-export function usePublicacaoCampanha({ campanha, rotaId, podeEscrever, ocupadoFora = false, impedimento, aplicar }: {
+export function usePublicacaoCampanha({ campanha, rotaId, podeEscrever, ocupadoFora = false, impedimento, aplicar, aoConflito }: {
   campanha: Campanha | null
   rotaId: string | undefined
   podeEscrever: boolean
@@ -24,8 +26,10 @@ export function usePublicacaoCampanha({ campanha, rotaId, podeEscrever, ocupadoF
   ocupadoFora?: boolean
   // Motivo para não publicar agora; conferido ao abrir e ao confirmar.
   impedimento?: () => string | null
-  // Recebe só status e datas persistidos, nunca o restante da campanha.
-  aplicar: (id: string, dados: DatasStatus) => void
+  // `dados` são só status e datas; `origem` diz de onde vieram (ver versaoCampanha.ts).
+  aplicar: (id: string, dados: DatasStatus, origem: OrigemStatus) => void
+  // 409 de versão: nada foi gravado. Devolve o aviso a exibir, ou null se a tela já mostra o seu.
+  aoConflito: (id: string, mensagem: string) => string | null
 }) {
   const { user } = useAuth()
   const { key: entrada } = useLocation()
@@ -39,8 +43,8 @@ export function usePublicacaoCampanha({ campanha, rotaId, podeEscrever, ocupadoF
   const [erro, setErro] = useState<string | null>(null)
   const [aviso, setAviso] = useState<AvisoPublicacao | null>(null)
 
-  const atualRef = useRef({ contexto, chave, rotaId, aplicar })
-  atualRef.current = { contexto, chave, rotaId, aplicar }
+  const atualRef = useRef({ contexto, chave, rotaId, aplicar, aoConflito })
+  atualRef.current = { contexto, chave, rotaId, aplicar, aoConflito }
   const contaRef = useRef(conta)
   const dialogoAbertoRef = useRef(false)
   const abertoEmRef = useRef(0)
@@ -70,7 +74,7 @@ export function usePublicacaoCampanha({ campanha, rotaId, podeEscrever, ocupadoF
       const persistida = await get<Campanha>(`/campanhas/${rotaId}`)
       if (!vigente()) return
       suspeitosRef.current.delete(chave)
-      atualRef.current.aplicar(rotaId, datasStatus(persistida))
+      atualRef.current.aplicar(rotaId, datasStatus(persistida), { tipo: 'conferencia', registro: persistida })
       fecharDialogo()
       setAviso(resultadoConferencia(persistida))
     } catch {
@@ -155,10 +159,12 @@ export function usePublicacaoCampanha({ campanha, rotaId, podeEscrever, ocupadoF
     setPublicando(true)
     setErro(null)
     try {
-      const dados = datasStatus(await put<Campanha>(`/campanhas/${alvo.id}`, { status: 'ATIVA' }))
+      const enviado = alvo.atualizado_em
+      const salva = await put<Campanha>(`/campanhas/${alvo.id}`, { status: 'ATIVA', atualizado_em: enviado })
       if (!vigente()) return
+      const dados = datasStatus(salva)
       suspeitosRef.current.delete(chave)
-      atualRef.current.aplicar(alvo.id, dados)
+      atualRef.current.aplicar(alvo.id, dados, { tipo: 'resposta', enviado, retornado: salva.atualizado_em })
       fecharDialogo()
       const inicio = inicioAgendado({ ...alvo, ...dados })
       setAviso({
@@ -168,6 +174,14 @@ export function usePublicacaoCampanha({ campanha, rotaId, podeEscrever, ocupadoF
       })
     } catch (e) {
       if (!vigente()) return
+      // Conflito é resultado conhecido (sem gravação): fecha e não reenvia.
+      if (ehEdicaoConcorrente(e)) {
+        suspeitosRef.current.delete(chave)
+        fecharDialogo()
+        const texto = atualRef.current.aoConflito(alvo.id, e.message)
+        if (texto) setAviso({ tipo: 'erro', texto })
+        return
+      }
       const mensagem = mensagemErroPublicacao(e)
       if (mensagem === ERRO_INCERTO) setErro(ERRO_INCERTO_CAMPANHA)
       else {

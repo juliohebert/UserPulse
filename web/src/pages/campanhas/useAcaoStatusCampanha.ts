@@ -9,6 +9,8 @@ import {
   CONFERENCIA_FALHOU, ERRO_INCERTO_STATUS, motivoRecusaStatus, resultadoConferenciaStatus, type AcaoStatus,
 } from './publicacao'
 import type { AvisoPublicacao, DatasStatus } from './usePublicacaoCampanha'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
+import type { OrigemStatus } from './versaoCampanha'
 
 // Desativar e Encerrar (listagem, editor e Dashboard): uma ação por vez e, sem resposta, só GET.
 
@@ -25,13 +27,15 @@ type Dialogo = { acao: AcaoStatus; alvo: Campanha; contexto: string }
 const dadosStatus = ({ status, data_inicio, data_fim }: Campanha): DadosStatus =>
   ({ status, ativo: status === 'ATIVA', data_inicio, data_fim })
 
-export function useAcaoStatusCampanha({ rota, podeEscrever, impedimento, aplicar }: {
+export function useAcaoStatusCampanha({ rota, podeEscrever, impedimento, aplicar, aoConflito }: {
   // Tela e alvo dela (ex.: id do editor).
   rota: string
   podeEscrever: boolean
   impedimento?: () => string | null
-  // Recebe só status e datas persistidos.
-  aplicar: (id: string, dados: DadosStatus) => void
+  // `dados` são só status e datas; `origem` diz de onde vieram (ver versaoCampanha.ts).
+  aplicar: (id: string, dados: DadosStatus, origem: OrigemStatus) => void
+  // 409 de versão: nada foi gravado. Devolve o aviso a exibir, ou null se a tela já mostra o seu.
+  aoConflito: (id: string, mensagem: string) => string | null
 }) {
   const { user } = useAuth()
   const { key: entrada } = useLocation()
@@ -50,8 +54,8 @@ export function useAcaoStatusCampanha({ rota, podeEscrever, impedimento, aplicar
   // A geração distingue um escopo que saiu e voltou.
   const escopoRef = useRef({ escopo, geracao: 0 })
   if (escopoRef.current.escopo !== escopo) escopoRef.current = { escopo, geracao: escopoRef.current.geracao + 1 }
-  const atualRef = useRef({ contexto, conta, aplicar })
-  atualRef.current = { contexto, conta, aplicar }
+  const atualRef = useRef({ contexto, conta, aplicar, aoConflito })
+  atualRef.current = { contexto, conta, aplicar, aoConflito }
   // Guardas síncronas: o estado do React chega tarde para duplo clique e teclado.
   const dialogoRef = useRef<Dialogo | null>(null)
   const enviandoRef = useRef<string | null>(null)
@@ -101,7 +105,7 @@ export function useAcaoStatusCampanha({ rota, podeEscrever, impedimento, aplicar
       const persistida = await get<Campanha>(`/campanhas/${id}`)
       if (!vigente()) return
       incertasRef.current.delete(chave)
-      atualRef.current.aplicar(id, dadosStatus(persistida))
+      atualRef.current.aplicar(id, dadosStatus(persistida), { tipo: 'conferencia', registro: persistida })
       abrir(null)
       setAviso(resultadoConferenciaStatus(incerta.acao, persistida))
     } catch {
@@ -141,18 +145,34 @@ export function useAcaoStatusCampanha({ rota, podeEscrever, impedimento, aplicar
     setErro(null)
     let dados: DadosStatus | null = null
     let recusa: string | null = null
+    let conflito: string | null = null
+    const enviado = alvo.atualizado_em
+    let retornado: string | undefined
     try {
-      if (acao === 'encerrar') dados = dadosStatus(await post<Campanha>(`/campanhas/${alvo.id}/encerrar`, {}))
-      else {
-        await del(`/campanhas/${alvo.id}`)
-        dados = { status: 'INATIVA', ativo: false }
+      if (acao === 'encerrar') {
+        const salva = await post<Campanha>(`/campanhas/${alvo.id}/encerrar`, { atualizado_em: enviado })
+        dados = dadosStatus(salva)
+        retornado = salva.atualizado_em
+      } else {
+        const query = enviado ? `?atualizado_em=${encodeURIComponent(enviado)}` : ''
+        const resposta = await del<(DadosStatus & { atualizado_em?: string }) | undefined>(`/campanhas/${alvo.id}${query}`)
+        // Backend antigo só devolve a mensagem. Data ausente não vira chave (null é valor).
+        const { status = 'INATIVA', ativo = false, data_inicio, data_fim } = resposta ?? {}
+        dados = {
+          status,
+          ativo,
+          ...(data_inicio !== undefined && { data_inicio }),
+          ...(data_fim !== undefined && { data_fim }),
+        }
+        retornado = resposta?.atualizado_em
       }
     } catch (e) {
-      recusa = motivoRecusaStatus(acao, e)
+      if (ehEdicaoConcorrente(e)) conflito = e.message
+      else recusa = motivoRecusaStatus(acao, e)
     }
     enviandoRef.current = null
     if (montadoRef.current) setEnviando(false)
-    const conhecido = dados !== null || recusa !== null
+    const conhecido = dados !== null || recusa !== null || conflito !== null
     if (!mesmoEscopo()) {
       if (conhecido) incertasRef.current.delete(chave)
       return
@@ -161,9 +181,14 @@ export function useAcaoStatusCampanha({ rota, podeEscrever, impedimento, aplicar
     if (!vigente()) return conferir(alvo.id)
     if (conhecido) incertasRef.current.delete(chave)
     if (dados) {
-      atualRef.current.aplicar(alvo.id, dados)
+      atualRef.current.aplicar(alvo.id, dados, { tipo: 'resposta', enviado, retornado })
       abrir(null)
       setAviso({ tipo: 'sucesso', texto: SUCESSO[acao] })
+    } else if (conflito) {
+      // Fecha o diálogo: repetir com a mesma versão não adianta.
+      abrir(null)
+      const texto = atualRef.current.aoConflito(alvo.id, conflito)
+      if (texto) setAviso({ tipo: 'erro', texto })
     } else setErro(recusa ?? ERRO_INCERTO_STATUS)
   }
 

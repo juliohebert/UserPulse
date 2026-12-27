@@ -12,6 +12,9 @@ import { usePublicacaoCampanha } from './usePublicacaoCampanha'
 import { useAcaoStatusCampanha } from './useAcaoStatusCampanha'
 import { ConferenciasPendentes } from './ConferenciasPendentes'
 import type { AcaoStatus } from './publicacao'
+import { reordenacaoNoRascunho, versaoDoRascunho, VERSAO_MUDOU, type DadosReordenacao, type OrigemStatus } from './versaoCampanha'
+import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { ResumoConfiguracao } from './ResumoConfiguracao'
 import { get, post, put } from '../../services/api'
 import type { AparenciaWidget, Campanha, Sistema, TelaCatalogo } from '../../types'
@@ -1043,10 +1046,10 @@ function DockLateral({
                       key={opcao.id}
                       type="button"
                       onClick={() => selecionarModoNavegacao(opcao.id)}
-                      className={`flex items-start gap-3 rounded-2xl border px-4 py-3 text-left transition ${form.modo_navegacao === opcao.id ? 'border-[#0064e0] bg-[#eff4ff] text-[#0058be]' : 'border-[#dee3e9] bg-white text-[#1c1e21] hover:border-[#0064e0]'}`}
+                      className={`flex min-w-0 items-start gap-3 rounded-2xl border px-4 py-3 text-left transition ${form.modo_navegacao === opcao.id ? 'border-[#0064e0] bg-[#eff4ff] text-[#0058be]' : 'border-[#dee3e9] bg-white text-[#1c1e21] hover:border-[#0064e0]'}`}
                     >
-                      <span className={`material-symbols-outlined mt-0.5 text-[20px] ${form.modo_navegacao === opcao.id ? 'text-[#0064e0]' : 'text-[#8595a4]'}`}>{opcao.icon}</span>
-                      <span className="min-w-0">
+                      <span className={`material-symbols-outlined mt-0.5 h-5 w-5 shrink-0 overflow-hidden text-[20px] leading-5 ${form.modo_navegacao === opcao.id ? 'text-[#0064e0]' : 'text-[#8595a4]'}`}>{opcao.icon}</span>
+                      <span className="min-w-0 flex-1 break-words">
                         <span className="block text-[14px] font-bold leading-5">{opcao.titulo}</span>
                         <span className="mt-0.5 block text-[12px] font-semibold leading-4 text-[#5d6c7b]">{opcao.desc}</span>
                       </span>
@@ -1185,7 +1188,7 @@ function DockLateral({
               editável por aqui — só o botão abaixo (visível apenas ao
               editar uma campanha com concorrente) muda a prioridade. */}
           {editando && temGrupoConcorrente && (
-            <Button type="button" variant="ghost" size="sm" onClick={onDefinirPrioridade}>
+            <Button type="button" variant="ghost" size="sm" onClick={onDefinirPrioridade} disabled={salvando || bloqueado}>
               Definir prioridade de exibição
             </Button>
           )}
@@ -2038,14 +2041,14 @@ function CardEditavel({
   return (
     <article className={`mx-auto w-full text-on-surface ${preview ? 'max-w-[560px]' : 'max-w-[580px] rounded-2xl border border-outline-variant/70 bg-surface-container-lowest p-5 shadow-sm'}`}>
       {!preview && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 xl:flex-nowrap">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 shrink-0 items-center gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#eff4ff] text-[#0064e0]">
               <span className="material-symbols-outlined text-[19px]">view_quilt</span>
             </span>
             <p className="text-[22px] font-semibold leading-tight text-[#0a1317]">Preview</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2 xl:flex-nowrap">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <PillDropdown label="Tipo da campanha" value={form.tipo} options={TIPOS_CAMPANHA} onChange={valor => setCampo('tipo', valor)} />
             <PillDropdown
               label="Sistema do design"
@@ -2675,6 +2678,16 @@ function CampanhaEditor() {
   // carregado do backend só pra saber o status/vigência atual e reagir às
   // ações abaixo, nunca é usado pra hidratar o formulário.
   const [campanhaAtual, setCampanhaAtual] = useState<Campanha | null>(null)
+  // CONS-02C: versão carregada do rascunho (ver versaoCampanha.ts). Nunca vem de
+  // `campanhaAtual`/listas depois da carga; o ref serve a quem lê após um await.
+  const [versao, setVersao] = useState<string | undefined>(undefined)
+  const versaoRef = useRef(versao)
+  versaoRef.current = versao
+  // Com conflito, nenhuma escrita desta tela até recarregar.
+  const [conflito, setConflito] = useState<string | null>(null)
+  const recarregandoRef = useRef(false)
+  const abrindoReordenacaoRef = useRef(false)
+  const [abrindoReordenacao, setAbrindoReordenacao] = useState(false)
   const salvandoRef = useRef(false)
   const entradaRef = useRef(location.key)
   entradaRef.current = location.key
@@ -2699,17 +2712,30 @@ function CampanhaEditor() {
   // e abrir a reordenação sobre este formulário (ver
   // temGrupoConcorrente/reordenarAberto).
   const [campanhasExistentes, setCampanhasExistentes] = useState<Campanha[]>([])
-  const [reordenarAberto, setReordenarAberto] = useState(false)
+  // Entrada da rota em que o modal foi aberto: em outra entrada ele não existe.
+  const [reordenacao, setReordenacao] = useState<string | null>(null)
+  const reordenacaoRef = useRef(reordenacao)
+  const reordenarAberto = reordenacao === location.key
+  const reordenando = abrindoReordenacao || reordenarAberto
 
-  const grupoAtual = useMemo(() => {
+  function mostrarReordenacao(entrada: string | null) {
+    reordenacaoRef.current = entrada
+    setReordenacao(entrada)
+  }
+
+  // Guarda síncrona dos handlers: o overlay não deixa o fundo inerte para o teclado.
+  const reordenacaoEmCurso = () => abrindoReordenacaoRef.current || reordenacaoRef.current === entradaRef.current
+
+  const grupoDaCampanha = (lista: Campanha[]) => {
     if (!campanhaAtual) return null
     // Múltiplas telas/URLs: concorre quem compartilha PELO MENOS uma chave
     // de exibição (regra equivalente no mesmo sistema/gatilho), não só a base.
     const minhas = new Set(chavesGrupoConcorrente(campanhaAtual))
     if (minhas.size === 0) return null
-    const membros = campanhasExistentes.filter(c => chavesGrupoConcorrente(c).some(k => minhas.has(k)))
+    const membros = lista.filter(c => chavesGrupoConcorrente(c).some(k => minhas.has(k)))
     return membros.length >= 2 ? { chave: [...minhas].sort()[0], campanhas: membros } : null
-  }, [campanhaAtual, campanhasExistentes])
+  }
+  const grupoAtual = useMemo(() => grupoDaCampanha(campanhasExistentes), [campanhaAtual, campanhasExistentes])
 
   const aparenciaAtual = useMemo(() => {
     const chave = form.sistema.trim()
@@ -2790,6 +2816,9 @@ function CampanhaEditor() {
   useEffect(() => {
     setConfirmarDescarte(false)
     setSaidaPendente(null)
+    setConflito(null)
+    setVersao(undefined)
+    mostrarReordenacao(null)
     if (!id) {
       const sistemaPadrao = sistemasConfig.find(sistema => sistema.padrao && sistema.ativo) ?? sistemasConfig[0]
       const inicial = { ...formInicial, sistema: sistemaPadrao?.identificador ?? '' }
@@ -2810,10 +2839,7 @@ function CampanhaEditor() {
     get<Campanha>(`/campanhas/${id}`)
       .then(c => {
         if (cancelado) return
-        const hidratado = hidratarFormState(c)
-        setForm(hidratado)
-        setCampanhaAtual(c)
-        setFormBase(hidratado)
+        hidratarCampanha(c)
       })
       .catch(err => {
         if (!cancelado) setErroCarregarCampanha(err instanceof Error ? err.message : 'Erro ao carregar campanha.')
@@ -2824,6 +2850,42 @@ function CampanhaEditor() {
 
     return () => { cancelado = true }
   }, [id, location.key])
+
+  // Registro, formulário, base e versão sempre da mesma leitura.
+  function hidratarCampanha(c: Campanha) {
+    const hidratado = hidratarFormState(c)
+    setForm(hidratado)
+    setCampanhaAtual(c)
+    setFormBase(hidratado)
+    setVersao(c.atualizado_em)
+  }
+
+  // Descartar após conflito: o rascunho só é trocado se a leitura der certo (a falha sobe para o diálogo).
+  async function recarregarVersaoAtual() {
+    if (!id || recarregandoRef.current) throw new Error('Outra ação em andamento.')
+    recarregandoRef.current = true
+    const entrada = entradaRef.current
+    const controller = new AbortController()
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
+    try {
+      const atual = await get<Campanha>(`/campanhas/${id}`, { signal: controller.signal })
+      // Saiu ou mudou de entrada (a carga da rota cuida da nova): resposta obsoleta.
+      if (!montadoRef.current || entradaRef.current !== entrada) return
+      hidratarCampanha(atual)
+      setConflito(null)
+      setErro(null)
+      publicacao.limparAviso()
+      acaoStatus.limparAviso()
+      setMostrarMidia(true)
+      setMediaPosition('topo')
+      setConteudoAtivo(null)
+      setVersaoRestauracao(v => v + 1)
+      get<Campanha[]>('/campanhas').then(setCampanhasExistentes).catch(() => {})
+    } finally {
+      window.clearTimeout(limite)
+      recarregandoRef.current = false
+    }
+  }
 
   function setCampo<K extends keyof FormState>(campo: K, valor: FormState[K]) {
     setForm(prev => ({ ...prev, [campo]: valor }))
@@ -2938,7 +3000,7 @@ function CampanhaEditor() {
   async function salvar(e: FormEvent) {
     e.preventDefault()
     // Nem por Enter: um envio por vez e nada com confirmação de status aberta ou pendente.
-    if (salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada()) return
+    if (conflito || salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada() || reordenacaoEmCurso()) return
     setErro(null)
     const base = id ? formBase : null
     if (id && !base) return
@@ -2957,41 +3019,83 @@ function CampanhaEditor() {
     const entrada = entradaRef.current
     try {
       const salva = base
-        ? await put<Campanha>(`/campanhas/${id}`, montarPayloadEdicao(form, base))
+        ? await put<Campanha>(`/campanhas/${id}`, { ...montarPayloadEdicao(form, base), atualizado_em: versao })
         : await post<Campanha>('/campanhas', montarPayloadCampanha(form))
       // Quem já saiu deste editor não é puxado de volta.
       if (montadoRef.current && entradaRef.current === entrada) navigate(`/campanhas/${salva.id}/preview`, retornoLista)
     } catch (err) {
-      setErro(err instanceof Error ? err.message : (id ? 'Erro ao salvar campanha.' : 'Erro ao criar campanha.'))
+      // Na criação o 409 de versão não existe; qualquer outro erro segue como antes.
+      if (id && ehEdicaoConcorrente(err)) {
+        if (montadoRef.current && entradaRef.current === entrada) setConflito(err.message)
+      } else if (montadoRef.current && entradaRef.current === entrada) {
+        setErro(err instanceof Error ? err.message : (id ? 'Erro ao salvar campanha.' : 'Erro ao criar campanha.'))
+      }
     } finally {
       salvandoRef.current = false
       setSalvando(false)
     }
   }
 
-  // POST /campanhas/reordenar (chamado dentro do overlay) já persiste a
-  // nova prioridade no backend — aqui só rebusca a campanha atual pra
-  // sincronizar form.prioridade (e a base formBase, pra não
-  // acusar alteração não salva por causa disso) com o valor novo. Sem isso,
-  // um "Salvar alterações" logo em seguida reenviaria via PUT o
-  // form.prioridade antigo (ver montarPayloadCampanha) e sobrescreveria a
-  // ordem que acabou de ser definida. Nunca troca o resto do form, mesmo
-  // princípio das ações de status.
-  async function aoSalvarPrioridade() {
-    setReordenarAberto(false)
-    if (!id) return
+  // A reordenação grava o grupo inteiro: relê a lista para o modal mostrar (e
+  // enviar) versões atuais, e não abre se a desta campanha já não é a do rascunho.
+  async function abrirReordenacao() {
+    if (conflito || reordenacaoEmCurso() || salvandoRef.current || publicacao.bloqueado()
+      || acaoStatus.ocupada() || (id && acaoStatus.incertaDe(id))) return
+    abrindoReordenacaoRef.current = true
+    setAbrindoReordenacao(true)
+    const entrada = entradaRef.current
+    const controller = new AbortController()
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
     try {
-      const atualizada = await get<Campanha>(`/campanhas/${id}`)
-      const prioridade = String(atualizada.prioridade)
+      const lista = await get<Campanha[]>('/campanhas', { signal: controller.signal })
+      if (!montadoRef.current || entradaRef.current !== entrada) return
+      if (salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada()) return
+      setCampanhasExistentes(lista)
+      const vista = lista.find(c => c.id === id)
+      if (vista?.atualizado_em !== versaoRef.current) setConflito(VERSAO_MUDOU)
+      else if (grupoDaCampanha(lista)) mostrarReordenacao(entrada)
+      else setErro('Não há mais campanhas concorrendo com esta para reordenar.')
+    } catch {
+      if (montadoRef.current && entradaRef.current === entrada) setErro('Não foi possível carregar a ordem atual. Tente novamente.')
+    } finally {
+      window.clearTimeout(limite)
+      abrindoReordenacaoRef.current = false
+      if (montadoRef.current) setAbrindoReordenacao(false)
+    }
+  }
+
+  // POST /campanhas/reordenar já persistiu a ordem. Prioridade e versão vêm só
+  // da própria resposta: sem o valor novo, o próximo Salvar sobrescreveria a
+  // ordem (ver montarPayloadCampanha). O resto do form não muda.
+  function aoSalvarPrioridade(entrada: string, dados: DadosReordenacao) {
+    // Resposta de um modal de outra entrada (ou de editor desmontado) não toca o rascunho.
+    if (!montadoRef.current || entradaRef.current !== entrada) return
+    mostrarReordenacao(null)
+    if (!id) return
+    const efeito = reordenacaoNoRascunho(versaoRef.current, id, dados)
+    if (efeito.tipo === 'conflito') setConflito(VERSAO_MUDOU)
+    if (efeito.tipo === 'atualizar') {
+      const prioridade = String(efeito.prioridade)
+      setVersao(efeito.versao)
       setForm(prev => ({ ...prev, prioridade }))
       setFormBase(prev => prev && { ...prev, prioridade })
-      setCampanhaAtual(atualizada)
-    } catch {
-      // Prioridade já foi salva no backend (reorder concluiu antes de
-      // chegar aqui) — só a sincronização local falhou; o próximo
-      // carregamento da página traz o valor certo.
+      setCampanhaAtual(prev => prev && { ...prev, prioridade: efeito.prioridade })
     }
     get<Campanha[]>('/campanhas').then(setCampanhasExistentes).catch(() => {})
+  }
+
+  // Resultado de ação de status: `false` = versão divergente, o rascunho não é tocado.
+  function aceitarVersao(origem: OrigemStatus) {
+    const { versao: nova, conflito: divergente } = versaoDoRascunho(versaoRef.current, origem)
+    if (divergente) setConflito(VERSAO_MUDOU)
+    else setVersao(nova)
+    return !divergente
+  }
+
+  // 409 numa ação: o aviso de conflito do editor já explica.
+  function aoConflitoStatus(_id: string, mensagem: string) {
+    setConflito(mensagem)
+    return null
   }
 
   const AVISO_ALTERACOES_PENDENTES = 'Salve as alterações antes de alterar o status da campanha.'
@@ -3008,7 +3112,7 @@ function CampanhaEditor() {
   // do navegador ficam fora deste recorte. Durante o salvamento não sai, pra o
   // navigate do salvar não puxar de volta quem já saiu.
   function sairDoEditor(destino: string) {
-    if (salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada()) return
+    if (salvandoRef.current || publicacao.bloqueado() || acaoStatus.ocupada() || reordenacaoEmCurso()) return
     if (possuiAlteracoes) setSaidaPendente(destino)
     else irPara(destino)
   }
@@ -3023,10 +3127,11 @@ function CampanhaEditor() {
     rota: `editor:${id}`,
     podeEscrever: podeGerenciarModulo(user, 'CAMPANHAS'),
     impedimento: () => (possuiAlteracoes ? AVISO_ALTERACOES_PENDENTES : null),
-    aplicar: (alvoId, dados) => {
+    aoConflito: aoConflitoStatus,
+    aplicar: (alvoId, dados, origem) => {
       if (campanhaAtual?.id !== alvoId) return
       setCampanhaAtual(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev))
-      if (!formBase) return
+      if (!aceitarVersao(origem) || !formBase) return
       const mudou = {
         ...(dados.data_inicio !== campanhaAtual.data_inicio && { data_inicio: dados.data_inicio }),
         ...(dados.data_fim !== campanhaAtual.data_fim && { data_fim: dados.data_fim }),
@@ -3041,18 +3146,28 @@ function CampanhaEditor() {
   // (ver usePublicacaoCampanha). Só o status é enviado: o `form` e a base de
   // comparação nunca são reescritos.
   const publicacao = usePublicacaoCampanha({
-    campanha: campanhaAtual,
+    campanha: campanhaDoRascunho(),
     rotaId: id,
     // A rota do editor já exige CAMPANHAS.GERENCIAR; isto espelha a perda de acesso.
     podeEscrever: podeGerenciarModulo(user, 'CAMPANHAS'),
     ocupadoFora: salvando || acaoStatus.ocupado || statusIncerto
-      || confirmarDescarte || saidaPendente !== null || reordenarAberto,
+      || confirmarDescarte || saidaPendente !== null || reordenando || conflito !== null,
     impedimento: () => (possuiAlteracoes ? AVISO_ALTERACOES_PENDENTES : null),
-    aplicar: (alvoId, dados) => setCampanhaAtual(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev)),
+    aoConflito: aoConflitoStatus,
+    aplicar: (alvoId, dados, origem) => {
+      setCampanhaAtual(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev))
+      aceitarVersao(origem)
+    },
   })
 
+  // Ações de status enviam sempre a versão do rascunho.
+  function campanhaDoRascunho() {
+    // Indefinida só se a carga veio sem versão: o JSON omite o campo.
+    return campanhaAtual && { ...campanhaAtual, atualizado_em: versao! }
+  }
+
   function solicitarPublicacao() {
-    if (salvandoRef.current || acaoStatus.ocupada() || (id && acaoStatus.incertaDe(id))) return
+    if (conflito || salvandoRef.current || reordenacaoEmCurso() || acaoStatus.ocupada() || (id && acaoStatus.incertaDe(id))) return
     acaoStatus.limparAviso()
     publicacao.solicitar()
   }
@@ -3067,9 +3182,10 @@ function CampanhaEditor() {
 
   // Desativar/encerrar não abrem sobre o salvamento, a publicação ou outra confirmação.
   function pedirAcaoStatus(acao: AcaoStatus) {
-    if (!campanhaAtual || salvandoRef.current || publicacao.bloqueado()) return
+    const alvo = campanhaDoRascunho()
+    if (!alvo || conflito || salvandoRef.current || publicacao.bloqueado() || reordenacaoEmCurso()) return
     publicacao.limparAviso()
-    acaoStatus.solicitar(acao, campanhaAtual)
+    acaoStatus.solicitar(acao, alvo)
   }
 
   if (carregandoCampanha) return <div className="px-4 py-8"><LoadingSpinner /></div>
@@ -3105,28 +3221,28 @@ function CampanhaEditor() {
               </Button>
             )}
             {campanhaAtual?.status === 'RASCUNHO' && (
-              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || acaoStatus.ocupado || statusIncerto || salvando}>
+              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || acaoStatus.ocupado || statusIncerto || salvando || reordenando || conflito !== null}>
                 {rotuloPublicacao('Publicar campanha', 'Publicando...')}
               </Button>
             )}
             {campanhaAtual?.status === 'ATIVA' && (
               <>
-                <Button type="button" variant="ghost" onClick={() => pedirAcaoStatus('desativar')} disabled={salvando || acaoStatus.ocupado || publicacao.ocupado}>
+                <Button type="button" variant="ghost" onClick={() => pedirAcaoStatus('desativar')} disabled={salvando || acaoStatus.ocupado || publicacao.ocupado || reordenando || conflito !== null}>
                   Desativar campanha
                 </Button>
                 {getStatus(campanhaAtual) === 'ativa' && (
-                  <Button type="button" variant="ghost" onClick={() => pedirAcaoStatus('encerrar')} disabled={salvando || acaoStatus.ocupado || publicacao.ocupado}>
+                  <Button type="button" variant="ghost" onClick={() => pedirAcaoStatus('encerrar')} disabled={salvando || acaoStatus.ocupado || publicacao.ocupado || reordenando || conflito !== null}>
                     Encerrar campanha
                   </Button>
                 )}
               </>
             )}
             {campanhaAtual?.status === 'INATIVA' && (
-              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || acaoStatus.ocupado || statusIncerto || salvando}>
+              <Button type="button" variant="gradient" onClick={solicitarPublicacao} disabled={publicacao.ocupado || acaoStatus.ocupado || statusIncerto || salvando || reordenando || conflito !== null}>
                 {rotuloPublicacao('Reativar campanha', 'Reativando...')}
               </Button>
             )}
-            <Button type="button" variant="primary" onClick={() => sairDoEditor('/campanhas')} disabled={salvando || publicacao.ocupado} className="shadow-[0_10px_24px_rgba(0,100,224,0.18)]">
+            <Button type="button" variant="primary" onClick={() => sairDoEditor('/campanhas')} disabled={salvando || publicacao.ocupado || reordenando} className="shadow-[0_10px_24px_rgba(0,100,224,0.18)]">
               Ver outras campanhas
             </Button>
           </div>
@@ -3151,6 +3267,13 @@ function CampanhaEditor() {
           </div>
         )}
       </div>
+
+      {/* Fora do <form>: os botões do aviso e do diálogo não podem submetê-lo. */}
+      {conflito && (
+        <div className="mx-auto w-full max-w-[1128px]">
+          <AvisoEdicaoConcorrente mensagem={conflito} urlVersaoAtual={`/campanhas/${id}/editar`} onRecarregar={recarregarVersaoAtual} />
+        </div>
+      )}
 
       <form key={versaoRestauracao} onSubmit={salvar} className="grid items-start gap-8 xl:grid-cols-[minmax(0,580px)_minmax(460px,520px)] xl:justify-center">
         <div className="mx-auto w-full max-w-[580px] min-w-0">
@@ -3193,7 +3316,7 @@ function CampanhaEditor() {
           sistemasConfig={sistemasConfig}
           temSistemas={sistemasConfig.length > 0}
           salvando={salvando}
-          bloqueado={publicacao.ocupado || acaoStatus.ocupado || statusIncerto}
+          bloqueado={publicacao.ocupado || acaoStatus.ocupado || statusIncerto || reordenando || conflito !== null}
           editando={Boolean(id)}
           podeDescartar={possuiAlteracoes}
           temGrupoConcorrente={grupoAtual !== null}
@@ -3203,9 +3326,9 @@ function CampanhaEditor() {
           onSelecionarTela={selecionarTelaCatalogo}
           onAdicionarTela={podeGerenciarConfiguracoes ? abrirModalNovaTela : undefined}
           onGerenciarSistemas={podeGerenciarConfiguracoes ? () => sairDoEditor('/configuracoes/sistemas') : undefined}
-          onLimpar={() => { if (!publicacao.bloqueado() && !acaoStatus.ocupada()) setConfirmarDescarte(true) }}
+          onLimpar={() => { if (!publicacao.bloqueado() && !acaoStatus.ocupada() && !reordenacaoEmCurso()) setConfirmarDescarte(true) }}
           onPreview={() => setPreviewAberto(true)}
-          onDefinirPrioridade={() => { if (!publicacao.bloqueado() && !acaoStatus.ocupada() && !(id && acaoStatus.incertaDe(id))) setReordenarAberto(true) }}
+          onDefinirPrioridade={abrirReordenacao}
           conteudoAtivo={conteudoAtivo}
           onSelecionarConteudo={setConteudoAtivo}
           conteudosMax={CONTEUDOS_MAX}
@@ -3221,8 +3344,13 @@ function CampanhaEditor() {
       {reordenarAberto && grupoAtual && (
         <ReordenarPrioridade
           grupos={[grupoAtual]}
-          onClose={() => setReordenarAberto(false)}
-          onSaved={aoSalvarPrioridade}
+          onClose={() => mostrarReordenacao(null)}
+          onSaved={dados => aoSalvarPrioridade(reordenacao!, dados)}
+          onConflito={() => {
+            if (!montadoRef.current || entradaRef.current !== reordenacao) return
+            mostrarReordenacao(null)
+            setConflito('Uma campanha deste grupo foi alterada por outra pessoa ou em outra aba. A nova ordem não foi salva.')
+          }}
         />
       )}
 

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { get, post } from '../../services/api'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { usePublicacaoCampanha } from './usePublicacaoCampanha'
+import { mesclarStatus } from './versaoCampanha'
 import type { AparenciaWidget, Campanha, Criterio, ResultadoElegibilidade } from '../../types'
 import { NpsScale } from '../../components/widget/NpsScale'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
@@ -68,7 +69,19 @@ export function CampanhaPreview() {
     campanha,
     rotaId: id,
     podeEscrever,
-    aplicar: (alvoId, dados) => setCampanha(prev => (prev?.id === alvoId ? { ...prev, ...dados } : prev)),
+    aplicar: (alvoId, dados, origem) => {
+      setCampanha(prev => (prev?.id === alvoId ? mesclarStatus(prev, dados, origem) : prev))
+      // Conferência trouxe outra versão: os índices da simulação podem não existir mais.
+      if (origem.tipo === 'conferencia' && origem.registro.atualizado_em !== campanha?.atualizado_em) {
+        setIndiceConteudo(0)
+        setIndiceDestaque(0)
+      }
+    },
+    // Versão antiga: relê a campanha inteira; a publicação não é reenviada.
+    aoConflito: (_id, mensagem) => {
+      load()
+      return `${mensagem} A prévia foi atualizada; confira antes de tentar de novo.`
+    },
   })
 
   // Eligibility test

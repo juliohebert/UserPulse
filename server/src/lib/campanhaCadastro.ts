@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import prisma from './prisma'
 import { checarLimiteCampanhasAtivas, deveChecarLimiteCadastro, planoEfetivoParaLimite, TenantComPlano } from './tenantGuards'
 import { gerarSlugBase, slugUnico } from './campanhaSlug'
+import { ErroEdicaoConcorrente } from './edicaoConcorrente'
 
 // Cadastro de campanha com exclusão mútua por tenant (BUG-001 duplicar; BUG-002 criar). Único ponto que une
 // limite do plano, slug único e insert na MESMA transação, para que criação e duplicação simultâneas do mesmo
@@ -74,13 +75,17 @@ export async function ativarCampanhaNoLimite<T>(
   tenant: TenantComPlano,
   campanhaId: string,
   gravar: (tx: Prisma.TransactionClient) => Promise<T>,
+  versaoEsperada?: Date,
 ): Promise<ResultadoCadastro<T>> {
   return prisma.$transaction(async tx => {
     await adquirirLockTenant(tx, tenantId)
     // Status relido SOB o lock: o lido antes (requisição) pode estar velho — outra requisição pode ter desativado a
     // campanha no intervalo. Só limita quando a gravação de fato AUMENTA a contagem; re-salvar campanha que
     // continua ATIVA segue permitido mesmo com o tenant lotado.
-    const atual = await tx.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, select: { status: true } })
+    const atual = await tx.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, select: { status: true, atualizado_em: true } })
+    // CONS-02: versão velha é conflito, não "limite atingido". A garantia contra escrita concorrente continua sendo o
+    // update condicional feito por `gravar`; aqui só se escolhe a resposta certa.
+    if (versaoEsperada && atual && atual.atualizado_em.getTime() !== versaoEsperada.getTime()) throw new ErroEdicaoConcorrente()
     if (atual?.status !== 'ATIVA') {
       const limite = await checarLimiteCampanhasAtivas(tenantId, planoEfetivoParaLimite(tenant), campanhaId, tx)
       if (limite) return { resultado: 'limite_atingido', motivo: limite } as const

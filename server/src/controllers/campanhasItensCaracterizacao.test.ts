@@ -21,7 +21,9 @@ import {
 //   CARACTERIZACAO_GERAR=1 npx tsx --test src/controllers/campanhasItensCaracterizacao.test.ts
 
 const AGORA = new Date('2026-07-10T12:00:00.000Z')
-const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v, (_k, x) => (x instanceof Date ? `D:${x.toISOString()}` : x === undefined ? '__undef__' : x))).digest('hex')
+// CONS-02: os goldens fixam a regra de itens. O protocolo de versão (campo atualizado_em, reserva condicional e a
+// moldura das transações sem lock de tenant) fica fora do hash; é conferido em campanhasAdminCaracterizacao.test.ts.
+const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v, (k, x) => (k === 'atualizado_em' ? undefined : x instanceof Date ? `D:${x.toISOString()}` : x === undefined ? '__undef__' : x))).digest('hex')
 const p = prisma as any
 const MODELOS = ['tenant', 'campanha', 'campanhaRegraExibicao', 'plano', 'usuarioAdmin', 'feedback', 'eventoCampanha', 'confirmacaoLeitura', 'campanhaDestaqueItem', 'campanhaConteudoItem', 'eventoUsuario',
   'tourGuiado', 'eventoTour', 'jornada', 'etapaJornada', 'blocoJornada', 'eventoJornada']
@@ -29,6 +31,17 @@ type Chamada = { modelo: string; metodo: string; args: unknown }
 type Override = (args: any) => unknown
 let chamadas: Chamada[] = []
 let seq = 0
+function semMolduraCas(lista: Chamada[]) {
+  const fora = new Set<number>()
+  let inicio = -1
+  let comLock = false
+  lista.forEach((c, i) => {
+    if (c.metodo === 'advisoryLock') comLock = true
+    if (c.modelo !== '$tx') return
+    if (c.metodo === 'begin') { inicio = i; comLock = false } else if (!comLock) { fora.add(inicio); fora.add(i) }
+  })
+  return lista.filter((_c, i) => !fora.has(i))
+}
 const salvos: Record<string, unknown> = {}
 const errOriginal = console.error
 const ESCRITAS = new Set(['create', 'upsert', 'update', 'updateMany', 'delete', 'deleteMany', 'createMany'])
@@ -37,6 +50,7 @@ function instalar(ov: Record<string, Override>) {
   for (const modelo of MODELOS) {
     p[modelo] = new Proxy({}, {
       get: (_t, metodo: string) => async (args: any) => {
+        if (modelo === 'campanha' && metodo === 'updateMany' && args?.where?.atualizado_em) return { count: 1 }
         chamadas.push({ modelo, metodo, args })
         const chave = `${modelo}.${metodo}`
         if (ov[chave]) { const r = ov[chave](args); if (r instanceof Error) throw r; return r }
@@ -93,7 +107,7 @@ const TENANT = (extra: Record<string, unknown> = {}) => ({ id: 'tenantA', status
 const CAMP = (extra: Record<string, unknown> = {}) => ({
   id: 'c1', tenant_id: 'tenantA', slug: 'camp-1', nome_interno: 'Campanha 1', titulo: 'T', subtitulo: null, descricao: 'D', descricao_rich: null, tipo: 'novidade',
   sistema: 'erp', tela: 'home', status: 'ATIVA', ativo: true, gatilho: 'ao_abrir_tela', evento: null, modo_identificacao: 'sistema_tela', url_contem: null, data_cy: null,
-  data_inicio: null, data_fim: null, prioridade: 0, ordem: 0, criado_em: AGORA, modo_exibicao: 'modal_automatica', modo_navegacao: 'SCROLL',
+  data_inicio: null, data_fim: null, prioridade: 0, ordem: 0, criado_em: AGORA, atualizado_em: AGORA, modo_exibicao: 'modal_automatica', modo_navegacao: 'SCROLL',
   politica_reexibicao: 'uma_vez_apos_visualizacao', reexibir_apos_dias: null, intervalo_reexibicao_dias: null, exige_confirmacao_leitura: false,
   feedback_habilitado: true, tipo_avaliacao_feedback: 'nps', observacao_obrigatoria: false, observacao_categorias: null, permitir_fechar_modal: true, mostrar_uma_vez: false,
   encerrar_apos_evento: false, evento_conclusao: null, atraso_ms: 0, imagem_url: null, icone_url: null, video_url: null, texto_botao: null, url_botao: null, pergunta_feedback: null,
@@ -229,7 +243,7 @@ async function executar(nome: string) {
     const req: any = { params: {}, query: {}, body: {}, ...c.req }
     await fn(req, r)
     // req.body é incluído: o controller reescreve campos legados (espelho) e validarConteudos muta itens
-    saida.push({ cenario: c.nome, code: r.code, body: r.body, chamadas: chamadas.slice(), req: req.body })
+    saida.push({ cenario: c.nome, code: r.code, body: r.body, chamadas: semMolduraCas(chamadas), req: req.body })
   }
   return saida
 }
