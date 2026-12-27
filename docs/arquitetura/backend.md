@@ -26,6 +26,18 @@ Routers incluem auth, campanhas, régua, notificações, widget, dashboard, tour
 
 `usuarioPublico()`/`tenantPublico()` em `controllers/auth.ts` são projeções canônicas de login, `/me` e troca de senha: não devolver `password_hash` ou segredos, nem expor token de sessão/reset em JSON. Capacidades específicas de preview/feedback têm contrato próprio, não autorizam exposição genérica. Os tipos de resposta web são manuais; alterar controller/schema requer revisar consumidores e `web/src/types.ts`.
 
+## Escritas de Sistema: concorrência e versão (CONS-02E)
+
+Fonte: `server/src/lib/{sistemaEscrita,lockTransacional,edicaoConcorrente}.ts`, `controllers/{sistemas,centralAjudaConfig}.ts`. Implementado no código; sem migration, rota, dependência, mudança de widget ou de permissão.
+
+- **Antes (baseline com PG descartável):** PUT antigo reativava sistema desativado; opt-in antigo ligava a Central depois de edição alheia; duas primeiras criações concorrentes davam 201 e dois padrões.
+- **Lock:** criar, `PUT`, `DELETE` e opt-in da Central rodam em uma transação sob advisory lock `sistemas:<tenant>`, tomado antes de qualquer leitura ou gravação de `Sistema` (contagem e guards inclusos). Espera de 5 s (fixa, sem variável própria), `maxWait` 10 s e `timeout` 15 s; estourou: 500 genérico, nada gravado, sem retry. `lockTransacional.ts` é o helper genérico; Campanhas/Jornadas usam o mesmo, com prefixo, prazo e configuração inalterados.
+- **Token:** `atualizado_em` opcional (ISO UTC canônico) no corpo do `PUT` e do opt-in, e na query do `DELETE`. Ordem: permissão e bloqueio comercial → 404 por tenant → 400 token inválido → 409 `{ codigo: "EDICAO_CONCORRENTE", erro }` → validações e regra do padrão. O 409 de unicidade segue sem `codigo`; `DELETE` segue 204.
+- **Carimbo:** gravação condicional por tenant e carimbo lido, sempre crescente, também no padrão rebaixado e no fallback eleito. Rebaixa só quem está `padrao=true`; os demais mantêm a versão. Opt-in que muda o valor muda a versão e devolve `atualizado_em`; opt-in com o mesmo valor e `DELETE` de sistema já inativo não gravam o registro.
+- **Filhas:** telas e aparências só são atualizadas quando o `identificador` muda (antes, em todo `PUT`). Salvar sem trocar o identificador não repara mais texto divergente nas filhas.
+- **Limites:** provisionamento de tenant (`adminTenants`) cria o primeiro sistema em tenant ainda invisível até o commit e não usa o lock; o seed é demonstração offline e também não. Políticas atuais mantidas (padrão inativo é possível; tenant pode ficar sem padrão). Criação de telas/aparências e outras leituras de `Sistema` não entram no lock. Cliente sem token continua aceito, sem proteção contra rascunho antigo. A exclusão mútua e o token só valem com todas as instâncias da API e o painel atualizados.
+- **Provas no repositório:** `controllers/sistemasEdicaoConcorrencia.test.ts` (Prisma simulado, no `npm test`) e `.pgitest.ts` (rotas reais, `CONS02_PG_URL` ou `REF009_PG_URL`, banco local descartável). Validados pelo mentor: 11 provas PostgreSQL (incluindo 100 rodadas de corridas concorrentes), regressão da Ajuda, 2.630 testes do servidor e 3.053 na suíte completa; build e tipos aprovados.
+
 ## Auth, cadastro, trial e senha
 
 - Sessão JWT em cookie httpOnly, SameSite=Lax, secure em produção, sem tabela de sessões. `requireAdminAuth` verifica assinatura, recarrega usuário ativo, tenant, plano atual/downgrade e permissões no banco a cada request; anexar `req.adminUser` não autoriza sozinho a operação. Suspensão comercial é decidida pelos guards correspondentes, não pelo JWT.

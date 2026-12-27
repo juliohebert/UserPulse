@@ -15,8 +15,8 @@ import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { podeAtivarCentralAjuda, podeGerenciarModulo } from '../../utils/permissions'
 import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
-import { conferirConteudo, recusaAjuda, registroDoItem, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
-import type { CamposConteudo, Conferencia } from '../../utils/centralAjuda'
+import { aplicarOptIn, conferirConteudo, recusaAjuda, registroDoItem, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
+import type { CamposConteudo, Conferencia, RetornoOptIn } from '../../utils/centralAjuda'
 
 // HELP-06 — gestão da Central de Ajuda dentro do módulo Jornadas. As regras (RBAC, tenant, estados, URL https) são do
 // backend; aqui só a UI. O catálogo é PÚBLICO por public_key: nunca colocar dados privados, tokens ou links assinados.
@@ -77,7 +77,7 @@ function urlSegura(u: string | null): string | null {
   } catch { return null }
 }
 type Confirmacao =
-  | { tipo: 'optin'; sistemaId: string; nome: string; valor: boolean }
+  | { tipo: 'optin'; sistemaId: string; nome: string; valor: boolean; token: string }
   | { tipo: 'publicar'; sistemaId: string; id: string; titulo: string; reativar: boolean; token: string }
   | { tipo: 'arquivar'; id: string; titulo: string; status: 'RASCUNHO' | 'PUBLICADO'; token: string }
 const campo = 'w-full rounded-xl border border-outline-variant bg-surface-bright px-3 py-2 text-body-md focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20'
@@ -338,9 +338,9 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
     setSalvando(true); setErroConfirmar(null); setMensagem(null)
     try {
       if (alvo.tipo === 'optin') {
-        await put(`/ajuda/sistemas/${alvo.sistemaId}/central-ajuda`, { central_ajuda: alvo.valor })
+        const retorno = await put<RetornoOptIn>(`/ajuda/sistemas/${alvo.sistemaId}/central-ajuda`, { central_ajuda: alvo.valor, atualizado_em: alvo.token })
         if (!montadoRef.current) return
-        setSistemas(prev => prev.map(s => (s.id === alvo.sistemaId ? { ...s, central_ajuda: alvo.valor } : s)))
+        setSistemas(prev => aplicarOptIn(prev, retorno))
         setMensagem({ tipo: 'sucesso', texto: alvo.valor ? 'Central de Ajuda ativada para este sistema.' : 'Central de Ajuda desativada para este sistema.' })
       } else if (alvo.tipo === 'publicar') {
         const item = await post<ConteudoAjuda>(`/ajuda/conteudos/${alvo.id}/publicar`, { atualizado_em: alvo.token })
@@ -453,7 +453,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
                     <span className="text-label-md text-outline">Sistema inativo: conteúdo preservado, sem publicação nem ativação.</span>
                   ) : podeAtivar ? (
                     <Button size="sm" variant={sistema.central_ajuda ? 'secondary' : 'primary'} disabled={salvando}
-                      onClick={() => abrirConfirmacao({ tipo: 'optin', sistemaId: sistema.id, nome: sistema.nome, valor: !sistema.central_ajuda })}>
+                      onClick={() => abrirConfirmacao({ tipo: 'optin', sistemaId: sistema.id, nome: sistema.nome, valor: !sistema.central_ajuda, token: sistema.atualizado_em })}>
                       {sistema.central_ajuda ? 'Desativar' : 'Ativar Central'}
                     </Button>
                   ) : (

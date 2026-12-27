@@ -150,10 +150,18 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - Uma operação por vez. Troca de usuário, tenant ou permissão `CONFIGURACOES` remonta a tela, descartando rascunho e diálogo.
 - 400/403/404/409 são recusas, com o motivo sanitizado da API (`utils/erroApi.ts`, também usado na publicação de campanhas). Rede, 5xx e outros são incertos: nada é reenviado, só há conferência por GET. Criação incerta com slug ou identificador já presente continua bloqueada, pois não prova identidade.
 - Ativar/desativar pela lista relê o registro antes de enviar; se a leitura falha, o registro sumiu ou mudou status/padrão, não há DELETE/PUT. A reativação envia os dados atuais.
-- Salvar uma edição relê o registro antes do PUT. Se sumiu ou o conteúdo, status ou padrão diferem do que foi aberto, não há PUT: o rascunho fica visível e salvar só volta após fechar e reabrir o editor.
+- Salvar uma edição relê o registro antes do PUT. Se sumiu ou o conteúdo, status ou padrão diferem do que foi aberto, não há PUT: o rascunho fica visível e salvar só volta após descartar e recarregar explicitamente a versão atual (ou fechar e reabrir o editor).
 - Com envio incerto, os campos do formulário ficam bloqueados (só Fechar e Conferir). Com a lista em releitura ou com falha, criar, editar e ativar/desativar ficam bloqueados até um GET concluir.
-- Limitações: as releituras **reduzem, mas não eliminam**, a sobrescrita concorrente (há janela entre GET e escrita; não há controle de versão). Uma requisição já enviada não é cancelada ao sair da tela. A conferência logo após falha de rede pode ocorrer antes de o servidor concluir, e uma leitura concluída não garante que a escrita incerta não chegue depois.
-- Backlog (backend, não implementado): atualização parcial ou controle de versão do sistema; garantir um único padrão por tenant.
+- Limitações: uma requisição já enviada não é cancelada ao sair da tela. A conferência logo após falha de rede pode ocorrer antes de o servidor concluir, e uma leitura concluída não garante que a escrita incerta não chegue depois.
+- Histórico (UXR-05): não havia controle de versão; as releituras só reduziam a sobrescrita, e versão e padrão único eram backlog. Tratados em CONS-02E ([contrato do servidor](backend.md#escritas-de-sistema-concorrência-e-versão-cons-02e)).
+
+**CONS-02E — versão vista:**
+
+- O formulário envia o `atualizado_em` do registro aberto, e o diálogo de ativar/desativar o do registro capturado; nunca o de uma releitura. Versão diferente conta como mudança mesmo com conteúdo igual.
+- No conflito do formulário (releitura, 409 `EDICAO_CONCORRENTE` ou conferência), aparece o `AvisoEdicaoConcorrente`: rascunho preservado, envio bloqueado, GET só ao confirmar "Descartar e recarregar" (limite de 15 s; falha mantém o rascunho e permite repetir). Escape no diálogo aninhado não fecha o modal.
+- Na conferência de envio incerto, conteúdo igual ao anterior com outra versão não libera reenvio.
+- 409 de versão ao ativar/desativar fecha o diálogo, avisa, relê e exige nova confirmação. O opt-in da Central envia o token do sistema exibido e guarda o carimbo devolvido; o formulário de conteúdo não é alterado.
+- Regras em `web/src/utils/{sistemas,centralAjuda}.ts` e testes correspondentes. Validação em navegador com contas fictícias e API real em 390, 820 e 1366 px: conflitos, recuperação de rascunho, resultado incerto, status, opt-in, permissões e ausência de overflow nos diálogos. Regressão da Central de Ajuda nas mesmas larguras.
 
 ## Catálogo de Telas: erros e recuperação (UXR-05B)
 

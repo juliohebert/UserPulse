@@ -3,6 +3,7 @@ import prisma from './prisma'
 import { checarLimiteCampanhasAtivas, deveChecarLimiteCadastro, planoEfetivoParaLimite, TenantComPlano } from './tenantGuards'
 import { gerarSlugBase, slugUnico } from './campanhaSlug'
 import { ErroEdicaoConcorrente } from './edicaoConcorrente'
+import { adquirirLockTransacional, LOCK_TIMEOUT_PADRAO_MS, OPCOES_TRANSACAO_COM_LOCK } from './lockTransacional'
 
 // Cadastro de campanha com exclusão mútua por tenant (BUG-001 duplicar; BUG-002 criar). Único ponto que une
 // limite do plano, slug único e insert na MESMA transação, para que criação e duplicação simultâneas do mesmo
@@ -17,11 +18,7 @@ import { ErroEdicaoConcorrente } from './edicaoConcorrente'
 // Prefixo do lock mantido como na BUG-001 para que instâncias antigas e novas, durante um deploy gradual, ainda
 // se excluam mutuamente.
 const PREFIXO_LOCK = 'campanha_duplicar:'
-export const OPCOES_TRANSACAO = {
-  isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-  maxWait: 10_000,
-  timeout: 15_000,
-}
+export const OPCOES_TRANSACAO = OPCOES_TRANSACAO_COM_LOCK
 const TENTATIVAS_SLUG = 2
 
 // OPS-001 — limite de ESPERA pela aquisição do lock (não da transação inteira). O timeout de 15 s da transação só
@@ -31,7 +28,7 @@ const TENTATIVAS_SLUG = 2
 // Padrão 5 s: acima do pior caso medido de fila saudável (~3 s) e bem abaixo dos 15 s de `timeout`, deixando folga
 // para contagem/slug/insert depois do lock. Configurável por CAMPANHA_LOCK_TIMEOUT_MS (inteiro, 500–10000 ms);
 // valor inválido ou fora da faixa é ignorado (aviso no log) e vale o padrão — nunca sobe acima do timeout da tx.
-export const LOCK_TIMEOUT_PADRAO_MS = 5_000
+export { LOCK_TIMEOUT_PADRAO_MS }
 const LOCK_TIMEOUT_MIN_MS = 500
 const LOCK_TIMEOUT_MAX_MS = 10_000
 
@@ -46,15 +43,10 @@ export function resolverLockTimeoutMs(bruto: string | undefined): number {
 }
 const LOCK_TIMEOUT_MS = resolverLockTimeoutMs(process.env.CAMPANHA_LOCK_TIMEOUT_MS)
 
-// Único ponto que adquire o lock por tenant (cadastro/duplicação e ativação). `set_config(..., true)` vale só
-// para a transação corrente, não toca outras conexões nem o valor global; o valor anterior é restaurado logo após
-// a aquisição para que as demais instruções da transação (contagem, slug, insert) não herdem o prazo do lock.
-// Se a aquisição falhar a transação já está abortada e o valor local morre com o rollback.
+// Único ponto que adquire o lock de campanhas por tenant (cadastro/duplicação e ativação); a mecânica do prazo está
+// em lib/lockTransacional.
 export async function adquirirLockTenant(tx: Prisma.TransactionClient, tenantId: string, lockTimeoutMs: number = LOCK_TIMEOUT_MS): Promise<void> {
-  const anterior = await tx.$queryRaw<Array<{ valor: string }>>`SELECT current_setting('lock_timeout') AS valor`
-  await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${lockTimeoutMs}ms`}, true)`
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${PREFIXO_LOCK + tenantId}, 0))`
-  await tx.$executeRaw`SELECT set_config('lock_timeout', ${anterior[0]?.valor ?? '0'}, true)`
+  await adquirirLockTransacional(tx, PREFIXO_LOCK + tenantId, lockTimeoutMs)
 }
 
 function conflitoDeSlug(err: unknown): boolean {

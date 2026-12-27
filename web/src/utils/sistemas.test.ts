@@ -2,7 +2,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { HttpError } from '../services/api'
 import type { Sistema } from '../types'
-import { conferirStatus, criacaoPodeExistir, mesmoConteudo, prepararStatus, recusaSistema } from './sistemas'
+import { conferirEdicao, conferirStatus, criacaoPodeExistir, mesmaVersao, mesmoConteudo, prepararStatus, recusaSistema } from './sistemas'
 
 const sistema = (extra: Partial<Sistema> = {}): Sistema => ({
   id: '1', nome: 'Portal', slug: 'portal', identificador: 'portal', descricao: null, url_base: null,
@@ -39,6 +39,25 @@ describe('prepararStatus', () => {
   test('desativação também exige o registro ainda ativo', () => {
     assert.ok('payload' in prepararStatus(sistema({ ativo: true }), sistema({ ativo: true })))
     assert.ok('motivo' in prepararStatus(sistema({ ativo: true }), sistema()))
+  })
+})
+
+describe('versão vista (CONS-02E)', () => {
+  const base = sistema({ atualizado_em: 'v1' })
+  test('mesmo conteúdo com outra versão não é o registro aberto', () => {
+    assert.equal(mesmaVersao(sistema({ atualizado_em: 'v1' }), base), true)
+    assert.equal(mesmaVersao(sistema({ atualizado_em: 'v2' }), base), false)
+    assert.equal(mesmaVersao(undefined, base), false)
+  })
+  test('ativar/desativar não envia sobre versão diferente da confirmada', () => {
+    assert.ok('motivo' in prepararStatus(base, sistema({ atualizado_em: 'v2' })))
+  })
+  test('conferência: aplicado, intacto só na mesma versão, senão mudou', () => {
+    const enviado = sistema({ nome: 'Rascunho' })
+    assert.equal(conferirEdicao(sistema({ nome: 'Rascunho', atualizado_em: 'v2' }), enviado, base), 'aplicado')
+    assert.equal(conferirEdicao(base, enviado, base), 'intacto')
+    assert.equal(conferirEdicao(sistema({ atualizado_em: 'v2' }), enviado, base), 'mudou')
+    assert.equal(conferirEdicao(undefined, enviado, base), 'mudou')
   })
 })
 
