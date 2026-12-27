@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Dispatch, SetStateAction } from 'react'
+import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import type { FormEvent } from 'react'
 import { ToggleSwitch } from '../ui/ToggleSwitch'
 import { Tooltip } from '../ui/Tooltip'
@@ -195,6 +195,7 @@ export function TelaCatalogoModal({
   submitDisabled = false,
   fecharLabel,
   onConferir,
+  aviso,
 }: {
   form: TelaCatalogoFormState
   sistemas: Sistema[]
@@ -214,6 +215,8 @@ export function TelaCatalogoModal({
   fecharLabel?: string
   // Envio incerto: troca o botão de salvar por uma conferência somente leitura.
   onConferir?: () => void
+  // Aviso com ações próprias: fica fora do fieldset, para seguir utilizável com os campos bloqueados.
+  aviso?: ReactNode
 }) {
   const set = (key: keyof TelaCatalogoFormState, value: string | boolean) =>
     setForm(prev => ({ ...prev, [key]: value }))
@@ -247,6 +250,7 @@ export function TelaCatalogoModal({
         </div>
 
         <form onSubmit={onSubmit} className="space-y-5 px-6 py-5">
+          {aviso}
           {error && (
             <div role="alert" className="rounded-[16px] border border-[#f0284a] p-3 text-[14px] leading-[1.43] tracking-[-0.14px] text-[#e41e3f]">{error}</div>
           )}

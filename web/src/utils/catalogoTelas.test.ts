@@ -2,7 +2,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { HttpError } from '../services/api'
 import type { TelaCatalogo } from '../types'
-import { conferirStatusTela, mesmaTela, prepararStatusTela, recusaTela } from './catalogoTelas'
+import { conferirEdicaoTela, conferirStatusTela, mesmaTela, mesmaVersaoTela, payloadDaTela, prepararStatusTela, recusaTela } from './catalogoTelas'
 
 const tela = (extra: Partial<TelaCatalogo> = {}): TelaCatalogo => ({
   id: '1', sistema_id: 's1', nome: 'Agenda', sistema: 'portal', categoria: 'Produto',
@@ -43,10 +43,24 @@ describe('prepararStatusTela', () => {
       },
     })
   })
-  test('não envia se sumiu, mudou status, sistema ou conteúdo', () => {
-    for (const atual of [undefined, tela({ ativo: true }), tela({ sistema_id: 's2' }), tela({ nome: 'Outra' })]) {
+  test('não envia se sumiu, mudou status, sistema, conteúdo ou só a versão', () => {
+    for (const atual of [undefined, tela({ ativo: true }), tela({ sistema_id: 's2' }), tela({ nome: 'Outra' }), tela({ atualizado_em: 'v2' })]) {
       assert.ok('motivo' in prepararStatusTela(tela(), atual))
     }
+  })
+})
+
+describe('versão da tela', () => {
+  test('conteúdo igual com outra versão é mudança', () => {
+    assert.equal(mesmaVersaoTela(tela(), tela()), true)
+    assert.equal(mesmaVersaoTela(tela({ atualizado_em: 'v2' }), tela()), false)
+  })
+  test('conferência: aplicado, intacto só na mesma versão, senão mudou', () => {
+    const enviado = { ...payloadDaTela(tela()), nome: 'Nova' }
+    assert.equal(conferirEdicaoTela(tela({ nome: 'Nova', atualizado_em: 'v2' }), enviado, tela()), 'aplicado')
+    assert.equal(conferirEdicaoTela(tela(), enviado, tela()), 'intacto')
+    assert.equal(conferirEdicaoTela(tela({ atualizado_em: 'v2' }), enviado, tela()), 'mudou')
+    assert.equal(conferirEdicaoTela(undefined, enviado, tela()), 'mudou')
   })
 })
 

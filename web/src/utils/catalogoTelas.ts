@@ -62,17 +62,34 @@ export function mesmaTela(atual: TelaCatalogo | undefined, referencia: PayloadTe
   return !!atual && assinatura(atual) === assinatura(referencia)
 }
 
-const statusTexto = (ativo: boolean) => (ativo ? 'ativa' : 'inativa')
+// Outra versão conta como mudança mesmo com conteúdo igual.
+export function mesmaVersaoTela(atual: TelaCatalogo | undefined, base: TelaCatalogo): boolean {
+  return mesmaTela(atual, base) && atual!.atualizado_em === base.atualizado_em
+}
+
+// Conferência de edição incerta. Conteúdo igual ao anterior com outra versão NÃO libera novo envio.
+export function conferirEdicaoTela(
+  atual: TelaCatalogo | undefined,
+  enviado: PayloadTela,
+  base: TelaCatalogo,
+): 'aplicado' | 'intacto' | 'mudou' {
+  if (mesmaTela(atual, enviado)) return 'aplicado'
+  return mesmaVersaoTela(atual, base) ? 'intacto' : 'mudou'
+}
+
+export const TELA_MUDOU = 'Esta tela foi alterada ou não foi encontrada desde a abertura do editor. Nada foi enviado agora.'
+
+const statusTexto =(ativo: boolean) => (ativo ? 'ativa' : 'inativa')
 
 // Releitura antes de ativar/desativar: se a tela sumiu ou mudou desde a confirmação (status,
-// sistema ou conteúdo), nada é enviado. O payload é usado só na reativação.
+// sistema, conteúdo ou versão), nada é enviado. O payload é usado só na reativação.
 export function prepararStatusTela(
   alvo: TelaCatalogo,
   atual: TelaCatalogo | undefined,
 ): { payload: PayloadTela } | { motivo: string } {
   if (!atual) return { motivo: 'A tela não foi encontrada. Nada foi enviado.' }
   if (atual.ativo !== alvo.ativo) return { motivo: `A tela já está ${statusTexto(atual.ativo)}. Nada foi enviado.` }
-  if (!mesmaTela(atual, alvo)) return { motivo: 'A tela foi alterada. Nada foi enviado; confira a lista.' }
+  if (!mesmaVersaoTela(atual, alvo)) return { motivo: 'A tela foi alterada. Nada foi enviado; confira a lista.' }
   return { payload: { ...payloadDaTela(atual), ativo: !alvo.ativo } }
 }
 
