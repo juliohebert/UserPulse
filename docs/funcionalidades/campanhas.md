@@ -18,6 +18,21 @@ Criação, edição, duplicação, reordenação, encerramento, inativação, si
 - Leitura/CSV/simulação exigem CAMPANHAS/VISUALIZAR; escrita exige `requireEscritaConteudo('CAMPANHAS')`, sensível à personalização por módulo. A simulação usa POST, mas não escreve. Reordenação recebe o grupo concorrente inteiro, não todos os IDs do tenant.
 - Tenant vem da sessão no admin; limites/status e bloqueio operacional são camadas adicionais (incluindo leitura quando aplicável), não substituídas por esconder botões.
 
+## Publicar e reativar pela listagem (UXR-04A)
+
+Só frontend (`campanhas/Index.tsx`, textos em `publicacao.ts`); contrato `PUT /api/campanhas/:id {status:'ATIVA'}` e regras do backend inalterados.
+
+- Tabela e cards pedem confirmação com nome, sistema e, se houver início futuro, data em America/Sao_Paulo. Cancelar, Escape ou clique fora não enviam nada. Confirmações nos primeiros 400 ms são ignoradas (duplo clique/toque).
+- Um envio por vez; diálogo travado enquanto pendente. Sucesso mantém filtro, página, QuickView e `_count`, com aviso fora da lista.
+- 400/403/404 mostram o motivo do campo `erro` da API, se for uma frase curta sem marcas técnicas; senão (proxy, HTML, JSON, stack), texto fixo. Permitem nova tentativa deliberada. 401 segue o login.
+- Demais falhas (500, rede, timeout) são resultado incerto: o mesmo diálogo não reenvia; "Atualizar lista", "Cancelar", Escape e clique no fundo fecham e fazem só o GET da lista, mantendo filtros e página. Depois da recarga é possível decidir de novo.
+- Se a entrada ou o escopo mudar com envio pendente ou incerto, na mesma conta a listagem faz o GET (se pendente, só quando o envio terminar), sem PUT nem resultado antigo. Publicar/Reativar fica bloqueado até um GET posterior dar certo; o clique avisa para aguardar ou dispara a recarga. Sem envio anterior, a navegação não gera chamada extra.
+- O diálogo exige permissão de gestão; perder a permissão ou trocar escopo, identidade ou entrada da lista o fecha, com ou sem envio pendente, descarta mensagens e a resposta atrasada. Se só o acesso mudou, fica um aviso genérico. O backend continua sendo a autoridade.
+- Com uma confirmação aberta (ou a reordenação), a listagem não abre outra, inclusive por teclado. O diálogo compartilhado segue sem contenção de foco.
+- **Fora:** editor e Prévia ainda publicam em um clique.
+- **Limites:** não há timeout próprio no cliente; uma lista desatualizada ainda pode reativar campanha desativada por outra pessoa. O bloqueio vale só enquanto a listagem está montada: ao sair da tela e voltar com envio pendente, o GET inicial pode chegar antes do resultado.
+- **Prova:** testes e validação em navegador pendentes.
+
 ## Alterações não salvas no editor (UXR-01, etapa 1)
 
 Proteção **parcial**, só no frontend (`CampanhaForm.tsx`); sem autosave ou rascunho local.

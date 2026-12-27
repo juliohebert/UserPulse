@@ -28,9 +28,12 @@ export function setForbiddenHandler(fn: (() => void) | null): void {
 // bruto); `status` permite ao consumidor decidir o texto sem exibir o corpo.
 export class HttpError extends Error {
   readonly status: number
-  constructor(message: string, status: number) {
+  // true só quando `message` veio do campo textual `erro` de um JSON.
+  readonly daApi: boolean
+  constructor(message: string, status: number, daApi = false) {
     super(message)
     this.status = status
+    this.daApi = daApi
   }
 }
 
@@ -48,8 +51,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     const text = await res.text()
     let message = text
-    try { message = JSON.parse(text).erro ?? text } catch { /* use raw text */ }
-    throw new HttpError(message, res.status)
+    let daApi = false
+    try {
+      const { erro } = JSON.parse(text)
+      daApi = typeof erro === 'string'
+      message = erro ?? text
+    } catch { /* use raw text */ }
+    throw new HttpError(message, res.status, daApi)
   }
   if (res.status === 204) return undefined as T
   return res.json()
