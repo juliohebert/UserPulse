@@ -15,6 +15,7 @@ import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/pe
 import { limiteTrial } from '../../utils/limiteTrial'
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 
 const PAGE_SIZE = 10
 // Só a digitação da busca espera; as demais mudanças (cliques) carregam na hora.
@@ -298,7 +299,7 @@ export function ToursIndex() {
         })
         .catch(e => {
           if (controller.signal.aborted) return
-          setError(e.message)
+          setError(mensagemLeituraApi(e, 'os tours guiados'))
           setLoading(false)
         })
     }, atraso)

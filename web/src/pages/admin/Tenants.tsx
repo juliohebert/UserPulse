@@ -18,6 +18,8 @@ import {
   formularioInicialDePermissoes, montarPayloadPermissoes, metodoParaSalvarPermissoes,
   podeReceberPersonalizacao, rotuloIndicadorPersonalizacao, type FormPermissoes,
 } from '../../utils/permissoesUsuario'
+import { mensagemLeituraApi } from '../../utils/erroApi'
+import { criarGuardaAlvo } from '../../utils/guardaAlvo'
 
 const STATUS_OPCOES: { value: TenantStatus; label: string }[] = [
   { value: 'TRIAL', label: 'Teste grátis' },
@@ -377,6 +379,8 @@ export function AdminTenantsIndex() {
   const [permissoesLoading, setPermissoesLoading] = useState(false)
   const [permissoesSaving, setPermissoesSaving] = useState(false)
   const [permissoesError, setPermissoesError] = useState<string | null>(null)
+  const guardaPermissoesRef = useRef(criarGuardaAlvo())
+  useEffect(() => () => guardaPermissoesRef.current.fechar(), [])
 
   // Modal "Cobrança Asaas" — vínculo do tenant selecionado com o Asaas
   // (fundação/sandbox, ver server/src/services/asaasClient.ts). Nunca abre
@@ -622,6 +626,8 @@ export function AdminTenantsIndex() {
   }
 
   const abrirAcessos = (tenant: TenantAdminItem) => {
+    if (guardaPermissoesRef.current.enviando()) return
+    limparPermissoes()
     setAcessosModalTenant(tenant)
     setAcessos([])
     setMostrarFormAcesso(false)
@@ -630,6 +636,8 @@ export function AdminTenantsIndex() {
   }
 
   const fecharAcessos = () => {
+    if (guardaPermissoesRef.current.enviando()) return
+    limparPermissoes()
     setAcessosModalTenant(null)
     setMostrarFormAcesso(false)
     setEditandoAcesso(null)
@@ -763,21 +771,34 @@ export function AdminTenantsIndex() {
   // formularioInicialDePermissoes, puro, testado em
   // utils/permissoesUsuario.test.ts).
   const abrirPermissoes = (acesso: AdminDoTenant) => {
-    if (!acessosModalTenant) return
+    if (!acessosModalTenant || guardaPermissoesRef.current.enviando()) return
+    const leitura = guardaPermissoesRef.current.abrir(`${acessosModalTenant.id}:${acesso.id}`)
     setPermissoesUsuarioAlvo(acesso)
     setPermissoesForm(null)
     setPermissoesError(null)
+    setPermissoesSaving(false)
     setPermissoesLoading(true)
-    get<PermissoesUsuario>(`/admin/tenants/${acessosModalTenant.id}/admins/${acesso.id}/permissoes`)
-      .then(resp => setPermissoesForm(formularioInicialDePermissoes(resp)))
-      .catch(e => setPermissoesError(e instanceof Error ? e.message : 'Erro ao carregar permissões.'))
-      .finally(() => setPermissoesLoading(false))
+    get<PermissoesUsuario>(`/admin/tenants/${acessosModalTenant.id}/admins/${acesso.id}/permissoes`, { signal: leitura.signal })
+      .then(resp => {
+        if (!leitura.vigente()) return
+        setPermissoesForm(formularioInicialDePermissoes(resp))
+        leitura.pronta()
+      })
+      .catch(e => { if (leitura.vigente()) setPermissoesError(mensagemLeituraApi(e, 'as permissões')) })
+      .finally(() => { if (leitura.vigente()) setPermissoesLoading(false) })
   }
 
-  const fecharPermissoes = () => {
+  const limparPermissoes = () => {
+    guardaPermissoesRef.current.fechar()
     setPermissoesUsuarioAlvo(null)
     setPermissoesForm(null)
     setPermissoesError(null)
+    setPermissoesLoading(false)
+    setPermissoesSaving(false)
+  }
+
+  const fecharPermissoes = () => {
+    if (!guardaPermissoesRef.current.enviando()) limparPermissoes()
   }
 
   const alternarPersonalizadoPermissoes = (v: boolean) => {
@@ -797,7 +818,9 @@ export function AdminTenantsIndex() {
   // sucesso sem precisar de um sistema de toast que este app não tem.
   const salvarPermissoes = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!acessosModalTenant || !permissoesUsuarioAlvo || !permissoesForm || permissoesSaving) return
+    if (!acessosModalTenant || !permissoesUsuarioAlvo || !permissoesForm || permissoesLoading || permissoesSaving) return
+    const envio = guardaPermissoesRef.current.iniciarEnvio(`${acessosModalTenant.id}:${permissoesUsuarioAlvo.id}`)
+    if (!envio) return
     setPermissoesSaving(true)
     setPermissoesError(null)
     const path = `/admin/tenants/${acessosModalTenant.id}/admins/${permissoesUsuarioAlvo.id}/permissoes`
@@ -807,12 +830,14 @@ export function AdminTenantsIndex() {
       } else {
         await del(path)
       }
-      fecharPermissoes()
+      if (!envio.vigente()) return
+      limparPermissoes()
       carregarAcessos(acessosModalTenant.id)
     } catch (e) {
-      setPermissoesError(e instanceof Error ? e.message : 'Erro ao salvar permissões.')
+      if (envio.vigente()) setPermissoesError(e instanceof Error ? e.message : 'Erro ao salvar permissões.')
     } finally {
-      setPermissoesSaving(false)
+      envio.concluir()
+      if (envio.vigente()) setPermissoesSaving(false)
     }
   }
 
@@ -1458,7 +1483,7 @@ export function AdminTenantsIndex() {
             <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
               <h3 className="text-title-md font-bold text-on-surface">Acessos — {acessosModalTenant.nome}</h3>
               <Tooltip label="Fechar">
-                <button onClick={fecharAcessos} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
+                <button onClick={fecharAcessos} disabled={permissoesSaving} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-50">
                   <span className="material-symbols-outlined text-[20px]">close</span>
                 </button>
               </Tooltip>
@@ -2115,6 +2140,7 @@ export function AdminTenantsIndex() {
           error={permissoesError}
           form={permissoesForm}
           onClose={fecharPermissoes}
+          onRetry={() => abrirPermissoes(permissoesUsuarioAlvo)}
           onSubmit={salvarPermissoes}
           onTogglePersonalizado={alternarPersonalizadoPermissoes}
           onChangeModulo={alterarNivelModuloPermissoes}

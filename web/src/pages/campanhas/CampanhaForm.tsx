@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { Button } from '../../components/ui/Button'
-import { LoadingSpinner } from '../../components/ui/EmptyState'
+import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAvisoAoSair, useSessaoEditor } from '../../hooks/useProtecaoSaida'
@@ -2530,6 +2531,7 @@ function CampanhaEditor() {
   const podeGerenciarConfiguracoes = podeGerenciarModulo(user, 'CONFIGURACOES')
   const [carregandoCampanha, setCarregandoCampanha] = useState(Boolean(id))
   const [erroCarregarCampanha, setErroCarregarCampanha] = useState<string | null>(null)
+  const [recargaInicial, setRecargaInicial] = useState(0)
   const [form, setForm] = useState<FormState>(formInicial)
   const [sistemas, setSistemas] = useState<string[]>([])
   const [sistemasConfig, setSistemasConfig] = useState<Sistema[]>([])
@@ -2832,24 +2834,28 @@ function CampanhaEditor() {
       return
     }
     let cancelado = false
+    const controller = new AbortController()
     setFormBase(null)
     setCarregandoCampanha(true)
     setErroCarregarCampanha(null)
 
-    get<Campanha>(`/campanhas/${id}`)
+    get<Campanha>(`/campanhas/${id}`, { signal: controller.signal })
       .then(c => {
         if (cancelado) return
         hidratarCampanha(c)
       })
       .catch(err => {
-        if (!cancelado) setErroCarregarCampanha(err instanceof Error ? err.message : 'Erro ao carregar campanha.')
+        if (!cancelado) setErroCarregarCampanha(mensagemLeituraApi(err, 'a campanha'))
       })
       .finally(() => {
         if (!cancelado) setCarregandoCampanha(false)
       })
 
-    return () => { cancelado = true }
-  }, [id, location.key])
+    return () => {
+      cancelado = true
+      controller.abort()
+    }
+  }, [id, location.key, recargaInicial])
 
   // Registro, formulário, base e versão sempre da mesma leitura.
   function hidratarCampanha(c: Campanha) {
@@ -3191,9 +3197,9 @@ function CampanhaEditor() {
   if (carregandoCampanha) return <div className="px-4 py-8"><LoadingSpinner /></div>
   if (erroCarregarCampanha) {
     return (
-      <div className="mx-auto max-w-[680px] rounded-2xl border border-[#f0284a] bg-white px-6 py-5 text-[14px] font-semibold text-[#e41e3f]">
-        {erroCarregarCampanha}
-      </div>
+      // Este erro só vem da carga inicial da entrada atual: `campanhaAtual` pode ser
+      // de outro id ou entrada e não esconde o retry. Após o sucesso, ele some.
+      <ErrorState message={erroCarregarCampanha} onRetry={() => setRecargaInicial(n => n + 1)} />
     )
   }
 

@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { comandoIniciarTour, comandoTestarSeletor, downloadJson, testEmbedUrl } from '../../utils/tour'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 
 const card = 'w-full bg-surface rounded-3xl border border-outline-variant overflow-hidden mb-5'
 const codeChip = 'bg-surface-container px-1 py-0.5 rounded text-[12px] font-mono'
@@ -29,7 +30,7 @@ export function TourPreview() {
     setError(null)
     get<TourGuiado>(`/tours/${id}`)
       .then(setTour)
-      .catch(e => setError(e.message))
+      .catch(e => setError(mensagemLeituraApi(e, 'a prévia do tour')))
       .finally(() => setLoading(false))
   }
 

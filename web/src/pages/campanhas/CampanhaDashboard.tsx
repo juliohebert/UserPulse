@@ -11,6 +11,7 @@ import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, variacaoPercentual, type IndicadorResumoDef } from './dashboardBlocos'
 import { conteudoEventoIdentificado, rotuloConteudoEvento, type ConteudoInfo } from './interacoesConteudo'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 
 // ─── filter types ─────────────────────────────────────────────────────────────
 
@@ -220,6 +221,8 @@ export function CampanhaDashboard() {
   const [data, setData] = useState<DashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Retry passa pelo efeito de carga, que cancela o pedido anterior.
+  const [recarga, setRecarga] = useState(0)
   const [visibleCols, setVisibleCols] = useState<Set<string>>(() => new Set(DEFAULT_COLS))
   const [showColMenu, setShowColMenu] = useState(false)
   const [colMenuPos, setColMenuPos] = useState<{ top: number; right: number } | null>(null)
@@ -303,7 +306,7 @@ export function CampanhaDashboard() {
     get<DashboardData>(`/dashboard/campanhas/${id}?${params}`, { signal })
       .then(setData)
       .catch(e => {
-        if ((e as Error).name !== 'AbortError') setError((e as Error).message)
+        if ((e as Error).name !== 'AbortError') setError(mensagemLeituraApi(e, 'o dashboard da campanha'))
       })
       .finally(() => {
         if (!signal?.aborted) setLoading(false)
@@ -314,7 +317,7 @@ export function CampanhaDashboard() {
     const controller = new AbortController()
     load(controller.signal)
     return () => controller.abort()
-  }, [id, periodo, incluirSuperUsuario, evolucaoNpsGran, evolucaoNpsAno, evolucaoNpsCompararAno, filtros, pagResp, tamPagResp, pagInter, tamPagInter, pagAvaliacao, tamPagAvaliacao, filtroEvento, filtroDestaque, filtroConteudo, buscaEvento, filtroDestaqueAvaliacao, filtroUtilAvaliacao, buscaAvaliacao])
+  }, [id, recarga, periodo, incluirSuperUsuario,evolucaoNpsGran, evolucaoNpsAno, evolucaoNpsCompararAno, filtros, pagResp, tamPagResp, pagInter, tamPagInter, pagAvaliacao, tamPagAvaliacao, filtroEvento, filtroDestaque, filtroConteudo, buscaEvento, filtroDestaqueAvaliacao, filtroUtilAvaliacao, buscaAvaliacao])
 
   useEffect(() => {
     if (!showColMenu) return
@@ -696,7 +699,7 @@ export function CampanhaDashboard() {
       </div>
 
       {loading && !data && <LoadingSpinner />}
-      {error && <ErrorState message={error} onRetry={load} />}
+      {error && <ErrorState message={error} onRetry={() => setRecarga(n => n + 1)} />}
 
       {!error && data && (
         <>

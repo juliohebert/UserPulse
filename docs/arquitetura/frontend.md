@@ -143,6 +143,14 @@ Pendências: editor de campanha, dashboard de tour ("Editar passo"), reordenar p
 
 Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação por identidade. Não duplicar contratos: [widget interno](../funcionalidades/widget.md#onboarding-interno-do-painel), [notificações](../funcionalidades/inventario.md#notificações-do-painel). Implementado não implica flag ativa.
 
+## Leituras principais: erros e recuperação (CONS-03A, primeiro recorte)
+
+- `mensagemLeituraApi(erro, recurso)` em `utils/erroApi.ts`: rede, 5xx, corpo técnico e erro inesperado viram texto genérico do recurso; 429 pede para aguardar; 400/403/404/409 aproveitam a frase curta e segura do campo `erro` (mesmo filtro de `motivoRecusa`), senão texto fixo. `HttpError` não muda.
+- Aplicado à carga de: listas de Campanhas, Jornadas, Tours e Usuários; dashboards e prévias de Campanhas e Tours; editor de Campanha; permissões no modal de Usuários e da Gestão SaaS.
+- Retry só por clique e só de GET. O editor de Campanha relê a campanha na mesma rota quando a carga inicial da entrada atual falha, mesmo que outra campanha ou entrada tenha carregado antes; após o sucesso não há retry. O retry do dashboard de Campanhas passa pelo efeito de carga, com cancelamento (antes entregava o evento do clique como `signal`).
+- Fora do recorte: mensagens de escrita (salvar, duplicar, status, convites), consultas de ação (exportar, dependências, CSV) e demais telas, que ainda podem exibir `message` crua.
+- Integridade do modal de permissões (Usuários e Gestão SaaS, `utils/guardaAlvo.ts`): trocar de alvo, fechar (inclusive o modal de Acessos) ou desmontar cancela a leitura e descarta a resposta antiga. Só grava o formulário carregado do alvo corrente, um envio por vez; durante o envio não se fecha nem se troca de alvo. PUT/DELETE, payload e RBAC não mudaram. Limite: o envio não tem timeout nem tratamento de resultado incerto (demanda separada). Validação do mentor: 2.655 testes da suíte do servidor e 3.080 na suíte completa, tipos/build aprovados. Chrome autenticado em 390, 820 e 1366 px: 162 falhas simuladas nas nove telas (502 HTML, rede, 429, 403 HTML, 403 JSON e 404 JSON) com recuperação real, sem vazamento de HTML nem rolagem horizontal. As duas entradas de permissões passaram nas três larguras: resposta atrasada descartada, retry, trava durante salvamento e usuário anterior inalterado em PostgreSQL descartável.
+
 ## Sistemas: erros e recuperação (UXR-05)
 
 - Listagem: falha na primeira carga mostra `ErrorState` com "Tentar novamente"; falha em releitura mantém a lista e avisa. O retry só faz GET.
