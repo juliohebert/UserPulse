@@ -132,6 +132,17 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - Limitações: as releituras **reduzem, mas não eliminam**, a sobrescrita concorrente (há janela entre GET e escrita; não há controle de versão). Uma requisição já enviada não é cancelada ao sair da tela. A conferência logo após falha de rede pode ocorrer antes de o servidor concluir, e uma leitura concluída não garante que a escrita incerta não chegue depois.
 - Backlog (backend, não implementado): atualização parcial ou controle de versão do sistema; garantir um único padrão por tenant.
 
+## Catálogo de Telas: erros e recuperação (UXR-05B)
+
+- Telas e sistemas carregam de forma independente, com retry só de GET. Falha em releitura de telas mantém a lista, avisa e bloqueia escritas. Sem sistemas, a lista aparece e ativar/desativar segue disponível, mas criar e editar ficam bloqueados.
+- O GET de sistemas inclui inativos. Cadastro novo oferece só ativos; a edição mostra também o sistema atual da tela, mesmo inativo. O backend não exige sistema ativo (só do mesmo tenant), então salvar mantendo-o é permitido.
+- Ativar e desativar pedem confirmação, na lista e no formulário quando `ativo` muda. A ação só tira ou devolve a tela nos seletores; não altera campanhas e tours configurados (ver ressalva do editor em [Campanhas](../funcionalidades/campanhas.md#catálogo-de-telas-e-destino)). Desativar pela lista usa `DELETE` (soft); reativar usa `PUT` com os campos relidos.
+- Antes de status ou `PUT`, o registro é relido. Se sumiu ou mudou status, sistema ou conteúdo, nada é enviado; no formulário o rascunho fica visível até fechar e reabrir.
+- 400/403/404/409 são recusas sanitizadas (`utils/erroApi.ts`). Rede, 5xx e outros são incertos: rascunho congelado e apenas conferência por GET. **Criação incerta nunca reenvia o mesmo formulário**, mesmo sem registro igual na lista.
+- Uma operação por vez; fechar fica bloqueado no envio. Troca de usuário, tenant ou permissão `CONFIGURACOES` remonta a tela. Regras puras em `utils/catalogoTelas.ts`.
+- `TelaCatalogoModal` é compartilhado com a criação rápida em Campanhas e Tours. Os controles de recuperação são props opcionais; Escape, contenção e retorno de foco são só da página do catálogo.
+- Limitações: há janela entre GET e escrita (sem controle de versão); criação sem idempotência nem unicidade pode duplicar (inclusive por outra aba ou criação rápida); escrita incerta pode ser aplicada depois da conferência. A criação rápida em Campanhas e Tours não tem este tratamento. A lista não é paginada.
+
 ## Referências
 
 `web/src/App.tsx`, `web/src/components/auth/`, `web/src/utils/permissions.ts`, `web/src/services/api.ts`, `web/src/types.ts`, `web/src/pages/`, `web/vite.config.ts`, `web/tailwind.config.js`, `web/src/index.css`.

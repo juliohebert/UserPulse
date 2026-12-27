@@ -67,10 +67,12 @@ export function formTelaCatalogoDeTela(tela: TelaCatalogo): TelaCatalogoFormStat
 }
 
 function FormSelect({
+  labelId,
   value,
   options,
   onChange,
 }: {
+  labelId: string
   value: string
   options: { value: string; label: string; desc?: string; padrao?: boolean }[]
   onChange: (v: string) => void
@@ -97,8 +99,11 @@ function FormSelect({
   return (
     <div className="relative" ref={ref}>
       <button
+        id={`${labelId}-valor`}
         type="button"
         onClick={() => setOpen(v => !v)}
+        aria-expanded={open}
+        aria-labelledby={`${labelId} ${labelId}-valor`}
         className="flex h-11 w-full items-center justify-between gap-2 rounded-lg border border-[#ced0d4] bg-white px-3 text-[16px] leading-[1.5] tracking-[-0.16px] text-[#1c1e21] outline-none focus:border-[#1876f2] focus:ring-2 focus:ring-[#1876f2]/10"
       >
         <span className="flex min-w-0 items-center gap-1.5">
@@ -150,6 +155,7 @@ function ModoIdentificacaoCards({ value, onChange }: { value: string; onChange: 
             key={modo.value}
             type="button"
             onClick={() => onChange(modo.value)}
+            aria-pressed={selecionado}
             className={`relative rounded-lg bg-white p-4 text-left ${selecionado ? 'border-2 border-[#0143b5]' : 'border border-[rgba(10,19,23,0.12)]'}`}
           >
             <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#e8f2ff] text-[#0064e0]">
@@ -183,6 +189,12 @@ export function TelaCatalogoModal({
   onClose,
   onSubmit,
   setForm,
+  avisoSistema,
+  bloqueado = false,
+  camposBloqueados = false,
+  submitDisabled = false,
+  fecharLabel,
+  onConferir,
 }: {
   form: TelaCatalogoFormState
   sistemas: Sistema[]
@@ -194,6 +206,14 @@ export function TelaCatalogoModal({
   onClose: () => void
   onSubmit: (event: FormEvent) => void
   setForm: Dispatch<SetStateAction<TelaCatalogoFormState>>
+  avisoSistema?: string
+  // Impede fechar (operação em andamento).
+  bloqueado?: boolean
+  camposBloqueados?: boolean
+  submitDisabled?: boolean
+  fecharLabel?: string
+  // Envio incerto: troca o botão de salvar por uma conferência somente leitura.
+  onConferir?: () => void
 }) {
   const set = (key: keyof TelaCatalogoFormState, value: string | boolean) =>
     setForm(prev => ({ ...prev, [key]: value }))
@@ -208,16 +228,18 @@ export function TelaCatalogoModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a1317]/45 p-4 backdrop-blur-sm">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[32px] border border-[#dee3e9] bg-white">
+      <div role="dialog" aria-modal="true" aria-labelledby="tela-form-titulo" className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-[32px] border border-[#dee3e9] bg-white">
         <div className="flex items-center justify-between border-b border-[#dee3e9] px-6 py-5">
-          <h3 className="text-[24px] font-semibold leading-[1.25] text-[#0a1317]">
+          <h3 id="tela-form-titulo" className="text-[24px] font-semibold leading-[1.25] text-[#0a1317]">
             {titulo ?? (editando ? 'Editar Tela' : 'Nova Tela')}
           </h3>
           <Tooltip label="Fechar">
             <button
+              type="button"
               onClick={onClose}
+              disabled={bloqueado}
               aria-label="Fechar"
-              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#dee3e9] text-[#1c1e21] active:bg-[#f1f4f7]"
+              className="flex h-10 w-10 items-center justify-center rounded-full border border-[#dee3e9] text-[#1c1e21] active:bg-[#f1f4f7] disabled:opacity-50"
             >
               <span className="material-symbols-outlined text-[20px] leading-none">close</span>
             </button>
@@ -226,15 +248,16 @@ export function TelaCatalogoModal({
 
         <form onSubmit={onSubmit} className="space-y-5 px-6 py-5">
           {error && (
-            <div className="rounded-[16px] border border-[#f0284a] p-3 text-[14px] leading-[1.43] tracking-[-0.14px] text-[#e41e3f]">{error}</div>
+            <div role="alert" className="rounded-[16px] border border-[#f0284a] p-3 text-[14px] leading-[1.43] tracking-[-0.14px] text-[#e41e3f]">{error}</div>
           )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <fieldset disabled={camposBloqueados} className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">
+              <label htmlFor="tela-form-nome" className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">
                 Nome <span className="text-[#e41e3f]">*</span>
               </label>
               <input
+                id="tela-form-nome"
                 required
                 value={form.nome}
                 onChange={e => set('nome', e.target.value)}
@@ -243,10 +266,11 @@ export function TelaCatalogoModal({
               />
             </div>
             <div>
-              <label className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">
+              <label id="tela-form-sistema" className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">
                 Sistema <span className="text-[#e41e3f]">*</span>
               </label>
               <FormSelect
+                labelId="tela-form-sistema"
                 value={sistemaSelecionadoId}
                 options={[{ value: '', label: 'Selecione...' }, ...sistemas.map(s => ({ value: s.id, label: s.nome, desc: s.identificador, padrao: s.padrao }))]}
                 onChange={value => {
@@ -254,8 +278,9 @@ export function TelaCatalogoModal({
                   setForm(prev => ({ ...prev, sistema_id: value, sistema: selecionado?.identificador ?? '' }))
                 }}
               />
+              {avisoSistema && <p className="mt-2 text-[14px] leading-[1.43] text-[#5d6c7b]">{avisoSistema}</p>}
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">
                 Modo de identificação <span className="text-[#e41e3f]">*</span>
               </label>
@@ -266,9 +291,10 @@ export function TelaCatalogoModal({
             </div>
 
             {form.modo_identificacao === 'sistema_tela' && (
-              <div className="col-span-2">
-                <label className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">Nome da tela</label>
+              <div className="sm:col-span-2">
+                <label htmlFor="tela-form-tela" className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">Nome da tela</label>
                 <input
+                  id="tela-form-tela"
                   value={form.tela}
                   onChange={e => set('tela', e.target.value)}
                   placeholder="Ex: agendamentos"
@@ -277,9 +303,10 @@ export function TelaCatalogoModal({
               </div>
             )}
             {form.modo_identificacao === 'url_contem' && (
-              <div className="col-span-2">
-                <label className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">Caminho da URL</label>
+              <div className="sm:col-span-2">
+                <label htmlFor="tela-form-url" className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">Caminho da URL</label>
                 <input
+                  id="tela-form-url"
                   value={form.url_contem}
                   onChange={e => set('url_contem', e.target.value)}
                   onBlur={e => set('url_contem', normalizarPathUrl(e.target.value))}
@@ -298,9 +325,10 @@ export function TelaCatalogoModal({
               </div>
             )}
             {form.modo_identificacao === 'data_cy' && (
-              <div className="col-span-2">
-                <label className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">Valor do data-cy</label>
+              <div className="sm:col-span-2">
+                <label htmlFor="tela-form-data-cy" className="mb-2 block text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#0a1317]">Valor do data-cy</label>
                 <input
+                  id="tela-form-data-cy"
                   value={form.data_cy}
                   onChange={e => set('data_cy', e.target.value)}
                   placeholder="Ex: agenda-page"
@@ -309,25 +337,31 @@ export function TelaCatalogoModal({
               </div>
             )}
 
-            <div className="col-span-2 flex items-center gap-3 pt-1">
-              <ToggleSwitch checked={form.ativo} onChange={v => set('ativo', v)} />
-              <label
-                onClick={() => set('ativo', !form.ativo)}
-                className="cursor-pointer select-none text-[16px] leading-[1.5] tracking-[-0.16px] text-[#1c1e21]"
+            <div className="flex items-center gap-3 pt-1 sm:col-span-2">
+              <ToggleSwitch checked={form.ativo} onChange={v => set('ativo', v)} ariaLabel="Tela ativa" />
+              <span
+                onClick={() => { if (!camposBloqueados) set('ativo', !form.ativo) }}
+                className="min-w-0 cursor-pointer select-none text-[16px] leading-[1.5] tracking-[-0.16px] text-[#1c1e21]"
               >
                 {form.ativo ? 'Tela ativa' : 'Tela inativa'}
                 <span className="ml-1 text-[12px] leading-[1.33] text-[#5d6c7b]">(aparece no catálogo de campanhas se ativa)</span>
-              </label>
+              </span>
             </div>
-          </div>
+          </fieldset>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={onClose} className={botaoGhost}>
-              Cancelar
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" onClick={onClose} disabled={bloqueado} className={`${botaoGhost} disabled:opacity-50`}>
+              {fecharLabel ?? 'Cancelar'}
             </button>
-            <button type="submit" disabled={saving} className={botaoPrimario}>
-              {saving ? 'Salvando...' : submitLabel ?? (editando ? 'Salvar' : 'Criar')}
-            </button>
+            {onConferir ? (
+              <button type="button" onClick={onConferir} disabled={saving} className={botaoPrimario}>
+                {saving ? 'Conferindo...' : 'Conferir resultado'}
+              </button>
+            ) : (
+              <button type="submit" disabled={saving || submitDisabled} className={botaoPrimario}>
+                {saving ? 'Salvando...' : submitLabel ?? (editando ? 'Salvar' : 'Criar')}
+              </button>
+            )}
           </div>
         </form>
       </div>
