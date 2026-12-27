@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { get } from '../../services/api'
+import { mensagemLeituraRegua } from '../../utils/reguaFeedback'
 import { Button } from '../../components/ui/Button'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 
@@ -42,7 +43,7 @@ export function ReguaResultados({ regraId, nome, onFechar }: { regraId: string; 
     const q = proximo ? `?cursor=${encodeURIComponent(proximo)}` : ''
     get<Pagina>(`/regua-feedback/${regraId}/respostas${q}`, { signal: sinal })
       .then(p => { if (g !== geracao.current) return; setItens(atual => (proximo ? [...atual, ...p.itens] : p.itens)); setCursor(p.proximo_cursor) })
-      .catch(e => { if (g !== geracao.current) return; setErroLista(e.message) })
+      .catch(e => { if (g !== geracao.current) return; setErroLista(mensagemLeituraRegua(e, 'as respostas')) })
       .finally(() => { if (g !== geracao.current) return; emVoo.current = false; setCarregando(false) })
   }, [regraId])
 
@@ -54,7 +55,7 @@ export function ReguaResultados({ regraId, nome, onFechar }: { regraId: string; 
     setResumo(null); setErroResumo(null); setItens([]); setCursor(null)
     get<Resumo>(`/regua-feedback/${regraId}/resumo`, { signal: ctl.signal })
       .then(r => { if (g === geracao.current) setResumo(r) })
-      .catch(e => { if (g === geracao.current) setErroResumo(e.message) })
+      .catch(e => { if (g === geracao.current) setErroResumo(mensagemLeituraRegua(e, 'o resumo')) })
     buscarPagina(null)
     return () => { geracao.current++; ctl.abort() }
   }, [regraId, recarga, buscarPagina])

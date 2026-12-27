@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express'
 import prisma from '../lib/prisma'
+import { CODIGO_EDICAO_CONCORRENTE } from '../lib/edicaoConcorrente'
 import { motivoBloqueioAtivacao, motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { decodificarCursor, listarRespostas, resumirRegra } from '../lib/reguaFeedbackResultados'
 import { aplicarCorpoRegra, reguaFeedbackHabilitada, validarRegraFeedback, type RegraConfig } from '../lib/reguaFeedback'
@@ -14,6 +15,9 @@ const COLUNAS = {
   id: true, campanha_id: true, status: true, canal: true, nota_min: true, nota_max: true, publico: true, mensagem: true,
   atraso_minutos: true, validade_horas: true, max_tentativas: true, prioridade: true, versao: true, criado_em: true, atualizado_em: true,
 } as const
+
+// O texto é o legado, byte a byte: o frontend anterior a `codigo` o reconhece durante o deploy.
+const CONFLITO = { codigo: CODIGO_EDICAO_CONCORRENTE, erro: 'A regra foi alterada por outra pessoa. Recarregue e tente novamente.' }
 
 /** Capacidades reais deste ambiente (a UI só espelha): externos nunca ativáveis até REG-06/07; in-app só com a flag. */
 function capacidades() {
@@ -169,10 +173,12 @@ export async function atualizar(req: Request, res: Response) {
       })
       if (pausada) return res.json(pausada)
       const existe = await prisma.reguaFeedbackRegra.count({ where: { id: String(req.params.id), tenant_id: tenantId } })
-      return existe ? res.status(409).json({ erro: 'A regra foi alterada por outra pessoa. Recarregue e tente novamente.' }) : res.status(404).json({ erro: 'Regra não encontrada.' })
+      return existe ? res.status(409).json(CONFLITO) : res.status(404).json({ erro: 'Regra não encontrada.' })
     }
     const atual = await prisma.reguaFeedbackRegra.findFirst({ where: { id: String(req.params.id), tenant_id: tenantId }, select: COLUNAS })
     if (!atual) return res.status(404).json({ erro: 'Regra não encontrada.' })
+    // Versão já velha: é conflito, não erro de conteúdo/estado. A garantia continua no UPDATE condicional abaixo.
+    if (atual.versao !== versao) return res.status(409).json(CONFLITO)
     if (corpo.campanha_id !== undefined && corpo.campanha_id !== atual.campanha_id) return res.status(400).json({ erro: 'A campanha da regra não pode ser alterada.' })
     const campanha = await campanhaDoTenant(tenantId, atual.campanha_id)
     if (!campanha) return res.status(404).json({ erro: 'Campanha não encontrada.' })
@@ -195,7 +201,7 @@ export async function atualizar(req: Request, res: Response) {
       }
       return linhas
     })
-    if (!salva) return res.status(409).json({ erro: 'A regra foi alterada por outra pessoa. Recarregue e tente novamente.' })
+    if (!salva) return res.status(409).json(CONFLITO)
     res.json(salva)
   } catch (err) {
     console.error(err)

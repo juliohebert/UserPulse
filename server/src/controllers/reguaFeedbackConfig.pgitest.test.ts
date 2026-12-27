@@ -123,7 +123,72 @@ describe('REG-03: API de configuração da régua', { skip: !url && 'REF009_PG_U
     assert.equal((await put({ versao: 1, mensagem: 'velha' })).statusCode, 409)
   })
 
-  test('RBAC (guards reais): VIEWER lê mas não escreve; EDITOR escreve; permissão personalizada NENHUM nem lê', async () => {
+  const CONFLITO = { codigo: 'EDICAO_CONCORRENTE', erro: 'A regra foi alterada por outra pessoa. Recarregue e tente novamente.' }
+
+  test('409 das duas rotas traz código e texto legado; versão velha vence a validação de conteúdo/estado; 400 e 404 preservados', async () => {
+    const r = (await chamar(C.criar, req(t1, { body: nova() }))).body
+    const put = (corpo: any, tenant = t1) => chamar(C.atualizar, req(tenant, { params: { id: r.id }, body: corpo }))
+    assert.equal((await put({ versao: 1, mensagem: 'atual' })).statusCode, 200)
+    for (const corpo of [
+      { versao: 1, status: 'PAUSADA' }, { versao: 1, mensagem: 'velha' }, { versao: 1, mensagem: '' },
+      { versao: 1, campanha_id: C3 }, { versao: 1, status: 'ATIVA', canal: 'EMAIL' },
+    ]) {
+      const s = await put(corpo)
+      assert.equal(s.statusCode, 409, JSON.stringify(corpo)); assert.deepEqual(s.body, CONFLITO)
+    }
+    await prisma.campanha.update({ where: { id: C1 }, data: { tipo_avaliacao_feedback: 'csat' } })
+    try { assert.deepEqual((await put({ versao: 1, mensagem: 'velha' })).body, CONFLITO) }
+    finally { await prisma.campanha.update({ where: { id: C1 }, data: { tipo_avaliacao_feedback: 'nps' } }) }
+    assert.equal((await put({ versao: '1', mensagem: 'x' })).statusCode, 400, 'versão inválida')
+    assert.equal((await put({ versao: 1, mensagem: 'x' }, t2)).statusCode, 404, 'outro tenant não vê conflito')
+    assert.equal((await put({ versao: 1, status: 'PAUSADA' }, t2)).statusCode, 404)
+    const final = await prisma.reguaFeedbackRegra.findUnique({ where: { id: r.id } })
+    assert.equal(final.versao, 2); assert.equal(final.mensagem, 'atual'); assert.equal(final.status, 'RASCUNHO')
+  })
+
+  test('corridas na mesma versão entre pausa e edição: exatamente uma vence', async () => {
+    const r = (await chamar(C.criar, req(t1, { body: nova() }))).body
+    const put = (corpo: any) => chamar(C.atualizar, req(t1, { params: { id: r.id }, body: corpo }))
+    for (const [versao, corpos] of [
+      [1, [{ status: 'PAUSADA' }, { status: 'PAUSADA' }]],
+      [2, [{ status: 'PAUSADA' }, { mensagem: 'corrida' }]],
+    ] as const) {
+      const rs = await Promise.all(corpos.map((c) => put({ versao, ...c })))
+      assert.deepEqual(rs.map((x) => x.statusCode).sort(), [200, 409])
+      assert.deepEqual(rs.find((x) => x.statusCode === 409)!.body, CONFLITO)
+      assert.equal((await prisma.reguaFeedbackRegra.findUnique({ where: { id: r.id } })).versao, versao + 1)
+    }
+  })
+
+  // Força a janela em que a leitura antecipada ainda vê a versão antiga: só o UPDATE condicional pode barrar.
+  test('CAS: versão que muda entre a leitura e a escrita → 409 sem gravar nem ligar o opt-in', async () => {
+    const antes = process.env.REGUA_FEEDBACK_ENABLED
+    process.env.REGUA_FEEDBACK_ENABLED = 'true'
+    try {
+      for (const corpo of [{ status: 'ATIVA' }, { status: 'PAUSADA' }]) {
+        const r = (await chamar(C.criar, req(t2, { body: nova({ campanha_id: CX }) }))).body
+        let pedido!: ReturnType<typeof chamar>
+        await prisma.$transaction(async (tx: any) => {
+          await tx.reguaFeedbackRegra.update({ where: { id: r.id }, data: { versao: { increment: 1 } } })
+          pedido = chamar(C.atualizar, req(t2, { params: { id: r.id }, body: { versao: 1, ...corpo } }))
+          let esperando = 0
+          for (let i = 0; i < 100 && !esperando; i++) {
+            await new Promise((ok) => setTimeout(ok, 20))
+            const [linha] = await prisma.$queryRaw`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`
+            esperando = linha.n
+          }
+          assert.ok(esperando, 'a escrita concorrente deveria estar esperando o lock da linha')
+        }, { timeout: 10_000 })
+        const s = await pedido
+        assert.equal(s.statusCode, 409); assert.deepEqual(s.body, CONFLITO)
+        const final = await prisma.reguaFeedbackRegra.findUnique({ where: { id: r.id } })
+        assert.equal(final.versao, 2); assert.equal(final.status, 'RASCUNHO')
+        assert.equal((await prisma.tenant.findUnique({ where: { id: 'rg3t2' } })).regua_feedback_optin, false)
+      }
+    } finally { if (antes === undefined) delete process.env.REGUA_FEEDBACK_ENABLED; else process.env.REGUA_FEEDBACK_ENABLED = antes }
+  })
+
+  test('RBAC (guards reais):VIEWER lê mas não escreve; EDITOR escreve; permissão personalizada NENHUM nem lê', async () => {
     const { requireEscritaConteudo } = await import('../middleware/requireEscritaTenant')
     const { requireAcessoModulo } = await import('../middleware/requireAcessoModulo')
     const passa = (mw: any, adminUser: any) => { const s = res(); let chamou = false; mw({ adminUser }, s, () => { chamou = true }); return { chamou, status: s.statusCode } }
