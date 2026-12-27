@@ -7,6 +7,8 @@ import { Select } from '../../components/ui/Select'
 import { CardHeader } from '../../components/ui/CardHeader'
 import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
+import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { SeletorTelaCatalogo } from '../../components/catalogo/SeletorTelaCatalogo'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { buildGravadorUrl, buildPreviewUrl, comandoTestarSeletor, type GravadorUrlResultado, type PreviewUrlResultado } from '../../utils/tour'
@@ -715,6 +717,12 @@ function TourEditor() {
   const [tentativa, setTentativa] = useState(0)
   // Último estado persistido (ou os defaults do novo), após hidratação.
   const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(null)
+  // CONS-02: carimbo da versão sobre a qual o rascunho foi montado (só muda em carga ou save bem-sucedido).
+  const [tokenEdicao, setTokenEdicao] = useState<string | null>(null)
+  const [conflito, setConflito] = useState<string | null>(null)
+  const [recarregando, setRecarregando] = useState(false)
+  const [versaoRecarregada, setVersaoRecarregada] = useState(false)
+  const tituloPaginaRef = useRef<HTMLHeadingElement>(null)
   const emAcaoRef = useRef(false) // guarda síncrona contra duplo envio
   const montadoRef = useRef(true)
   useEffect(() => {
@@ -829,11 +837,89 @@ function TourEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEdit, location.state])
 
+  // Única entrada de uma versão lida no editor: rascunho, referência de
+  // "sujo" e token mudam juntos. Devolve false, sem alterar nada, quando os
+  // passos vieram ilegíveis.
+  const aplicarTour = useCallback((t: TourGuiado, tourId: string): boolean => {
+    const formLido: FormState = {
+      titulo: t.titulo,
+      descricao: t.descricao ?? '',
+      sistema: t.sistema,
+      modo_identificacao: t.modo_identificacao,
+      tela: t.tela ?? '',
+      data_cy: t.data_cy ?? '',
+      url_contem: t.url_contem ?? '',
+      prioridade: String(t.prioridade ?? 0),
+      ativo: t.ativo && (t.permite_autonomo ?? t.ativo),
+      permite_autonomo: t.permite_autonomo ?? t.ativo,
+      permite_jornada: t.permite_jornada ?? true,
+      publico_geral: !(t.segmentacao_regras?.length),
+      gatilhos: t.gatilhos ?? [],
+      frequencia: t.frequencia ?? 'uma_vez_por_usuario',
+      frequencia_intervalo_dias: t.frequencia_intervalo_dias != null ? String(t.frequencia_intervalo_dias) : '',
+    }
+    // Preserva a ordem já retornada pela API (buscarPorId ordena por
+    // `ordem` — ver include em tours.ts) e o id de cada passo existente
+    // (usado só pra exibir/copiar; o PUT sempre substitui a lista
+    // inteira, não casa por id — ver handleSubmit).
+    //
+    // Cada passo é transformado isoladamente (try/catch por item, não um
+    // único .map() para a lista inteira) — um passo com formato
+    // inesperado (dado legado, campo em formato diferente) não pode
+    // descartar TODOS os outros só porque um deles falhou.
+    const passosRecebidos = t.passos ?? []
+    const passosTransformados = passosRecebidos
+      .map((p): PassoState | null => {
+        try {
+          return {
+            id: p.id,
+            titulo: p.titulo,
+            descricao: p.descricao ?? '',
+            seletor_tipo: p.seletor_tipo,
+            seletor: p.seletor,
+            tooltip_posicao: p.tooltip_posicao,
+            acao_ao_avancar: p.acao_ao_avancar || 'apenas_avancar',
+            modo_avanco_interacao: p.modo_avanco_interacao || 'manual',
+            seletor_confirmacao: p.seletor_confirmacao ?? '',
+            secao: p.secao ?? '',
+          }
+        } catch (erroPasso) {
+          const motivo = erroPasso instanceof Error ? erroPasso.message : String(erroPasso)
+          // eslint-disable-next-line no-console
+          console.error('[tours/Form] passo descartado por formato inesperado', { tourId, passo: p, motivo })
+          return null
+        }
+      })
+      .filter((p): p is PassoState => p !== null)
+    // Só cai no fallback de "nenhum passo preenchido ainda" quando a API
+    // de fato não devolveu nenhum passo — se ela devolveu passos mas
+    // TODOS falharam a transformação (formato inesperado em massa), isso
+    // é sinalizado como erro de carregamento em vez de simular um tour
+    // vazio (que o usuário poderia salvar por cima, apagando os
+    // originais de verdade).
+    if (passosRecebidos.length > 0 && passosTransformados.length === 0) return false
+    const caiuEmPassoVazio = passosTransformados.length === 0
+    setForm(formLido)
+    setPassos(caiuEmPassoVazio ? [{ ...PASSO_VAZIO }] : passosTransformados)
+    setPassoSelecionado(0)
+    const regrasRecebidas = t.segmentacao_regras ?? []
+    setRegrasSegmentacao(regrasRecebidas)
+    setModoSegmentacao(resolverModoSegmentacaoTour(regrasRecebidas))
+    setConfirmarImpactoJornada(false)
+    setAssinaturaSalva(assinaturaTour(formLido, caiuEmPassoVazio ? [PASSO_VAZIO] : passosTransformados, regrasRecebidas))
+    setTokenEdicao(t.atualizado_em)
+    setConflito(null)
+    setIdCarregado(tourId)
+    return true
+  }, [])
+
   // Extraída (não só um corpo de useEffect) pra poder ser chamada de novo
   // pelo botão "Tentar novamente" do ErrorState, sem duplicar a lógica.
   const carregarTour = useCallback((tourId: string, sinal: { cancelado: boolean }) => {
     setLoadingTour(true)
     setLoadError(null)
+    setTokenEdicao(null)
+    setConflito(null)
     get<TourGuiado>(`/tours/${tourId}`)
       .then(t => {
         // Guarda contra resposta desatualizada: se o id mudou (ex.: usuário
@@ -844,75 +930,9 @@ function TourEditor() {
         // visualmente os passos já preenchidos por uma resposta mais nova
         // que chegou primeiro.
         if (sinal.cancelado) return
-        const formLido: FormState = {
-          titulo: t.titulo,
-          descricao: t.descricao ?? '',
-          sistema: t.sistema,
-          modo_identificacao: t.modo_identificacao,
-          tela: t.tela ?? '',
-          data_cy: t.data_cy ?? '',
-          url_contem: t.url_contem ?? '',
-          prioridade: String(t.prioridade ?? 0),
-          ativo: t.ativo && (t.permite_autonomo ?? t.ativo),
-          permite_autonomo: t.permite_autonomo ?? t.ativo,
-          permite_jornada: t.permite_jornada ?? true,
-          publico_geral: !(t.segmentacao_regras?.length),
-          gatilhos: t.gatilhos ?? [],
-          frequencia: t.frequencia ?? 'uma_vez_por_usuario',
-          frequencia_intervalo_dias: t.frequencia_intervalo_dias != null ? String(t.frequencia_intervalo_dias) : '',
-        }
-        setForm(formLido)
-        // Preserva a ordem já retornada pela API (buscarPorId ordena por
-        // `ordem` — ver include em tours.ts) e o id de cada passo existente
-        // (usado só pra exibir/copiar; o PUT sempre substitui a lista
-        // inteira, não casa por id — ver handleSubmit).
-        //
-        // Cada passo é transformado isoladamente (try/catch por item, não um
-        // único .map() para a lista inteira) — um passo com formato
-        // inesperado (dado legado, campo em formato diferente) não pode
-        // descartar TODOS os outros só porque um deles falhou.
-        const passosRecebidos = t.passos ?? []
-        const passosTransformados = passosRecebidos
-          .map((p): PassoState | null => {
-            try {
-              return {
-                id: p.id,
-                titulo: p.titulo,
-                descricao: p.descricao ?? '',
-                seletor_tipo: p.seletor_tipo,
-                seletor: p.seletor,
-                tooltip_posicao: p.tooltip_posicao,
-                acao_ao_avancar: p.acao_ao_avancar || 'apenas_avancar',
-                modo_avanco_interacao: p.modo_avanco_interacao || 'manual',
-                seletor_confirmacao: p.seletor_confirmacao ?? '',
-                secao: p.secao ?? '',
-              }
-            } catch (erroPasso) {
-              const motivo = erroPasso instanceof Error ? erroPasso.message : String(erroPasso)
-              // eslint-disable-next-line no-console
-              console.error('[tours/Form] passo descartado por formato inesperado', { tourId, passo: p, motivo })
-              return null
-            }
-          })
-          .filter((p): p is PassoState => p !== null)
-        // Só cai no fallback de "nenhum passo preenchido ainda" quando a API
-        // de fato não devolveu nenhum passo — se ela devolveu passos mas
-        // TODOS falharam a transformação (formato inesperado em massa), isso
-        // é sinalizado como erro de carregamento em vez de simular um tour
-        // vazio (que o usuário poderia salvar por cima, apagando os
-        // originais de verdade).
-        if (passosRecebidos.length > 0 && passosTransformados.length === 0) {
+        if (!aplicarTour(t, tourId)) {
           setLoadError('Os passos deste tour vieram em um formato inesperado e não puderam ser carregados. Nenhuma alteração foi salva — contate o suporte antes de tentar editar este tour.')
-          return
         }
-        const caiuEmPassoVazio = passosTransformados.length === 0
-        setPassos(caiuEmPassoVazio ? [{ ...PASSO_VAZIO }] : passosTransformados)
-        setPassoSelecionado(0)
-        const regrasRecebidas = t.segmentacao_regras ?? []
-        setRegrasSegmentacao(regrasRecebidas)
-        setModoSegmentacao(resolverModoSegmentacaoTour(regrasRecebidas))
-        setAssinaturaSalva(assinaturaTour(formLido, caiuEmPassoVazio ? [PASSO_VAZIO] : passosTransformados, regrasRecebidas))
-        setIdCarregado(tourId)
       })
       .catch(e => {
         if (sinal.cancelado) return
@@ -925,7 +945,7 @@ function TourEditor() {
       .finally(() => {
         if (!sinal.cancelado) setLoadingTour(false)
       })
-  }, [])
+  }, [aplicarTour])
 
   useEffect(() => {
     if (!id) return
@@ -936,9 +956,49 @@ function TourEditor() {
 
   const pronto = !isEdit || idCarregado === id
   const sujo = pronto && assinaturaSalva !== null && assinaturaSalva !== assinaturaTour(form, passos, regrasSegmentacao)
-  const ocupado = submitting || atualizandoTour || salvandoNovaTela
+  const ocupado = submitting || atualizandoTour || salvandoNovaTela || recarregando
   const pedirSaida = useProtecaoSaida(sujo, ocupado)
   const irPara = (destino: string) => pedirSaida(() => navigate(destino, retornoLista))
+
+  // Conflito de versão: o rascunho (e o JSON colado) ficam; some o que daria a entender que foi salvo.
+  const registrarConflito = (mensagem: string) => {
+    setConflito(mensagem)
+    setRevisaoAberta(false)
+    setSuccess(false)
+    setTourAtualizadoOk(false)
+    setError(null)
+    setErroAtualizarTour(null)
+  }
+
+  // Descartar após conflito: o rascunho só é trocado se a leitura der certo (a falha sobe para o diálogo).
+  const recarregarVersaoAtual = async () => {
+    if (!id || emAcaoRef.current) throw new Error('Outra ação em andamento.') // o diálogo oferece tentar de novo
+    emAcaoRef.current = true
+    setRecarregando(true)
+    // Sem limite, uma leitura pendurada manteria o editor travado; o abort rejeita e o diálogo oferece tentar de novo.
+    const controller = new AbortController()
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
+    try {
+      const atual = await get<TourGuiado>(`/tours/${id}`, { signal: controller.signal })
+      if (!montadoRef.current) return // trocou de registro ou saiu: resposta obsoleta
+      if (!aplicarTour(atual, id)) throw new Error('Passos em formato inesperado.')
+      // O JSON colado faz parte do rascunho descartado: não pode sobrescrever a versão recém-lida.
+      setJsonColadoTexto('')
+      setErroColar(null)
+      setAvisoColar(null)
+      setSubstituidoOk(false)
+      setErroAtualizarTour(null)
+      setTourAtualizadoOk(false)
+      setErroTestarPassos(null)
+      setUrlPreviewGerada(null)
+      setVersaoRecarregada(true)
+      tituloPaginaRef.current?.focus() // o aviso (dono do foco) sai da tela
+    } finally {
+      window.clearTimeout(limite)
+      emAcaoRef.current = false
+      if (montadoRef.current) setRecarregando(false)
+    }
+  }
 
   // Rola até o passo (?passo=N, vindo de "Editar passo" no Funil por passo do
   // Dashboard) e destaca por alguns segundos — só depois que o tour real
@@ -1290,9 +1350,10 @@ function TourEditor() {
   // nenhum outro ponto do fluxo. O JSON sempre passa primeiro pela área de
   // transferência e pelo textarea, sob o controle da própria aba do admin.
   const atualizarTourComPassosColados = async () => {
-    if (!pronto || emAcaoRef.current) return
+    if (!pronto || conflito || emAcaoRef.current) return
     setErroAtualizarTour(null)
     setTourAtualizadoOk(false)
+    setVersaoRecarregada(false)
     const resultado = extrairPassosDoJson(jsonColadoTexto)
     if ('erro' in resultado) {
       setErroAtualizarTour(resultado.erro)
@@ -1306,14 +1367,18 @@ function TourEditor() {
     emAcaoRef.current = true
     setAtualizandoTour(true)
     try {
-      await put<TourGuiado>(`/tours/${id}`, montarPayloadTour(resultado.passos))
+      const salvo = await put<TourGuiado>(`/tours/${id}`, { ...montarPayloadTour(resultado.passos), atualizado_em: tokenEdicao ?? undefined })
+      if (!montadoRef.current) return
+      setTokenEdicao(salvo.atualizado_em)
       setAssinaturaSalva(assinaturaTour(form, resultado.passos, regrasSegmentacao))
       setPassos(resultado.passos)
       setJsonColadoTexto('')
       setTourAtualizadoOk(true)
       window.setTimeout(() => setTourAtualizadoOk(false), 4000)
     } catch (e) {
-      setErroAtualizarTour(e instanceof Error ? e.message : 'Não foi possível atualizar o tour. Tente novamente.')
+      if (!montadoRef.current) return
+      if (ehEdicaoConcorrente(e)) registrarConflito(e.message)
+      else setErroAtualizarTour(e instanceof Error ? e.message : 'Não foi possível atualizar o tour. Tente novamente.')
     } finally {
       emAcaoRef.current = false
       setAtualizandoTour(false)
@@ -1421,28 +1486,32 @@ function TourEditor() {
   }
 
   const confirmarSalvar = async () => {
-    if (!pronto || emAcaoRef.current) return
+    if (!pronto || conflito || emAcaoRef.current) return
     emAcaoRef.current = true
     setRevisaoAberta(false)
     setSubmitting(true)
     setError(null)
     setSuccess(false)
+    setVersaoRecarregada(false)
     try {
       const payload = montarPayloadTour(passos)
       const saved = isEdit
-        ? await put<TourGuiado>(`/tours/${id}`, payload)
+        ? await put<TourGuiado>(`/tours/${id}`, { ...payload, atualizado_em: tokenEdicao ?? undefined })
         : await post<TourGuiado>('/tours', payload)
 
       if (!montadoRef.current) return // saiu durante o envio: não puxa de volta
       setAssinaturaSalva(assinaturaTour(form, passos, regrasSegmentacao))
       if (isEdit) {
+        setTokenEdicao(saved.atualizado_em)
         setSuccess(true)
         setConfirmarImpactoJornada(false)
       } else {
         navigate(`/tours/${saved.id}/editar`, { state: { ...retornoLista?.state, justSaved: true } })
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Não foi possível salvar o tour guiado. Tente novamente.')
+      if (!montadoRef.current) return
+      if (ehEdicaoConcorrente(e)) registrarConflito(e.message)
+      else setError(e instanceof Error ? e.message : 'Não foi possível salvar o tour guiado. Tente novamente.')
     } finally {
       emAcaoRef.current = false
       setSubmitting(false)
@@ -1451,6 +1520,8 @@ function TourEditor() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (conflito) return
+    setSuccess(false) // o sucesso de um save anterior esconderia a revisão desta nova tentativa
     if (!form.titulo.trim()) {
       setSecaoConfiguracao('geral')
       setError('Informe o título do tour.')
@@ -1558,9 +1629,9 @@ function TourEditor() {
     <div className="relative space-y-5 pt-6 pb-8 xl:pr-3">
       {/* Page action bar */}
       <div className="mx-auto w-full max-w-[1600px] rounded-3xl border border-outline-variant bg-surface-bright px-6 py-5 shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-title-lg font-bold text-on-surface">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 ref={tituloPaginaRef} tabIndex={-1} className="text-title-lg font-bold text-on-surface">
               {isEdit ? 'Editar Tour Guiado' : 'Novo Tour Guiado'}
             </h2>
             <p className="text-body-md text-on-surface-variant mt-0.5">
@@ -1578,7 +1649,7 @@ function TourEditor() {
               Guia de Uso
             </button>
           </div>
-          <div className="flex flex-wrap gap-2 shrink-0">
+          <div className="flex flex-wrap gap-2 min-w-0 max-w-full xl:shrink-0 xl:justify-end">
             <Button
               type="button"
               onClick={() => irPara('/tours')}
@@ -1612,7 +1683,7 @@ function TourEditor() {
               <Button
                 form="tour-form"
                 type="submit"
-                disabled={ocupado}
+                disabled={ocupado || Boolean(conflito)}
                 size="md"
                 className={classeBotaoRevisao}
                 iconLeft={<span className="material-symbols-outlined text-[18px]">fact_check</span>}
@@ -1626,6 +1697,15 @@ function TourEditor() {
 
       <section className="w-full px-4 pt-0 pb-5">
          <div className="mx-auto w-full max-w-[1600px]">
+        {conflito && (
+          <AvisoEdicaoConcorrente mensagem={conflito} urlVersaoAtual={`/tours/${id}/editar`} onRecarregar={recarregarVersaoAtual} />
+        )}
+        {versaoRecarregada && !conflito && (
+          <div role="status" className="mb-5 flex items-center gap-2 rounded-xl bg-tertiary/10 p-3 text-body-md text-tertiary">
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">check_circle</span>
+            Versão atual carregada.
+          </div>
+        )}
         {!isEdit && !form.ativo && (
           <div className="mb-5 p-3 bg-[#fff8e1] border border-[#ffe082] text-[#e65100] rounded-xl text-body-md flex items-center gap-2">
             <span className="material-symbols-outlined text-[18px]">info</span>
@@ -1652,7 +1732,7 @@ function TourEditor() {
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-primary/20 pt-4">
               <Button type="button" variant="ghost" onClick={() => setRevisaoAberta(false)}>Continuar editando</Button>
-              <Button type="button" onClick={confirmarSalvar} disabled={ocupado}className={classeBotaoRevisao} iconLeft={<span className="material-symbols-outlined text-[18px]">check</span>}>
+              <Button type="button" onClick={confirmarSalvar} disabled={ocupado || Boolean(conflito)} className={classeBotaoRevisao} iconLeft={<span className="material-symbols-outlined text-[18px]">check</span>}>
                 {submitting ? 'Salvando…' : isEdit ? 'Confirmar salvamento' : 'Criar tour'}
               </Button>
             </div>
@@ -1904,7 +1984,7 @@ function TourEditor() {
                         <button
                           type="button"
                           onClick={atualizarTourComPassosColados}
-                          disabled={!jsonColadoTexto.trim() || atualizandoTour}
+                          disabled={!jsonColadoTexto.trim() || atualizandoTour || Boolean(conflito)}
                           title="Salva os passos colados direto neste tour, sem precisar clicar em Salvar lá em cima. Título, sistema, prioridade e demais configurações não mudam."
                           className="flex items-center gap-1.5 rounded-xl border border-outline-variant px-4 py-2 text-label-md font-bold text-on-surface transition-all hover:bg-surface-container-low disabled:opacity-50"
                         >
