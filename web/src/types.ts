@@ -426,6 +426,11 @@ export interface Sistema {
   dominios: string[]
   // HELP-06: opt-in da Central de Ajuda nova por sistema (só vale com o rollout global ligado).
   central_ajuda: boolean
+  // UX-AJUDA-04: botão flutuante da Central externa (null = padrão) e modo das abas. Opcionais: API anterior não devolve.
+  central_botao_posicao?: 'direita' | 'esquerda' | null
+  central_botao_inferior?: number | null
+  central_botao_lateral?: number | null
+  central_abas_com_conteudo?: boolean
   criado_em: string
   atualizado_em: string
   _count?: { telas: number; aparencias: number }

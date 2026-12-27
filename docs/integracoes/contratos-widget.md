@@ -34,6 +34,8 @@ Rotas públicas em `server/src/routes/widget.ts`:
 | POST | `/api/widget/regua/exibida` | Ack da exibição real |
 | POST | `/api/widget/regua/resposta` | Resposta complementar separada do NPS |
 
+`/aparencia` pode incluir, só na Central externa confirmada e quando diferentes do padrão, `central_botao_posicao` (`"esquerda"`), `central_botao_inferior` (16–240; padrão 88), `central_botao_lateral` (16–160; padrão 24) e `central_abas_com_conteudo` (`true`). Ausência = padrão. Não entram no cache local de aparência. Com `central_abas_com_conteudo`, o clique que abre o painel faz, em paralelo, `GET /jornadas` e a primeira página de `/ajuda/conteudos` para `DOCUMENTACAO` e `NOVIDADE` (nada no init; trocar de aba não pede de novo). Regras no [guia da Central](../produto/central-ajuda-mvp.md#ux-ajuda-04--posição-do-botão-e-abas-com-conteúdo).
+
 Flags/opt-ins e estados de indisponibilidade: [inventário](../funcionalidades/inventario.md), [Central](../produto/central-ajuda-mvp.md) e [régua REG-05a/b](../produto/regua-pos-feedback.md). Não inferir ativação pelo fato de a rota estar montada.
 
 ## Onboarding interno autenticado

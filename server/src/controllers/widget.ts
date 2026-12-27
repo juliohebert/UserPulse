@@ -14,7 +14,7 @@ import { verificarHistorico, resolverChaveRegraFeedback } from '../lib/reexibica
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
 import { enfileirarReguaPosFeedback } from '../lib/reguaFeedbackEnqueue'
 import { reguaInAppExposta } from '../lib/reguaFeedback'
-import { centralAjudaDoSistema } from '../lib/centralAjuda'
+import { centralAjudaDoSistema, configCentralPublica } from '../lib/centralAjuda'
 import { resolverAparenciaDoSistema } from '../lib/aparenciaResolucao'
 import { bloquearPorCampanhaUsuario, NAMESPACE_CONCLUSAO_EVENTO, NAMESPACE_CONFIRMACAO_LEITURA, NAMESPACE_FEEDBACK_GERAL } from '../lib/bloqueioIdempotencia'
 import {
@@ -746,11 +746,15 @@ export async function montarAparenciaPublica(
   sistema: string,
 ) {
   const { sistemaConfig, aparencia } = await resolverAparenciaDoSistema(resolucao.tenantId, sistema)
+  // UX-AJUDA-04: posição/abas só valem na Central externa confirmada (o modo interno não tem botão flutuante).
+  const interno = resolucao.interno === true
+  const configCentral = !interno && sistemaConfig && centralAjudaDoSistema(sistemaConfig) ? configCentralPublica(sistemaConfig) : {}
   return {
     cor_principal: aparencia?.cor_principal ?? null,
     logo_url: aparencia?.logo_url ?? null,
     ...(reguaInAppExposta(resolucao.reguaFeedbackOptin) ? { regua_feedback: true } : {}),
-    ...(centralAjudaDoSistema(sistemaConfig, resolucao.interno === true) ? { central_ajuda: true } : {}),
+    ...(centralAjudaDoSistema(sistemaConfig, interno) ? { central_ajuda: true } : {}),
+    ...configCentral,
   }
 }
 

@@ -391,6 +391,16 @@ test('interno: HTTP 500 em jornadas é erro (não vazio) com retry; 403 descarta
   assert.deepEqual([snap().painelAberto, snap().centralModo], [false, 'indisponivel'])
 })
 
+test('interno: 404 no catálogo (com ou sem JSON) segue descartando a Central', async () => {
+  for (const corpo of ['<html>404</html>', { erro: 'Conteúdo de ajuda indisponível.' }]) {
+    const { api, snap, responder } = await centralConfirmada()
+    await api.abrirCentralInterno(); await tick()
+    api._internal.centralSelecionarAba('DOCUMENTACAO')
+    await responder('/ajuda/conteudos', corpo, 404)
+    assert.deepEqual([snap().painelAberto, snap().centralModo], [false, 'indisponivel'])
+  }
+})
+
 test('interno: reinit com outro sistema fecha o painel e descarta a resposta do anterior', async () => {
   const { api, snap, de } = await centralConfirmada()
   await api.abrirCentralInterno()
