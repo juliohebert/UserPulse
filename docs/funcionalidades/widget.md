@@ -15,7 +15,7 @@ O runtime também oferece `abrirCentral()` e catálogo de Ajuda sob demanda. Ess
 - `web/public/widget.js` e loader são JavaScript cru, fora de TypeScript/bundler.
 - API pública usa CORS aberto. O embed externo exige `public_key`, sem fallback Quark para chave ausente/inválida; preview de jornada usa token próprio, conforme os contratos.
 - Tenant suspenso/cancelado não resolve pelo widget; status `EXPIRED` por si só não bloqueia leitura pública.
-- Host fornece `usuario_id`; widget não autentica o usuário no sistema externo.
+- Host fornece `usuario_id`; widget não autentica o usuário no sistema externo. Sem ele, a confirmação de leitura avisa e não registra ([campanhas](campanhas.md#eventos-e-avaliações)).
 - `init` lê chaves contextuais conhecidas; `contextProvider`/`updateContext` mesclam superficialmente, não recursivamente.
 - Flags de Central/régua vêm da resposta real de aparência, não do cache local de cor/logo. Modo legado permanece quando a Central externa não está habilitada. Catálogo por chave pública não admite conteúdo privado.
 

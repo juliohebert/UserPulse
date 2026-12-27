@@ -9,6 +9,7 @@ import {
   resolverModoSegmentacao,
   hidratarFormState,
   montarPayloadCampanha,
+  ajusteFrequenciaPorAcaoFinal,
   rotaEditarCampanha,
   getStatus,
   resolverModoInicio,
@@ -600,6 +601,27 @@ describe('montarPayloadCampanha — feedback + confirmação (bug corrigido)', (
     const form: FormState = { ...formInicial, feedback_habilitado: false, exige_confirmacao_leitura: false, permitir_fechar_modal: false }
     const payload = montarPayloadCampanha(form)
     assert.equal(payload.permitir_fechar_modal, true)
+  })
+})
+
+describe('ajusteFrequenciaPorAcaoFinal', () => {
+  test('confirmação e feedback preservam "até responder/confirmar"', () => {
+    assert.deepEqual(ajusteFrequenciaPorAcaoFinal('confirmacao', 'ate_responder_ou_confirmar'), {})
+    assert.deepEqual(ajusteFrequenciaPorAcaoFinal('feedback', 'ate_responder_ou_confirmar'), {})
+  })
+
+  test('apenas visualizar volta para "uma vez"', () => {
+    assert.deepEqual(ajusteFrequenciaPorAcaoFinal('visualizacao', 'ate_responder_ou_confirmar'), {
+      mostrar_uma_vez: true, politica_reexibicao: 'uma_vez_apos_visualizacao', reexibir_apos_dias: '',
+    })
+  })
+
+  test('demais políticas nunca são alteradas pela ação final', () => {
+    for (const politica of ['uma_vez_apos_visualizacao', 'reexibir_apos_dias', 'reexibir_a_cada_24h']) {
+      for (const acao of ['confirmacao', 'feedback', 'visualizacao'] as const) {
+        assert.deepEqual(ajusteFrequenciaPorAcaoFinal(acao, politica), {})
+      }
+    }
   })
 })
 

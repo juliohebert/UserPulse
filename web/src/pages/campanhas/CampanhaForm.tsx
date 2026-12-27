@@ -48,6 +48,7 @@ import {
   resolverModoSegmentacao,
   hidratarFormState,
   montarPayloadCampanha,
+  ajusteFrequenciaPorAcaoFinal,
   montarPayloadEdicao,
   validarVigenciaForm,
   reconciliarVigencia,
@@ -520,14 +521,6 @@ function DockLateral({
       ? 'confirmacao'
       : 'visualizacao'
 
-  function resetarFrequenciaAteResponder() {
-    if (form.politica_reexibicao === 'ate_responder_ou_confirmar') {
-      setCampo('mostrar_uma_vez', true)
-      setCampo('politica_reexibicao', 'uma_vez_apos_visualizacao')
-      setCampo('reexibir_apos_dias', '')
-    }
-  }
-
   function selecionarAcaoFinal(acao: AcaoFinalCampanha) {
     if (acao === 'feedback') {
       setCampo('feedback_habilitado', true)
@@ -538,7 +531,12 @@ function DockLateral({
 
     setCampo('feedback_habilitado', false)
     setCampo('observacao_obrigatoria', false)
-    resetarFrequenciaAteResponder()
+    const ajuste = ajusteFrequenciaPorAcaoFinal(acao, form.politica_reexibicao)
+    if (ajuste.politica_reexibicao !== undefined) {
+      setCampo('mostrar_uma_vez', ajuste.mostrar_uma_vez!)
+      setCampo('politica_reexibicao', ajuste.politica_reexibicao)
+      setCampo('reexibir_apos_dias', ajuste.reexibir_apos_dias!)
+    }
 
     if (acao === 'confirmacao') {
       setCampo('exige_confirmacao_leitura', true)

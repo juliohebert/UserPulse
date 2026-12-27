@@ -838,6 +838,16 @@ export function getStatus(c: Pick<Campanha, 'status' | 'data_inicio' | 'data_fim
   return 'ativa'
 }
 
+// "Até responder/confirmar" exige uma ação final: feedback e confirmação preservam a frequência escolhida;
+// só "Apenas visualizar" (sem ação) volta para "uma vez". Demais políticas nunca são alteradas aqui.
+export function ajusteFrequenciaPorAcaoFinal(
+  acao: 'feedback' | 'confirmacao' | 'visualizacao',
+  politica: string,
+): Partial<Pick<FormState, 'mostrar_uma_vez' | 'politica_reexibicao' | 'reexibir_apos_dias'>> {
+  if (acao !== 'visualizacao' || politica !== 'ate_responder_ou_confirmar') return {}
+  return { mostrar_uma_vez: true, politica_reexibicao: 'uma_vez_apos_visualizacao', reexibir_apos_dias: '' }
+}
+
 // ─── Payload: FormState -> POST/PUT ────────────────────────────────────────
 // Espalha `form` inteiro primeiro (round-trip seguro por padrão: qualquer
 // campo sem override abaixo volta exatamente como foi carregado) e só

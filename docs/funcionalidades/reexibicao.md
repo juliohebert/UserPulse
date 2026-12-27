@@ -14,7 +14,7 @@ Backend verifica histórico de visualização, feedback, confirmação e fechame
 - Para política 24h, o intervalo é ancorado em exibição/fechamento conforme o fluxo, sem polling; reavalia em init/contexto/navegação.
 - Fechamento manual não é resposta, confirmação ou evento de negócio. Supressão transitória na mesma URL evita reabertura imediata; política define elegibilidade futura.
 - Histórico pode ser escopado pela regra de destino em campanhas com regras múltiplas.
-- Confirmação de leitura identificada: lock por campanha+usuário e consulta/criação na mesma transação. Em `reexibir_apos_dias` com intervalo positivo, fora de jornada, reutiliza a confirmação mais recente enquanto a janela bloqueia; depois permite nova confirmação por ciclo. Nas demais políticas, inclusive 24h, reutiliza a confirmação existente. Reenvio não reaplica conclusão de jornada.
+- Confirmação de leitura identificada: lock por campanha+usuário e consulta/criação na mesma transação. Em `reexibir_apos_dias` com intervalo positivo, fora de jornada, reutiliza a confirmação mais recente enquanto a janela bloqueia; depois permite nova confirmação por ciclo. Nas demais políticas, inclusive 24h, reutiliza a confirmação existente. Reenvio sem contexto de jornada não conclui etapa; com contexto válido (CAMP-AUD01), reaproveitar a confirmação conclui a etapa no mesmo lock, sem nova linha e sem duplicar eventos na mesma execução. Contexto inválido responde 400 e reverte.
 - Feedback geral identificado reavalia histórico sob lock no mesmo tx da gravação. Isso serializa concorrentes sem proibir novas respostas que a política já permita; QA/always-show e contexto de jornada têm caminhos próprios. Não generalizar a proteção para todos os endpoints de tracking.
 
 ## Referências
