@@ -57,6 +57,42 @@ Provas: `server/src/lib/edicaoConcorrente.test.ts`, `web/src/utils/edicaoConcorr
 - Reprodução do problema reexecutada: status 409, com título, ativo, etapa e evento de A preservados.
 - Navegador real em 390, 820 e 1366 px, com dois admins, sem rolagem horizontal: novo save de A usa o token novo; B é bloqueado com o rascunho intacto; outra aba; cancelar; GET 500 com nova tentativa; novo save de B.
 
+## Edição concorrente do Tour (CONS-02B)
+
+Vale para `PUT /api/tours/:id`. Sem migration; mesmo token (`atualizado_em`) e helper da Jornada.
+
+**Problema reproduzido** (PG descartável, via HTTP autenticado, informado pelo mentor, antes da correção): um toggle desligou o tour e o rascunho antigo o reativou e trocou o título (200); dois saves simultâneos receberam 200 e duplicaram os passos, com ou sem passo prévio.
+
+**Contrato**
+- Token opcional, 400, 409 `EDICAO_CONCORRENTE` e carimbo monotônico como na CONS-02A. O conflito vem antes da checagem de impacto em Jornadas; o 409 de impacto continua sem `codigo`, com `dependencias`.
+- A primeira escrita da transação é o update condicional (id, tenant e carimbo), antes de apagar passos. Zero linhas: 404 se o tour sumiu, senão 409. Falha posterior desfaz tudo.
+- **Sem token** (consumidor legado): saves em sequência continuam como antes (o último vence). Só há 409 se outra escrita acontecer durante a própria requisição.
+- `DELETE` apaga o tour primeiro e os passos caem pelo cascade, na mesma ordem de locks do save. Exclusão repetida em corrida dá 404. Regras de permissão, confirmação de dependências e bloqueio por eventos não mudaram.
+
+**Editor:** envia o token da carga nos dois `PUT` (Confirmar salvamento e "Atualizar Tour existente" do gravador) e o troca só pela resposta de um save; o `POST` não leva token. No conflito, rascunho e JSON colado ficam, "Revisar e salvar", "Confirmar salvamento" e "Atualizar Tour existente" ficam bloqueados, e o aviso e a recarga (timeout de 15 s) são os da Jornada. Só a recarga bem-sucedida troca rascunho e token e limpa o JSON colado, com seus erros, avisos, sucessos e link de teste; cancelar ou falhar a leitura preserva tudo.
+
+**Listagem:** o toggle envia o token da linha exibida (decisão do mentor). No conflito, explica, relê a lista e não repete a ação; se a releitura falhar, o erro da lista oferece tentar de novo. Não renova o token de um editor já aberto: o save seguinte dele acusa conflito.
+
+**Rollout:** como na CONS-02A, a proteção só vale com todas as instâncias atualizadas.
+
+**Fora do recorte:** dependência de Jornada criada entre a checagem de impacto e a gravação; corridas no limite de tours e no slug.
+
+Prova: `server/src/controllers/toursEdicaoConcorrencia.pgitest.ts` (`CONS02_PG_URL`, banco local descartável).
+
+**Evidência** (resultado final, confirmado pelo mentor; registrado em 27/12/2026):
+- `npm` no server: 2.599 testes. Suíte completa: 3.009, repetida após a correção do segundo save e a limpeza do JSON colado.
+- PG descartável: 13 provas.
+- TypeScript e build finais de frontend e server OK. Widget inalterado.
+- Navegador com o app real, router HTTP autenticado e PostgreSQL descartável, em 390, 820 e 1366 px, sem rolagem horizontal; passou integralmente após o ajuste responsivo:
+  - saves seguidos com o token novo; conflito do outro editor, comparação e cancelamento; falha do GET e nova tentativa;
+  - JSON colado, normal e em conflito, preservado, inclusive ao cancelar e com GET falho; o descarte o limpa só após GET com sucesso;
+  - toggle desatualizado: 409, lista atualizada e nova tentativa com 200; o editor antigo recebe 409.
+- Regressão da Jornada em 390, 820 e 1366 px OK.
+
+**Corrigido durante a validação:**
+- Segundo save travado (preexistente, reproduzido em HEAD): após um 200, "Revisar e salvar" abria a revisão com o sucesso anterior ainda ativo, escondendo a confirmação. Toda nova tentativa de envio agora limpa o sucesso anterior, inclusive quando a validação falha.
+- Rolagem horizontal em 820 px (`scrollWidth` 919), causada pela barra de ações do cabeçalho do editor: o cabeçalho fica empilhado abaixo de `xl` e as ações podem quebrar linha.
+
 ## Resultados e Central
 
 `GET /api/jornadas/:id/resultados` exige JORNADAS/VISUALIZAR e escopo da sessão. Funil acumulado por usuários distintos: abriram, iniciaram, concluíram e interseção de início/conclusão; taxa = iniciaram e concluíram / iniciaram (sem denominador: `null`, UI “n/d”). “Ainda não concluíram” não significa abandono. Conclusões sem início e pacotes removidos são apresentados sem inventar histórico. Avaliação fica separada. PRs #299/#300 são otimizações sem mudança de regras, segundo o mentor (ver índice).

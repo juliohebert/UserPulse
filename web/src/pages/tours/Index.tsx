@@ -13,6 +13,7 @@ import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { memoriaListas } from '../../utils/memoriaListas'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 
 const PAGE_SIZE = 10
@@ -382,11 +383,16 @@ export function ToursIndex() {
     setAlternandoId(tour.id)
     setMensagem(null)
     try {
-      await put<TourGuiado>(`/tours/${tour.id}`, { ativo })
+      // CONS-02: o token é o da linha que o usuário viu — não publica/desativa uma versão que ele não reviu.
+      await put<TourGuiado>(`/tours/${tour.id}`, { ativo, atualizado_em: tour.atualizado_em })
       if (mesmaEntrada()) setMensagem({ tipo: 'sucesso', texto: `Exibição autônoma ${ativo ? 'ativada' : 'desativada'} para "${tour.titulo}".` })
       if (mesmaIdentidade()) recarregar()
     } catch (e) {
-      if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível alterar a exibição do tour.' })
+      if (ehEdicaoConcorrente(e)) {
+        // Sem repetir o toggle: só relê a lista (se falhar, o banner de erro oferece tentar de novo).
+        if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: `"${tour.titulo}" foi alterado depois que esta lista foi carregada; a exibição não foi mudada. Confira o estado atual na lista antes de tentar de novo.` })
+        if (mesmaIdentidade()) recarregar()
+      } else if (mesmaEntrada()) setMensagem({ tipo: 'erro', texto: e instanceof Error ? e.message : 'Não foi possível alterar a exibição do tour.' })
     } finally {
       setAlternandoId(null)
     }

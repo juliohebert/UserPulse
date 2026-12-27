@@ -12,6 +12,9 @@ import {
 import { normalizarDominio } from '../lib/dominio'
 import { gatilhoPermiteExecucao, gatilhosLegados, validarDistribuicaoTour, validarGatilhosTour, type GatilhoTour } from '../lib/tourContracts'
 import { validarBooleanosEstritos } from '../lib/validacao'
+import { ErroEdicaoConcorrente, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
+
+const MENSAGEM_EDICAO_CONCORRENTE = 'Este tour foi alterado por outra pessoa ou em outra aba depois que você o abriu. Suas alterações não foram salvas.'
 
 const MODOS_IDENTIFICACAO = ['sistema_tela', 'data_cy', 'url_contem']
 // 'area' reaproveita o mesmo mecanismo de localização de 'css' (o runtime do
@@ -466,6 +469,11 @@ export async function atualizar(req: Request, res: Response) {
     })
     if (!existente) return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
 
+    // CONS-02: antes do impacto e do conteúdo, para o rascunho antigo não receber erro de um estado que já mudou.
+    const { invalido: tokenInvalido, token } = lerTokenEdicao(req.body.atualizado_em)
+    if (tokenInvalido) return res.status(400).json({ erro: 'atualizado_em deve ser a data ISO UTC devolvida pela API.' })
+    if (tokenDivergente(token, existente.atualizado_em)) throw new ErroEdicaoConcorrente()
+
     const { titulo, descricao, sistema, modo_identificacao, tela, data_cy, url_contem, prioridade, ativo, passos, segmentacao_regras,
       permite_autonomo, permite_jornada, publico_geral, gatilhos, frequencia, frequencia_intervalo_dias } = req.body
 
@@ -555,12 +563,25 @@ export async function atualizar(req: Request, res: Response) {
     }
 
     const tour = await prisma.$transaction(async tx => {
+      // CONS-02: PRIMEIRA escrita — trava a linha e confere que ninguém salvou desde a leitura acima (o token, quando
+      // enviado, é igual a ela; sem token vale a própria leitura). Perdeu: nenhum passo é tocado.
+      const carimbo = proximoCarimbo(existente.atualizado_em)
+      const reserva = await tx.tourGuiado.updateMany({
+        where: { id, tenant_id: tenantId, atualizado_em: existente.atualizado_em },
+        data: { atualizado_em: carimbo },
+      })
+      if (reserva.count === 0) {
+        const aindaExiste = await tx.tourGuiado.findFirst({ where: { id, tenant_id: tenantId }, select: { id: true } })
+        if (!aindaExiste) return null // excluído durante a requisição
+        throw new ErroEdicaoConcorrente()
+      }
       if (listaPassos) {
         await tx.tourPasso.deleteMany({ where: { tour_id: id } })
       }
       return tx.tourGuiado.update({
         where: { id },
         data: {
+          atualizado_em: carimbo, // explícito: @updatedAt poderia repetir ou regredir o token
           ...(titulo !== undefined && { titulo: titulo.trim(), slug }),
           ...(descricao !== undefined && { descricao: descricao?.trim() || null }),
           ...(sistema !== undefined && { sistema: sistema.trim() }),
@@ -598,8 +619,12 @@ export async function atualizar(req: Request, res: Response) {
       })
     })
 
+    if (!tour) return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
     res.json(tour)
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) {
+      return res.status(409).json({ codigo: err.codigo, erro: MENSAGEM_EDICAO_CONCORRENTE })
+    }
     console.error(err)
     res.status(500).json({ erro: 'Erro ao atualizar tour guiado.' })
   }
@@ -618,9 +643,8 @@ export async function remover(req: Request, res: Response) {
     // eventos primeiro em vez de deixar o banco decidir via FK: assim o 409
     // não depende de nenhum P2003 alcançar o catch (guarda ainda abaixo, só
     // por segurança contra corrida com um evento criado entre esta contagem e
-    // o delete). Passos são apagados explicitamente antes do tour — mesmo já
-    // caindo em cascade pela migration, isso deixa a remoção de dependências
-    // própria do tour explícita, sem depender só do comportamento do banco.
+    // o delete). Passos caem pelo cascade da FK: o tour é apagado primeiro, na
+    // mesma ordem de locks do save (tour → passos), para não haver deadlock.
     // Etapas de jornada que referenciam este tour ficam com tour_id=null
     // (SetNull, decisão já tomada no schema) — não bloqueiam a remoção.
     const totalEventos = await prisma.eventoTour.count({ where: { tour_id: id } })
@@ -632,12 +656,12 @@ export async function remover(req: Request, res: Response) {
       return res.status(409).json({ erro: 'Não é possível remover porque já existem eventos vinculados. Inative este item.' })
     }
 
-    await prisma.$transaction([
-      prisma.tourPasso.deleteMany({ where: { tour_id: id } }),
-      prisma.tourGuiado.delete({ where: { id } }),
-    ])
+    await prisma.tourGuiado.delete({ where: { id, tenant_id: req.adminUser!.tenant_id } })
     res.status(204).send()
   } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+      return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
+    }
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
       return res.status(409).json({ erro: 'Não é possível remover porque já existem eventos vinculados. Inative este item.' })
     }
