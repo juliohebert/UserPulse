@@ -1,4 +1,4 @@
-import type { StatusConteudoAjuda } from '../types'
+import type { Sistema, StatusConteudoAjuda } from '../types'
 import { motivoRecusa } from './erroApi'
 
 // Regras de edição e arquivamento da Central de Ajuda. Módulo puro (testável com node:test).
@@ -93,6 +93,16 @@ const RECUSA: Record<number, string> = {
 }
 
 // `null` = resultado incerto (rede, 5xx ou status inesperado).
+export type RetornoOptIn = Pick<Sistema, 'id' | 'central_ajuda'> & { atualizado_em?: string }
+
+// CONS-02E — guarda o retorno do próprio opt-in com o carimbo novo. API antiga (rollout) não devolve carimbo:
+// mantém o anterior, e a próxima ação sobre ele é recusada pelo servidor em vez de sobrescrever.
+export function aplicarOptIn(sistemas: Sistema[], retorno: RetornoOptIn): Sistema[] {
+  return sistemas.map(s => (s.id === retorno.id
+    ? { ...s, central_ajuda: retorno.central_ajuda, atualizado_em: retorno.atualizado_em ?? s.atualizado_em }
+    : s))
+}
+
 export function recusaAjuda(erro: unknown): string | null {
   return motivoRecusa(erro, RECUSA)
 }

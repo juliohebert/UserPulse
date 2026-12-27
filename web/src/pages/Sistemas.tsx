@@ -6,11 +6,13 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { ToggleSwitch } from '../components/ui/ToggleSwitch'
 import { Button } from '../components/ui/Button'
 import { Tooltip } from '../components/ui/Tooltip'
+import { AvisoEdicaoConcorrente } from '../components/ui/AvisoEdicaoConcorrente'
 import { useAuth } from '../hooks/useAuth'
 import { podeGerenciarModulo } from '../utils/permissions'
+import { ehEdicaoConcorrente } from '../utils/edicaoConcorrente'
 import {
-  CONFERENCIA_FALHOU, ERRO_INCERTO, REGISTRO_MUDOU, conferirStatus, criacaoPodeExistir, mensagemLeitura,
-  mesmoConteudo, prepararStatus, recusaSistema, textoImpacto, type PayloadSistema, type Resultado,
+  CONFERENCIA_FALHOU, ERRO_INCERTO, SISTEMA_MUDOU, conferirEdicao, conferirStatus, criacaoPodeExistir, mensagemLeitura,
+  mesmaVersao, prepararStatus, recusaSistema, textoImpacto, type PayloadSistema, type Resultado,
 } from '../utils/sistemas'
 
 const EMPTY_FORM = {
@@ -57,14 +59,15 @@ function sugerirSlug(valor: string): string {
 
 const FOCAVEL = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)'
 
-// Mantém o Tab dentro do modal.
-function prenderFoco(e: KeyboardEvent<HTMLElement>) {
+// Mantém o Tab dentro do modal (`area`: diálogo aninhado, quando houver).
+function prenderFoco(e: KeyboardEvent<HTMLElement>, area: HTMLElement = e.currentTarget) {
   if (e.key !== 'Tab') return
-  const itens = e.currentTarget.querySelectorAll<HTMLElement>(FOCAVEL)
+  const itens = area.querySelectorAll<HTMLElement>(FOCAVEL)
   const primeiro = itens[0]
   const ultimo = itens[itens.length - 1]
   if (!primeiro) { e.preventDefault(); return }
-  if (e.shiftKey && (document.activeElement === primeiro || document.activeElement === e.currentTarget)) {
+  if (!area.contains(document.activeElement)) { e.preventDefault(); primeiro.focus(); return }
+  if (e.shiftKey && (document.activeElement === primeiro || document.activeElement === area)) {
     e.preventDefault()
     ultimo.focus()
   } else if (!e.shiftKey && document.activeElement === ultimo) {
@@ -98,8 +101,8 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
   const [formError, setFormError] = useState<string | null>(null)
   // Envio sem resultado confirmado: só libera novo envio depois de conferir.
   const [incerto, setIncerto] = useState(false)
-  // O registro em edição mudou no servidor: só salva depois de fechar e reabrir.
-  const [desatualizado, setDesatualizado] = useState(false)
+  // O registro em edição mudou no servidor: só salva depois de descartar e recarregar (ou reabrir).
+  const [conflito, setConflito] = useState<string | null>(null)
   const [dialogo, setDialogo] = useState<Dialogo | null>(null)
   const [ocupado, setOcupado] = useState(false)
 
@@ -124,13 +127,13 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
   }
 
   // Só leitura. Devolve null se falhou, foi superada ou a tela saiu.
-  const load = async (): Promise<Sistema[] | null> => {
+  const load = async (signal?: AbortSignal): Promise<Sistema[] | null> => {
     const leitura = ++leituraRef.current
     const vigente = () => montadoRef.current && leituraRef.current === leitura
     setLoading(true)
     setErroLista(null)
     try {
-      const lista = await get<Sistema[]>('/sistemas')
+      const lista = await get<Sistema[]>('/sistemas', { signal })
       if (!vigente()) return null
       setSistemas(lista)
       return lista
@@ -170,9 +173,8 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
   // incerto dispara uma releitura antes de liberar a lista.
   const semLeitura = loading || erroLista !== null
 
-  const abrirForm = (sistema: Sistema | null) => {
-    if (travaRef.current || semLeitura) return
-    origemRef.current = document.activeElement as HTMLElement | null
+  // `sistema` é a versão vista: seu `atualizado_em` é o token do envio.
+  const preencherForm = (sistema: Sistema | null) => {
     setEditando(sistema)
     setForm(sistema ? {
       nome: sistema.nome,
@@ -186,7 +188,13 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
     } : EMPTY_FORM)
     setFormError(null)
     setIncerto(false)
-    setDesatualizado(false)
+    setConflito(null)
+  }
+
+  const abrirForm = (sistema: Sistema | null) => {
+    if (travaRef.current || semLeitura) return
+    origemRef.current = document.activeElement as HTMLElement | null
+    preencherForm(sistema)
     setAviso(null)
     setShowForm(true)
   }
@@ -196,13 +204,30 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
     setEditando(null)
     setFormError(null)
     setIncerto(false)
-    setDesatualizado(false)
+    setConflito(null)
   }
 
   const fecharForm = () => {
     if (travaRef.current || dialogo) return
     limparForm()
-    if (incerto) void load()
+    if (incerto || conflito) void load()
+  }
+
+  // Descarte confirmado no aviso: só troca o rascunho se a leitura der certo (a falha sobe para o diálogo).
+  const recarregarVersaoAtual = async () => {
+    if (!editando || !travar()) throw new Error('Ação indisponível.')
+    const controller = new AbortController()
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
+    try {
+      const lista = await load(controller.signal)
+      if (!montadoRef.current) return
+      const atual = lista?.find(s => s.id === editando.id)
+      if (!atual) throw new Error('Versão atual indisponível.')
+      preencherForm(atual)
+    } finally {
+      window.clearTimeout(limite)
+      destravar()
+    }
   }
 
   const enviar = async () => {
@@ -217,16 +242,15 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
     enviadoRef.current = payload
     try {
       if (editando) {
-        // Reduz, sem eliminar, a chance de sobrescrever alteração feita depois de abrir o editor.
+        // Releitura evita um envio já sabidamente obsoleto; quem garante é o token conferido no servidor.
         const lista = await load()
         if (!montadoRef.current) return
         if (!lista) { setFormError('Não foi possível reler o sistema. Nada foi enviado; tente salvar novamente.'); return }
-        if (!mesmoConteudo(lista.find(s => s.id === editando.id), editando)) {
-          setDesatualizado(true)
-          setFormError(REGISTRO_MUDOU)
+        if (!mesmaVersao(lista.find(s => s.id === editando.id), editando)) {
+          setConflito(SISTEMA_MUDOU)
           return
         }
-        await put(`/sistemas/${editando.id}`, payload)
+        await put(`/sistemas/${editando.id}`, { ...payload, atualizado_em: editando.atualizado_em })
       } else {
         await post('/sistemas', payload)
       }
@@ -236,6 +260,7 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
       void load()
     } catch (e) {
       if (!montadoRef.current) return
+      if (editando && ehEdicaoConcorrente(e)) { setConflito(e.message); return }
       const recusa = recusaSistema(e)
       setIncerto(!recusa)
       setFormError(recusa ?? ERRO_INCERTO)
@@ -247,7 +272,7 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
   const salvar = (e: FormEvent) => {
     e.preventDefault()
     // Na edição, uma releitura falha não impede tentar de novo: o envio relê antes do PUT.
-    if (dialogo || incerto || desatualizado || travaRef.current || loading || (!editando && erroLista)) return
+    if (dialogo || incerto || conflito || travaRef.current || loading || (!editando && erroLista)) return
     if (editando && form.ativo !== editando.ativo) {
       setDialogo({ origem: 'form', nome: editando.nome, ativar: form.ativo })
       return
@@ -263,18 +288,18 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
       if (!montadoRef.current) return
       if (!lista) { setFormError(CONFERENCIA_FALHOU); return }
       if (editando) {
-        const atual = lista.find(s => s.id === editando.id)
-        if (mesmoConteudo(atual, enviado)) {
+        const resultado = conferirEdicao(lista.find(s => s.id === editando.id), enviado, editando)
+        if (resultado === 'aplicado') {
           limparForm()
           setAviso({ tipo: 'sucesso', texto: 'Resultado conferido: as alterações estão salvas.' })
-        } else if (mesmoConteudo(atual, editando)) {
+        } else if (resultado === 'intacto') {
           setIncerto(false)
           setFormError('O registro continua como antes do envio. Revise o rascunho e, se quiser, salve novamente.')
         } else {
           // Rascunho preservado, sem trocar a base em silêncio.
           setIncerto(false)
-          setDesatualizado(true)
-          setFormError(REGISTRO_MUDOU)
+          setFormError(null)
+          setConflito(SISTEMA_MUDOU)
         }
       } else if (criacaoPodeExistir(lista, enviado)) {
         setFormError('Há um sistema com este slug ou identificador, mas não é possível confirmar que é o deste envio. Para evitar duplicata, feche e confira na lista.')
@@ -310,14 +335,22 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
         setAviso({ tipo: 'aviso', texto: preparo.motivo })
         return
       }
-      if (alvo.ativo) await del(`/sistemas/${alvo.id}`)
-      else await put(`/sistemas/${alvo.id}`, preparo.payload)
+      // Token do registro confirmado no diálogo.
+      if (alvo.ativo) await del(`/sistemas/${alvo.id}?atualizado_em=${encodeURIComponent(alvo.atualizado_em)}`)
+      else await put(`/sistemas/${alvo.id}`, { ...preparo.payload, atualizado_em: alvo.atualizado_em })
       if (!montadoRef.current) return
       setDialogo(null)
       setAviso({ tipo: 'sucesso', texto: alvo.ativo ? 'Sistema desativado.' : 'Sistema ativado.' })
       void load()
     } catch (e) {
       if (!montadoRef.current) return
+      if (ehEdicaoConcorrente(e)) {
+        // O alvo ficou velho: fecha, mostra, relê e exige nova confirmação.
+        setDialogo(null)
+        setAviso({ tipo: 'aviso', texto: e.message })
+        void load()
+        return
+      }
       const recusa = recusaSistema(e)
       falhar(recusa ?? ERRO_INCERTO, !recusa)
     } finally {
@@ -483,7 +516,13 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
             role="dialog"
             aria-modal="true"
             aria-labelledby="sistema-form-titulo"
-            onKeyDown={e => { if (e.key === 'Escape') fecharForm(); else prenderFoco(e) }}
+            onKeyDown={e => {
+              // Com o diálogo de descarte aberto, Escape é dele e o Tab fica nele.
+              const aninhado = e.currentTarget.querySelector<HTMLElement>('[role="alertdialog"]')
+              if (aninhado) prenderFoco(e, aninhado)
+              else if (e.key === 'Escape') fecharForm()
+              else prenderFoco(e)
+            }}
             className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-surface shadow-xl"
           >
             <div className="flex items-center justify-between border-b border-outline-variant/30 px-6 py-5">
@@ -496,6 +535,9 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
             </div>
 
             <form onSubmit={salvar} className="space-y-5 px-6 py-5">
+              {conflito && (
+                <AvisoEdicaoConcorrente mensagem={conflito} orientacao="Copie o que precisar ou descarte e recarregue." onRecarregar={recarregarVersaoAtual} />
+              )}
               {formError && (
                 <div role="alert" className="flex items-center gap-2 p-3 rounded-xl text-body-md bg-error-container text-on-error-container">
                   <span className="material-symbols-outlined text-[18px] shrink-0">error</span>
@@ -551,11 +593,11 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
               </fieldset>
 
               <fieldset disabled={formBloqueado} className="flex min-w-0 flex-wrap justify-end gap-2 pt-2">
-                <Button type="button" onClick={fecharForm} variant="ghost">{incerto || desatualizado ? 'Fechar' : 'Cancelar'}</Button>
+                <Button type="button" onClick={fecharForm} variant="ghost">{incerto || conflito ? 'Fechar' : 'Cancelar'}</Button>
                 {incerto ? (
                   <Button type="button" onClick={() => void conferirForm()} variant="gradient">{ocupado ? 'Conferindo...' : 'Conferir resultado'}</Button>
                 ) : (
-                  <Button type="submit" disabled={desatualizado} variant="gradient">{ocupado ? 'Salvando...' : editando ? 'Salvar' : 'Criar'}</Button>
+                  <Button type="submit" disabled={conflito !== null} variant="gradient">{ocupado ? 'Salvando...' : editando ? 'Salvar' : 'Criar'}</Button>
                 )}
               </fieldset>
             </form>

@@ -4,8 +4,11 @@ import prisma from '../lib/prisma'
 import { motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { normalizarDominio } from '../lib/dominio'
 import { validarBooleanosEstritos } from '../lib/validacao'
+import { ErroEdicaoConcorrente, lerTokenEdicao, tokenDivergente } from '../lib/edicaoConcorrente'
+import { comLockSistemas, gravarSistema, rebaixarOutrosPadroes, responderConflitoSistema } from '../lib/sistemaEscrita'
 
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const INCLUIR_CONTAGENS = { _count: { select: { telas: true, aparencias: true } } }
 
 function normalizarTexto(valor: unknown): string | null {
   return typeof valor === 'string' && valor.trim() ? valor.trim() : null
@@ -87,13 +90,13 @@ export async function criar(req: Request, res: Response) {
       return
     }
 
-    const totalSistemas = await prisma.sistema.count({ where: { tenant_id: req.adminUser!.tenant_id } })
-    const padrao = totalSistemas === 0 || padraoSolicitado
-
-    const [criado] = await prisma.$transaction([
-      prisma.sistema.create({
+    const tenantId = req.adminUser!.tenant_id
+    const criado = await comLockSistemas(tenantId, async tx => {
+      // Contagem sob o lock: duas "primeiras criações" simultâneas não viram dois padrões.
+      const padrao = (await tx.sistema.count({ where: { tenant_id: tenantId } })) === 0 || padraoSolicitado
+      const novo = await tx.sistema.create({
         data: {
-          tenant_id: req.adminUser!.tenant_id,
+          tenant_id: tenantId,
           nome,
           slug,
           identificador,
@@ -103,10 +106,11 @@ export async function criar(req: Request, res: Response) {
           padrao,
           dominios,
         },
-        include: { _count: { select: { telas: true, aparencias: true } } },
-      }),
-      ...(padrao ? [prisma.sistema.updateMany({ where: { tenant_id: req.adminUser!.tenant_id, slug: { not: slug } }, data: { padrao: false } })] : []),
-    ])
+        include: INCLUIR_CONTAGENS,
+      })
+      if (padrao) await rebaixarOutrosPadroes(tx, tenantId, novo.id)
+      return novo
+    })
     res.status(201).json(criado)
   } catch (err) {
     console.error(err)
@@ -122,58 +126,54 @@ export async function atualizar(req: Request, res: Response) {
     if (bloqueioEscrita) { res.status(403).json({ erro: bloqueioEscrita }); return }
 
     const id = req.params.id as string
-    const existente = await prisma.sistema.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id } })
-    if (!existente) { res.status(404).json({ erro: 'Sistema não encontrado.' }); return }
+    const tenantId = req.adminUser!.tenant_id
+    // A resposta só sai depois do commit: dentro do lock apenas se decide o que responder.
+    const r = await comLockSistemas(tenantId, async tx => {
+      const existente = await tx.sistema.findFirst({ where: { id, tenant_id: tenantId } })
+      if (!existente) return { status: 404, corpo: { erro: 'Sistema não encontrado.' } }
 
-    const nome = normalizarTexto((req.body as { nome?: unknown }).nome)
-    const slugBruto = normalizarTexto((req.body as { slug?: unknown }).slug)
-    const identificador = normalizarTexto((req.body as { identificador?: unknown }).identificador)
-    const descricao = normalizarTexto((req.body as { descricao?: unknown }).descricao)
-    const urlBase = normalizarTexto((req.body as { url_base?: unknown }).url_base)
-    const ativo = (req.body as { ativo?: unknown }).ativo
-    const padrao = (req.body as { padrao?: unknown }).padrao === true
-    const dominios = normalizarDominios((req.body as { dominios?: unknown }).dominios)
-    const erroBooleanos = validarBooleanosEstritos(req.body, ['ativo', 'padrao'])
-    if (erroBooleanos) return res.status(400).json({ erro: erroBooleanos })
+      const { invalido, token } = lerTokenEdicao(req.body?.atualizado_em)
+      if (invalido) return { status: 400, corpo: { erro: 'atualizado_em inválido.' } }
+      // Antes das regras de negócio: quem tem versão velha precisa saber disso, não de um 400/409 derivado.
+      if (tokenDivergente(token, existente.atualizado_em)) throw new ErroEdicaoConcorrente()
 
-    if (!nome || !slugBruto || !identificador) {
-      res.status(400).json({ erro: 'nome, slug e identificador são obrigatórios.' })
-      return
-    }
+      const nome = normalizarTexto((req.body as { nome?: unknown }).nome)
+      const slugBruto = normalizarTexto((req.body as { slug?: unknown }).slug)
+      const identificador = normalizarTexto((req.body as { identificador?: unknown }).identificador)
+      const descricao = normalizarTexto((req.body as { descricao?: unknown }).descricao)
+      const urlBase = normalizarTexto((req.body as { url_base?: unknown }).url_base)
+      const ativo = (req.body as { ativo?: unknown }).ativo
+      const padrao = (req.body as { padrao?: unknown }).padrao === true
+      const dominios = normalizarDominios((req.body as { dominios?: unknown }).dominios)
+      const erroBooleanos = validarBooleanosEstritos(req.body, ['ativo', 'padrao'])
+      if (erroBooleanos) return { status: 400, corpo: { erro: erroBooleanos } }
 
-    const slug = normalizarSlug(slugBruto)
-    if (!SLUG_REGEX.test(slug)) {
-      res.status(400).json({ erro: 'Slug inválido. Use letras minúsculas, números e hífens.' })
-      return
-    }
+      if (!nome || !slugBruto || !identificador) {
+        return { status: 400, corpo: { erro: 'nome, slug e identificador são obrigatórios.' } }
+      }
 
-    if (existente.padrao && (!padrao || ativo === false)) {
-      res.status(400).json({ erro: 'Sistema padrão não pode ser removido ou desmarcado. Defina outro sistema como padrão antes.' })
-      return
-    }
+      const slug = normalizarSlug(slugBruto)
+      if (!SLUG_REGEX.test(slug)) {
+        return { status: 400, corpo: { erro: 'Slug inválido. Use letras minúsculas, números e hífens.' } }
+      }
 
-    const atualizarSistema = prisma.sistema.update({
-      where: { id },
-      data: { nome, slug, identificador, descricao, url_base: urlBase, ativo: ativo !== undefined ? ativo === true : existente.ativo, padrao, dominios },
-      include: { _count: { select: { telas: true, aparencias: true } } },
+      if (existente.padrao && (!padrao || ativo === false)) {
+        return { status: 400, corpo: { erro: 'Sistema padrão não pode ser removido ou desmarcado. Defina outro sistema como padrão antes.' } }
+      }
+
+      await gravarSistema(tx, existente, { nome, slug, identificador, descricao, url_base: urlBase, ativo: ativo !== undefined ? ativo === true : existente.ativo, padrao, dominios })
+      if (identificador !== existente.identificador) {
+        const filhas = { where: { tenant_id: tenantId, sistema_id: id }, data: { sistema: identificador } }
+        await tx.telaCatalogo.updateMany(filhas)
+        await tx.aparenciaWidget.updateMany(filhas)
+      }
+      if (padrao) await rebaixarOutrosPadroes(tx, tenantId, id)
+
+      return { status: 200, corpo: await tx.sistema.findFirst({ where: { id, tenant_id: tenantId }, include: INCLUIR_CONTAGENS }) }
     })
-
-    const operacoes = [
-      atualizarSistema,
-      prisma.telaCatalogo.updateMany({
-        where: { tenant_id: req.adminUser!.tenant_id, sistema_id: id },
-        data: { sistema: identificador },
-      }),
-      prisma.aparenciaWidget.updateMany({
-        where: { tenant_id: req.adminUser!.tenant_id, sistema_id: id },
-        data: { sistema: identificador },
-      }),
-      ...(padrao ? [prisma.sistema.updateMany({ where: { tenant_id: req.adminUser!.tenant_id, id: { not: id } }, data: { padrao: false } })] : []),
-    ]
-
-    const [atualizado] = await prisma.$transaction(operacoes)
-    res.json(atualizado)
+    res.status(r.status).json(r.corpo)
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) return responderConflitoSistema(res)
     console.error(err)
     const erro = erroUnicidade(err)
     if (erro) { res.status(409).json({ erro }); return }
@@ -187,22 +187,27 @@ export async function remover(req: Request, res: Response) {
     if (bloqueioEscrita) { res.status(403).json({ erro: bloqueioEscrita }); return }
 
     const id = req.params.id as string
-    const existente = await prisma.sistema.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id } })
-    if (!existente) { res.status(404).json({ erro: 'Sistema não encontrado.' }); return }
-    if (existente.padrao) {
-      res.status(400).json({ erro: 'Sistema padrão não pode ser removido. Defina outro sistema como padrão antes.' })
-      return
-    }
+    const tenantId = req.adminUser!.tenant_id
+    const recusa = await comLockSistemas(tenantId, async tx => {
+      const existente = await tx.sistema.findFirst({ where: { id, tenant_id: tenantId } })
+      if (!existente) return { status: 404, erro: 'Sistema não encontrado.' }
+      const { invalido, token } = lerTokenEdicao(req.query?.atualizado_em)
+      if (invalido) return { status: 400, erro: 'atualizado_em inválido.' }
+      if (tokenDivergente(token, existente.atualizado_em)) throw new ErroEdicaoConcorrente()
+      if (existente.padrao) return { status: 400, erro: 'Sistema padrão não pode ser removido. Defina outro sistema como padrão antes.' }
 
-    await prisma.$transaction(async tx => {
-      await tx.sistema.update({ where: { id }, data: { ativo: false, padrao: false } })
-      const aindaTemPadrao = await tx.sistema.count({ where: { tenant_id: req.adminUser!.tenant_id, padrao: true } })
-      if (aindaTemPadrao > 0) return
-      const proximo = await tx.sistema.findFirst({ where: { tenant_id: req.adminUser!.tenant_id, ativo: true }, orderBy: [{ nome: 'asc' }, { criado_em: 'asc' }] })
-      if (proximo) await tx.sistema.update({ where: { id: proximo.id }, data: { padrao: true } })
+      // Já inativo: nada muda, o carimbo fica como está.
+      if (existente.ativo) await gravarSistema(tx, existente, { ativo: false, padrao: false })
+      const aindaTemPadrao = await tx.sistema.count({ where: { tenant_id: tenantId, padrao: true } })
+      if (aindaTemPadrao > 0) return null
+      const proximo = await tx.sistema.findFirst({ where: { tenant_id: tenantId, ativo: true }, orderBy: [{ nome: 'asc' }, { criado_em: 'asc' }] })
+      if (proximo) await gravarSistema(tx, proximo, { padrao: true })
+      return null
     })
+    if (recusa) { res.status(recusa.status).json({ erro: recusa.erro }); return }
     res.status(204).send()
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) return responderConflitoSistema(res)
     console.error(err)
     res.status(500).json({ erro: 'Erro ao remover sistema.' })
   }

@@ -8,12 +8,14 @@ interface AvisoEdicaoConcorrenteProps {
   // Rota do mesmo editor: a nova aba lê a versão salva sem tocar no rascunho desta.
   // Ausente quando não há rota por item: a comparação é pela lista da própria tela.
   urlVersaoAtual?: string
+  // Substitui a orientação de comparação quando a tela não tem link nem lista visível.
+  orientacao?: string
   // Relê e substitui o rascunho. Se rejeitar, o rascunho fica como está e o diálogo permite tentar de novo.
   onRecarregar: () => Promise<void>
 }
 
 // Conflito de edição (CONS-02): não há sobrescrever nem merge.
-export function AvisoEdicaoConcorrente({ mensagem, urlVersaoAtual, onRecarregar }: AvisoEdicaoConcorrenteProps) {
+export function AvisoEdicaoConcorrente({ mensagem, urlVersaoAtual, orientacao, onRecarregar }: AvisoEdicaoConcorrenteProps) {
   const [confirmando, setConfirmando] = useState(false)
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -44,9 +46,9 @@ export function AvisoEdicaoConcorrente({ mensagem, urlVersaoAtual, onRecarregar 
     <>
     <div ref={avisoRef} tabIndex={-1} role="alert" className="mb-5 rounded-2xl bg-error-container p-4 text-on-error-container">
       <p className="flex items-start gap-2 text-body-md font-bold"><span aria-hidden="true" className="material-symbols-outlined text-[18px]">sync_problem</span>{mensagem}</p>
-      <p className="mt-1 text-body-md">Seu rascunho continua na tela, mas não pode ser salvo sobre a versão nova. {urlVersaoAtual
+      <p className="mt-1 text-body-md">Seu rascunho continua na tela, mas não pode ser salvo sobre a versão nova. {orientacao ?? (urlVersaoAtual
         ? 'Compare em outra aba ou descarte e recarregue.'
-        : 'Compare com a lista abaixo (ajuste o filtro se necessário) ou descarte e recarregue.'}</p>
+        : 'Compare com a lista abaixo (ajuste o filtro se necessário) ou descarte e recarregue.')}</p>
       <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         {urlVersaoAtual && (
           <Link to={urlVersaoAtual} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center justify-center rounded-full border-2 border-[#0a1317] bg-surface px-5 py-2.5 text-label-md font-bold text-[#0a1317]">

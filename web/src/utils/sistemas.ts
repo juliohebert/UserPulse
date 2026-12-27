@@ -58,6 +58,9 @@ export function prepararStatus(
   if (atual.padrao !== alvo.padrao) {
     return { motivo: 'A definição de sistema padrão mudou. Nada foi enviado; confira a lista.' }
   }
+  if (atual.atualizado_em !== alvo.atualizado_em) {
+    return { motivo: 'O sistema foi alterado depois da confirmação. Nada foi enviado; confira a lista e confirme novamente.' }
+  }
   const { nome, slug, identificador, descricao, url_base, padrao, dominios } = atual
   return { payload: { nome, slug, identificador, descricao, url_base, padrao, dominios: dominios ?? [], ativo: !alvo.ativo } }
 }
@@ -88,6 +91,19 @@ function assinatura(s: PayloadSistema): string {
 export function mesmoConteudo(atual: Sistema | undefined, referencia: PayloadSistema): boolean {
   return !!atual && assinatura(atual) === assinatura(referencia)
 }
+
+// CONS-02E — `base` é o registro visto ao abrir o editor; o token enviado é sempre o dele, nunca o de uma releitura.
+export function mesmaVersao(atual: Sistema | undefined, base: Sistema): boolean {
+  return mesmoConteudo(atual, base) && atual!.atualizado_em === base.atualizado_em
+}
+
+// Conferência de edição incerta. Conteúdo igual ao anterior com outra versão NÃO libera novo envio.
+export function conferirEdicao(atual: Sistema | undefined, enviado: PayloadSistema, base: Sistema): 'aplicado' | 'intacto' | 'mudou' {
+  if (mesmoConteudo(atual, enviado)) return 'aplicado'
+  return mesmaVersao(atual, base) ? 'intacto' : 'mudou'
+}
+
+export const SISTEMA_MUDOU = 'Este sistema foi alterado ou não foi encontrado desde a abertura do editor. Nada foi enviado agora.'
 
 // Criação incerta não tem id: coincidir slug ou identificador não prova que o registro é o enviado.
 export function criacaoPodeExistir(lista: Sistema[], enviado: PayloadSistema): boolean {

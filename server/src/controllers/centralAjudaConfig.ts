@@ -1,7 +1,8 @@
 import { Request, Response } from 'express'
-import prisma from '../lib/prisma'
 import { motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { centralAjudaHabilitada, validarOptInCentral } from '../lib/centralAjuda'
+import { ErroEdicaoConcorrente, lerTokenEdicao, tokenDivergente } from '../lib/edicaoConcorrente'
+import { comLockSistemas, responderConflitoSistema, gravarSistema } from '../lib/sistemaEscrita'
 
 /**
  * HELP-06 — configuração admin da Central. `status` só informa se o rollout GLOBAL está ligado (booleano, sem expor
@@ -18,16 +19,30 @@ export async function definirOptIn(req: Request, res: Response) {
     const bloqueio = motivoBloqueioEscrita(req.adminUser!.tenant)
     if (bloqueio) return res.status(403).json({ erro: bloqueio })
 
-    const sistema = await prisma.sistema.findFirst({ where: { id: String(req.params.id), tenant_id: tenantId }, select: { id: true, ativo: true } })
-    if (!sistema) return res.status(404).json({ erro: 'Sistema não encontrado.' })
-    const r = validarOptInCentral(req.body, sistema.ativo)
-    if ('erro' in r) return res.status(400).json({ erro: r.erro })
+    const id = String(req.params.id)
+    const select = { id: true, tenant_id: true, ativo: true, central_ajuda: true, atualizado_em: true } as const
+    // Mesmo lock e carimbo das escritas de Sistema: opt-in e edição não se sobrescrevem.
+    const resposta = await comLockSistemas(tenantId, async tx => {
+      const sistema = await tx.sistema.findFirst({ where: { id, tenant_id: tenantId }, select })
+      if (!sistema) return { status: 404, corpo: { erro: 'Sistema não encontrado.' } }
+      const { invalido, token } = lerTokenEdicao(req.body?.atualizado_em)
+      if (invalido) return { status: 400, corpo: { erro: 'atualizado_em inválido.' } }
+      if (tokenDivergente(token, sistema.atualizado_em)) throw new ErroEdicaoConcorrente()
+      const r = validarOptInCentral(req.body, sistema.ativo)
+      if ('erro' in r) return { status: 400, corpo: { erro: r.erro } }
 
-    // Ligar exige ativo:true NA condição do UPDATE (o sistema pode ter sido desativado depois da leitura).
-    const { count } = await prisma.sistema.updateMany({ where: { id: sistema.id, tenant_id: tenantId, ...(r.valor ? { ativo: true } : {}) }, data: { central_ajuda: r.valor } })
-    if (!count) return res.status(409).json({ erro: 'O sistema mudou (removido ou inativo); recarregue e tente novamente.' })
-    res.json({ id: sistema.id, central_ajuda: r.valor })
+      // Mesmo valor: nada muda e o carimbo fica como está (não gera conflito falso em quem está editando).
+      let atual = sistema
+      if (r.valor !== sistema.central_ajuda) {
+        // Ligar exige ativo:true também na condição do UPDATE.
+        await gravarSistema(tx, sistema, { central_ajuda: r.valor }, r.valor ? { ativo: true } : {})
+        atual = (await tx.sistema.findFirst({ where: { id, tenant_id: tenantId }, select }))!
+      }
+      return { status: 200, corpo: { id: atual.id, central_ajuda: atual.central_ajuda, atualizado_em: atual.atualizado_em } }
+    })
+    res.status(resposta.status).json(resposta.corpo)
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) return responderConflitoSistema(res)
     console.error(err)
     res.status(500).json({ erro: 'Erro ao configurar a Central de Ajuda.' })
   }

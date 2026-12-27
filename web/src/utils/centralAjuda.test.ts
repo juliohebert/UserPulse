@@ -1,7 +1,8 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { HttpError } from '../services/api'
-import { conferirConteudo, recusaAjuda, temAlteracoes, textoImpactoArquivar } from './centralAjuda'
+import { aplicarOptIn, conferirConteudo, recusaAjuda, temAlteracoes, textoImpactoArquivar } from './centralAjuda'
+import type { Sistema } from '../types'
 
 const base = { titulo: 'Guia', resumo: 'Resumo', categoria: '', url: 'https://exemplo.com' }
 
@@ -74,6 +75,21 @@ describe('textoImpactoArquivar', () => {
     const texto = textoImpactoArquivar('RASCUNHO', false, true)
     assert.match(texto, /não é possível reativar/)
     assert.match(texto, /serão descartadas/)
+  })
+})
+
+describe('aplicarOptIn (CONS-02E)', () => {
+  const lista = [
+    { id: 'a', central_ajuda: false, atualizado_em: 'v1' },
+    { id: 'b', central_ajuda: false, atualizado_em: 'v1' },
+  ] as Sistema[]
+  test('só o sistema do retorno recebe valor e carimbo novos', () => {
+    const [a, b] = aplicarOptIn(lista, { id: 'a', central_ajuda: true, atualizado_em: 'v2' })
+    assert.deepEqual([a.central_ajuda, a.atualizado_em], [true, 'v2'])
+    assert.equal(b, lista[1])
+  })
+  test('retorno sem carimbo mantém o anterior', () => {
+    assert.equal(aplicarOptIn(lista, { id: 'a', central_ajuda: true })[0].atualizado_em, 'v1')
   })
 })
 
