@@ -244,7 +244,6 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
   const sair = async () => {
     setContaAberta(false)
     await logout()
-    navigate('/login', { replace: true })
   }
 
   return (

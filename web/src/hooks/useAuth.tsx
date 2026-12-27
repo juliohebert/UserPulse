@@ -10,7 +10,9 @@ interface AuthContextValue {
   // true só durante a checagem inicial (GET /auth/me no mount) — RequireAuth
   // usa isso pra mostrar loading em vez de redirecionar cedo demais pro /login.
   loading: boolean
-  login: (email: string, senha: string) => Promise<void>
+  // true do clique em Sair até a próxima autenticação — RequireAuth manda sempre pro /login.
+  saiu: boolean
+  login:(email: string, senha: string) => Promise<void>
   logout: () => Promise<void>
   trocarSenha: (senha_atual: string, nova_senha: string, confirmar_senha: string) => Promise<void>
   // Fase 6B — cadastro público self-service. Mesmo formato de resposta de
@@ -33,6 +35,8 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AdminUser | null>(null)
   const [loading, setLoading] = useState(true)
+  const [saiu, setSaiu] = useState(false)
+  const saindo = useRef(false) // mesma marca, para o handler de 401 registrado uma única vez
   // No render (idempotente), antes de qualquer tela filha ler: logout, troca de identidade ou de acesso descarta tudo.
   memoriaListas.CAMPANHAS.definirEscopo(escopoListas(user, 'CAMPANHAS'))
   memoriaListas.JORNADAS.definirEscopo(escopoListas(user, 'JORNADAS'))
@@ -43,7 +47,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // aba etc.) derruba o usuário local — RequireAuth reage disso navegando
     // pra /login. Registrado uma vez, pro app inteiro (não só pra este effect).
     // Runtime de onboarding interno (se carregado) para por segurança: limpa o namespace e recarrega a rota atual.
-    setUnauthorizedHandler(() => { setUser(null); encerrarRuntimeInterno() })
+    // Durante a saída explícita quem encerra o runtime é logout(): recarregar a rota atual aqui disputaria o destino.
+    setUnauthorizedHandler(() => { setUser(null); if (!saindo.current) encerrarRuntimeInterno() })
     ouvirSessaoInvalida() // 401/409 das chamadas do próprio widget interno também encerram o runtime
 
     // Fase 6 de permissões personalizadas — 403 de qualquer rota admin
@@ -89,12 +94,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [identidade])
 
+  const autenticar = (autenticado: AdminUser) => {
+    saindo.current = false
+    setSaiu(false)
+    setUser(autenticado)
+  }
+
   const login = async (email: string, senha: string) => {
     const logado = await post<AdminUser>('/auth/login', { email, senha })
-    setUser(logado)
+    autenticar(logado)
   }
 
   const logout = async () => {
+    saindo.current = true
+    setSaiu(true)
     // Mesmo se a chamada falhar (ex.: já sem sessão), limpa o usuário local —
     // "sair" precisa funcionar mesmo com a sessão já inválida no servidor.
     await post('/auth/logout', {}).catch(() => {})
@@ -123,7 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const cadastrar = async (dados: { nome: string; empresa: string; email: string; senha: string }) => {
     const criado = await post<AdminUser>('/auth/cadastro', dados)
-    setUser(criado)
+    autenticar(criado)
   }
 
   const esqueciSenha = (email: string) => post<{ mensagem: string }>('/auth/esqueci-senha', { email })
@@ -132,7 +145,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     post<{ mensagem: string }>('/auth/redefinir-senha', { token, nova_senha })
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, trocarSenha, cadastrar, esqueciSenha, redefinirSenha }}>
+    <AuthContext.Provider value={{ user, loading, saiu, login, logout, trocarSenha, cadastrar, esqueciSenha, redefinirSenha }}>
       {children}
     </AuthContext.Provider>
   )
