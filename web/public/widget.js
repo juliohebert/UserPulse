@@ -2668,6 +2668,7 @@
         payload: { campanha: campanha, config: config },
         validar: function () { return !runtimeEmPreview() && checkMode(campanha, config) && !wasShown(campanha, config); },
         abrir: function () {
+          campanhaNovaExibicao();
           state.campanha = campanha;
           state.open = true;
           state.visualizacaoRegistrada = false;
@@ -3845,6 +3846,39 @@
     }
   }
 
+  // CAMP-AUD02 — `state` é único para todas as campanhas: cada exibição (abrir, trocar, fechar, init) ganha um token e
+  // zera formulário, telefone, contexto de Jornada e auto-close. Retorno assíncrono só mexe na tela se o token capturado
+  // no envio ainda vale. Não usar presentationState.geracaoContexto: pushState/updateContext de rotina a incrementam
+  // sem trocar a campanha.
+  var campanhaExibicaoToken = 0;
+
+  function campanhaNovaExibicao() {
+    campanhaExibicaoToken++;
+    state.nota = null;
+    state.observacao = '';
+    state.confirmacaoMarcada = false;
+    state.conteudoSlideIndex = 0;
+    state.submitting = false;
+    state.submitted = false;
+    state.error = '';
+    state.feedbackId = null;
+    state.telefoneToken = null;
+    state.telefone = '';
+    state.phoneSubmitting = false;
+    state.phoneDone = false;
+    state.phoneError = '';
+    state.campanhaJornadaContexto = null;
+    if (state.closeTimer) {
+      window.clearTimeout(state.closeTimer);
+      state.closeTimer = null;
+    }
+  }
+
+  function campanhaExibicaoCapturar() {
+    var token = campanhaExibicaoToken;
+    return function () { return token === campanhaExibicaoToken; };
+  }
+
   var AUTO_CLOSE_MS = 2500;
 
   // fechamentoManual=true só quando o usuário clicou no X / "Fechar" —
@@ -3868,13 +3902,7 @@
       window.clearTimeout(state.timer);
       state.timer = null;
     }
-    state.submitted = false;
-    state.nota = null;
-    state.observacao = '';
-    state.confirmacaoMarcada = false;
-    state.conteudoSlideIndex = 0;
-    state.error = '';
-    state.campanhaJornadaContexto = null;
+    campanhaNovaExibicao();
     if (fechamentoManual && state.campanha && state.campanha.id) {
       campanhaFechadaManualmente = {
         id: state.campanha.id,
@@ -4063,9 +4091,10 @@
         // o clique é registrado sem conteudo_item_id, igual a antes.
         var ctaConteudoId = ctaButton.getAttribute('data-up-conteudo-id');
         var ctaEmPreview = runtimeEmPreview();
+        var origemJornada = campanhaJornadaCapturar();
         Promise.resolve(registrarEvento('clique_cta', null, null, null, ctaConteudoId ? { conteudo_item_id: ctaConteudoId } : undefined))
           .then(function (data) {
-            if (ctaEmPreview || (data && data.etapa_concluida)) concluirCampanhaJornadaAtual(data);
+            if (ctaEmPreview || (data && data.etapa_concluida)) concluirCampanhaJornadaAtual(data, origemJornada);
           });
         return;
       }
@@ -4492,9 +4521,19 @@
     return { ok: true, motivo: 'atendida', regraFalhou: null };
   }
 
-  function concluirCampanhaJornadaAtual(respostaAutoritativa) {
-    var contexto = state.campanhaJornadaContexto;
-    if (!contexto || !state.config || !state.config.usuario_id) return;
+  // Capturado ANTES do envio: a resposta conclui a etapa de quem enviou, nunca a que estiver na tela.
+  function campanhaJornadaCapturar() {
+    return { contexto: state.campanhaJornadaContexto, conta: reguaChave(state.config) };
+  }
+
+  // `origem` omitida = conclusão síncrona (preview), sobre a exibição atual. Só atualiza o progresso em memória se ainda
+  // for a mesma conta/tenant e a mesma execução; nunca fecha nem renderiza campanha.
+  function concluirCampanhaJornadaAtual(respostaAutoritativa, origem) {
+    var capturada = origem || campanhaJornadaCapturar();
+    var contexto = capturada.contexto;
+    if (!contexto || !state.config || !state.config.usuario_id || reguaChave(state.config) !== capturada.conta) return;
+    var execucao = jornadaState.execucoes[contexto.jornadaId] || jornadaLerExecucao(contexto.jornadaId);
+    if (execucao !== contexto.execucaoJornadaId) return;
     var jornada = jornadaEncontrar(contexto.jornadaId);
     var bloco = jornadaEncontrarBloco(jornada, contexto.blocoId);
     var etapa = jornadaEncontrarEtapa(bloco, contexto.etapaId);
@@ -4540,8 +4579,9 @@
       if (errEl) errEl.textContent = '';
     }
 
-    var jornadaContexto = state.campanhaJornadaContexto;
-    var contextoCapturado = contextoCampanhaAtual(config, campanha, jornadaContexto);
+    var vigente = campanhaExibicaoCapturar();
+    var origemJornada = campanhaJornadaCapturar();
+    var contextoCapturado = contextoCampanhaAtual(config, campanha, origemJornada.contexto);
     fetch(apiUrl('/api/widget/feedback'), {
       method: 'POST',
       headers: {
@@ -4576,15 +4616,18 @@
         return response.json();
       })
       .then(function (data) {
+        if (data && data.etapa_concluida) concluirCampanhaJornadaAtual(data, origemJornada);
+        if (!vigente()) return;
         state.submitted = true;
         state.feedbackId = (data && data.id) ? data.id : null;
         state.telefoneToken = (data && data.telefone_token) ? data.telefone_token : null;
-        if (data && data.etapa_concluida) concluirCampanhaJornadaAtual(data);
       })
       .catch(function (error) {
+        if (!vigente()) return;
         state.error = error && error.message ? error.message : 'Erro ao enviar feedback.';
       })
       .finally(function () {
+        if (!vigente()) return;
         state.submitting = false;
         render();
       });
@@ -4626,8 +4669,9 @@
       if (errEl) errEl.textContent = '';
     }
 
-    var jornadaContexto = state.campanhaJornadaContexto;
-    var contextoCapturado = contextoCampanhaAtual(config, campanha, jornadaContexto);
+    var vigente = campanhaExibicaoCapturar();
+    var origemJornada = campanhaJornadaCapturar();
+    var contextoCapturado = contextoCampanhaAtual(config, campanha, origemJornada.contexto);
     fetch(apiUrl('/api/widget/confirmacao'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -4652,14 +4696,16 @@
         return response.json();
       })
       .then(function (data) {
-        state.submitted = true;
-        if (data && data.etapa_concluida) concluirCampanhaJornadaAtual(data);
+        if (data && data.etapa_concluida) concluirCampanhaJornadaAtual(data, origemJornada);
+        if (vigente()) state.submitted = true;
       })
       .catch(function (error) {
+        if (!vigente()) return;
         // Rede ou resposta ilegível: mensagem própria, sem o texto técnico do navegador. Reenvio é idempotente.
         state.error = (error && error.mensagemApi) || falhaConfirmacao;
       })
       .finally(function () {
+        if (!vigente()) return;
         state.submitting = false;
         render();
       });
@@ -4691,6 +4737,7 @@
       if (errEl) errEl.textContent = '';
     }
 
+    var vigente = campanhaExibicaoCapturar();
     fetch(apiUrl('/api/widget/feedback/' + state.feedbackId + '/telefone'), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -4707,13 +4754,16 @@
         return response.json();
       })
       .then(function () {
+        if (!vigente()) return;
         state.phoneDone = true;
         scheduleAutoClose(2000);
       })
       .catch(function (err) {
+        if (!vigente()) return;
         state.phoneError = err && err.message ? err.message : 'Erro ao salvar telefone.';
       })
       .finally(function () {
+        if (!vigente()) return;
         state.phoneSubmitting = false;
         render();
       });
@@ -4838,21 +4888,10 @@
       iniciarGravadorSeNecessario();
       previewTourAtivo = iniciarPreviewSeNecessario();
     }
+    campanhaNovaExibicao();
     state.campanha = null;
     state.open = false;
-    state.nota = null;
-    state.observacao = '';
-    state.confirmacaoMarcada = false;
-    state.conteudoSlideIndex = 0;
-    state.submitting = false;
-    state.submitted = false;
-    state.error = '';
     state.visualizacaoRegistrada = false;
-    state.feedbackId = null; state.telefoneToken = null;
-    state.telefone = '';
-    state.phoneSubmitting = false;
-    state.phoneDone = false;
-    state.phoneError = '';
     // Preservado só no re-init redundante na mesma URL/config (ver
     // preservarFechamentoManual acima) — do contrário, sessão/config nova
     // reabilita a campanha fechada manualmente.
@@ -4864,10 +4903,6 @@
     if (state.destaqueTimer) {
       window.clearTimeout(state.destaqueTimer);
       state.destaqueTimer = null;
-    }
-    if (state.closeTimer) {
-      window.clearTimeout(state.closeTimer);
-      state.closeTimer = null;
     }
 
     var oldRoot = document.getElementById(WIDGET_ID);
@@ -5011,6 +5046,7 @@
               });
             }
             if (!campanha) return;
+            campanhaNovaExibicao();
             state.campanha = campanha;
             // Modo slug sem `sistema` no init(): a aparência não foi buscada
             // acima. A campanha carrega o próprio `sistema` — usa ele pra
@@ -5060,6 +5096,7 @@
             }
             if (debugState.enabled) debugLog('Campanhas candidatas (' + (normalized.tela || 'ao_abrir_tela') + ')', linhasDebug);
             if (selecionada) {
+              campanhaNovaExibicao();
               state.campanha = selecionada;
               resetRoot();
               render();
@@ -5146,21 +5183,10 @@
              geracaoContexto: geracaoTrack,
              prioridadeClasse: 1, prioridadeNegocio: campanha.prioridade || 0,
              abrir: function () {
+               campanhaNovaExibicao();
                state.campanha = campanha;
                state.open = false;
-               state.nota = null;
-               state.observacao = '';
-               state.confirmacaoMarcada = false;
-               state.conteudoSlideIndex = 0;
-               state.submitting = false;
-               state.submitted = false;
-               state.error = '';
                state.visualizacaoRegistrada = false;
-               state.feedbackId = null; state.telefoneToken = null;
-               state.telefone = '';
-               state.phoneSubmitting = false;
-               state.phoneDone = false;
-               state.phoneError = '';
                ensureStyles();
                resetRoot();
                state.open = true;
@@ -5225,21 +5251,10 @@
 
           if (state.timer) { window.clearTimeout(state.timer); state.timer = null; }
 
+          campanhaNovaExibicao();
           state.campanha = c;
           state.open = false;
-          state.nota = null;
-          state.observacao = '';
-          state.confirmacaoMarcada = false;
-          state.conteudoSlideIndex = 0;
-          state.submitting = false;
-          state.submitted = false;
-          state.error = '';
           state.visualizacaoRegistrada = false;
-          state.feedbackId = null; state.telefoneToken = null;
-          state.telefone = '';
-          state.phoneSubmitting = false;
-          state.phoneDone = false;
-          state.phoneError = '';
 
           ensureStyles();
           resetRoot();
@@ -5319,21 +5334,10 @@
           if (!okModo) continue;
           if (jaVisto) continue;
           if (state.timer) { window.clearTimeout(state.timer); state.timer = null; }
+          campanhaNovaExibicao();
           state.campanha = c;
           state.open = false;
-          state.nota = null;
-          state.observacao = '';
-          state.confirmacaoMarcada = false;
-          state.conteudoSlideIndex = 0;
-          state.submitting = false;
-          state.submitted = false;
-          state.error = '';
           state.visualizacaoRegistrada = false;
-          state.feedbackId = null; state.telefoneToken = null;
-          state.telefone = '';
-          state.phoneSubmitting = false;
-          state.phoneDone = false;
-          state.phoneError = '';
           ensureStyles();
           resetRoot();
           // destaque_elemento nunca passa por scheduleAutoOpen aqui — vai
@@ -13182,20 +13186,14 @@
           return Boolean(jornadaAtual && blocoAtual && etapaAtual && etapaAtual.campanha && etapaAtual.campanha.id === etapa.campanha.id);
         },
         abrir: function () {
+          campanhaNovaExibicao();
           state.campanhaJornadaContexto = {
             jornadaId: jornada.id, blocoId: bloco.id, etapaId: etapa.id,
             execucaoJornadaId: chaveCampanha,
           };
           state.campanha = etapa.campanha;
           state.open = false;
-          state.nota = null;
-          state.observacao = '';
-          state.confirmacaoMarcada = false;
-          state.submitting = false;
-          state.submitted = false;
-          state.error = '';
           state.visualizacaoRegistrada = false;
-          state.feedbackId = null; state.telefoneToken = null;
           ensureStyles();
           resetRoot();
           state.open = true;

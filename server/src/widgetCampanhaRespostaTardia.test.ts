@@ -1,0 +1,284 @@
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+
+// CAMP-AUD02 — resposta atrasada de uma exibição nunca age sobre outra (outra campanha, conta, tenant, etapa de
+// Jornada ou a mesma campanha reaberta). widget.js via vm; os envios ficam presos até o teste liberar. Não prova DOM
+// real, layout nem rede/banco (isso é prova de navegador).
+const CODIGO = fs.readFileSync(path.resolve(__dirname, '../../web/public/widget.js'), 'utf8')
+
+const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0))
+const resposta = (status: number, corpo: unknown) => ({
+  ok: status < 300, status, json: () => Promise.resolve(corpo), text: () => Promise.resolve(JSON.stringify(corpo)),
+})
+
+const campanha = (id: string, extra: Record<string, unknown> = {}) => ({
+  id, modo_exibicao: 'modal_automatica', modo_identificacao: 'url_contem', gatilho: 'ao_abrir_tela', url_contem: '/app/home',
+  tela: '', atraso_ms: 0, titulo: `Campanha ${id}`, descricao: 'D', permitir_fechar_modal: true, ...extra,
+})
+const confirmacao = (id: string) => campanha(id, { exige_confirmacao_leitura: true })
+
+interface Envio { url: string; corpo: any; responder: (status: number, corpo: unknown) => void }
+
+function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: unknown[]; preview?: unknown } = {}) {
+  const envios: Envio[] = []
+  const elementos: any[] = []
+  const timers = new Map<number, () => void>()
+  let sequencia = 0
+  class Element {
+    disabled = false
+    constructor(private seletor: string, private atributos: Record<string, string> = {}) {}
+    closest(seletor: string) { return seletor === this.seletor ? this : null }
+    getAttribute(nome: string) { return this.atributos[nome] ?? null }
+  }
+  const criarElemento = () => {
+    const listeners: Record<string, (e: unknown) => void> = {}
+    const el = {
+      id: '', className: '', innerHTML: '', textContent: '', style: {}, listeners,
+      addEventListener(tipo: string, fn: (e: unknown) => void) { listeners[tipo] = fn },
+      removeEventListener() {}, setAttribute() {}, appendChild() {}, remove() {}, focus() {}, contains: () => false,
+      querySelector: () => null, querySelectorAll: () => [],
+    }
+    elementos.push(el)
+    return el
+  }
+  const local = { pathname: '/app/home', href: 'http://localhost/app/home', search: '', hash: opcoes.preview ? '#userpulse_jornada_preview=t' : '' }
+  const history = { state: null, pushState() {}, replaceState() {} }
+  const storage = () => {
+    const dados = new Map<string, string>()
+    return { getItem: (k: string) => dados.get(k) ?? null, setItem: (k: string, v: string) => { dados.set(k, v) }, removeItem: (k: string) => { dados.delete(k) } }
+  }
+  const sandbox: Record<string, any> = {
+    console, URL, URLSearchParams, Element, history,
+    fetch: (url: string, init?: { method?: string; body?: string }) => {
+      const alvo = new URL(url)
+      if (/\/(confirmacao|feedback|telefone)$/.test(alvo.pathname)) {
+        return new Promise(resolve => envios.push({
+          url: alvo.pathname, corpo: JSON.parse(init!.body!), responder: (status, corpo) => resolve(resposta(status, corpo)),
+        }))
+      }
+      if (alvo.pathname === '/api/widget/candidatas') {
+        const lista = opcoes.campanhas?.[alvo.searchParams.get('usuario_id') ?? '']
+        return Promise.resolve(resposta(200, lista ? [lista] : []))
+      }
+      if (alvo.pathname.endsWith('/jornadas/preview')) return Promise.resolve(resposta(200, opcoes.preview))
+      if (alvo.pathname.endsWith('/jornadas')) return Promise.resolve(resposta(200, opcoes.jornadas ?? []))
+      if (alvo.pathname.endsWith('/evento')) return Promise.resolve(resposta(200, {}))
+      return Promise.resolve(resposta(404, {}))
+    },
+    document: {
+      currentScript: { src: 'http://localhost/widget.js' }, title: '',
+      getElementById: () => null, createElement: criarElemento, querySelectorAll: () => [], querySelector: () => null,
+      addEventListener() {}, removeEventListener() {},
+      body: { appendChild() {}, style: {} }, head: { appendChild() {} },
+      documentElement: { style: { removeProperty() {}, setProperty() {} } },
+    },
+    window: {
+      location: local, history, localStorage: storage(), sessionStorage: storage(),
+      addEventListener() {}, removeEventListener() {},
+      setTimeout: (cb: () => void) => { timers.set(++sequencia, cb); return sequencia }, clearTimeout: (id: number) => { timers.delete(id) },
+      scrollTo() {}, requestAnimationFrame: (cb: () => void) => { cb(); return 0 },
+      CSS: { escape: (v: string) => v }, navigator: { userAgent: 'node:test' }, innerWidth: 1024, pageYOffset: 0,
+    },
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(CODIGO, sandbox, { filename: 'widget.js' })
+  const up = sandbox.window.UserPulse
+
+  const drenar = async () => {
+    for (let i = 0; i < 5; i++) {
+      await tick()
+      const pendentes = [...timers]; timers.clear()
+      for (const [, cb] of pendentes) cb()
+    }
+  }
+  const modal = () => elementos.filter(el => el.id === 'userpulse-widget-root').at(-1)
+  const html = () => modal().innerHTML as string
+  const clicar = async (seletor: string, atributos?: Record<string, string>) => {
+    modal().listeners.click({ target: new Element(seletor, atributos), preventDefault() {}, stopPropagation() {} })
+    await drenar()
+  }
+  const digitarTelefone = (valor: string) =>
+    modal().listeners.input({ target: { value: valor, matches: (s: string) => s === '[data-up-telefone]' } })
+
+  return {
+    up, envios, drenar, html, clicar, digitarTelefone, history,
+    async init(usuario: string, publicKey = 'pk', tela = 'home') {
+      up.init({ public_key: publicKey, sistema: 'erp', tela, usuario_id: usuario })
+      await drenar()
+    },
+    async confirmar() {
+      modal().listeners.change({ target: { checked: true, matches: (s: string) => s === '[data-up-confirm-check]' } })
+      await clicar('[data-up-confirm]')
+    },
+    async votar() {
+      await clicar('[data-up-score]', { 'data-up-score': '8' })
+      await clicar('[data-up-submit]')
+    },
+    async responder(indice: number, status: number, corpo: unknown) {
+      envios[indice].responder(status, corpo)
+      await drenar()
+    },
+    // Abre a Central e clica na etapa `indice` do pacote p1 — mesmo caminho do clique real no painel.
+    async abrirEtapa(indice: number) {
+      up.abrirJornadas()
+      await drenar()
+      const painel = elementos.filter(el => el.id !== 'userpulse-widget-root' && el.listeners.click && el.listeners.input).at(-1)
+      assert.ok(painel, 'painel da Central precisa abrir')
+      painel.listeners.click({ target: new Element('[data-up-jorn-etapa]', {
+        'data-up-jorn-jornada': 'j1', 'data-up-jorn-bloco': 'p1', 'data-up-jorn-etapa': String(indice),
+      }) })
+      await drenar()
+    },
+  }
+}
+
+function assertIntacta(html: string) {
+  assert.match(html, /data-up-confirm-check/)
+  assert.doesNotMatch(html, /up-thanks|up-error|data-up-telefone/)
+}
+
+function jornada() {
+  const etapa = (id: string, campanhaId: string) => ({ id, tipo: 'campanha', titulo: id, status: 'pendente', campanha: confirmacao(campanhaId) })
+  return {
+    id: 'j1', titulo: 'J', progresso: { blocos_concluidos: 0, blocos_total: 1, concluida: false },
+    blocos: [{ id: 'p1', titulo: 'P', progresso: { etapas_concluidas: 0, etapas_total: 2, concluido: false }, etapas: [etapa('e-a', 'ja'), etapa('e-b', 'jb')] }],
+  }
+}
+
+describe('widget: resposta atrasada não atinge outra exibição', () => {
+  test('confirmação: sucesso e erro de A não aparecem em B nem a travam', async () => {
+    for (const [status, corpo] of [[201, { id: 'x' }], [409, { erro: 'Erro de A.' }]] as const) {
+      const w = criarWidget({ campanhas: { a: confirmacao('ca'), b: confirmacao('cb') } })
+      await w.init('a')
+      await w.confirmar()
+      await w.init('b')
+      await w.responder(0, status, corpo)
+      assertIntacta(w.html())
+      assert.doesNotMatch(w.html(), /Erro de A/)
+
+      await w.confirmar()
+      assert.equal(w.envios[1].corpo.campanha_id, 'cb')
+      await w.responder(1, 201, { id: 'y' })
+      assert.match(w.html(), /confirmação de leitura foi registrada/)
+    }
+  })
+
+  test('NPS: resposta de outro tenant/usuário não entrega sucesso, telefone nem token', async () => {
+    const w = criarWidget({ campanhas: { a: campanha('nps-a'), b: campanha('nps-b') } })
+    await w.init('a', 'pk-1')
+    await w.votar()
+    await w.init('b', 'pk-2')
+    await w.responder(0, 201, { id: 'fb-a', telefone_token: 'token-a' })
+    assert.doesNotMatch(w.html(), /up-thanks|data-up-telefone/)
+    assert.match(w.html(), /data-up-submit/)
+    await w.clicar('[data-up-telefone-submit]')
+    assert.equal(w.envios.length, 1)
+  })
+
+  test('telefone: PATCH de A não marca nem fecha B', async () => {
+    const w = criarWidget({ campanhas: { a: campanha('nps-a'), b: confirmacao('cb') } })
+    await w.init('a')
+    await w.votar()
+    await w.responder(0, 201, { id: 'fb-a', telefone_token: 'token-a' })
+    w.digitarTelefone('84900000000')
+    await w.clicar('[data-up-telefone-submit]')
+    await w.init('b')
+    await w.responder(1, 200, {})
+    assertIntacta(w.html())
+  })
+
+  test('telefone digitado e não enviado não passa para a exibição seguinte', async () => {
+    const w = criarWidget({ campanhas: { a: campanha('nps-a'), b: campanha('nps-b') } })
+    await w.init('a')
+    await w.votar()
+    await w.responder(0, 201, { id: 'fb-a', telefone_token: 'token-a' })
+    w.digitarTelefone('84900000000')
+    await w.clicar('[data-up-close]')
+    await w.init('b')
+    await w.votar()
+    await w.responder(1, 201, { id: 'fb-b', telefone_token: 'token-b' })
+    assert.match(w.html(), /data-up-telefone="true"[^>]*value=""/)
+  })
+
+  test('mesma campanha reaberta ignora o envio da exibição anterior', async () => {
+    const w = criarWidget({ campanhas: { a: confirmacao('ca') } })
+    await w.init('a')
+    await w.confirmar()
+    await w.clicar('[data-up-close]')
+    await w.init('a', 'pk', 'outra')
+    await w.responder(0, 201, { id: 'x' })
+    assertIntacta(w.html())
+  })
+
+  test('init redundante, pushState na mesma URL e updateContext preservam a resposta legítima', async () => {
+    const w = criarWidget({ campanhas: { a: campanha('nps-a') } })
+    await w.init('a')
+    await w.votar()
+    await w.init('a')
+    ;(w.history.pushState as any)(null, '', '/app/home')
+    w.up.updateContext({ cliente_id: '2' })
+    await w.drenar()
+    await w.responder(0, 201, { id: 'fb', telefone_token: 't' })
+    assert.match(w.html(), /up-thanks/)
+
+    w.digitarTelefone('84900000000')
+    await w.clicar('[data-up-telefone-submit]')
+    w.up.updateContext({ cliente_id: '3' })
+    await w.responder(1, 200, {})
+    assert.equal(w.envios[1].corpo.telefone_token, 't')
+    assert.equal(w.html(), '', 'telefone salvo fecha a própria campanha')
+  })
+
+  test('Jornada: contexto da etapa anterior não vai no envio de outra campanha', async () => {
+    const w = criarWidget({ campanhas: { b: confirmacao('cb') }, jornadas: [jornada()] })
+    await w.init('a')
+    await w.abrirEtapa(0)
+    await w.init('b')
+    await w.confirmar()
+    assert.equal(w.envios[0].corpo.campanha_id, 'cb')
+    assert.equal(w.envios[0].corpo.contexto?.__up_jornada, undefined)
+  })
+
+  test('Jornada: conclusão atrasada vai para a etapa de origem, nunca para a etapa na tela', async () => {
+    const dados = jornada()
+    const w = criarWidget({ jornadas: [dados] })
+    await w.init('a')
+    await w.abrirEtapa(0)
+    await w.confirmar()
+    await w.clicar('[data-up-close]')
+    await w.abrirEtapa(1)
+    await w.responder(0, 201, { id: 'x', etapa_concluida: true })
+    const [a, b] = dados.blocos[0].etapas
+    assert.equal(a.status, 'concluida')
+    assert.equal(b.status, 'pendente')
+    assert.equal(dados.blocos[0].progresso.etapas_concluidas, 1)
+    assertIntacta(w.html())
+  })
+
+  test('Jornada: resposta de outra conta não altera o progresso', async () => {
+    const dados = jornada()
+    const w = criarWidget({ jornadas: [dados] })
+    await w.init('a')
+    await w.abrirEtapa(0)
+    await w.confirmar()
+    await w.init('b')
+    w.up.abrirJornadas()
+    await w.drenar()
+    await w.responder(0, 201, { id: 'x', etapa_concluida: true })
+    assert.equal(dados.blocos[0].etapas[0].status, 'pendente')
+  })
+
+  test('preview de Jornada continua concluindo sem enviar nada', async () => {
+    const dados = jornada()
+    const w = criarWidget({ preview: { modo_teste: true, jornada: dados } })
+    await w.init('a')
+    await w.abrirEtapa(0)
+    await w.confirmar()
+    assert.equal(w.envios.length, 0)
+    assert.match(w.html(), /up-thanks/)
+    assert.equal(dados.blocos[0].etapas[0].status, 'concluida')
+  })
+})
