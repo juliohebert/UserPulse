@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useCadastroConfig } from '../hooks/useCadastroConfig'
+import { urlLoaderExemplo } from '../utils/dominioPublico'
 
 // Página pública de marketing (docs/arquitetura/frontend.md). Só o que está em
 // "Demonstração" é simulado; nada aqui chama a API além da config de cadastro.
@@ -59,7 +60,7 @@ const PASSOS_INTEGRACAO = [
   { icone: 'rocket_launch', titulo: 'Publique pelo painel', texto: 'Crie campanhas, tours e jornadas sem editar o snippet.' },
 ]
 
-const CODE_INTEGRACAO = `<script src="https://userpulse-prod.onrender.com/widget-loader.js" async></script>
+const CODE_INTEGRACAO = `<script src="${urlLoaderExemplo(window.location.hostname)}" async></script>
 
 <script>
   // Chame após o login, com o loader já carregado.

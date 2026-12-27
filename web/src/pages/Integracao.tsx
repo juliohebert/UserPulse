@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { LinkConexoesMcp } from '../components/ui/LinkConexoesMcp'
+import { urlLoaderExemplo } from '../utils/dominioPublico'
 
 const painel = 'rounded-[32px] border border-[#dee3e9] bg-white p-6 sm:p-8'
 const pill = 'inline-flex items-center rounded-[100px] border border-[#ced0d4] bg-white px-4 py-2 text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#1c1e21]'
@@ -79,7 +80,7 @@ function Campo({ nome, descricao, exemplo }: { nome: string; descricao: string; 
   )
 }
 
-const CODE_INSTALL_PROD = `<script src="https://userpulse-prod.onrender.com/widget-loader.js" async></script>`
+const CODE_INSTALL_PROD = `<script src="${urlLoaderExemplo(window.location.hostname)}" async></script>`
 
 const codeInit = (publicKey: string) => `window.UserPulse.init({
   public_key: "${publicKey}",
