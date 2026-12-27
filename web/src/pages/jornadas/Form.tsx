@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { get, post, put } from '../../services/api'
+import { get, post, put, HttpError } from '../../services/api'
 import type { Campanha, Jornada, Sistema, TipoEtapaJornada, TourGuiado } from '../../types'
-import { LoadingSpinner, EmptyState } from '../../components/ui/EmptyState'
+import { LoadingSpinner, EmptyState, ErrorState } from '../../components/ui/EmptyState'
 import { Select } from '../../components/ui/Select'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
+import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
 import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour } from './jornadaForm.utils'
@@ -176,6 +177,12 @@ function totalSegmentos(form: FormState): number {
 
 export function JornadaForm() {
   const { id } = useParams<{ id: string }>()
+  const sessao = useSessaoEditor(id, 'JORNADAS')
+  return <JornadaEditor key={sessao} />
+}
+
+function JornadaEditor() {
+  const { id } = useParams<{ id: string }>()
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   const location = useLocation()
@@ -193,7 +200,10 @@ export function JornadaForm() {
   const [tours, setTours] = useState<TourGuiado[] | null>(null)
   const [campanhas, setCampanhas] = useState<Campanha[] | null>(null)
   const [todasJornadas, setTodasJornadas] = useState<Jornada[]>([])
-  const [loadingJornada, setLoadingJornada] = useState(isEdit)
+  // Só o id efetivamente lido pode ser exibido e salvo.
+  const [idCarregado, setIdCarregado] = useState<string | null>(null)
+  const [erroCarga, setErroCarga] = useState<string | null>(null)
+  const [tentativa, setTentativa] = useState(0)
   const [carregandoLimite, setCarregandoLimite] = useState(!isEdit)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -204,7 +214,19 @@ export function JornadaForm() {
   const [gerandoPreview, setGerandoPreview] = useState(false)
   const [criandoTourInline, setCriandoTourInline] = useState(false)
   const [erroTourInline, setErroTourInline] = useState<string | null>(null)
-  const assinaturaSalvaRef = useRef<string | null>(null)
+  const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(() => (id ? null : assinaturaRascunho(EMPTY, [])))
+  const emAcaoRef = useRef(false) // guarda síncrona contra duplo envio
+  const montadoRef = useRef(true)
+  useEffect(() => {
+    montadoRef.current = true
+    return () => { montadoRef.current = false }
+  }, [])
+
+  const pronto = !isEdit || idCarregado === id
+  const sujo = pronto && assinaturaSalva !== null && assinaturaSalva !== assinaturaRascunho(form, blocos)
+  const ocupado = submitting || criandoTourInline
+  const pedirSaida = useProtecaoSaida(sujo, ocupado)
+  const voltarParaLista = () => pedirSaida(() => navigate('/jornadas', retornoLista))
 
   useEffect(() => {
     if (isEdit && (location.state as { justSaved?: boolean } | null)?.justSaved) {
@@ -241,8 +263,12 @@ export function JornadaForm() {
 
   useEffect(() => {
     if (!id) return
-    get<Jornada>(`/jornadas/${id}`)
+    const controller = new AbortController()
+    const { signal } = controller
+    setErroCarga(null)
+    get<Jornada>(`/jornadas/${id}`, { signal })
       .then(j => {
+        if (signal.aborted) return
         const proximoForm: FormState = {
           titulo: j.titulo,
           descricao: j.descricao ?? '',
@@ -263,11 +289,15 @@ export function JornadaForm() {
         setForm(proximoForm)
         setSlug(j.slug)
         setBlocos(proximosBlocos)
-        assinaturaSalvaRef.current = assinaturaRascunho(proximoForm, proximosBlocos)
+        setAssinaturaSalva(assinaturaRascunho(proximoForm, proximosBlocos))
+        setIdCarregado(id)
       })
-      .catch(() => setError('Jornada não encontrada.'))
-      .finally(() => setLoadingJornada(false))
-  }, [id])
+      .catch(e => {
+        if (signal.aborted) return
+        setErroCarga(e instanceof HttpError && e.status === 404 ? 'Jornada não encontrada.' : 'Não foi possível carregar a jornada.')
+      })
+    return () => controller.abort()
+  }, [id, tentativa])
 
   const set = (key: keyof FormState, value: string | boolean | string[]) =>
     setForm(prev => ({ ...prev, [key]: value }))
@@ -332,6 +362,7 @@ export function JornadaForm() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
+    if (!pronto || emAcaoRef.current) return
 
     const pendencias = [
       ...pendenciasJornada(form, blocos),
@@ -342,6 +373,7 @@ export function JornadaForm() {
       return
     }
 
+    emAcaoRef.current = true
     setSubmitting(true)
     setError(null)
     setSuccessMsg(null)
@@ -386,16 +418,20 @@ export function JornadaForm() {
         ? await put<Jornada>(`/jornadas/${id}`, payload)
         : await post<Jornada>('/jornadas', payload)
 
+      if (!montadoRef.current) return // saiu durante o envio: não puxa de volta
       if (isEdit) {
         const blocosSalvos = blocosDaJornada(saved)
         setBlocos(blocosSalvos)
-        assinaturaSalvaRef.current = assinaturaRascunho(form, blocosSalvos)
+        setAssinaturaSalva(assinaturaRascunho(form, blocosSalvos))
         setSuccessMsg('Jornada atualizada com sucesso.')
+      } else {
+        setAssinaturaSalva(assinaturaRascunho(form, blocos))
+        navigate(`/jornadas/${saved.id}/editar`, { state: { ...retornoLista?.state, justSaved: true } })
       }
-      else navigate(`/jornadas/${saved.id}/editar`, { state: { ...retornoLista?.state, justSaved: true } })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível salvar a jornada. Tente novamente.')
     } finally {
+      emAcaoRef.current = false
       setSubmitting(false)
     }
   }
@@ -405,7 +441,7 @@ export function JornadaForm() {
       setError('Salve a Jornada como rascunho antes de iniciar o teste.')
       return
     }
-    if (assinaturaSalvaRef.current !== assinaturaRascunho(form, blocos)) {
+    if (assinaturaSalva !== assinaturaRascunho(form, blocos)) {
       setError('Salve as alterações da Jornada antes de testar. O preview sempre usa a última versão salva.')
       return
     }
@@ -413,9 +449,10 @@ export function JornadaForm() {
   }
 
   const criarTourInline = async (onCreated: (tour: TourGuiado) => void) => {
-    if (!podeGerenciarTours) return
+    if (!podeGerenciarTours || emAcaoRef.current) return
     const titulo = window.prompt('Título do novo Tour para esta Jornada:', 'Novo tour de Jornada')?.trim()
     if (!titulo) return
+    emAcaoRef.current = true
     setCriandoTourInline(true)
     setErroTourInline(null)
     try {
@@ -430,11 +467,21 @@ export function JornadaForm() {
     } catch (e) {
       setErroTourInline(e instanceof Error ? e.message : 'Não foi possível criar o Tour em rascunho.')
     } finally {
+      emAcaoRef.current = false
       setCriandoTourInline(false)
     }
   }
 
-  if (loadingJornada || carregandoLimite) return <div className="px-4 lg:px-margin-desktop py-stack-md"><LoadingSpinner /></div>
+  if (!pronto && erroCarga) {
+    return (
+      <div className="px-4 lg:px-margin-desktop py-stack-md">
+        <ErrorState message={erroCarga} onRetry={() => setTentativa(n => n + 1)} />
+        <div className="flex justify-center"><Button type="button" variant="ghost" onClick={voltarParaLista}>Voltar para Jornadas</Button></div>
+      </div>
+    )
+  }
+
+  if (!pronto || carregandoLimite) return <div className="px-4 lg:px-margin-desktop py-stack-md"><LoadingSpinner /></div>
 
   if (!isEdit) {
     const limite = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_jornadas_ativas, todasJornadas.length, 'jornada')
@@ -471,7 +518,7 @@ export function JornadaForm() {
         <div className="px-4 lg:px-margin-desktop py-4">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0">
-              <button type="button" onClick={() => navigate('/jornadas', retornoLista)} className="mb-2 inline-flex items-center gap-1 text-label-md font-bold text-on-surface-variant transition-colors hover:text-primary">
+              <button type="button" onClick={voltarParaLista} disabled={ocupado} className="mb-2 inline-flex items-center gap-1 text-label-md font-bold text-on-surface-variant transition-colors hover:text-primary disabled:opacity-50">
                 <span className="material-symbols-outlined text-[16px]">arrow_back</span>
                 Jornadas
               </button>
@@ -484,8 +531,8 @@ export function JornadaForm() {
 
             <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:justify-end">
               <Button type="button" onClick={addBloco} variant="secondary" disabled={submitting} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>Adicionar pacote</Button>
-              <Button type="button" onClick={() => navigate('/jornadas', retornoLista)} variant="ghost" disabled={submitting}>Cancelar</Button>
-              <Button form="jornada-form" type="submit" disabled={submitting} size="md" variant="gradient">
+              <Button type="button" onClick={voltarParaLista} variant="ghost" disabled={ocupado}>Cancelar</Button>
+              <Button form="jornada-form" type="submit" disabled={ocupado} size="md" variant="gradient">
                 {submitting ? 'Salvando...' : isEdit ? 'Salvar alterações' : 'Salvar como rascunho'}
               </Button>
             </div>

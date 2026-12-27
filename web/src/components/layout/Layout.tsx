@@ -4,6 +4,7 @@ import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { AvisoComercial } from './AvisoComercial'
 import { ModalContratacaoBloqueio } from './ModalContratacaoBloqueio'
+import { ProtecaoSaidaProvider } from '../../hooks/useProtecaoSaida'
 
 const STORAGE_KEY = 'userpulse:sidebar:collapsed'
 
@@ -24,6 +25,7 @@ export function Layout() {
     })
 
   return (
+    <ProtecaoSaidaProvider>
     <div className="min-h-screen bg-[#f5f7fb]">
       {sidebarMobileAberta && (
         <button
@@ -47,5 +49,6 @@ export function Layout() {
         <Outlet />
       </main>
     </div>
+    </ProtecaoSaidaProvider>
   )
 }

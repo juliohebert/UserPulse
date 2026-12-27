@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { LoadingSpinner } from '../../components/ui/EmptyState'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { useAvisoAoSair } from '../../hooks/useProtecaoSaida'
 import { usePublicacaoCampanha } from './usePublicacaoCampanha'
 import { ResumoConfiguracao } from './ResumoConfiguracao'
 import { del, get, post, put } from '../../services/api'
@@ -3006,16 +3007,7 @@ export function CampanhaFormIndex() {
   // cada ação de status contra isso (ver formBase acima).
   const possuiAlteracoes = formDivergeDaBase(form, formBase)
 
-  // Fechar/recarregar a aba — o texto do aviso é o do navegador.
-  useEffect(() => {
-    if (!possuiAlteracoes) return
-    const avisar = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    window.addEventListener('beforeunload', avisar)
-    return () => window.removeEventListener('beforeunload', avisar)
-  }, [possuiAlteracoes])
+  useAvisoAoSair(possuiAlteracoes)
 
   // Só as saídas explícitas do editor passam por aqui; menu, topo e histórico
   // do navegador ficam fora deste recorte. Durante o salvamento não sai, pra o
