@@ -4769,6 +4769,13 @@
       });
   }
 
+  // JORN-AUD01: resposta assíncrona nunca atravessa identidade. A época muda a cada troca de tenant/sistema/usuário
+  // (ou documento, no interno) passada ao init() — inclusive A→B→A — e não muda com navegação, updateContext ou init da
+  // mesma identidade. A sequência muda a cada init() aplicado (a retomada de tour pertence a um único init).
+  var identidadeChave = null;
+  var identidadeEpoca = 0;
+  var initSequencia = 0;
+
   function init(config) {
     // Modo interno pedido sem origem confiável (script ≠ página): fail closed — nada roda, nunca cai na API pública.
     var decisaoModo = modoInternoDecidir(config && config.modo_interno, scriptOrigin, window.location.origin);
@@ -4865,6 +4872,17 @@
       pendingContext = {};
     }
     state.config = normalized;
+    initSequencia++;
+    var chaveIdentidade = JSON.stringify([reguaChave(normalized), normalized.contexto_documento || '']);
+    if (chaveIdentidade !== identidadeChave) {
+      identidadeChave = chaveIdentidade;
+      identidadeEpoca++;
+      // Elegibilidade e botão "Ajuda" da identidade anterior não valem para a nova.
+      jornadaElegibilidadeToken++;
+      jornadaState.fabDisponivel = false;
+      renderJornadaFab(false);
+    }
+    var epocaInit = identidadeEpoca;
     jornadaPreviewGeracao++;
     jornadaPreviewPendente = false;
     jornadaState.modoTeste = false;
@@ -4938,6 +4956,7 @@
     // tela) — melhor uma correção tardia do que ficar preso no fallback
     // padrão pro resto da sessão só porque a rede estava lenta uma vez.
     function aplicarEAtualizarAparencia(aparencia, origemDebug) {
+      if (epocaInit !== identidadeEpoca) return; // resposta atrasada de outra identidade
       tourState.aparencia = aparencia;
       aplicarAparenciaCss(aparencia);
       if (debugState.enabled) {
@@ -7192,6 +7211,7 @@
         indiceProximo: concluir ? null : indiceProximo,
         concluir: Boolean(concluir),
         jornadaContexto: tourState.jornadaContexto || null,
+        dono: tourState.preview ? undefined : tourDonoContinuacao(),
         execucao_id: tourState.execucao_id || null,
         origem: tourState.origem || null,
         gatilho: tourState.gatilho || null,
@@ -7202,6 +7222,13 @@
         status: 'pendente',
       }));
     } catch (_e) { /* sessionStorage indisponível (modo privado, quota etc.) — sem retomada possível, sem quebrar nada */ }
+  }
+
+  // Quem pode retomar: tenant (public_key; sem ela, fallback + sistema), usuário e, no modo interno, o documento.
+  // Com public_key o sistema fica fora, porque o tour pode navegar entre sistemas.
+  function tourDonoContinuacao() {
+    var c = state.config || {};
+    return JSON.stringify([c.public_key || '', c.public_key ? '' : (c.sistema || ''), c.usuario_id || '', c.contexto_documento || '']);
   }
 
   function tourLimparContinuacao() {
@@ -7253,7 +7280,9 @@
     var config = state.config;
     if (!config) { callback(); return; }
     var contexto = resolveContexto();
+    var meuInit = initSequencia;
     fetchJornadas(config.sistema, config.tela, config.usuario_id, contexto).then(function (jornadas) {
+      if (meuInit !== initSequencia) return; // init() novo: nem sobrescreve a lista nem roda o callback antigo
       jornadaState.jornadas = (jornadas || []).map(function (j) {
         j._concluidaRegistrada = Boolean(j.progresso && j.progresso.concluida);
         var execucaoSalva = jornadaLerExecucao(j.id);
@@ -7261,7 +7290,7 @@
         return j;
       });
       callback();
-    }).catch(function () { callback(); });
+    }).catch(function () { if (meuInit === initSequencia) callback(); });
   }
 
   // Tenta buscar o tour por slug com backoff até o prazo (mesmo prazo de
@@ -7363,8 +7392,17 @@
       return;
     }
 
+    // Só o dono retoma (continuação sem dono também não). Sem usuario_id ainda, preserva para um init() identificado;
+    // com outro usuário identificado, descarta.
+    if (dados.dono !== tourDonoContinuacao()) {
+      if (state.config && state.config.usuario_id) tourLimparContinuacao();
+      callback();
+      return;
+    }
+
     if (!dados.tourSlug) { tourLimparContinuacao(); callback(); return; }
 
+    var meuInit = initSequencia;
     dados.status = 'retomando';
     try { window.sessionStorage.setItem(storageKeyRetomada, JSON.stringify(dados)); } catch (_e) {}
 
@@ -7412,6 +7450,7 @@
     }
 
     fetchTourComRetry(dados.tourSlug, 0, function (tour) {
+      if (meuInit !== initSequencia) return;
       if (!tour) {
         // Esgotou o prazo (até a expiração da própria sessão) sem conseguir
         // buscar o tour — desfecho real, mas não "sumir silenciosamente":
@@ -12340,11 +12379,10 @@
         chave_idempotencia: execucaoCapturada + ':' + jornadaId + ':' + (blocoId || '') + ':' + (etapaId || '') + ':' + tipoEvento,
       }),
     }).then(function (response) {
+      // O servidor só ecoa o execucao_jornada_id enviado (já salvo antes do envio): regravar aqui gravaria a execução
+      // na identidade atual, que pode já ser outra.
       if (!response.ok) return null;
       return response.json().catch(function () { return null; });
-    }).then(function (dados) {
-      if (dados && dados.execucao_jornada_id) jornadaSalvarExecucao(jornadaId, String(dados.execucao_jornada_id));
-      return dados;
     }).catch(function () { return null; });
   }
 
@@ -13150,7 +13188,9 @@
       if (jornadaState.modoTeste) {
         jornadaMarcarConcluida(jornada, bloco, etapa, contextoExtra, { etapa_concluida: true, bloco_concluido: true, jornada_concluida: true });
       } else {
+        var epocaEtapa = identidadeEpoca;
         registrarEventoJornada(jornada.id, bloco.id, etapa.id, 'etapa_concluida', contextoExtra).then(function (dados) {
+          if (epocaEtapa !== identidadeEpoca) return;
           jornadaMarcarConcluida(jornada, bloco, etapa, contextoExtra, dados);
         });
       }
@@ -13334,8 +13374,9 @@
       abrirJornadasDepoisGatilho();
       return;
     }
+    var epocaClique = identidadeEpoca;
     avaliarTourAutomatico(config, 'botao_ajuda').then(function (tourSelecionado) {
-      if (!tourSelecionado) abrirJornadasDepoisGatilho();
+      if (!tourSelecionado && epocaClique === identidadeEpoca) abrirJornadasDepoisGatilho();
     });
   }
 
@@ -13464,16 +13505,21 @@
     ensureStyles();
     if (modoInterno && centralState.modo === 'central') { centralInternoPainel(config); return; }
     // HELP-03 (só Central nova): um fetch por clique (cliques simultâneos ignorados) e resposta/item na fila obsoletos
-    // (contexto/SPA/reinit/identidade mudou) são descartados reaproveitando a geração do coordenador; fluxo legado intacto.
+    // (contexto/SPA/reinit/identidade mudou) são descartados reaproveitando a geração do coordenador. No legado só a troca
+    // de identidade ou a entrada em pré-login descarta (navegação legítima, updateContext e init da mesma identidade
+    // preservam o clique).
     var central = centralState.modo === 'central';
     if (central && jornadaState.aberto) { centralFocarPainel(); return; } // painel já aberto: só foca, sem nova consulta
     if (central && centralState.emVoo) return;
     var meuClique = ++centralState.cliqueSeq;
     var geracaoClique = presentationState.geracaoContexto;
     if (central) centralState.emVoo = true;
+    var epocaClique = identidadeEpoca;
     var obsoleto = function () {
+      if (epocaClique !== identidadeEpoca || !jornadaContextoValido()) return true;
       return central && (meuClique !== centralState.cliqueSeq || geracaoClique !== presentationState.geracaoContexto || state.config !== config || centralState.modo !== 'central');
     };
+    var validarPainel = function () { return !obsoleto(); };
     var ctrlClique = null;
     if (central && typeof window.AbortController === 'function') {
       try { ctrlClique = new window.AbortController(); centralState.abort = ctrlClique; } catch (_e) { ctrlClique = null; }
@@ -13518,7 +13564,7 @@
       presentationEnfileirar({
         tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
-        validar: central ? function () { return !obsoleto(); } : undefined,
+        validar: validarPainel,
         abrir: function () {
           jornadaState.blocoAtivo = null;
           jornadaState.busca = '';
@@ -13536,7 +13582,7 @@
       presentationEnfileirar({
         key: 'jornada_panel:central', tipo: 'jornada_panel', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
-        validar: central ? function () { return !obsoleto(); } : undefined,
+        validar: validarPainel,
         abrir: function () {
           jornadaState.blocoAtivo = null;
           jornadaState.busca = '';
