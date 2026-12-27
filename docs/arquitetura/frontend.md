@@ -120,11 +120,13 @@ Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwin
 
 `web/src/pages/ConexoesMcp.tsx` segue o padrão das listagens: largura disponível, um cartão com `ListPageHeader` (`description` opcional; sem ela, os demais consumidores não mudam) e seções "Conectar" e "Minhas conexões". Estados de erro, indisponível e vazio são compactados localmente, sem alterar `EmptyState`.
 
-- Campos de conexão: 1 coluna no celular, 2 a partir de `md`; valor íntegro com quebra e seleção manual (`select-all`).
+- Campos de conexão: 1 coluna até `xl`, 2 a partir de `xl`; valor íntegro com quebra e seleção manual (`select-all`).
 - Cópia anuncia sucesso ou falha (inclusive clipboard ausente/rejeitado) em `aria-live` por 4 s, sem repetir o valor na mensagem nem em log.
 - Ações de copiar, revogar e "Carregar mais" têm 44px; o nome acessível de revogar cita cliente e data; erro de paginação usa `role="alert"`.
 
 Implementado sem build, testes ou prova em navegador pelo executor; validação a cargo do mentor. Regras de paginação, revogação, disponibilidade e API não mudaram.
+
+**Ajuste UX-MCP-03:** "Copiar" e "Revogar" deixaram de ser ações só com ícone (sem tooltip) e usam `Button` ghost com texto visível fixo, 44px, foco visível e largura total no celular; "Copiar" fica fora da caixa do valor. Nomes acessíveis, cópia e revogação não mudaram. Motivo, comprovado pelo mentor no Chrome com fontes externas bloqueadas: o nome do ícone de copiar, em 24px, era cortado na caixa de 18px. Limites: os ícones dos estados compartilhados (`EmptyState`/`ErrorState`), CSS global e tooltip compartilhado ficaram fora do recorte. Validação do mentor: TypeScript web, build completo e 3.080 testes passaram; Chrome descartável, fontes externas bloqueadas, em 390/768/1024/1366/2048px, sem rolagem horizontal, quatro valores íntegros copiados, teclado, clipboard rejeitado/ausente e cancelamento da revogação sem DELETE.
 
 ### Tooltip (UX-01)
 

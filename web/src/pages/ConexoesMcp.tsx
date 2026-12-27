@@ -4,14 +4,11 @@ import { ListPageHeader } from '../components/ui/PageHeader'
 import { Button } from '../components/ui/Button'
 import { ConfirmDialog } from '../components/ui/ConfirmDialog'
 import { EmptyState, ErrorState, LoadingSpinner } from '../components/ui/EmptyState'
-import { TooltipIconButton } from '../components/ui/TooltipIconButton'
 import { rotuloEscopoMcp } from '../utils/mcp'
 import type { McpConexao, McpConexoesPagina, McpDisponibilidade } from '../types'
 
-const botaoIcone = 'flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container-low'
-
-// Caixa fixa: sem a fonte de ícones, o nome do ícone aparece como texto e não pode alargar a página.
-const icone = 'material-symbols-outlined block shrink-0 overflow-hidden whitespace-nowrap leading-none'
+// Ações com texto visível: não dependem da fonte de ícones.
+const botaoAcao = '!min-h-[44px] shrink-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
 
 const ESTADO: Record<McpConexao['estado'], { rotulo: string; classe: string }> = {
   ativa: { rotulo: 'Ativa', classe: 'bg-tertiary/10 text-tertiary' },
@@ -42,16 +39,16 @@ function CampoCopiavel({ rotulo, valor }: { rotulo: string; valor: string }) {
       setCopia({ ok: false })
     }
   }
-  const dica = !copia ? 'Copiar' : copia.ok ? 'Copiado' : 'Falha ao copiar'
-  const nomeIcone = !copia ? 'content_copy' : copia.ok ? 'check' : 'error'
   return (
     <div className="min-w-0">
       <p className="text-label-sm text-on-surface-variant">{rotulo}</p>
-      <div className="mt-1 flex items-center gap-2 rounded-2xl border border-outline-variant bg-white py-1 pl-4 pr-1">
-        <code className="min-w-0 flex-1 select-all break-all text-body-sm text-on-surface">{valor}</code>
-        <TooltipIconButton label={dica} ariaLabel={`Copiar ${rotulo}`} onClick={() => void copiar()} className={botaoIcone}>
-          <span aria-hidden="true" className={`${icone} h-[18px] w-[18px] text-[18px]`}>{nomeIcone}</span>
-        </TooltipIconButton>
+      <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-stretch">
+        <div className="flex min-h-[44px] min-w-0 flex-1 items-center rounded-2xl border border-outline-variant bg-white px-4 py-2">
+          <code className="min-w-0 select-all break-all text-body-sm text-on-surface">{valor}</code>
+        </div>
+        <Button type="button" variant="ghost" fullWidthMobile aria-label={`Copiar ${rotulo}`} onClick={() => void copiar()} className={`${botaoAcao} sm:self-center`}>
+          Copiar
+        </Button>
       </div>
       <p aria-live="polite" className={`mt-1 min-h-[18px] text-body-sm ${copia && !copia.ok ? 'text-error' : 'text-on-surface-variant'}`}>
         {copia && (copia.ok ? 'Copiado.' : 'Não foi possível copiar. Selecione o valor e copie manualmente.')}
@@ -151,7 +148,7 @@ export function ConexoesMcpPage() {
                 <p className="mt-1 text-body-md text-on-surface-variant">
                   Configure o Claude Code com os dados abaixo. O navegador abrirá o UserPulse para você revisar e autorizar o acesso.
                 </p>
-                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-x-3 gap-y-1">
+                <div className="mt-4 grid grid-cols-1 xl:grid-cols-2 gap-x-3 gap-y-1">
                   <CampoCopiavel rotulo="URL do servidor MCP" valor={conexao.url} />
                   <CampoCopiavel rotulo="Client ID" valor={conexao.client_id} />
                   <CampoCopiavel rotulo="Porta de callback" valor={String(conexao.porta)} />
@@ -170,7 +167,7 @@ export function ConexoesMcpPage() {
               ) : (
                 <ul className="mt-3 divide-y divide-outline-variant/60">
                   {itens.map(item => (
-                    <li key={item.id} className="flex items-start gap-3 py-4">
+                    <li key={item.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-start">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="min-w-0 max-w-full text-body-md font-bold text-on-surface [overflow-wrap:anywhere]">{item.cliente}</p>
@@ -179,9 +176,9 @@ export function ConexoesMcpPage() {
                         <p className="mt-1 text-body-sm text-on-surface-variant [overflow-wrap:anywhere]">{item.escopos.map(rotuloEscopoMcp).join(' · ')}</p>
                         <p className="mt-1 text-body-sm text-on-surface-variant">Criada em {data(item.criada_em)} · expira em {data(item.expira_em)}</p>
                       </div>
-                      <TooltipIconButton label="Revogar" ariaLabel={`Revogar conexão de ${item.cliente}, criada em ${data(item.criada_em)}`} onClick={() => setRevogando(item)} className={`${botaoIcone} hover:text-error`}>
-                        <span aria-hidden="true" className={`${icone} h-5 w-5 text-[20px]`}>delete</span>
-                      </TooltipIconButton>
+                      <Button type="button" variant="ghost" fullWidthMobile aria-label={`Revogar conexão de ${item.cliente}, criada em ${data(item.criada_em)}`} onClick={() => setRevogando(item)} className={`${botaoAcao} hover:text-error`}>
+                        Revogar
+                      </Button>
                     </li>
                   ))}
                 </ul>
