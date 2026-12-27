@@ -76,6 +76,17 @@ Identidade no runtime = `public_key` (ou o fallback sem chave), `sistema` e `usu
 
 Regressões em `server/src/widgetIsolamentoContexto.test.ts` (runtime em `vm`, sem DOM, rede ou banco reais).
 
+## Retomada de tour de jornada após reload (JORN-AUD02)
+
+Continuação com `jornadaContexto` (todo tour aberto por etapa, exclusivo ou não) não usa `GET /tour?slug=`: a retomada consulta `GET /jornadas`, também no modo interno, e usa o tour embutido na etapa. O "Ajuda" legado mantém sua própria consulta de elegibilidade. Tour autônomo e prévia do gravador seguem como antes.
+
+- Só retoma se jornada, pacote e etapa salvos vierem no retorno atual, a etapa for `tour` com o mesmo `tour.id` (gravado como `tourId`) e `slug`, o pacote não estiver bloqueado por ordem e a etapa não estiver concluída (ou tiver sido aberta como "refazer" e `permitir_refazer` continuar ligado). Continuação de jornada sem `tourId` é descartada.
+- `200` sem essa combinação descarta em silêncio, sem nova consulta. Vale para contexto de segmentação que o host ainda não entregou no `init()`.
+- 4xx (exceto 408 e 429) encerra em silêncio. Rede, 408, 429, 5xx e corpo inválido repetem após 0,5, 1, 2, 4 e 8 s (depois a cada 8 s) dentro dos 60 s da continuação; sem tempo para outra tentativa, mostra o aviso de erro do tour.
+- Cada tentativa espera no máximo o menor entre 10 s (`CENTRAL_TIMEOUT_MS`) e a validade restante; resposta posterior é ignorada. Com `AbortController`, o pedido é abortado e o timeout conta como falha transitória (mesma repetição acima); sem ele, encerra com o aviso de erro, sem pedido concorrente.
+- Novo `init()` ou mudança de contexto (`updateContext`, navegação SPA) invalida resposta e repetições, sem apagar a continuação. Outro tour, prévia, painel aberto ou continuação substituída também impedem a retomada.
+- `execucao_id`, `execucaoJornadaId` e `contextoExtra` salvos são reaproveitados. Se o servidor já tiver registrado a conclusão antes do reload, a etapa vem concluída e a tela final não é reapresentada.
+
 ## Cache e versionamento
 
 `/widget-loader.js` usa `no-cache, must-revalidate`; `/widget.js` usa `max-age=31536000, immutable`; loader injeta `?v=` (`server/src/index.ts`, `web/public/widget-loader.js`). `widgetVersion.ts` prioriza `WIDGET_VERSION`, `.widget-version`, `npm_package_version`, timestamp. Determinismo depende do artefato/pipeline utilizado; arquivos versionados não provam o deployment efetivo.
@@ -85,8 +96,6 @@ Regressões em `server/src/widgetIsolamentoContexto.test.ts` (runtime em `vm`, s
 Formato `Object.assign({ sistema: "QuarkClinic", contexto: contextoUserPulse }, contextoUserPulse)` informado pelo PO e análise plana/aninhada estão em [`quarkclinic.md`](quarkclinic.md). Não é confirmação do código implantado no host.
 
 ## Limitações
-
-Problema em aberto, separado da JORN-AUD01: tour exclusivo de jornada recebe 404 em `GET /tour?slug=`, rota usada na retomada após reload, que por isso não o recupera. Endpoint e autorização não foram alterados.
 
 O cache local de aparência é indexado só por `sistema`, sem tenant; a resposta atrasada não é aplicada na sessão atual, mas ainda atualiza esse cache.
 

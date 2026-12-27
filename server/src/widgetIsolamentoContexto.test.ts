@@ -34,11 +34,11 @@ function jornadas(dono: string) {
   }]
 }
 
-interface Retido { rota: string; usuario: string; corpo: any; responder: (corpo: unknown, status?: number) => void; falhar: () => void }
+interface Retido { rota: string; usuario: string; corpo: any; signal?: AbortSignal; responder: (corpo: unknown, status?: number) => void; falhar: () => void }
 
-function criarWidget(opcoes: { sessao?: Map<string, string>; search?: string } = {}) {
+function criarWidget(opcoes: { sessao?: Map<string, string>; search?: string; abortController?: typeof AbortController } = {}) {
   const sessao = opcoes.sessao ?? new Map<string, string>()
-  const pedidos: Array<{ rota: string; usuario: string; corpo: any }> = []
+  const pedidos: Array<{ rota: string; usuario: string; corpo: any; signal?: AbortSignal }> = []
   const retidos: Retido[] = []
   const presos = new Set<string>()
   const anexados: any[] = []
@@ -79,15 +79,16 @@ function criarWidget(opcoes: { sessao?: Map<string, string>; search?: string } =
   }
   const sandbox: Record<string, any> = {
     console, URL, URLSearchParams, Element, history,
-    fetch: (url: string, init?: { body?: string }) => {
+    fetch: (url: string, init?: { body?: string; signal?: AbortSignal }) => {
       const alvo = new URL(url)
       const corpo = init?.body ? JSON.parse(init.body) : null
       const rota = alvo.pathname.replace('/api/widget', '')
       const usuario = corpo?.usuario_id ?? alvo.searchParams.get('usuario_id') ?? ''
-      pedidos.push({ rota, usuario, corpo })
+      const signal = init?.signal
+      pedidos.push({ rota, usuario, corpo, signal })
       if (!presos.has(rota)) return Promise.resolve(resposta(200, padrao(rota, usuario)))
       return new Promise((resolve, reject) => retidos.push({
-        rota, usuario, corpo,
+        rota, usuario, corpo, signal,
         responder: (dados, status = 200) => resolve(resposta(status, dados)),
         falhar: () => reject(new Error('rede')),
       }))
@@ -106,7 +107,7 @@ function criarWidget(opcoes: { sessao?: Map<string, string>; search?: string } =
       location: local, history, localStorage: storage(new Map()), sessionStorage: storage(sessao),
       addEventListener() {}, removeEventListener() {}, open() {},
       setTimeout: (cb: () => void) => { timers.set(++sequencia, cb); return sequencia }, clearTimeout: (id: number) => { timers.delete(id) },
-      scrollTo() {}, requestAnimationFrame: (cb: () => void) => { cb(); return 0 },
+      scrollTo() {}, requestAnimationFrame: (cb: () => void) => { cb(); return 0 }, AbortController: opcoes.abortController,
       CSS: { escape: (v: string) => v }, navigator: { userAgent: 'node:test' }, innerWidth: 1024, innerHeight: 768, pageYOffset: 0,
     },
   }
@@ -117,9 +118,18 @@ function criarWidget(opcoes: { sessao?: Map<string, string>; search?: string } =
   const drenar = async () => {
     for (let i = 0; i < 5; i++) {
       await tick()
-      const pendentes = [...timers]; timers.clear()
+      // O timeout da retomada não dispara sozinho: o teste decide quando a rede "estoura".
+      const pendentes = [...timers].filter(([, cb]) => cb.name !== 'tourRetomadaEstourou')
+      for (const [id] of pendentes) timers.delete(id)
       for (const [, cb] of pendentes) cb()
     }
+  }
+  const estourarRetomada = async () => {
+    const alvos = [...timers].filter(([, cb]) => cb.name === 'tourRetomadaEstourou')
+    assert.equal(alvos.length, 1, 'um timeout de retomada ativo')
+    timers.delete(alvos[0][0])
+    alvos[0][1]()
+    await drenar()
   }
   const porId = (id: string) => anexados.find(el => el.id === id) ?? null
   const clicar = async (id: string, seletor: string, atributos?: Record<string, string>) => {
@@ -130,7 +140,7 @@ function criarWidget(opcoes: { sessao?: Map<string, string>; search?: string } =
   }
 
   return {
-    up, sessao, pedidos, retidos, cores, local, history, drenar, porId, clicar,
+    up, sessao, pedidos, retidos, cores, local, history, drenar, estourarRetomada, porId, clicar,
     segurar(...rotas: string[]) { for (const r of rotas) presos.add(r) },
     tourAtivo: () => up._internal.tourGetTestSnapshot().ativo as boolean,
     tourIndice: () => up._internal.tourGetTestSnapshot().indice as number,
@@ -367,6 +377,197 @@ describe('F3: continuação de tour após reload', () => {
         assert.equal(w.sessao.has(RETOMADA), false)
       }
     }
+  })
+})
+
+describe('JORN-AUD02: retomada de tour de jornada', () => {
+  // Grava a continuação pelo caminho real: etapa da Jornada → "Começar tour".
+  async function continuacaoDeJornada() {
+    const w = criarWidget()
+    await w.init('a')
+    await w.abrir()
+    await w.etapa(1)
+    await w.comecarTour()
+    return JSON.parse(w.sessao.get(RETOMADA)!)
+  }
+  const recarregar = (dados: unknown) => criarWidget({ sessao: new Map([[RETOMADA, JSON.stringify(dados)]]) })
+  const consultas = (w: Widget, rota: string) => w.pedidos.filter(p => p.rota === rota).length
+  // Reload com o GET preso: o 1º retido é o da retomada (o do FAB legado só sai depois da aparência).
+  async function reloadPreso(dados: unknown) {
+    const w = recarregar(dados)
+    w.segurar('/jornadas')
+    await w.init('a')
+    return { w, retomada: w.retidos[0] }
+  }
+
+  test('tour exclusivo retoma com uma consulta a /jornadas e nenhuma a /tour', async () => {
+    const salvo = await continuacaoDeJornada()
+    assert.equal(salvo.tourId, 't1')
+    const w = recarregar(salvo)
+    w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'a' })
+    assert.equal(consultas(w, '/jornadas'), 1)
+    await w.drenar()
+    assert.equal(w.tourAtivo(), true)
+    assert.equal(w.tourIndice(), 1)
+    assert.equal(consultas(w, '/tour'), 0)
+    assert.equal(consultas(w, '/jornadas'), 2, '1 da retomada + 1 do FAB legado')
+  })
+
+  test('conclusão retomada mantém os IDs de execução', async () => {
+    const salvo = await continuacaoDeJornada()
+    const w = recarregar({ ...salvo, concluir: true, indiceProximo: null })
+    await w.init('a')
+    const evento = w.pedidos.find(p => p.corpo?.tipo_evento === 'concluido')!.corpo
+    assert.equal(evento.execucao_id, salvo.execucao_id)
+    assert.equal(evento.execucao_jornada_id, salvo.jornadaContexto.execucaoJornadaId)
+    assert.deepEqual([evento.jornada_id, evento.bloco_id, evento.etapa_id], ['j1', 'p1', 'e-tour'])
+  })
+
+  const refazer = (dados: any) => ({ ...dados, jornadaContexto: { ...dados.jornadaContexto, contextoExtra: { refazer: true } } })
+  const etapaTour = (lista: any) => lista[0].blocos[0].etapas[1]
+  const inelegiveis: Array<[string, (lista: any) => void, ((dados: any) => any)?]> = [
+    ['jornada ausente', lista => { lista.length = 0 }],
+    ['etapa excluída', lista => { lista[0].blocos[0].etapas.pop() }],
+    ['pacote inativo', lista => { lista[0].blocos[0].ativo = false }],
+    ['etapa deixou de ser tour', lista => { etapaTour(lista).tipo = 'link' }],
+    ['tour trocado (id)', lista => { etapaTour(lista).tour = { ...tour, id: 't2' } }],
+    ['tour trocado (slug)', lista => { etapaTour(lista).tour = { ...tour, slug: 't2' } }],
+    ['pacote fora de ordem', lista => {
+      lista[0].permitir_pacotes_fora_ordem = false
+      lista[0].blocos[0].obrigatorio = true
+      lista[0].blocos.unshift({ id: 'p0', obrigatorio: true, progresso: { concluido: false }, etapas: [] })
+    }],
+    ['etapa já concluída', lista => { etapaTour(lista).status = 'concluida' }],
+    ['refazer revogado', lista => { etapaTour(lista).status = 'concluida'; lista[0].permitir_refazer = false }, refazer],
+  ]
+
+  for (const [nome, alterar, ajustar] of inelegiveis) {
+    test(`200 inelegível descarta sem repetir: ${nome}`, async () => {
+      const salvo = await continuacaoDeJornada()
+      const { w, retomada } = await reloadPreso(ajustar ? ajustar(salvo) : salvo)
+      const lista = structuredClone(jornadas('a'))
+      alterar(lista)
+      const antes = consultas(w, '/jornadas')
+      retomada.responder(lista)
+      await w.drenar()
+      assert.equal(w.tourAtivo(), false)
+      assert.equal(w.sessao.has(RETOMADA), false)
+      assert.equal(consultas(w, '/jornadas'), antes)
+    })
+  }
+
+  test('refazer ainda permitido retoma etapa concluída', async () => {
+    const { w, retomada } = await reloadPreso(refazer(await continuacaoDeJornada()))
+    const lista: any = structuredClone(jornadas('a'))
+    lista[0].permitir_refazer = true
+    etapaTour(lista).status = 'concluida'
+    retomada.responder(lista)
+    await w.drenar()
+    assert.equal(w.tourIndice(), 1)
+    assert.equal(w.tourAtivo(), true)
+  })
+
+  test('continuação de jornada sem tourId é descartada sem consulta de retomada', async () => {
+    const salvo = await continuacaoDeJornada()
+    delete salvo.tourId
+    const w = recarregar(salvo)
+    await w.init('a')
+    assert.equal(w.tourAtivo(), false)
+    assert.equal(w.sessao.has(RETOMADA), false)
+    assert.equal(consultas(w, '/jornadas'), 1, 'só o FAB legado')
+  })
+
+  test('500, rede e corpo inválido repetem e depois retomam', async () => {
+    const salvo = await continuacaoDeJornada()
+    for (const falha of [(r: Retido) => r.responder({}, 500), (r: Retido) => r.falhar(), (r: Retido) => r.responder({})]) {
+      const { w, retomada } = await reloadPreso(salvo)
+      falha(retomada)
+      await w.drenar()
+      assert.ok(w.sessao.has(RETOMADA))
+      w.retidos.at(-1)!.responder(jornadas('a'))
+      await w.drenar()
+      assert.equal(w.tourAtivo(), true)
+      assert.equal(w.tourIndice(), 1)
+    }
+  })
+
+  test('4xx definitivo encerra sem repetir nem mostrar o tour', async () => {
+    const salvo = await continuacaoDeJornada()
+    for (const status of [401, 403, 404, 409]) {
+      const { w, retomada } = await reloadPreso(salvo)
+      const antes = consultas(w, '/jornadas')
+      retomada.responder({}, status)
+      await w.drenar()
+      assert.equal(w.tourAtivo(), false, String(status))
+      assert.equal(w.porId('userpulse-tour-root'), null, String(status))
+      assert.equal(w.sessao.has(RETOMADA), false, String(status))
+      assert.equal(consultas(w, '/jornadas'), antes, String(status))
+    }
+  })
+
+  test('sem tempo para nova tentativa mostra o aviso e não chama de novo', async () => {
+    const salvo = await continuacaoDeJornada()
+    const { w, retomada } = await reloadPreso({ ...salvo, savedAt: Date.now() - 59_600 })
+    const antes = consultas(w, '/jornadas')
+    retomada.responder({}, 500)
+    await w.drenar()
+    assert.ok(w.porId('userpulse-tour-root'))
+    assert.equal(w.sessao.has(RETOMADA), false)
+    assert.equal(consultas(w, '/jornadas'), antes)
+  })
+
+  test('timeout: com abort repete, sem abort encerra; resposta tardia não age', async () => {
+    const salvo = await continuacaoDeJornada()
+    for (const abortController of [AbortController, undefined]) {
+      const w = criarWidget({ sessao: new Map([[RETOMADA, JSON.stringify(salvo)]]), abortController })
+      w.segurar('/jornadas')
+      await w.init('a')
+      const [presa] = w.retidos
+      await w.estourarRetomada()
+      // Só a retomada envia signal (com AbortController); o GET do FAB legado nunca envia.
+      const gets = () => w.pedidos.filter(p => p.rota === '/jornadas')
+      const comSignal = () => gets().filter(p => p.signal)
+      const conferirPedidos = () => {
+        assert.equal(gets().length, abortController ? 3 : 2)
+        assert.equal(comSignal().length, abortController ? 2 : 0, 'tentativas de retomada com signal')
+        assert.equal(gets().length - comSignal().length, abortController ? 1 : 2,
+          abortController ? '1 do FAB legado' : '1 da retomada + 1 do FAB legado')
+        if (abortController) assert.deepEqual(comSignal().map(p => p.signal!.aborted), [true, false])
+      }
+      conferirPedidos()
+      presa.responder([]) // se agisse, descartaria a continuação ou encerraria o tour
+      await w.drenar()
+      conferirPedidos()
+      if (abortController) {
+        assert.equal(w.tourAtivo(), false)
+        assert.ok(w.sessao.has(RETOMADA))
+        const [, retry] = w.retidos.filter(r => r.rota === '/jornadas' && r.signal)
+        retry.responder(jornadas('a'))
+        await w.drenar()
+        assert.equal(w.tourIndice(), 1)
+      } else {
+        assert.ok(w.porId('userpulse-tour-root'), 'aviso amigável')
+        assert.equal(w.sessao.has(RETOMADA), false)
+      }
+    }
+  })
+
+  test('contexto novo ou outro tour durante a consulta: resposta antiga não age', async () => {
+    const salvo = await continuacaoDeJornada()
+
+    const contexto = await reloadPreso(salvo)
+    contexto.w.up.updateContext({ cliente_id: '2' })
+    contexto.retomada.responder(jornadas('a'))
+    await contexto.w.drenar()
+    assert.equal(contexto.w.tourAtivo(), false)
+
+    const outro = await reloadPreso(salvo)
+    outro.w.up.iniciarTour('t1')
+    await outro.w.drenar()
+    outro.retomada.responder(jornadas('a'))
+    await outro.w.drenar()
+    assert.equal(outro.w.tourAtivo(), true)
+    assert.equal(outro.w.tourIndice(), 0, 'o tour novo segue na introdução')
   })
 })
 
