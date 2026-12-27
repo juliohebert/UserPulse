@@ -21,6 +21,15 @@ Tours também expõem dependências e duplicação. Jornadas têm duplicação c
 - Preview: admin com JORNADAS/VISUALIZAR emite token por `POST /api/jornadas/:id/preview-token`; `GET /api/widget/jornadas/preview?token=...` verifica token/tenant/jornada e devolve modo teste. Runtime não envia eventos de progresso nesse modo; token é capacidade temporária de preview, não chave pública de integração.
 - Planos podem bloquear recursos/limites de tours e jornadas.
 
+## Proteção do editor (CONS-01A)
+
+Só frontend, nos editores de Tour e Jornada. Aprovado pelo PO; mecânica em [frontend](../arquitetura/frontend.md#proteção-de-saída-dos-editores-cons-01a).
+
+- O formulário pertence a um registro (ou a uma entrada "novo"), usuário, tenant, papel e nível no módulo. Mudou um deles, rascunho, erros e estado de tela são descartados. "+ Novo" abre vazio (com os defaults do sistema).
+- Na edição, o formulário só aparece e salva depois da leitura daquele id. Falha mostra erro com "Tentar novamente", sem formulário.
+- Há alteração quando o que seria persistido difere do lido ou salvo. Jornada: formulário e pacotes. Tour: corpo do `POST`/`PUT`, sem contar a ordem das regras de segmentação. Aba, seleção, URL do gravador e JSON colado ainda não aplicado não contam.
+- Confirmam antes de sair: "+ Novo", busca global, Cancelar, voltar do editor e, no Tour, Guia, Testar tour e Dashboard. Durante salvamento ou criação inline, essas saídas e um segundo envio ficam bloqueados.
+
 ## Resultados e Central
 
 `GET /api/jornadas/:id/resultados` exige JORNADAS/VISUALIZAR e escopo da sessão. Funil acumulado por usuários distintos: abriram, iniciaram, concluíram e interseção de início/conclusão; taxa = iniciaram e concluíram / iniciaram (sem denominador: `null`, UI “n/d”). “Ainda não concluíram” não significa abandono. Conclusões sem início e pacotes removidos são apresentados sem inventar histórico. Avaliação fica separada. PRs #299/#300 são otimizações sem mudança de regras, segundo o mentor (ver índice).

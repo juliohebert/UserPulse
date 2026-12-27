@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
+import { useSaidaProtegida } from '../../hooks/useProtecaoSaida'
 import type { Campanha, Jornada, ModuloPainel, TourGuiadoListaPaginada } from '../../types'
 import { chaveAcessoBusca, destinoBusca, tiposBusca, type TipoBusca } from '../../utils/buscaGlobal'
 import { podeGerenciarModulo } from '../../utils/permissions'
@@ -62,6 +63,8 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
   const buscaRef = useRef<HTMLFormElement>(null)
   const contaRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const pedirSaida = useSaidaProtegida()
   const { user, logout } = useAuth()
   const opcoesNovoDisponiveis = opcoesNovo.filter(o => podeGerenciarModulo(user, o.modulo))
   const tipos = tiposBusca(user)
@@ -188,11 +191,19 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
     // `chave` já resume usuário, tenant, permissões e termo; um /auth/me sem mudança não refaz a busca.
   }, [chave])
 
+  // Editores de Tour/Jornada com rascunho confirmam antes. Mesma rota (exceto "novo") não substitui o editor.
+  const navegarProtegido = (to: string, aoSair?: () => void) => {
+    const ir = () => { aoSair?.(); navigate(to) }
+    if (to === pathname && !to.endsWith('/novo')) ir()
+    else pedirSaida(ir)
+  }
+
   const navegarBusca = (to: string) => {
     setBuscaAberta(false)
-    setSearch('')
-    setResposta(null)
-    navigate(to)
+    navegarProtegido(to, () => {
+      setSearch('')
+      setResposta(null)
+    })
   }
 
   const alterarBusca = (valor: string) => {
@@ -212,7 +223,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
 
   const navegarParaCriacao = (to: string) => {
     setNovoAberto(false)
-    navigate(to)
+    navegarProtegido(to)
   }
 
   // Ajuda interna: nada é carregado/consultado antes do clique. Sem flag no /auth/me: se o servidor/flag estiver

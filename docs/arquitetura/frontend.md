@@ -87,6 +87,28 @@ Evidência informada pelo mentor na revisão final (não executada pelo executor
 
 Testes: `web/src/utils/memoriaListas.test.ts` (escritos, não executados pelo executor; sem build ou navegador).
 
+## Proteção de saída dos editores (CONS-01A)
+
+`web/src/hooks/useProtecaoSaida.tsx` e `web/src/utils/protecaoSaida.ts`.
+
+- `ProtecaoSaidaProvider` (no `Layout`) guarda o editor montado e mostra o `ConfirmDialog`. `useProtecaoSaida(sujo, ocupado)` registra o editor; `useSaidaProtegida()` atende a Topbar. Só Tours e Jornadas se registram.
+- `useSessaoEditor` define a `key` do formulário. Exceção: o pós-criação (`justSaved`) mantém a instância e o padrão anterior de consultas, sem novas requisições; o Tour ainda relê o catálogo (`/sistemas` e `/catalogo-telas`) na passagem para edição.
+- `useAvisoAoSair` é o único `beforeunload` do painel (Tours, Jornadas, Campanhas, Central de Ajuda). Logout, 401 ou troca de identidade que recarregam o documento (`encerrarRuntimeInterno`) liberam a saída.
+- **Não cobertos:** menu lateral, voltar/avançar do navegador, "Minha conta", sino de notificações, avisos comerciais e demais links fora da lista acima saem sem confirmar. `beforeunload` só cobre recarregar e fechar. Modais filhos (ex.: nova tela) não entram na comparação. Histórico não é interceptado.
+- Uma requisição de escrita já enviada não é cancelada ao sair por um caminho não coberto; o editor desmontado não redireciona.
+
+Testes de regra: `web/src/utils/protecaoSaida.test.ts`.
+
+**Prova do CONS-01A** (revisão final, informada pelo mentor e registrada em 27/12/2026; não executada pelo executor):
+
+- 403 testes web, TypeScript e build OK; hash do widget `4189ce46e41f` inalterado.
+- Chrome descartável com API sintética, em 390/820/1366: "+ Novo" em Tour e Jornada, confirmar/cancelar, `beforeunload`, erro de GET na Jornada A→B com retry, resposta atrasada de j2 sem sobrescrever j3 e bloqueio do segundo envio de `PUT` em Jornada e Tour.
+- Pós-criação do Tour: preserva o título e fica limpo. Requisições: `POST /tours`, `GET /sistemas`, `/catalogo-telas` e `/tours/t3`, sem GET da lista.
+- Regressões aprovadas: UXR-03B (criação e retorno da Jornada), UXR-01, UXR-02 e UXR-06.
+- Viewer não abre os editores. Evento de sessão inválida, com runtime stub e rascunho, recarrega e redireciona para o login.
+
+**Não provado:** logout, 401 e troca de identidade reais no Render; links fora do recorte.
+
 ## Componentes e responsividade
 
 Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwind e padrões da página antes de criar variantes/dependências. `DESIGN.md` descreve comércio Meta/e-commerce, não especifica o painel; direção visual é do PO.

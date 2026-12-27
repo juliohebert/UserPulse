@@ -6,6 +6,7 @@ import { formatDateTime } from '../../utils/campanha'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { useAvisoAoSair } from '../../hooks/useProtecaoSaida'
 import { Select } from '../../components/ui/Select'
 import { DesignStatusBadge } from '../../components/ui/DesignStatusBadge'
 import type { DesignStatusBadgeVariant } from '../../components/ui/DesignStatusBadge'
@@ -143,13 +144,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
     setDescarte(() => acao)
   }
 
-  // Fechar/recarregar a aba — o texto do aviso é o do navegador.
-  useEffect(() => {
-    if (!exigeAviso) return
-    const avisar = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
-    window.addEventListener('beforeunload', avisar)
-    return () => window.removeEventListener('beforeunload', avisar)
-  }, [exigeAviso])
+  useAvisoAoSair(exigeAviso)
 
   useEffect(() => {
     if (!abertura) return

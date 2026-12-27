@@ -12,6 +12,8 @@ import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrl
 import { buildGravadorUrl, buildPreviewUrl, comandoTestarSeletor, type GravadorUrlResultado, type PreviewUrlResultado } from '../../utils/tour'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
+import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
+import { assinaturaTour, payloadTour } from './tourForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { limiteTrial, LIMITE_TRIAL_NAO_ATINGIDO, type LimiteTrialInfo } from '../../utils/limiteTrial'
 
@@ -671,6 +673,12 @@ function PassosEditor({
 
 export function TourForm() {
   const { id } = useParams<{ id: string }>()
+  const sessao = useSessaoEditor(id, 'TOURS')
+  return <TourEditor key={sessao} />
+}
+
+function TourEditor() {
+  const { id } = useParams<{ id: string }>()
   const isEdit = Boolean(id)
   const navigate = useNavigate()
   const location = useLocation()
@@ -702,6 +710,17 @@ export function TourForm() {
   // passos existentes pelo que estivesse preenchido ali. Ver render mais
   // abaixo: com loadError, o formulário nem chega a aparecer.
   const [loadError, setLoadError] = useState<string | null>(null)
+  // Só o id efetivamente lido pode ser exibido e salvo.
+  const [idCarregado, setIdCarregado] = useState<string | null>(null)
+  const [tentativa, setTentativa] = useState(0)
+  // Último estado persistido (ou os defaults do novo), após hidratação.
+  const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(null)
+  const emAcaoRef = useRef(false) // guarda síncrona contra duplo envio
+  const montadoRef = useRef(true)
+  useEffect(() => {
+    montadoRef.current = true
+    return () => { montadoRef.current = false }
+  }, [])
   const [submitting, setSubmitting] = useState(false)
   const [revisaoAberta, setRevisaoAberta] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -771,6 +790,7 @@ export function TourForm() {
       if (!isEdit) {
         const sistemaPadrao = sistemas.find(sistema => sistema.padrao && sistema.ativo) ?? sistemas[0]
         if (sistemaPadrao) setForm(prev => prev.sistema.trim() ? prev : { ...prev, sistema: sistemaPadrao.identificador })
+        setAssinaturaSalva(assinaturaTour({ ...EMPTY, sistema: sistemaPadrao?.identificador ?? '' }, [PASSO_VAZIO], []))
       }
     }).catch(error => {
       if (!sinal.cancelado) setErroCatalogo(error instanceof Error ? error.message : 'Não foi possível carregar sistemas e telas.')
@@ -824,7 +844,7 @@ export function TourForm() {
         // visualmente os passos já preenchidos por uma resposta mais nova
         // que chegou primeiro.
         if (sinal.cancelado) return
-        setForm({
+        const formLido: FormState = {
           titulo: t.titulo,
           descricao: t.descricao ?? '',
           sistema: t.sistema,
@@ -840,7 +860,8 @@ export function TourForm() {
           gatilhos: t.gatilhos ?? [],
           frequencia: t.frequencia ?? 'uma_vez_por_usuario',
           frequencia_intervalo_dias: t.frequencia_intervalo_dias != null ? String(t.frequencia_intervalo_dias) : '',
-        })
+        }
+        setForm(formLido)
         // Preserva a ordem já retornada pela API (buscarPorId ordena por
         // `ordem` — ver include em tours.ts) e o id de cada passo existente
         // (usado só pra exibir/copiar; o PUT sempre substitui a lista
@@ -890,6 +911,8 @@ export function TourForm() {
         const regrasRecebidas = t.segmentacao_regras ?? []
         setRegrasSegmentacao(regrasRecebidas)
         setModoSegmentacao(resolverModoSegmentacaoTour(regrasRecebidas))
+        setAssinaturaSalva(assinaturaTour(formLido, caiuEmPassoVazio ? [PASSO_VAZIO] : passosTransformados, regrasRecebidas))
+        setIdCarregado(tourId)
       })
       .catch(e => {
         if (sinal.cancelado) return
@@ -909,7 +932,13 @@ export function TourForm() {
     const sinal = { cancelado: false }
     carregarTour(id, sinal)
     return () => { sinal.cancelado = true }
-  }, [id, carregarTour])
+  }, [id, carregarTour, tentativa])
+
+  const pronto = !isEdit || idCarregado === id
+  const sujo = pronto && assinaturaSalva !== null && assinaturaSalva !== assinaturaTour(form, passos, regrasSegmentacao)
+  const ocupado = submitting || atualizandoTour || salvandoNovaTela
+  const pedirSaida = useProtecaoSaida(sujo, ocupado)
+  const irPara = (destino: string) => pedirSaida(() => navigate(destino, retornoLista))
 
   // Rola até o passo (?passo=N, vindo de "Editar passo" no Funil por passo do
   // Dashboard) e destaca por alguns segundos — só depois que o tour real
@@ -993,6 +1022,8 @@ export function TourForm() {
 
   const salvarNovaTela = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (emAcaoRef.current) return
+    emAcaoRef.current = true
     setErroNovaTela(null)
     setSalvandoNovaTela(true)
     try {
@@ -1012,6 +1043,7 @@ export function TourForm() {
     } catch (err) {
       setErroNovaTela(err instanceof Error ? err.message : 'Erro ao criar tela.')
     } finally {
+      emAcaoRef.current = false
       setSalvandoNovaTela(false)
     }
   }
@@ -1258,6 +1290,7 @@ export function TourForm() {
   // nenhum outro ponto do fluxo. O JSON sempre passa primeiro pela área de
   // transferência e pelo textarea, sob o controle da própria aba do admin.
   const atualizarTourComPassosColados = async () => {
+    if (!pronto || emAcaoRef.current) return
     setErroAtualizarTour(null)
     setTourAtualizadoOk(false)
     const resultado = extrairPassosDoJson(jsonColadoTexto)
@@ -1270,9 +1303,11 @@ export function TourForm() {
       'Isso substitui a lista de passos atual. Título, sistema, prioridade e demais configurações continuam como estão.'
     )
     if (!confirmado) return
+    emAcaoRef.current = true
     setAtualizandoTour(true)
     try {
       await put<TourGuiado>(`/tours/${id}`, montarPayloadTour(resultado.passos))
+      setAssinaturaSalva(assinaturaTour(form, resultado.passos, regrasSegmentacao))
       setPassos(resultado.passos)
       setJsonColadoTexto('')
       setTourAtualizadoOk(true)
@@ -1280,6 +1315,7 @@ export function TourForm() {
     } catch (e) {
       setErroAtualizarTour(e instanceof Error ? e.message : 'Não foi possível atualizar o tour. Tente novamente.')
     } finally {
+      emAcaoRef.current = false
       setAtualizandoTour(false)
     }
   }
@@ -1358,33 +1394,8 @@ export function TourForm() {
   // (form/regrasSegmentacao), nunca do gravador. `...form` já inclui
   // `ativo` com o valor real escolhido no formulário — nunca hardcoded.
   const montarPayloadTour = (passosParaEnviar: PassoState[]) => ({
-    ...form,
-    descricao: form.descricao || null,
-    tela: form.modo_identificacao === 'sistema_tela' ? form.tela : '',
-    data_cy: form.modo_identificacao === 'data_cy' ? form.data_cy : null,
-    url_contem: form.modo_identificacao === 'url_contem' ? form.url_contem : null,
-    prioridade: Number(form.prioridade || 0),
-    permite_autonomo: form.permite_autonomo,
-    permite_jornada: form.permite_jornada,
-    publico_geral: !segmentado,
-    gatilhos: form.gatilhos,
-    frequencia: form.frequencia,
-    frequencia_intervalo_dias: form.frequencia === 'intervalo_dias' ? Number(form.frequencia_intervalo_dias) : null,
-    segmentacao_regras: segmentado
-      ? regrasSegmentacao.map(r => ({ campo: r.campo, operador: r.operador, valor: r.valor.trim() }))
-      : null,
+    ...payloadTour(form, passosParaEnviar, regrasSegmentacao),
     ...(confirmarImpactoJornada && { confirmar_impacto: true }),
-    passos: passosParaEnviar.map(p => ({
-      titulo: p.titulo.trim(),
-      descricao: p.descricao.trim() || null,
-      seletor_tipo: p.seletor_tipo,
-      seletor: p.seletor.trim(),
-      tooltip_posicao: p.tooltip_posicao,
-      acao_ao_avancar: p.acao_ao_avancar,
-      modo_avanco_interacao: p.modo_avanco_interacao,
-      seletor_confirmacao: p.seletor_confirmacao.trim() || null,
-      secao: p.secao.trim() || null,
-    })),
   })
 
   const alterarPermissaoJornada = async (permitir: boolean) => {
@@ -1395,6 +1406,7 @@ export function TourForm() {
     }
     try {
       const dependencias = await get<TourDependenciaJornada[]>(`/tours/${id}/dependencias`)
+      if (!montadoRef.current) return
       if (dependencias.length > 0 && !window.confirm(`Este Tour é usado em ${dependencias.length} etapa(s):\n\n${dependencias.map(item => `${item.jornada_titulo} · ${item.bloco_titulo} · ${item.etapa_titulo}`).join('\n')}\n\nDeseja remover a permissão de Jornada?`)) return
       setConfirmarImpactoJornada(dependencias.length > 0)
     } catch (e) {
@@ -1409,6 +1421,8 @@ export function TourForm() {
   }
 
   const confirmarSalvar = async () => {
+    if (!pronto || emAcaoRef.current) return
+    emAcaoRef.current = true
     setRevisaoAberta(false)
     setSubmitting(true)
     setError(null)
@@ -1419,6 +1433,8 @@ export function TourForm() {
         ? await put<TourGuiado>(`/tours/${id}`, payload)
         : await post<TourGuiado>('/tours', payload)
 
+      if (!montadoRef.current) return // saiu durante o envio: não puxa de volta
+      setAssinaturaSalva(assinaturaTour(form, passos, regrasSegmentacao))
       if (isEdit) {
         setSuccess(true)
         setConfirmarImpactoJornada(false)
@@ -1428,6 +1444,7 @@ export function TourForm() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível salvar o tour guiado. Tente novamente.')
     } finally {
+      emAcaoRef.current = false
       setSubmitting(false)
     }
   }
@@ -1488,7 +1505,7 @@ export function TourForm() {
     setRevisaoAberta(true)
   }
 
-  if (loadingTour || carregandoLimite || carregandoCatalogo) return <div className="px-4 lg:px-margin-desktop py-stack-md"><LoadingSpinner /></div>
+  if (loadingTour || carregandoLimite || carregandoCatalogo || (!pronto && !loadError)) return <div className="px-4 lg:px-margin-desktop py-stack-md"><LoadingSpinner /></div>
 
   // Fase 6E — trial no limite: bloqueia acesso direto à rota /tours/novo
   // (nunca a edição — isEdit já exclui esse caso). Mesma mensagem usada pelo
@@ -1515,7 +1532,7 @@ export function TourForm() {
   if (isEdit && loadError) {
     return (
       <div className="px-4 lg:px-margin-desktop py-stack-md">
-        <ErrorState message={loadError} onRetry={() => id && carregarTour(id, { cancelado: false })} />
+        <ErrorState message={loadError} onRetry={() => setTentativa(n => n + 1)} />
       </div>
     )
   }
@@ -1553,8 +1570,9 @@ export function TourForm() {
             </p>
             <button
               type="button"
-              onClick={() => navigate('/tours/guia', retornoLista)}
-              className="flex items-center gap-1 text-label-sm text-outline hover:text-primary transition-colors mt-1"
+              onClick={() => irPara('/tours/guia')}
+              disabled={ocupado}
+              className="flex items-center gap-1 text-label-sm text-outline hover:text-primary transition-colors mt-1 disabled:opacity-50"
             >
               <span className="material-symbols-outlined text-[13px]">menu_book</span>
               Guia de Uso
@@ -1563,7 +1581,8 @@ export function TourForm() {
           <div className="flex flex-wrap gap-2 shrink-0">
             <Button
               type="button"
-              onClick={() => navigate('/tours', retornoLista)}
+              onClick={() => irPara('/tours')}
+              disabled={ocupado}
               variant="ghost"
             >
               Cancelar
@@ -1572,6 +1591,7 @@ export function TourForm() {
               <Button
                 type="button"
                 onClick={abrirPainelGravador}
+                disabled={ocupado}
                 variant="ghost"
                 iconLeft={<span className="material-symbols-outlined text-[18px]">videocam</span>}
               >
@@ -1581,7 +1601,8 @@ export function TourForm() {
              {isEdit && (
               <Button
                 type="button"
-                onClick={() => navigate(`/tours/${id}/preview`, retornoLista)}
+                onClick={() => irPara(`/tours/${id}/preview`)}
+                disabled={ocupado}
                 variant="ghost"
               >
                 Testar tour
@@ -1591,7 +1612,7 @@ export function TourForm() {
               <Button
                 form="tour-form"
                 type="submit"
-                disabled={submitting}
+                disabled={ocupado}
                 size="md"
                 className={classeBotaoRevisao}
                 iconLeft={<span className="material-symbols-outlined text-[18px]">fact_check</span>}
@@ -1631,7 +1652,7 @@ export function TourForm() {
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-primary/20 pt-4">
               <Button type="button" variant="ghost" onClick={() => setRevisaoAberta(false)}>Continuar editando</Button>
-              <Button type="button" onClick={confirmarSalvar} disabled={submitting} className={classeBotaoRevisao} iconLeft={<span className="material-symbols-outlined text-[18px]">check</span>}>
+              <Button type="button" onClick={confirmarSalvar} disabled={ocupado}className={classeBotaoRevisao} iconLeft={<span className="material-symbols-outlined text-[18px]">check</span>}>
                 {submitting ? 'Salvando…' : isEdit ? 'Confirmar salvamento' : 'Criar tour'}
               </Button>
             </div>
@@ -1647,7 +1668,8 @@ export function TourForm() {
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => navigate(`/tours/${id}/preview`, retornoLista)}
+                onClick={() => irPara(`/tours/${id}/preview`)}
+                disabled={ocupado}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-surface-bright border border-outline-variant rounded-lg text-label-md font-bold text-on-surface hover:bg-surface-container-low transition-colors"
               >
                 <span className="material-symbols-outlined text-[16px]">play_circle</span>
@@ -1655,7 +1677,8 @@ export function TourForm() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate(`/tours/${id}/dashboard`, retornoLista)}
+                onClick={() => irPara(`/tours/${id}/dashboard`)}
+                disabled={ocupado}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-surface-bright border border-outline-variant rounded-lg text-label-md font-bold text-on-surface hover:bg-surface-container-low transition-colors"
               >
                 <span className="material-symbols-outlined text-[16px]">monitoring</span>
@@ -1663,7 +1686,8 @@ export function TourForm() {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/tours', retornoLista)}
+                onClick={() => irPara('/tours')}
+                disabled={ocupado}
                 className="flex items-center gap-1.5 px-3.5 py-2 bg-surface-bright border border-outline-variant rounded-lg text-label-md font-bold text-on-surface hover:bg-surface-container-low transition-colors"
               >
                 <span className="material-symbols-outlined text-[16px]">arrow_back</span>
@@ -1682,7 +1706,8 @@ export function TourForm() {
         </div>
 
         {!revisaoAberta && (
-        <form id="tour-form" onSubmit={handleSubmit} className="mx-auto grid min-w-0 max-w-[1600px] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,520px)]">
+        <form id="tour-form" onSubmit={handleSubmit} aria-busy={ocupado} className="mx-auto grid min-w-0 max-w-[1600px] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,520px)]">
+          <fieldset disabled={ocupado} className="contents">
           <div className="min-w-0 space-y-4 xl:col-start-1">
              {/* Ferramenta auxiliar aberta explicitamente pela barra do topo. */}
               {fluxoSistemaAberto && (
@@ -2282,6 +2307,7 @@ export function TourForm() {
               </div>
              </aside>
            </div>
+          </fieldset>
           </form>
         )}
         {modalNovaTelaAberto && (

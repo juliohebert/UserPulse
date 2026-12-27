@@ -1,6 +1,8 @@
 // Runtime de onboarding interno (Ajuda do painel): carrega o widget do PRÓPRIO origin só após clique explícito.
 // Sem chave/identidade real no widget: o servidor deriva tudo da sessão (cookie same-origin). Sem polling, sem dependências.
 
+import { liberarSaida } from '../utils/protecaoSaida'
+
 const NAMESPACE = 'userpulse:interno:'
 const SISTEMA_TECNICO = 'onboarding-interno'
 const LOADER_SRC = '/widget-loader.js'
@@ -125,6 +127,7 @@ export function encerrarRuntimeInterno(destino?: string): void {
   carga = null
   inicializado = false
   if (!havia) return
+  liberarSaida() // saída de segurança: rascunho não salvo não segura a recarga
   if (destino) window.location.replace(destino)
   else window.location.reload()
 }
