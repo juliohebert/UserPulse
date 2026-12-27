@@ -76,7 +76,8 @@ describe('reordenar contra PostgreSQL real', { skip: !url && 'REF009_PG_URL não
 
   test('commit real, idempotência e nada muda fora do grupo', async () => {
     const r = await cenario('sucesso', 'adminA', ['a3', 'a1', 'a2'])
-    assert.deepEqual([r.code, r.body], [200, { ok: true }])
+    const body = r.body as { ok: boolean; versoes: { id: string }[] }
+    assert.deepEqual([r.code, body.ok, body.versoes.map(v => v.id)], [200, true, ['a3', 'a1', 'a2']])
     assert.deepEqual(r.depois, { ...INICIAL, a3: 3, a1: 2, a2: 1 })
     assert.deepEqual((await cenario('repetido', 'editorA', ['a3', 'a1', 'a2'])).depois, r.depois)
   })

@@ -23,6 +23,8 @@ import { STATUS_LABEL } from './campanhaStatusCopy'
 import { CampanhaQuickView } from './CampanhaQuickView'
 import { ReordenarPrioridade } from './ReordenarPrioridade'
 import { agruparCampanhasConcorrentes } from './grupoConcorrente'
+import { mesclarStatus } from './versaoCampanha'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import {
   AVISO_ACESSO_ALTERADO, ERRO_INCERTO, descricaoPublicacao, inicioAgendado, mensagemErroPublicacao, podeConfirmarPublicacao,
 } from './publicacao'
@@ -345,13 +347,23 @@ export function CampanhasIndex() {
   const acaoStatus = useAcaoStatusCampanha({
     rota: 'lista',
     podeEscrever,
-    aplicar: (id, dados) => {
-      setCampanhas(prev => prev.map(c => (c.id === id ? { ...c, ...dados } : c)))
-      setQuickView(prev => (prev?.id === id ? { ...prev, ...dados } : prev))
+    aplicar: (id, dados, origem) => {
+      setCampanhas(prev => prev.map(c => (c.id === id ? mesclarStatus(c, dados, origem) : c)))
+      setQuickView(prev => (prev?.id === id ? mesclarStatus(prev, dados, origem) : prev))
       // Um GET da lista em voo pode trazer o estado anterior: recomeça.
       if (carregandoRef.current) load()
     },
+    aoConflito: (_id, mensagem) => {
+      relerAposConflito()
+      return `${mensagem} A lista será atualizada; confira antes de tentar de novo.`
+    },
   })
+  // A lista está antiga: descarta a prévia lateral e bloqueia escritas até um GET dar certo.
+  const relerAposConflito = () => {
+    listaSuspeitaRef.current = conta
+    setQuickView(null)
+    load()
+  }
   const avisoLista = avisoPublicacao ?? acaoStatus.aviso?.texto
 
   // Mudou permissão, escopo, identidade ou entrada: fecha o diálogo (com ou sem envio)
@@ -619,8 +631,9 @@ export function CampanhasIndex() {
     const vigente = () => tentativaRef.current === tentativa && contextoRef.current === tentativa.contexto
     setPublicando(true)
     setErroPublicacao(null)
+    let conflitou = false
     try {
-      const atualizada = await put<Campanha>(`/campanhas/${alvo.id}`, { status: 'ATIVA' })
+      const atualizada = await put<Campanha>(`/campanhas/${alvo.id}`, { status: 'ATIVA', atualizado_em: alvo.atualizado_em })
       if (!vigente()) return
       listaSuspeitaRef.current = null
       // PUT não devolve _count: preserva o já carregado.
@@ -635,7 +648,12 @@ export function CampanhasIndex() {
         ' Se ela saiu da lista, confira o filtro de status.',
       )
     } catch (e) {
-      if (vigente()) {
+      if (vigente() && ehEdicaoConcorrente(e)) {
+        // Sem gravação e sem reenvio: fecha o diálogo e relê a lista (no finally).
+        conflitou = true
+        setDialogoPublicacao(null)
+        setAvisoPublicacao(`${e.message} A lista será atualizada; confira antes de tentar de novo.`)
+      } else if (vigente()) {
         const mensagem = mensagemErroPublicacao(e)
         incertoRef.current = mensagem === ERRO_INCERTO
         // Recusa do backend não mudou o status: a lista segue válida.
@@ -644,6 +662,8 @@ export function CampanhasIndex() {
       }
     } finally {
       envioPendenteRef.current = false
+      // Só depois de liberar o envio, para este GET confirmar a lista.
+      if (conflitou) relerAposConflito()
       // Tentativa descartada por mudança de entrada/escopo: na mesma conta, só o GET.
       if (!vigente() && montadoRef.current && contaRef.current === conta) {
         setQuickView(null)
@@ -1193,6 +1213,7 @@ export function CampanhasIndex() {
           grupos={gruposConcorrentes}
           onClose={() => setReordenarAberto(false)}
           onSaved={() => { setReordenarAberto(false); load() }}
+          onConflito={relerAposConflito}
         />
       )}
     </section>

@@ -22,13 +22,16 @@ afterEach(() => {
   Object.defineProperty(p, '$queryRaw', { value: salvos.raw, configurable: true, writable: true })
 })
 
+const VERSAO = new Date('2100-01-01T00:00:00.000Z') // no futuro: o próximo carimbo é determinístico (+1 ms)
 const C = (id: string, extra: Record<string, unknown> = {}) => ({
-  id, sistema: 'erp', tela: 'home', modo_identificacao: 'sistema_tela', url_contem: null, data_cy: null, gatilho: 'ao_abrir_tela', evento: null, regras: [], ...extra,
+  id, sistema: 'erp', tela: 'home', modo_identificacao: 'sistema_tela', url_contem: null, data_cy: null, gatilho: 'ao_abrir_tela', evento: null, atualizado_em: VERSAO, regras: [], ...extra,
 })
+// CONS-02: os goldens fixam o fluxo de reordenação; o campo atualizado_em e `versoes` são conferidos à parte.
+const semVersao = (k: string, v: unknown) => (k === 'atualizado_em' || k === 'versoes' ? undefined : v)
+const G = [C('a'), C('b'), C('c')]
 const URL_ = (url: string, extra: Record<string, unknown> = {}) => ({ modo_identificacao: 'url_contem', tela: null, url_contem: url, data_cy: null, ...extra })
 interface Cenario { nome: string; ids?: unknown; status?: string; solicitadas?: any[]; grupo?: any[]; falha?: 'busca' | 'grupo' | 'update' | 'tx'; statusCommit?: string | null }
 
-const G = [C('a'), C('b'), C('c')]
 const CENARIOS: Cenario[] = [
   { nome: 'sucesso: inverte a ordem', ids: ['c', 'b', 'a'], solicitadas: G, grupo: [...G, C('x', { tela: 'outra' })] },
   { nome: 'sucesso: grupo de um', ids: ['a'], solicitadas: [C('a')], grupo: [C('a')] },
@@ -93,7 +96,7 @@ describe('reordenar: status, corpo e operações Prisma idênticos', () => {
   test(`${CENARIOS.length} cenários`, async () => {
     const saida = []
     for (const c of CENARIOS) saida.push([c.nome, await executar(c)])
-    const h = createHash('sha256').update(JSON.stringify(saida)).digest('hex')
+    const h = createHash('sha256').update(JSON.stringify(saida, semVersao)).digest('hex')
     if (process.env.CARACTERIZACAO_GERAR) console.log(`GOLDEN ${h}`, saida.map(([n, r]: any) => `\n${r.code} ${n} ${JSON.stringify(r.body)}`).join(''))
     assert.equal(h, GOLDEN)
   })
@@ -108,9 +111,16 @@ describe('reordenar: status, corpo e operações Prisma idênticos', () => {
       const ops = r.chamadas.filter((x: any) => x[0] === 'findMany' || (x[0] === 'update' && c.falha !== 'update'))
       saida.push([c.nome, r.code, r.body, ops])
     }
-    const h = createHash('sha256').update(JSON.stringify(saida)).digest('hex')
+    const h = createHash('sha256').update(JSON.stringify(saida, semVersao)).digest('hex')
     if (process.env.CARACTERIZACAO_GERAR) console.log(`CONTRATO ${h}`)
     assert.equal(h, CONTRATO)
+  })
+
+  test('CONS-02: todo o grupo recebe carimbo crescente e a resposta devolve as versões gravadas', async () => {
+    const r = await executar({ nome: 'x', ids: ['c', 'b', 'a'], solicitadas: G, grupo: G })
+    const proximo = new Date(VERSAO.getTime() + 1)
+    assert.deepEqual(r.body, { ok: true, versoes: [{ id: 'c', atualizado_em: proximo, prioridade: 3 }, { id: 'b', atualizado_em: proximo, prioridade: 2 }, { id: 'a', atualizado_em: proximo, prioridade: 1 }] })
+    assert.deepEqual(r.chamadas.filter((x: any) => x[0] === 'update').map((x: any) => x[1].data), [3, 2, 1].map(prioridade => ({ prioridade, atualizado_em: proximo })))
   })
 
   test('commit não confirmado pelo banco vira 500, mesmo com a $transaction resolvida', async () => {

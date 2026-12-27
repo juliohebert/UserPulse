@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { post } from '../../services/api'
 import type { Campanha } from '../../types'
 import { rotuloGrupoConcorrente, type GrupoConcorrente } from './grupoConcorrente'
+import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
+import { mapaVersoes, type DadosReordenacao } from './versaoCampanha'
 
 // Substitui a digitação manual de um número de prioridade (campo removido de
 // campanhas2/Index.tsx) por ordenação visual: mesmo padrão de "mover
@@ -29,15 +31,22 @@ export function ReordenarPrioridade({
   grupos,
   onClose,
   onSaved,
+  onConflito,
 }: {
   grupos: GrupoConcorrente[]
   onClose: () => void
-  onSaved: () => void
+  onSaved: (dados: DadosReordenacao) => void
+  // 409 de versão: a tela relê o que mostra; aqui só resta fechar e reabrir.
+  onConflito: () => void
 }) {
   const [grupoSelecionado, setGrupoSelecionado] = useState<GrupoConcorrente | null>(grupos.length === 1 ? grupos[0] : null)
   const [ordem, setOrdem] = useState<Campanha[]>(() => (grupos.length === 1 ? ordenarPorPrioridadeAtual(grupos[0].campanhas) : []))
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
+  const [conflito, setConflito] = useState(false)
+  // Guarda síncrona (o estado chega tarde para duplo clique): só uma falha comum
+  // libera novo envio; após sucesso ou 409 este modal não envia de novo.
+  const enviadoRef = useRef(false)
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -64,13 +73,25 @@ export function ReordenarPrioridade({
   }
 
   const salvar = async () => {
+    if (enviadoRef.current) return
+    enviadoRef.current = true
     setSalvando(true)
     setErro(null)
     try {
-      await post('/campanhas/reordenar', { ids: ordem.map(c => c.id) })
-      onSaved()
+      // `ordem` é a cópia tirada na escolha do grupo: são as versões que o usuário viu.
+      const ids = ordem.map(c => c.id)
+      const versoes = mapaVersoes(ordem)
+      const resposta = await post<{ versoes?: DadosReordenacao['gravadas'] }>('/campanhas/reordenar', { ids, versoes })
+      onSaved({ ids, enviadas: versoes ?? {}, gravadas: resposta.versoes ?? [] })
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao salvar a nova ordem. Tente novamente.')
+      if (ehEdicaoConcorrente(e)) {
+        setConflito(true)
+        setErro(`${e.message} Feche, confira a lista atualizada e abra a reordenação de novo.`)
+        onConflito()
+      } else {
+        enviadoRef.current = false
+        setErro(e instanceof Error ? e.message : 'Erro ao salvar a nova ordem. Tente novamente.')
+      }
     } finally {
       setSalvando(false)
     }
@@ -128,7 +149,7 @@ export function ReordenarPrioridade({
                     <button
                       type="button"
                       onClick={() => mover(i, -1)}
-                      disabled={i === 0 || salvando}
+                      disabled={i === 0 || salvando || conflito}
                       title="Mover para cima"
                       aria-label={`Mover "${c.titulo}" para cima`}
                       className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-30"
@@ -138,7 +159,7 @@ export function ReordenarPrioridade({
                     <button
                       type="button"
                       onClick={() => mover(i, 1)}
-                      disabled={i === ordem.length - 1 || salvando}
+                      disabled={i === ordem.length - 1 || salvando || conflito}
                       title="Mover para baixo"
                       aria-label={`Mover "${c.titulo}" para baixo`}
                       className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-30"
@@ -153,12 +174,12 @@ export function ReordenarPrioridade({
         </div>
 
         {erro && (
-          <p className="px-6 pb-1 text-label-md font-semibold text-error">{erro}</p>
+          <p role="alert" className="px-6 pb-1 text-label-md font-semibold text-error">{erro}</p>
         )}
 
         <div className="flex items-center justify-between gap-2 border-t border-outline-variant/30 px-6 py-4">
           <div>
-            {grupoSelecionado && grupos.length > 1 && (
+            {grupoSelecionado && grupos.length > 1 && !conflito && (
               <button
                 type="button"
                 onClick={() => { setGrupoSelecionado(null); setOrdem([]); setErro(null) }}
@@ -176,9 +197,9 @@ export function ReordenarPrioridade({
               disabled={salvando}
               className="rounded-full px-4 py-2 text-label-lg font-bold text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-50"
             >
-              Cancelar
+              {conflito ? 'Fechar' : 'Cancelar'}
             </button>
-            {grupoSelecionado && (
+            {grupoSelecionado && !conflito && (
               <button
                 type="button"
                 onClick={salvar}

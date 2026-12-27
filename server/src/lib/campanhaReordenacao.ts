@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import prisma from './prisma'
+import { ErroEdicaoConcorrente, proximoCarimbo, tokenDivergente } from './edicaoConcorrente'
 
 // ─── Reordenação visual de prioridade ──────────────────────────────────────
 // Campanha não tem um "pai" comum pra agrupar um reindex-por-posição dentro
@@ -100,6 +101,7 @@ export function calcularPrioridadesReordenadas(ids: string[]): Array<{ id: strin
 
 const SELECT_GRUPO_CONCORRENTE = {
   id: true, sistema: true, tela: true, modo_identificacao: true, url_contem: true, data_cy: true, gatilho: true, evento: true,
+  atualizado_em: true,
   regras: { select: { modo_identificacao: true, tela: true, url_contem: true, data_cy: true } },
 } as const
 
@@ -133,11 +135,22 @@ async function exigirCommit(xid: string): Promise<void> {
   if (status !== 'committed') throw new Error(`Reordenação não confirmada pelo banco (transação ${status}).`)
 }
 
+export interface VersaoCampanha {
+  id: string
+  atualizado_em: Date
+  prioridade: number
+}
+
 // Fluxo transacional da reordenação (REF-009, ARQ-002/M7d): carrega as campanhas do tenant, confere que
 // os ids formam exatamente um grupo de prioridade e grava — leitura, validação e escrita na mesma transação. Devolve a
-// mensagem de rejeição (nada é gravado) ou null no sucesso; erros do banco sobem para o chamador.
+// mensagem de rejeição (nada é gravado) ou, no sucesso, a versão gravada de cada campanha; erros do banco sobem para o
+// chamador. CONS-02: com `versoesEsperadas`, qualquer carimbo divergente lança ErroEdicaoConcorrente (nada é gravado).
 // Autorização, estado do tenant e forma do corpo HTTP são responsabilidade do controller.
-export async function reordenarPrioridadesDoGrupo(tenantId: string, idsSolicitados: string[]): Promise<string | null> {
+export async function reordenarPrioridadesDoGrupo(
+  tenantId: string,
+  idsSolicitados: string[],
+  versoesEsperadas?: Map<string, Date> | null,
+): Promise<string | VersaoCampanha[]> {
   const resultado = await prisma.$transaction(async tx => {
     await travarCampanhas(tx, tenantId, idsSolicitados)
 
@@ -147,6 +160,12 @@ export async function reordenarPrioridadesDoGrupo(tenantId: string, idsSolicitad
     })
     if (campanhasSolicitadas.length !== idsSolicitados.length) {
       return 'Lista de campanhas inválida.'
+    }
+
+    // CONS-02: depois do ownership e antes das regras de grupo; as linhas estão travadas.
+    const versaoAtual = new Map(campanhasSolicitadas.map(c => [c.id, c.atualizado_em]))
+    if (versoesEsperadas && campanhasSolicitadas.some(c => tokenDivergente(versoesEsperadas.get(c.id) ?? null, c.atualizado_em))) {
+      throw new ErroEdicaoConcorrente()
     }
 
     // Múltiplas telas/URLs: as campanhas submetidas precisam compartilhar
@@ -177,16 +196,19 @@ export async function reordenarPrioridadesDoGrupo(tenantId: string, idsSolicitad
       return 'A lista precisa conter exatamente todas as campanhas do grupo de prioridade selecionado.'
     }
 
-    const prioridades = calcularPrioridadesReordenadas(ids)
-    for (const { id, prioridade } of prioridades) {
-      await tx.campanha.update({ where: { id }, data: { prioridade } })
+    const versoes: VersaoCampanha[] = []
+    for (const { id, prioridade } of calcularPrioridadesReordenadas(ids)) {
+      // Carimbo explícito e crescente em todas do grupo, mesmo com a prioridade inalterada.
+      const atualizado_em = proximoCarimbo(versaoAtual.get(id)!)
+      await tx.campanha.update({ where: { id }, data: { prioridade, atualizado_em } })
+      versoes.push({ id, atualizado_em, prioridade })
     }
 
     const [{ xid }] = await tx.$queryRaw<Array<{ xid: string }>>`SELECT txid_current()::text AS xid`
-    return { xid }
+    return { xid, versoes }
   }, OPCOES_TRANSACAO)
 
   if (typeof resultado === 'string') return resultado
   await exigirCommit(resultado.xid)
-  return null
+  return resultado.versoes
 }

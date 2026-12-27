@@ -142,8 +142,10 @@ describe('reordenar: concorrência', { skip: !url && 'REF009_PG_URL não definid
     const editar = async (id: string) => (await fetch(`${base}/api/campanhas/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json', cookie: cookies.adminA2 }, body: JSON.stringify({ titulo: `t-${id}` }) })).status
     const antes = await deadlocks()
     for (let i = 0; i < 50; i++) {
-      const r = await Promise.all([chamar('adminA', i % 2 ? DIRETA : INVERSA).then(x => x.code), editar('a1'), editar('a3')])
-      assert.deepEqual(r, [200, 200, 200])
+      const [ordem, ...edicoes] = await Promise.all([chamar('adminA', i % 2 ? DIRETA : INVERSA).then(x => x.code), editar('a1'), editar('a3')])
+      assert.equal(ordem, 200)
+      // CONS-02: a edição que leu antes da reordenação e gravaria depois dela é recusada (409), nunca 500.
+      assert.ok(edicoes.every(c => c === 200 || c === 409), JSON.stringify(edicoes))
     }
     assert.equal(await deadlocks() - antes, 0)
   })

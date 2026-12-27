@@ -28,7 +28,8 @@ import {
   CampanhaGrupoInput, RegraGrupoInput,
 } from '../lib/campanhaReordenacao'
 import { gerarSlugBase, slugUnico } from '../lib/campanhaSlug'
-import { ativarCampanhaNoLimite, cadastrarCampanhaNoLimite } from '../lib/campanhaCadastro'
+import { ativarCampanhaNoLimite, cadastrarCampanhaNoLimite, OPCOES_TRANSACAO } from '../lib/campanhaCadastro'
+import { ErroEdicaoConcorrente, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
 import { duplicarCampanha } from '../lib/campanhaDuplicacao'
 import { avaliarElegibilidadeCampanha } from '../lib/campanhaElegibilidade'
 
@@ -501,6 +502,29 @@ export async function criar(req: Request, res: Response) {
   }
 }
 
+// ─── Edição concorrente (CONS-02C) ───────────────────────────────────────────
+
+const MENSAGEM_EDICAO_CONCORRENTE = 'Esta campanha foi alterada por outra pessoa ou em outra aba depois que você a abriu. Nada foi salvo.'
+const MENSAGEM_TOKEN_INVALIDO = 'atualizado_em deve ser a data ISO UTC devolvida pela API.'
+
+function responderConflito(res: Response) {
+  return res.status(409).json({ codigo: new ErroEdicaoConcorrente().codigo, erro: MENSAGEM_EDICAO_CONCORRENTE })
+}
+
+// PRIMEIRA escrita da transação: trava a linha e confere que ninguém gravou desde a leitura da requisição (o token,
+// quando enviado, é igual a ela). Devolve o novo carimbo, ou null se a campanha deixou de existir.
+async function reservarVersao(tx: Prisma.TransactionClient, tenantId: string, id: string, versao: Date): Promise<Date | null> {
+  const carimbo = proximoCarimbo(versao)
+  const reserva = await tx.campanha.updateMany({
+    where: { id, tenant_id: tenantId, atualizado_em: versao },
+    data: { atualizado_em: carimbo },
+  })
+  if (reserva.count > 0) return carimbo
+  const aindaExiste = await tx.campanha.findFirst({ where: { id, tenant_id: tenantId }, select: { id: true } })
+  if (!aindaExiste) return null
+  throw new ErroEdicaoConcorrente()
+}
+
 export async function atualizar(req: Request, res: Response) {
   try {
     const erroBooleanos = validarBooleanosEstritos(req.body, [
@@ -526,6 +550,11 @@ export async function atualizar(req: Request, res: Response) {
       include: { destaques: { where: { ativo: true } }, conteudos: { orderBy: { ordem: 'asc' } } },
     })
     if (!existente) return res.status(404).json({ erro: 'Campanha não encontrada.' })
+
+    // CONS-02: antes das validações de conteúdo/status, para o rascunho antigo não receber erro de um estado que já mudou.
+    const { invalido: tokenInvalido, token } = lerTokenEdicao(req.body.atualizado_em)
+    if (tokenInvalido) return res.status(400).json({ erro: MENSAGEM_TOKEN_INVALIDO })
+    if (tokenDivergente(token, existente.atualizado_em)) return responderConflito(res)
 
     const modoExibicaoAtualizado = req.body.modo_exibicao !== undefined
       ? (String(req.body.modo_exibicao).trim() || 'modal_automatica')
@@ -807,9 +836,14 @@ export async function atualizar(req: Request, res: Response) {
     // já filtram destaques por ativo:true, então o widget para de mostrar o
     // item imediatamente, igual a antes). Só roda quando `sincronizacao` não
     // é nula — do contrário os itens existentes ficam completamente intocados.
-    const gravarAtualizacao = (db: Prisma.TransactionClient) => db.campanha.update({
+    const gravarAtualizacao = async (db: Prisma.TransactionClient) => {
+      // CONS-02: antes do nested write — perdeu a versão, nenhuma filha é tocada.
+      const carimbo = await reservarVersao(db, tenantId, id, existente.atualizado_em)
+      if (!carimbo) return null
+      return db.campanha.update({
       where: { id },
       data: {
+        atualizado_em: carimbo, // explícito: @updatedAt poderia repetir ou regredir o token
         ...(nome_interno !== undefined && { nome_interno: nome_interno.trim(), ...(nome_interno.trim() !== existente.nome_interno ? { slug } : {}) }),
         ...(titulo !== undefined && { titulo: titulo.trim() }),
         ...(subtitulo !== undefined && { subtitulo: subtitulo?.trim() || null }),
@@ -930,21 +964,27 @@ export async function atualizar(req: Request, res: Response) {
         }),
       },
       include: { destaques: { orderBy: { ordem: 'asc' } }, conteudos: { orderBy: { ordem: 'asc' } }, regras: { orderBy: { ordem: 'asc' } } },
-    })
+      })
+    }
 
     // BUG-003 — publicar aumenta a contagem de ATIVAS: limite relido e gravação na mesma transação, sob o lock
     // por tenant. Vale para TODA gravação que escreve status ATIVA (não só `publicandoAgora`, que usa o status lido
     // antes e pode estar velho: outra requisição pode ter desativado a campanha); o status é relido sob o lock e
-    // só então se decide se há limite a checar. Edições sem status ATIVA seguem sem lock/transação extra.
+    // só então se decide se há limite a checar. Edições sem status ATIVA não tomam o lock do tenant.
+    // CONS-02: a ordem é sempre lock do tenant → linha da campanha; nunca o inverso.
+    let campanha
     if (statusDesejado === 'ATIVA') {
-      const r = await ativarCampanhaNoLimite(tenantId, tenant, existente.id, gravarAtualizacao)
+      const r = await ativarCampanhaNoLimite(tenantId, tenant, existente.id, gravarAtualizacao, existente.atualizado_em)
       if (r.resultado === 'limite_atingido') return res.status(403).json({ erro: r.motivo })
-      return res.json(r.campanha)
+      campanha = r.campanha
+    } else {
+      campanha = await prisma.$transaction(gravarAtualizacao, OPCOES_TRANSACAO)
     }
-    const campanha = await gravarAtualizacao(prisma)
 
+    if (!campanha) return res.status(404).json({ erro: 'Campanha não encontrada.' })
     res.json(campanha)
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) return responderConflito(res)
     console.error(err)
     res.status(500).json({ erro: 'Erro ao atualizar campanha.' })
   }
@@ -969,14 +1009,43 @@ export async function reordenar(req: Request, res: Response) {
       return res.status(400).json({ erro: 'Lista de campanhas inválida.' })
     }
 
-    const rejeicao = await reordenarPrioridadesDoGrupo(tenantId, idsSolicitados)
-    if (rejeicao) return res.status(400).json({ erro: rejeicao })
+    const { invalido, versoesEsperadas } = lerVersoesDoGrupo(req.body.versoes, idsSolicitados)
+    if (invalido) {
+      return res.status(400).json({ erro: 'versoes deve informar, para cada campanha da lista, o atualizado_em devolvido pela API.' })
+    }
 
-    res.json({ ok: true })
+    const resultado = await reordenarPrioridadesDoGrupo(tenantId, idsSolicitados, versoesEsperadas)
+    if (typeof resultado === 'string') return res.status(400).json({ erro: resultado })
+
+    res.json({ ok: true, versoes: resultado })
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) return responderConflito(res)
     console.error(err)
     res.status(500).json({ erro: 'Erro ao reordenar campanhas.' })
   }
+}
+
+// CONS-02: `versoes` é opcional (ausente = cliente legado). Quando vem, é um objeto id → carimbo cobrindo exatamente
+// os ids enviados.
+function lerVersoesDoGrupo(valor: unknown, ids: string[]): { invalido: boolean; versoesEsperadas: Map<string, Date> | null } {
+  const invalida = { invalido: true, versoesEsperadas: null }
+  if (valor === undefined) return { invalido: false, versoesEsperadas: null }
+  if (valor === null || typeof valor !== 'object' || Array.isArray(valor)) return invalida
+  const entradas = Object.entries(valor)
+  const solicitados = new Set(ids)
+  if (entradas.length !== solicitados.size) return invalida
+  const versoesEsperadas = new Map<string, Date>()
+  for (const [id, bruto] of entradas) {
+    const { token } = lerTokenEdicao(bruto)
+    if (!solicitados.has(id) || !token) return invalida
+    versoesEsperadas.set(id, token)
+  }
+  return { invalido: false, versoesEsperadas }
+}
+
+// Estado que DELETE devolve junto da mensagem, sempre da própria leitura/gravação da requisição.
+function estadoCampanha(c: { status: CampanhaStatus; ativo: boolean; data_inicio: Date | null; data_fim: Date | null; atualizado_em: Date }) {
+  return { status: c.status, ativo: c.ativo, data_inicio: c.data_inicio, data_fim: c.data_fim, atualizado_em: c.atualizado_em }
 }
 
 export async function remover(req: Request, res: Response) {
@@ -989,6 +1058,11 @@ export async function remover(req: Request, res: Response) {
     const existente = await prisma.campanha.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id } })
     if (!existente) return res.status(404).json({ erro: 'Campanha não encontrada.' })
 
+    // CONS-02: token opcional na query, antes da regra e da idempotência.
+    const { invalido, token } = lerTokenEdicao(req.query?.atualizado_em)
+    if (invalido) return res.status(400).json({ erro: MENSAGEM_TOKEN_INVALIDO })
+    if (tokenDivergente(token, existente.atualizado_em)) return responderConflito(res)
+
     // Semântica de DELETE por status (ver resolverRemocaoCampanha) — nunca um
     // hard-delete de verdade, e RASCUNHO nunca vira INATIVA (transição fora
     // do grafo, ver TRANSICOES_STATUS_CAMPANHA).
@@ -997,11 +1071,17 @@ export async function remover(req: Request, res: Response) {
       return res.status(400).json({ erro: resultado.mensagem })
     }
     if (resultado.tipo === 'ja_inativa') {
-      return res.json({ mensagem: 'Campanha já estava inativa.' })
+      return res.json({ mensagem: 'Campanha já estava inativa.', ...estadoCampanha(existente) })
     }
-    await prisma.campanha.update({ where: { id }, data: { status: 'INATIVA', ativo: sincronizarAtivoComStatus('INATIVA') } })
-    res.json({ mensagem: 'Campanha inativada com sucesso.' })
+    const inativada = await prisma.$transaction(async tx => {
+      const carimbo = await reservarVersao(tx, req.adminUser!.tenant_id, id, existente.atualizado_em)
+      if (!carimbo) return null
+      return tx.campanha.update({ where: { id }, data: { atualizado_em: carimbo, status:'INATIVA', ativo: sincronizarAtivoComStatus('INATIVA') } })
+    }, OPCOES_TRANSACAO)
+    if (!inativada) return res.status(404).json({ erro: 'Campanha não encontrada.' })
+    res.json({ mensagem: 'Campanha inativada com sucesso.', ...estadoCampanha(inativada) })
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) return responderConflito(res)
     console.error(err)
     res.status(500).json({ erro: 'Erro ao inativar campanha.' })
   }
@@ -1021,6 +1101,11 @@ export async function encerrar(req: Request, res: Response) {
     const existente = await prisma.campanha.findFirst({ where: { id, tenant_id: req.adminUser!.tenant_id } })
     if (!existente) return res.status(404).json({ erro: 'Campanha não encontrada.' })
 
+    // CONS-02: token opcional no corpo, antes da regra e da idempotência.
+    const { invalido, token } = lerTokenEdicao(req.body?.atualizado_em)
+    if (invalido) return res.status(400).json({ erro: MENSAGEM_TOKEN_INVALIDO })
+    if (tokenDivergente(token, existente.atualizado_em)) return responderConflito(res)
+
     const resultado = resolverEncerramentoCampanha(existente.status, existente.data_fim, new Date(), existente.data_inicio)
     if (resultado.tipo === 'erro') {
       return res.status(400).json({ erro: resultado.mensagem })
@@ -1028,9 +1113,15 @@ export async function encerrar(req: Request, res: Response) {
     if (resultado.tipo === 'ja_encerrada') {
       return res.json(existente)
     }
-    const campanha = await prisma.campanha.update({ where: { id }, data: { data_fim: resultado.data_fim } })
+    const campanha = await prisma.$transaction(async tx => {
+      const carimbo = await reservarVersao(tx, req.adminUser!.tenant_id, id, existente.atualizado_em)
+      if (!carimbo) return null
+      return tx.campanha.update({ where: { id }, data: { atualizado_em: carimbo, data_fim:resultado.data_fim } })
+    }, OPCOES_TRANSACAO)
+    if (!campanha) return res.status(404).json({ erro: 'Campanha não encontrada.' })
     res.json(campanha)
   } catch (err) {
+    if (err instanceof ErroEdicaoConcorrente) return responderConflito(res)
     console.error(err)
     res.status(500).json({ erro: 'Erro ao encerrar campanha.' })
   }

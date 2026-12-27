@@ -21,14 +21,28 @@ import {
 //   CARACTERIZACAO_GERAR=1 npx tsx --test src/controllers/campanhasAdminCaracterizacao.test.ts
 
 const AGORA = new Date('2026-07-10T12:00:00.000Z')
-const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v, (_k, x) => (x instanceof Date ? `D:${x.toISOString()}` : x === undefined ? '__undef__' : x))).digest('hex')
+// CONS-02: os goldens fixam a regra de negócio. O protocolo de versão (campo atualizado_em, reserva condicional e a
+// moldura das transações sem lock de tenant) fica fora do hash e é conferido à parte no bloco "CONS-02".
+const sha = (v: unknown) => createHash('sha256').update(JSON.stringify(v, (k, x) => (k === 'atualizado_em' ? undefined : x instanceof Date ? `D:${x.toISOString()}` : x === undefined ? '__undef__' : x))).digest('hex')
 const p = prisma as any
 const MODELOS = ['tenant', 'campanha', 'campanhaRegraExibicao', 'plano', 'usuarioAdmin', 'feedback', 'eventoCampanha', 'confirmacaoLeitura', 'campanhaDestaqueItem', 'campanhaConteudoItem', 'eventoUsuario',
   'tourGuiado', 'eventoTour', 'jornada', 'etapaJornada', 'blocoJornada', 'eventoJornada']
 type Chamada = { modelo: string; metodo: string; args: unknown }
 type Override = (args: any) => unknown
 let chamadas: Chamada[] = []
+let reservas: any[] = []
 let seq = 0
+function semMolduraCas(lista: Chamada[]) {
+  const fora = new Set<number>()
+  let inicio = -1
+  let comLock = false
+  lista.forEach((c, i) => {
+    if (c.metodo === 'advisoryLock') comLock = true
+    if (c.modelo !== '$tx') return
+    if (c.metodo === 'begin') { inicio = i; comLock = false } else if (!comLock) { fora.add(inicio); fora.add(i) }
+  })
+  return lista.filter((_c, i) => !fora.has(i))
+}
 const salvos: Record<string, unknown> = {}
 const errOriginal = console.error
 const ESCRITAS = new Set(['create', 'upsert', 'update', 'updateMany', 'delete', 'deleteMany', 'createMany'])
@@ -37,6 +51,10 @@ function instalar(ov: Record<string, Override>) {
   for (const modelo of MODELOS) {
     p[modelo] = new Proxy({}, {
       get: (_t, metodo: string) => async (args: any) => {
+        if (modelo === 'campanha' && metodo === 'updateMany' && args?.where?.atualizado_em) {
+          reservas.push(args)
+          return ov['campanha.reserva'] ? ov['campanha.reserva'](args) : { count: 1 }
+        }
         chamadas.push({ modelo, metodo, args })
         const chave = `${modelo}.${metodo}`
         if (ov[chave]) { const r = ov[chave](args); if (r instanceof Error) throw r; return r }
@@ -93,7 +111,7 @@ const TENANT = (extra: Record<string, unknown> = {}) => ({ id: 'tenantA', status
 const CAMP = (extra: Record<string, unknown> = {}) => ({
   id: 'c1', tenant_id: 'tenantA', slug: 'camp-1', nome_interno: 'Campanha 1', titulo: 'T', subtitulo: null, descricao: 'D', descricao_rich: null, tipo: 'novidade',
   sistema: 'erp', tela: 'home', status: 'ATIVA', ativo: true, gatilho: 'ao_abrir_tela', evento: null, modo_identificacao: 'sistema_tela', url_contem: null, data_cy: null,
-  data_inicio: null, data_fim: null, prioridade: 0, ordem: 0, criado_em: AGORA, modo_exibicao: 'modal_automatica', modo_navegacao: 'SCROLL',
+  data_inicio: null, data_fim: null, prioridade: 0, ordem: 0, criado_em: AGORA, atualizado_em: AGORA, modo_exibicao: 'modal_automatica', modo_navegacao: 'SCROLL',
   politica_reexibicao: 'uma_vez_apos_visualizacao', reexibir_apos_dias: null, intervalo_reexibicao_dias: null, exige_confirmacao_leitura: false,
   feedback_habilitado: true, tipo_avaliacao_feedback: 'nps', observacao_obrigatoria: false, observacao_categorias: null, permitir_fechar_modal: true, mostrar_uma_vez: false,
   encerrar_apos_evento: false, evento_conclusao: null, atraso_ms: 0, imagem_url: null, icone_url: null, video_url: null, texto_botao: null, url_botao: null, pergunta_feedback: null,
@@ -254,7 +272,9 @@ async function executar(nome: string) {
     instalar(c.ov)
     const r = res()
     await fn({ params: {}, query: {}, body: {}, ...c.req }, r)
-    saida.push({ cenario: c.nome, code: r.code, body: r.body, chamadas: chamadas.slice() })
+    // CONS-02: DELETE devolve também o estado; no golden fica só a mensagem.
+    const body = nome === 'remover' && r.body?.mensagem ? { mensagem: r.body.mensagem } : r.body
+    saida.push({ cenario: c.nome, code: r.code, body, chamadas: semMolduraCas(chamadas) })
   }
   return saida
 }
@@ -319,6 +339,69 @@ describe('administração de campanhas (status, vigência, elegibilidade): statu
     assert.equal(por(te, 'bloqueada não consulta concorrentes').chamadas.filter((c: any) => c.modelo === 'campanha' && c.metodo === 'findMany').length, 0)
     assert.equal(por(te, 'concorrente de maior prioridade aparece primeiro').chamadas.filter((c: any) => c.modelo === 'campanha' && c.metodo === 'findMany').length, 1)
     for (const l of [rm, en, du, te])for (const x of l) assert.ok(x.code !== 500 || x.cenario.includes('erro'), `${x.cenario} → ${x.code}`)
+  })
+})
+
+describe('CONS-02: versão da campanha (protocolo, sem banco)', () => {
+  const chamar = async (fn: (q: any, r: any) => Promise<unknown>, req: any, ov: Record<string, Override>) => {
+    chamadas = []; reservas = []; seq = 0
+    instalar(ov)
+    const r = res()
+    await fn({ params: {}, query: {}, body: {}, ...req }, r)
+    return r
+  }
+  const escritas = () => chamadas.filter(c => ESCRITAS.has(c.metodo))
+  const VELHO = '2000-01-01T00:00:00.000Z'
+  const DEPOIS = new Date(AGORA.getTime() + 1)
+  const acoes: Array<[string, (q: any, r: any) => Promise<unknown>, (token: unknown) => any]> = [
+    ['PUT', atualizar, t => A({ params: P(), body: { titulo: 'x', atualizado_em: t } })],
+    ['PUT ATIVA', atualizar, t => A({ params: P(), body: { status: 'ATIVA', atualizado_em: t } })],
+    ['DELETE', remover, t => A({ params: P(), query: { atualizado_em: t } })],
+    ['encerrar', encerrar, t => A({ params: P(), body: { atualizado_em: t } })],
+  ]
+
+  for (const [nome, fn, req] of acoes) {
+    test(`${nome}: token velho 409, inválido 400, sem token reserva a versão lida por id+tenant`, async () => {
+      const velho = await chamar(fn, req(VELHO), baseAdm(CAMP()))
+      assert.deepEqual([velho.code, velho.body.codigo], [409, 'EDICAO_CONCORRENTE'])
+      assert.deepEqual([reservas.length, escritas().length], [0, 0])
+      for (const t of [null, 'ontem', '2026-07-10', ['x']]) {
+        assert.equal((await chamar(fn, req(t), baseAdm(CAMP()))).code, 400, String(t))
+        assert.equal(escritas().length, 0)
+      }
+      assert.equal((await chamar(fn, req(undefined), baseAdm(CAMP()))).code, 200)
+      assert.deepEqual(reservas, [{ where: { id: 'c1', tenant_id: 'tenantA', atualizado_em: AGORA }, data: { atualizado_em: DEPOIS } }])
+      assert.deepEqual((escritas()[0].args as any).data.atualizado_em, DEPOIS)
+    })
+
+    test(`${nome}: reserva perdida vira 409, ou 404 se a campanha sumiu, sem gravar`, async () => {
+      const perdida = { 'campanha.reserva': () => ({ count: 0 }) }
+      const conflito = await chamar(fn, req(AGORA.toISOString()), baseAdm(CAMP(), perdida))
+      assert.deepEqual([conflito.code, conflito.body.codigo], [409, 'EDICAO_CONCORRENTE'])
+      assert.equal(escritas().length, 0)
+      let leituras = 0
+      const sumiu = await chamar(fn, req(undefined), baseAdm(CAMP(), {
+        ...perdida,
+        // a leitura da requisição (e a releitura sob lock, na ativação) ainda enxergam; a conferência final não
+        'campanha.findFirst': (a: any) => { if (a?.select?.id) return null; leituras++; return CAMP() },
+      }))
+      assert.equal(sumiu.code, 404)
+      assert.equal(escritas().length, 0)
+      assert.ok(leituras >= 1)
+    })
+  }
+
+  test('DELETE devolve a mensagem e o estado da própria resposta; no-op mantém o carimbo lido', async () => {
+    const r = await chamar(remover, A({ params: P() }), baseAdm(CAMP()))
+    assert.deepEqual(r.body, { mensagem: 'Campanha inativada com sucesso.', status: 'INATIVA', ativo: false, data_inicio: null, data_fim: null, atualizado_em: DEPOIS })
+    const noop = await chamar(remover, A({ params: P() }), baseAdm(CAMP({ status: 'INATIVA', ativo: false })))
+    assert.deepEqual(noop.body, { mensagem: 'Campanha já estava inativa.', status: 'INATIVA', ativo: false, data_inicio: null, data_fim: null, atualizado_em: AGORA })
+    assert.equal(reservas.length, 0)
+  })
+
+  test('encerrar já encerrada não avança o carimbo', async () => {
+    const r = await chamar(encerrar, A({ params: P() }), baseAdm(CAMP({ data_fim: dias(-2) })))
+    assert.deepEqual([r.code, r.body.atualizado_em, reservas.length, escritas().length], [200, AGORA, 0, 0])
   })
 })
 
