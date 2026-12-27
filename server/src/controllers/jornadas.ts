@@ -1,7 +1,5 @@
 import { Request, Response } from 'express'
-import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
-import { assinarTokenPreviewJornada, verificarTokenPreviewJornada, JORNADA_PREVIEW_TTL_SEGUNDOS } from '../lib/jornadaPreviewToken'
 import prisma from '../lib/prisma'
 import { checarLimiteJornadasAtivas, deveChecarLimiteCadastro, motivoBloqueioAtivacao, motivoBloqueioEscrita, motivoRecursoNaoPermitido, planoEfetivoParaLimite, type TenantComPlano } from '../lib/tenantGuards'
 import { normalizarDominio } from '../lib/dominio'
@@ -387,21 +385,6 @@ export async function buscarResultados(req: Request, res: Response) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar resultados da jornada.' })
   }
-}
-
-export async function emitirTokenPreview(req: Request, res: Response) {
-  const jornada = await prisma.jornada.findFirst({
-    where: { id: String(req.params.id), tenant_id: req.adminUser!.tenant_id },
-    select: { id: true },
-  })
-  if (!jornada) return res.status(404).json({ erro: 'Jornada não encontrada.' })
-  const token = assinarTokenPreviewJornada({
-    tenant_id: req.adminUser!.tenant_id,
-    jornada_id: jornada.id,
-    admin_user_id: req.adminUser!.id,
-    nonce: randomUUID(),
-  })
-  res.json({ token, jornada_id: jornada.id, expira_em: new Date(Date.now() + JORNADA_PREVIEW_TTL_SEGUNDOS * 1000).toISOString() })
 }
 
 export async function criar(req: Request, res: Response) {

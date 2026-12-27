@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import * as tours from '../controllers/tours'
+import { emitirAutorizacaoTour } from '../controllers/autorizacaoPrevia'
 import { requireEscritaConteudo, requireExclusaoOuImportacaoConteudo } from '../middleware/requireEscritaTenant'
 import { requireAcessoModulo } from '../middleware/requireAcessoModulo'
 
@@ -10,6 +11,8 @@ const router = Router()
 // autenticado sem guard nenhum).
 router.get('/', requireAcessoModulo('TOURS', 'VISUALIZAR'), tours.listar)
 router.post('/', requireEscritaConteudo('TOURS'), tours.criar)
+// SEC-PREVIEW-01A — autorização temporária de prévia/gravador (não grava nada).
+router.post('/autorizacao', requireEscritaConteudo('TOURS'), emitirAutorizacaoTour)
 // Importar é reservado a ADMIN (ver requireExclusaoOuImportacaoConteudo) —
 // EDITOR pode criar/duplicar um tour, mas não trazer um JSON externo. Com
 // permissoes_personalizadas=true, GERENCIAR em TOURS já cobre importar

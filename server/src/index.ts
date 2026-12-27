@@ -28,6 +28,7 @@ import { requireAcessoOperacional } from './middleware/requireAcessoOperacional'
 import onboardingWidgetRouter from './routes/onboardingWidget'
 import { getSessionSecret } from './lib/auth'
 import { middlewareMetricasWidgetSeAtivo } from './lib/metricasWidget'
+import { montarParserAutorizacao } from './middleware/parserAutorizacao'
 import { resolverWidgetVersion, lerWidgetVersionDoArquivo, injetarVersaoNoLoader } from './lib/widgetVersion'
 import { iniciarSchedulerAlertasTrial } from './services/trialAlertasScheduler'
 import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
@@ -101,6 +102,9 @@ if (metricasWidget) app.use('/api/widget', metricasWidget)
 
 // MCP-REMOTO-01A — OFF por padrão (MCP_REMOTE_ENABLED); antes dos parsers e do catch-all, isolado das demais rotas.
 const conexoesMcp = montarMcpRemoto(app)
+
+// SEC-PREVIEW-01A — corpo com credencial nunca é logado; montar antes do parser global.
+montarParserAutorizacao(app, corsWidget, corsAdmin)
 
 app.use(express.json())
 app.use(cookieParser())

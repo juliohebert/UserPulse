@@ -1,16 +1,12 @@
 import { test, describe, mock, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import jwt from 'jsonwebtoken'
-import { assinarTokenPreviewJornada, JORNADA_PREVIEW_AUDIENCE } from '../lib/jornadaPreviewToken'
 import prisma from '../lib/prisma'
-import {
-  buscarJornadas, buscarPreviewJornada,
-} from './widget'
+import { buscarJornadas } from './widget'
 
 // REF-005 — CARACTERIZAÇÃO dos handlers públicos de Jornada (ARQ-002/M6), escrita ANTES de movê-los
-// de controllers/widget.ts para controllers/widget/jornadas.ts. buscarJornadas (leitura/progresso) e
-// buscarPreviewJornada (JWT de preview) são cobertos aqui; registrarEventoJornada já é caracterizado
+// de controllers/widget.ts para controllers/widget/jornadas.ts. buscarJornadas (leitura/progresso) é
+// coberto aqui (a consulta de preview por JWT foi removida no SEC-PREVIEW-01C); registrarEventoJornada já é caracterizado
 // por jornadaConclusaoCaracterizacao.test.ts (18 cenários, inclui idempotência e transações). Sem banco, relógio congelado, dados sintéticos.
 // Cada cenário registra status HTTP + corpo + TODAS as operações Prisma na ORDEM em que ocorrem
 // (modelo, método, argumentos exatos) + o desfecho de cada transação (commit/rollback e quantas
@@ -147,26 +143,6 @@ def('buscarJornadas', buscarJornadas, [
   sc('erro ao carregar → 500', QJ(), base([], [], { 'jornada.findMany': () => new Error('falha sintética') })),
   sc('erro ao carregar eventos → 500', QJ({ usuario_id: 'u1' }), base([BASICA()], [], { 'eventoJornada.findMany': () => new Error('falha sintética') })),
 ])
-const tokenValido = (extra: Record<string, unknown> = {}) => () => Q({ token: assinarTokenPreviewJornada({ tenant_id: 'tenantA', jornada_id: 'j1', admin_user_id: 'adm1', nonce: 'n1', ...extra } as any) })
-const tokenCru = (payload: Record<string, unknown>, opts: jwt.SignOptions = {}) => () => Q({ token: jwt.sign(payload, process.env.ADMIN_JWT_SECRET as string, opts) })
-const PREV = JO([BL('b1', [ET('e1', { tenant_id: 'tenantA', tipo: 'tour', tour: TOUR_OK }), ET('e2', { ativo: false }), ET('e3', { tipo: 'campanha', campanha: { ...CAMP_OK, feedback_habilitado: false, tenant_id: 'tenantA' } })])])
-const prev = (ov: Record<string, Override> = {}): Record<string, Override> => ({ 'jornada.findFirst': () => PREV, ...ov })
-def('buscarPreviewJornada', buscarPreviewJornada, [
-  sc('sem token → 404', Q({}), prev()),
-  sc('token não string → 404', Q({ token: ['a'] }), prev()),
-  sc('token inválido → 404', Q({ token: 'abc.def.ghi' }), prev()),
-  sc('token válido devolve jornada completa (inclui inativos) e expira_em', tokenValido(), prev()),
-  sc('consulta filtra por jornada_id e tenant_id do token', tokenValido({ tenant_id: 'tenantB', jornada_id: 'j9' }), prev({ 'jornada.findFirst': (a: any) => (a.where.tenant_id === 'tenantA' ? PREV : null) })),
-  sc('jornada de outro tenant → 404', tokenValido({ tenant_id: 'tenantB' }), prev({ 'jornada.findFirst': (a: any) => (a.where.tenant_id === 'tenantA' ? PREV : null) })),
-  sc('jornada inexistente → 404', tokenValido(), prev({ 'jornada.findFirst': () => null })),
-  sc('token expirado → 404', tokenCru({ aud: JORNADA_PREVIEW_AUDIENCE, tenant_id: 'tenantA', jornada_id: 'j1', admin_user_id: 'a', nonce: 'n' }, { expiresIn: -60 }), prev()),
-  sc('token de outra audiência → 404', tokenCru({ aud: 'outra', tenant_id: 'tenantA', jornada_id: 'j1', admin_user_id: 'a', nonce: 'n' }, { expiresIn: 600 }), prev()),
-  sc('token sem tenant_id → 404', tokenCru({ aud: JORNADA_PREVIEW_AUDIENCE, jornada_id: 'j1', admin_user_id: 'a', nonce: 'n' }, { expiresIn: 600 }), prev()),
-  sc('token assinado com outro segredo → 404', () => Q({ token: jwt.sign({ aud: JORNADA_PREVIEW_AUDIENCE, tenant_id: 'tenantA', jornada_id: 'j1', admin_user_id: 'a', nonce: 'n' }, 'outro-segredo-sintetico-0123456789abcdef', { expiresIn: 600 }) }), prev()),
-  sc('token sem exp → expira_em nulo', tokenCru({ aud: JORNADA_PREVIEW_AUDIENCE, tenant_id: 'tenantA', jornada_id: 'j1', admin_user_id: 'a', nonce: 'n' }), prev()),
-  sc('erro ao carregar → 500', tokenValido(), prev({ 'jornada.findFirst': () => new Error('falha sintética') })),
-])
-
 async function executar(nome: string) {
   const { fn, lista } = cenarios[nome]
   const saida: Array<{ cenario: string; code: number; body: unknown; chamadas: Chamada[] }> = []
@@ -194,7 +170,7 @@ describe('handlers públicos de Jornada: status, corpo, operações Prisma (orde
       assert.equal(h, GOLDEN[nome])
     })
   }
-  test('contratos legíveis: DTO sem tenant_id, filtros de tenant, preview e progresso', async () => {
+  test('contratos legíveis: DTO sem tenant_id, filtros de tenant e progresso', async () => {
     const r = await executar('buscarJornadas')
     const por = (n: string) => r.find(x => x.cenario === n)!
     for (const x of r) assert.equal(JSON.stringify(x.body).includes('tenant_id'), false, x.cenario)
@@ -209,22 +185,11 @@ describe('handlers públicos de Jornada: status, corpo, operações Prisma (orde
     const pul = por('etapa pulada não conclui o pacote').body as any[]
     assert.equal(pul[0].blocos[0].etapas.find((e: any) => e.id === 'e1').status, 'pulada')
     assert.equal(pul[0].progresso.concluida, false)
-    const p = await executar('buscarPreviewJornada')
-    const pp = (n: string) => p.find(x => x.cenario === n)!
-    assert.deepEqual([pp('sem token → 404').code, pp('sem token → 404').body], [404, { erro: 'Preview de Jornada inválido ou expirado.' }])
-    assert.deepEqual([pp('jornada inexistente → 404').code, pp('jornada inexistente → 404').body], [404, { erro: 'Preview de Jornada não encontrado.' }])
-    const ok = pp('token válido devolve jornada completa (inclui inativos) e expira_em')
-    assert.equal(ok.code, 200)
-    assert.equal((ok.body as any).modo_teste, true)
-    assert.match((ok.body as any).expira_em, /^2026-07-10T12:10:00/)
-    assert.equal(JSON.stringify(ok.body).includes('tenant_id'), false)
-    assert.deepEqual((pp('jornada de outro tenant → 404').chamadas.find(c => c.modelo === 'jornada')!.args as any).where, { id: 'j1', tenant_id: 'tenantB' })
-    for (const x of [...r, ...p]) assert.ok(x.code !== 500 || x.cenario.includes('erro'), `${x.cenario} → ${x.code}`)
+    for (const x of r) assert.ok(x.code !== 500 || x.cenario.includes('erro'), `${x.cenario} → ${x.code}`)
   })
 })
 
 const GOLDEN: Record<string, string> = {
   // JORNADA-F04: só o `where` de escopo por sistema mudou.
   buscarJornadas: 'c6db2dbe012bf848d8b437ea2f44fe23801ed1cd5385dfd778713bb9f7fa0903',
-  buscarPreviewJornada: '3ffbf14638b2ff2492588814f341896486b76ca95b8fad9e0aabe4af3a45f482',
 }

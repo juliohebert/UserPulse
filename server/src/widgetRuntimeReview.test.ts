@@ -50,16 +50,16 @@ test('preview de Jornada bloqueia avaliações reais desde antes da resposta do 
   }
   const fetch = (url: string) => {
     chamadas.push(url)
-    if (url.includes('/api/widget/jornadas/preview?')) {
+    if (url.includes('/api/widget/autorizacao/jornada')) {
       return Promise.resolve({
         ok: true,
-        json: () => Promise.resolve({ modo_teste: true, jornada: { id: 'j1', titulo: 'Teste', blocos: [], progresso: { concluida: false, blocos_concluidos: 0, blocos_total: 0 } } }),
+        json: () => Promise.resolve({ modo_teste: true, sistema: 'erp', expira_em: new Date(Date.now() + 60_000).toISOString(), jornada: { id: 'j1', titulo: 'Teste', blocos: [], progresso: { concluida: false, blocos_concluidos: 0, blocos_total: 0 } } }),
       })
     }
     return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
   }
   const window: any = {
-    location: { origin: 'https://host.test', href: 'https://host.test/app#/clientes/42?aba=dados&userpulse_jornada_preview=token', pathname: '/app', search: '', hash: '#/clientes/42?aba=dados&userpulse_jornada_preview=token', hostname: 'host.test' },
+    location: { origin: 'https://host.test', href: 'https://host.test/app#/clientes/42?aba=dados&userpulse_autorizacao_jornada=token', pathname: '/app', search: '', hash: '#/clientes/42?aba=dados&userpulse_autorizacao_jornada=token', hostname: 'host.test' },
     history: { state: null, pushState() {}, replaceState(_state: unknown, _title: string, url: string) { urlsSubstituidas.push(url) } }, navigator: { userAgent: 'test' },
     sessionStorage: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => session.set(k, v), removeItem: (k: string) => session.delete(k) },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -68,13 +68,13 @@ test('preview de Jornada bloqueia avaliações reais desde antes da resposta do 
   const contexto = vm.createContext({ window, document, history: window.history, fetch, console, URL, URLSearchParams, Date, Math })
   vm.runInContext(fs.readFileSync(widgetPath, 'utf8'), contexto)
 
-  window.UserPulse.init({ sistema: 'erp', tela: 'home', usuario_id: 'u1' })
+  window.UserPulse.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1' })
   window.UserPulse.track('evento_durante_preview')
   window.UserPulse.iniciarTour('tour-real')
   await new Promise(resolve => setTimeout(resolve, 10))
 
   assert.equal(chamadas.length, 1)
-  assert.match(chamadas[0], /\/api\/widget\/jornadas\/preview\?token=token/)
+  assert.match(chamadas[0], /\/api\/widget\/autorizacao\/jornada$/)
   assert.deepEqual(urlsSubstituidas, ['https://host.test/app#/clientes/42?aba=dados'])
   assert.equal([...session.keys()].some(k => k === 'userpulse:tour_resume:v1'), false)
 })
@@ -84,7 +84,7 @@ test('runtime mantém contratos de preview, contexto e conclusão autoritativa',
   assert.match(codigo, /var contextoCapturado = contextoCampanhaAtual\(config, campanha, jornadaContexto\)/)
   assert.match(codigo, /if \(!respostaAutoritativa \|\| !respostaAutoritativa\.etapa_concluida\) return/)
   assert.doesNotMatch(codigo, /registrarEventoJornada\([^\n]+['"](?:bloco_concluido|jornada_concluida)['"]/)
-  assert.match(codigo, /TOUR_PREVIEW_RESUME_STORAGE_KEY/)
+  assert.match(codigo, /tourContinuacaoPrevia/) // continuação de prévia só em memória
   assert.match(codigo, /if \(jornadaState && jornadaState\.modoTeste\) return;/)
   assert.match(codigo, /content:"MODO TESTE"/)
   assert.match(codigo, /avaliarTourAutomatico\(config, 'evento'/)

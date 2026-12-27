@@ -808,10 +808,14 @@ export interface Jornada {
   _count?: { blocos: number; etapas: number }
 }
 
-export interface JornadaPreviewTokenResposta {
+// SEC-PREVIEW-01: resposta das emissões de prévia/gravador (Tour e Jornada). O token nunca é guardado.
+export interface AutorizacaoPreviaResposta {
   token: string
-  jornada_id: string
   expira_em: string
+  origin: string
+  sistema: string
+  modo?: 'previa' | 'gravador'
+  jornada_id?: string
 }
 
 export type CriterioStatus = 'ok' | 'bloqueado' | 'aviso' | 'nao_aplicavel'

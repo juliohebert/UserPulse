@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, urlComTokenPreviewJornada, urlPermitidaNosDominios, validarUrlPreviewJornada } from './jornadaForm.utils'
+import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, urlPermitidaNosDominios } from './jornadaForm.utils'
 import type { Campanha, TourGuiado } from '../../types'
 
 const tour = (patch: Partial<TourGuiado>): TourGuiado => ({
@@ -22,28 +22,9 @@ describe('utilitários do formulário de Jornada', () => {
     assert.equal(urlPermitidaNosDominios(new URL('https://qualquer.test'), []), true)
   })
 
-  test('valida a URL do preview: só http/https e domínios da jornada', () => {
-    assert.ok('url' in validarUrlPreviewJornada('https://app.exemplo.com/x', ['app.exemplo.com']))
-    assert.ok('erro' in validarUrlPreviewJornada('javascript:alert(1)', []))
-    assert.ok('erro' in validarUrlPreviewJornada('texto solto', []))
-    const fora = validarUrlPreviewJornada('https://outro.com', ['app.exemplo.com'])
-    assert.ok('erro' in fora && fora.erro.includes('app.exemplo.com'))
-  })
-
   test('não inventa qualidade sem dados de seletores', () => {
     assert.equal(resumoQualidadeTour(tour({ _count: { passos: 0 } })), 'sem passos')
     assert.equal(resumoQualidadeTour(tour({ _count: { passos: 3, etapasJornada: 2 } })), '3 passo(s) · 2 uso(s)')
-  })
-
-  test('preserva rota e parâmetros do hash ao transportar o token de preview', () => {
-    const url = urlComTokenPreviewJornada(new URL('https://app.exemplo.com/#/clientes/42?aba=dados'), 'token secreto/+')
-    assert.equal(url.toString(), 'https://app.exemplo.com/#/clientes/42?aba=dados&userpulse_jornada_preview=token+secreto%2F%2B')
-    assert.equal(url.search, '')
-  })
-
-  test('coloca o token somente no fragmento quando a URL não usa hash routing', () => {
-    const url = urlComTokenPreviewJornada(new URL('https://app.exemplo.com/tela?origem=admin'), 'abc')
-    assert.equal(url.toString(), 'https://app.exemplo.com/tela?origem=admin#?userpulse_jornada_preview=abc')
   })
 
   test('não bloqueia referências quando o catálogo é desconhecido', () => {

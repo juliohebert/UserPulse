@@ -25,10 +25,11 @@ corpo acima de 100 kB). Por rota:
   `com_valor` (com `soma`, `max` e `buckets`), `ausente` (sem `Content-Length`, por exemplo transferência em chunks) e
   `invalido`. O corpo nunca é lido nem guardado pelo medidor. Num 413 o valor declarado é o que o cliente anunciou.
 
-Cardinalidade: as chaves de rota são fixas: as 16 rotas públicas conhecidas (`GET /campanha`, `GET /candidatas`,
+Cardinalidade: as chaves de rota são fixas: as 18 rotas públicas conhecidas (`GET /campanha`, `GET /candidatas`,
 `POST /evento`, `POST /feedback`, `PATCH /feedback/:id/telefone`, `POST /feedback/utilidade-destaque`,
 `POST /confirmacao`, `POST /conclusao-evento`, `POST /eventos`, `GET /tour`, `GET /aparencia`, `GET /tour/candidatas`,
-`POST /tour/evento`, `GET /jornadas`, `GET /jornadas/preview`, `POST /jornada/evento`), mais `OPTIONS` (preflight CORS,
+`POST /tour/evento`, `GET /jornadas`, `POST /jornada/evento`, `POST /autorizacao/tour`,
+`POST /autorizacao/tour/retomar`, `POST /autorizacao/jornada`), mais `OPTIONS` (preflight CORS,
 sem caminho) e `outras` (qualquer outro método/caminho, inclusive 404). Nenhum path, query, parâmetro, header,
 corpo, IP, tenant, usuário, token ou e-mail é guardado ou emitido.
 

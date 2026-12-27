@@ -50,20 +50,6 @@ interface PassoInicialSanitizado {
   secao: string
 }
 
-interface TourSnapshot {
-  ativo: boolean
-  preview: boolean
-  feedbackEscolhido: string | null
-  indice: number
-  voltarFallbackTimerAtivo: boolean
-}
-
-interface TourStepSnapshot {
-  tourTitulo: string | null
-  totalPassos: number
-  seletorTipos: string[]
-}
-
 interface Internos {
   recorderCapturarClique: (event: { target: unknown }) => void
   recorderCapturarValor: (event: { target: unknown; type: 'input' | 'change' }) => void
@@ -71,10 +57,6 @@ interface Internos {
   recorderPrepararTesteCaptura: () => void
   recorderGetTestSnapshot: () => Snapshot
   recorderSanitizarPassoInicial: (p: unknown) => PassoInicialSanitizado | null
-  iniciarPreviewSeNecessario: () => void
-  iniciarGravadorSeNecessario: () => void
-  tourGetTestSnapshot: () => TourSnapshot
-  tourGetTestStepSnapshot: () => TourStepSnapshot
   recorderTextosPainelFinal: (paraTourExistente: boolean, totalPassos: number) => TextosPainelFinal
 }
 
@@ -131,15 +113,6 @@ function makeFakeElement(ElementCtor: new () => object, tag: string, attrs: Reco
 }
 
 class ElementStub {}
-
-// Codifica passos exatamente como buildPreviewUrl/buildGravadorUrl fazem no
-// admin (web/src/utils/tour.ts) — base64url de JSON.stringify(passos), sem
-// a compactação de campos default (não é preciso replicar aqui: o widget só
-// decodifica, quem gera a URL de verdade decide o que compactar).
-function encodeBase64UrlPassos(passos: unknown[]): string {
-  const base64 = Buffer.from(JSON.stringify(passos), 'utf8').toString('base64')
-  return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
 
 function criarInstancia(search = '') {
   const sessionStorageMap = new Map<string, string>()
@@ -360,109 +333,9 @@ describe('recorderSanitizarPassoInicial — preserva seletor_tipo válido, cai n
   })
 })
 
-// iniciarPreviewSeNecessario — "Testar estes passos" (Form.tsx): roda os
-// passos colados como um Tour temporário 100% em memória, sem tocar
-// recorderState (sem gravador, sem barra, sem captura, sem persistência) e
-// sem gerar evento (tourState.preview=true já suprime registrarEventoTour/
-// tourMarkShown — ver definições em widget.js). Mesmo harness/vm de cima,
-// só variando window.location.search por instância.
-describe('iniciarPreviewSeNecessario — preview de passos colados, sem gravador/sem tracking', () => {
-  test('userpulse_preview=1 com up_preview_passos válidos inicia o Tour em modo preview', () => {
-    const passos = [
-      { titulo: 'Abrir filtros', seletor_tipo: 'area', seletor: '.filtros-agenda' },
-    ]
-    const search = '?userpulse_preview=1&up_preview_titulo=Teste%20de%20passos&up_preview_passos=' + encodeBase64UrlPassos(passos)
-    const internos = criarInstancia(search)
-
-    internos.iniciarPreviewSeNecessario()
-
-    const snap = internos.tourGetTestSnapshot()
-    assert.equal(snap.ativo, true, 'deveria ter iniciado um tour')
-    assert.equal(snap.preview, true, 'precisa estar marcado como preview (suprime tracking)')
-    const stepSnap = internos.tourGetTestStepSnapshot()
-    assert.equal(stepSnap.tourTitulo, 'Teste de passos')
-    assert.equal(stepSnap.totalPassos, 1)
-  })
-
-  test('preview usa os passos já sanitizados (reaproveita recorderSanitizarPassoInicial)', () => {
-    const passos = [
-      { titulo: 'Passo com tipo válido', seletor_tipo: 'area', seletor: '.grupo' },
-      { titulo: 'Passo com tipo inválido', seletor_tipo: 'tipo_que_nao_existe', seletor: '#x' },
-    ]
-    const internos = criarInstancia('?userpulse_preview=1&up_preview_passos=' + encodeBase64UrlPassos(passos))
-
-    internos.iniciarPreviewSeNecessario()
-
-    const stepSnap = internos.tourGetTestStepSnapshot()
-    assert.equal(stepSnap.totalPassos, 2)
-    assert.equal(stepSnap.seletorTipos[0], 'area', "'area' precisa sobreviver à sanitização, igual ao gravador")
-    assert.equal(stepSnap.seletorTipos[1], 'data_cy', 'tipo inválido cai no mesmo fallback de sempre')
-  })
-
-  test('não inicia preview sem passos válidos (up_preview_passos ausente, vazio ou só com passos sem título)', () => {
-    const semParametro = criarInstancia('?userpulse_preview=1')
-    semParametro.iniciarPreviewSeNecessario()
-    assert.equal(semParametro.tourGetTestSnapshot().ativo, false, 'sem up_preview_passos não deveria iniciar nada')
-
-    const listaVazia = criarInstancia('?userpulse_preview=1&up_preview_passos=' + encodeBase64UrlPassos([]))
-    listaVazia.iniciarPreviewSeNecessario()
-    assert.equal(listaVazia.tourGetTestSnapshot().ativo, false, 'lista vazia não deveria iniciar nada')
-
-    const soInvalidos = criarInstancia('?userpulse_preview=1&up_preview_passos=' + encodeBase64UrlPassos([{ seletor_tipo: 'css' }]))
-    soInvalidos.iniciarPreviewSeNecessario()
-    assert.equal(soInvalidos.tourGetTestSnapshot().ativo, false, 'passo sem título é descartado pelo sanitizador — nenhum passo válido sobra')
-  })
-
-  test('userpulse_recorder=1 junto com userpulse_preview=1 — gravador vence, preview não inicia', () => {
-    const passos = [{ titulo: 'Passo', seletor_tipo: 'css', seletor: '#x' }]
-    const search = '?userpulse_recorder=1&userpulse_preview=1&up_preview_passos=' + encodeBase64UrlPassos(passos)
-    const internos = criarInstancia(search)
-
-    // Mesma ordem de chamada de init() no widget real: gravador primeiro.
-    internos.iniciarGravadorSeNecessario()
-    internos.iniciarPreviewSeNecessario()
-
-    assert.equal(internos.recorderGetTestSnapshot().ativo, true, 'gravador deveria ter ativado normalmente')
-    assert.equal(internos.tourGetTestSnapshot().ativo, false, 'preview não deveria iniciar com o gravador já ativo')
-  })
-
-  test('preview nunca ativa recorderState (sem gravador, sem barra, sem captura)', () => {
-    const passos = [{ titulo: 'Passo', seletor_tipo: 'css', seletor: '#x' }]
-    const internos = criarInstancia('?userpulse_preview=1&up_preview_passos=' + encodeBase64UrlPassos(passos))
-
-    internos.iniciarPreviewSeNecessario()
-
-    assert.equal(internos.tourGetTestSnapshot().ativo, true, 'pré-condição: preview iniciou')
-    const snapshot = internos.recorderGetTestSnapshot()
-    assert.equal(snapshot.ativo, false, 'recorderState.ativo precisa continuar false — preview nunca é gravador')
-    assert.equal(snapshot.totalPassos, 0, 'nenhum passo deveria ter ido pro recorderState')
-  })
-})
-
-// up_rec_context / recorderState.contexto — "Editar fluxo no sistema" de um
-// Tour existente (Form.tsx) manda up_rec_context=editar_tour_existente na
-// URL do gravador; iniciarGravadorSeNecessario lê isso pro estado, e
-// recorderRenderPainelFinal usa recorderTextosPainelFinal pra trocar
-// título/subtítulo/CTA do painel final. Gravador de criação (TourGravador.tsx)
-// nunca envia esse parâmetro — precisa manter o texto de sempre.
-describe('up_rec_context — painel final orientado a atualizar Tour existente', () => {
-  test('up_rec_context=editar_tour_existente é lido pra recorderState.contexto', () => {
-    const search = '?userpulse_recorder=1&up_rec_context=editar_tour_existente'
-    const internos = criarInstancia(search)
-
-    internos.iniciarGravadorSeNecessario()
-
-    assert.equal(internos.recorderGetTestSnapshot().contexto, 'editar_tour_existente')
-  })
-
-  test('sem up_rec_context (gravador de criação, ex.: TourGravador.tsx) — contexto continua null', () => {
-    const internos = criarInstancia('?userpulse_recorder=1')
-
-    internos.iniciarGravadorSeNecessario()
-
-    assert.equal(internos.recorderGetTestSnapshot().contexto, null)
-  })
-
+// Prévia e gravador agora só iniciam com autorização do servidor (ver widgetPreviaAutorizada.test.ts).
+// `tour_existente` do rascunho troca os textos do painel final; aqui só a função pura.
+describe('painel final orientado a atualizar Tour existente', () => {
   test('recorderTextosPainelFinal(true, N) — textos orientados a ATUALIZAR o Tour existente', () => {
     const textos = criarInstancia().recorderTextosPainelFinal(true, 3)
 

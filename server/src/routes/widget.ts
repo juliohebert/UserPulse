@@ -2,10 +2,11 @@ import { Router } from 'express'
 import * as widget from '../controllers/widget'
 import { buscarCampanha, buscarCandidatas } from '../controllers/widget/campanhas'
 import { buscarTour, buscarTourCandidatos, registrarEventoTour } from '../controllers/widget/tours'
-import { buscarJornadas, buscarPreviewJornada, registrarEventoJornada } from '../controllers/widget/jornadas'
+import { buscarJornadas, registrarEventoJornada } from '../controllers/widget/jornadas'
 import { proximaEntregaRegua, confirmarEntregaRegua, responderEntregaRegua } from '../controllers/widget/regua'
 
 import { buscarConteudosAjuda } from '../controllers/widget/ajuda'
+import { resgatarJornada, resgatarTour, retomarGravador } from '../controllers/widget/autorizacao'
 
 const router = Router()
 
@@ -23,8 +24,11 @@ router.get('/aparencia', widget.buscarAparencia)
 router.get('/tour/candidatas', buscarTourCandidatos)
 router.post('/tour/evento', registrarEventoTour)
 router.get('/jornadas', buscarJornadas)
-router.get('/jornadas/preview', buscarPreviewJornada)
 router.post('/jornada/evento', registrarEventoJornada)
+// SEC-PREVIEW-01A — resgate das autorizações emitidas no painel.
+router.post('/autorizacao/tour', resgatarTour)
+router.post('/autorizacao/tour/retomar', retomarGravador)
+router.post('/autorizacao/jornada', resgatarJornada)
 router.get('/ajuda/conteudos', buscarConteudosAjuda)
 router.post('/regua/proxima', proximaEntregaRegua)
 router.post('/regua/exibida', confirmarEntregaRegua)

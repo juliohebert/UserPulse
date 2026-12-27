@@ -8,7 +8,7 @@ Distinguir tours passo a passo de jornadas/checklists. DOC-02, base `a983280`; c
 
 Tours têm passos ligados a seletores, ações de avanço, gravação/edição, preview, import/export, eventos e dashboards. Jornadas são centrais/checklists em blocos e etapas, que referenciam tours, campanhas ou links externos e registram progresso.
 
-Tours também expõem dependências e duplicação. Jornadas têm duplicação como cópia inativa (revalida sistema, referências e links HTTPS, sem copiar progresso), preview com token, resultados acumulados e avaliação opcional após conclusão.
+Tours também expõem dependências e duplicação. Jornadas têm duplicação como cópia inativa (revalida sistema, referências e links HTTPS, sem copiar progresso), preview com autorização temporária, resultados acumulados e avaliação opcional após conclusão.
 
 ## Regras relevantes
 
@@ -19,7 +19,7 @@ Tours também expõem dependências e duplicação. Jornadas têm duplicação c
 - Progresso de jornada exige usuário identificado e, nos eventos comuns, `execucao_jornada_id` + chave correspondente ao contexto; duplicatas são verificadas contra o evento persistido. Etapas de tour/campanha são concluídas pelos endpoints do conteúdo, não por `etapa_concluida` enviado diretamente. Conclusão de blocos/jornada é sincronizada no servidor. Etapa de campanha com confirmação já feita antes (avulsa ou outra execução) conclui ao confirmar de novo dentro da etapa, sem segunda linha de confirmação ([reexibição](reexibicao.md)); etapas já pendentes não são reprocessadas sozinhas.
 - Etapa de campanha no widget (CAMP-AUD02): confirmação, feedback e CTA capturam etapa, execução e conta antes do envio. A resposta atrasada atualiza o progresso em memória só da etapa de origem, na mesma chave pública/sistema/usuário e execução; não fecha nem redesenha outra campanha. Se conta ou execução mudaram, a tela ignora o retorno e o servidor segue autoritativo (estado vem na próxima carga da Central). Essa guarda não cobre conclusão de etapas de tour ou link, nem as respostas de `/jornada/evento`. Ver [widget](widget.md#regras-relevantes).
 - `feedback_jornada` tem contrato próprio: opt-in, usuário e conclusão autoritativa; contexto só com valor permitido, chave derivada no servidor. Não altera NPS de campanha nem o funil de progresso.
-- Preview: admin com JORNADAS/VISUALIZAR emite token por `POST /api/jornadas/:id/preview-token`; `GET /api/widget/jornadas/preview?token=...` verifica token/tenant/jornada e devolve modo teste. Runtime não envia eventos de progresso nesse modo; token é capacidade temporária de preview, não chave pública de integração.
+- SEC-PREVIEW-01 (backend, widget e painel implementados, não publicado): prévia/gravador de Tour e prévia de Jornada só com autorização temporária, emitida a cada clique, lançada por fragmento e resgatada por POST; parâmetros antigos de URL e as rotas antigas de preview não existem mais. Contrato em [contratos](../integracoes/contratos-widget.md#autorização-de-prévia-e-gravador-sec-preview-01). Provas: `server/src/lib/autorizacaoPrevia.test.ts`, `controllers/autorizacaoPrevia.test.ts`, `widgetPreviaAutorizada.test.ts` e `web/src/utils/autorizacaoPrevia.test.ts` (Prisma substituído e DOM sintético).
 - Planos podem bloquear recursos/limites de tours e jornadas.
 
 ## Proteção do editor (CONS-01A)
@@ -101,7 +101,7 @@ A [Central de Ajuda](../produto/central-ajuda-mvp.md) reutiliza jornadas e tours
 
 ## Referências
 
-`server/src/controllers/tours.ts`, `jornadas.ts`, `controllers/widget/{tours,jornadas}.ts`; `server/src/lib/jornada{Conclusao,Duplicacao,Resultados,Feedback,PreviewToken}.ts`, `tourContracts.ts`; `server/src/routes/tours.ts`, `jornadas.ts`; models no `schema.prisma`; `web/src/pages/tours/`, `web/src/pages/jornadas/`, `web/public/widget.js`.
+`server/src/controllers/tours.ts`, `jornadas.ts`, `controllers/widget/{tours,jornadas}.ts`; `server/src/lib/jornada{Conclusao,Duplicacao,Resultados,Feedback}.ts`, `tourContracts.ts`, `autorizacaoPrevia.ts`; `server/src/routes/tours.ts`, `jornadas.ts`; models no `schema.prisma`; `web/src/pages/tours/`, `web/src/pages/jornadas/`, `web/public/widget.js`.
 
 ## Dependências e contratos
 

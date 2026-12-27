@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
-import type { TourGuiado, TourGuiadoListaPaginada, RegraSegmentacaoTour, CampoSegmentacaoTour, Sistema, TelaCatalogo, GatilhoTour, FrequenciaTour, TourDependenciaJornada } from '../../types'
+import type { TourGuiado, TourGuiadoListaPaginada, RegraSegmentacaoTour, CampoSegmentacaoTour, Sistema, TelaCatalogo, GatilhoTour, FrequenciaTour, TourDependenciaJornada, AutorizacaoPreviaResposta } from '../../types'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Select } from '../../components/ui/Select'
 import { CardHeader } from '../../components/ui/CardHeader'
@@ -11,7 +11,9 @@ import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorren
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { SeletorTelaCatalogo } from '../../components/catalogo/SeletorTelaCatalogo'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
-import { buildGravadorUrl, buildPreviewUrl, comandoTestarSeletor, type GravadorUrlResultado, type PreviewUrlResultado } from '../../utils/tour'
+import { comandoTestarSeletor } from '../../utils/tour'
+import { avisoGravadorAberto, avisoPreviaAberta, PASSOS_MAX, prepararAberturaTour } from '../../utils/autorizacaoPrevia'
+import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
@@ -751,7 +753,9 @@ function TourEditor() {
   const [fluxoSistemaAberto, setFluxoSistemaAberto] = useState(false)
   const [urlInicialGravador, setUrlInicialGravador] = useState('')
   const [erroGravador, setErroGravador] = useState<string | null>(null)
-  const [urlGravadorGerada, setUrlGravadorGerada] = useState<string | null>(null)
+  const [avisoGravador, setAvisoGravador] = useState<string | null>(null)
+  const [gravadorExcedeu, setGravadorExcedeu] = useState(false)
+  const { abrir: abrirAutorizado, abrindo: autorizando } = useAutorizacaoPrevia()
   const [jsonColadoTexto, setJsonColadoTexto] = useState('')
   const [erroColar, setErroColar] = useState<string | null>(null)
   const [avisoColar, setAvisoColar] = useState<string | null>(null)
@@ -765,14 +769,7 @@ function TourEditor() {
   // "Testar estes passos" (testarPassosColados) — preview sem persistência,
   // não mexe em erroColar/erroAtualizarTour (ações independentes).
   const [erroTestarPassos, setErroTestarPassos] = useState<string | null>(null)
-  const [urlPreviewGerada, setUrlPreviewGerada] = useState<string | null>(null)
-  // null = ainda não tentou abrir o gravador nesta visita à página.
-  const [statusGravador, setStatusGravador] = useState<GravadorUrlResultado['status'] | null>(null)
-  // Guarda a URL calculada quando status é 'excedeu_limite' — não é aberta
-  // automaticamente (abriria o gravador vazio sem aviso), mas fica pronta
-  // pro botão "Abrir mesmo assim" caso o usuário prefira gravar um fluxo novo
-  // em vez de editar os passos existentes diretamente na lista abaixo.
-  const [urlGravadorPendente, setUrlGravadorPendente] = useState<string | null>(null)
+  const [avisoTeste, setAvisoTeste] = useState<string | null>(null)
   const [copiadoPassosGravador, setCopiadoPassosGravador] = useState(false)
 
   // Alimenta os seletores de sistema/tela e o catálogo de domínios da regra de
@@ -990,7 +987,7 @@ function TourEditor() {
       setErroAtualizarTour(null)
       setTourAtualizadoOk(false)
       setErroTestarPassos(null)
-      setUrlPreviewGerada(null)
+      setAvisoTeste(null)
       setVersaoRecarregada(true)
       tituloPaginaRef.current?.focus() // o aviso (dono do foco) sai da tela
     } finally {
@@ -1199,9 +1196,8 @@ function TourEditor() {
     setPassoSelecionado(prev => prev === origem ? destino : prev > origem && prev <= destino ? prev - 1 : prev < origem && prev >= destino ? prev + 1 : prev)
   }
 
-  // Mesmo formato usado tanto pra montar up_rec_passos (buildGravadorUrl)
-  // quanto pro botão "Copiar passos atuais (JSON)" abaixo — um só lugar pra
-  // não desalinhar os dois.
+  // Mesmo formato usado no rascunho autorizado (gravador e teste) e no botão
+  // "Copiar passos atuais (JSON)" abaixo — um só lugar pra não desalinhar.
   const passosParaGravadorPayload = (lista: PassoState[] = passos) =>
     lista
       .filter(p => p.titulo.trim())
@@ -1217,51 +1213,41 @@ function TourEditor() {
         secao: p.secao || null,
       }))
 
-  // Abre o gravador numa nova aba levando os dados deste formulário. Na
-  // edição, também pré-carrega os passos atuais; na criação, começa com os
-  // passos já preenchidos localmente ou vazio.
-  //
-  // Quando o payload dos passos existentes é grande demais pra caber na URL
-  // (status 'excedeu_limite'), NÃO abrimos a aba automaticamente — abriria o
-  // gravador vazio sem nenhum aviso, dando a impressão de que os passos
-  // salvos sumiram. Em vez disso guardamos a URL em urlGravadorPendente e
-  // mostramos um aviso explicando a situação, com duas saídas: editar os
-  // passos existentes direto na lista "Passos do tour" abaixo (não precisa do
-  // gravador pra isso), ou abrir o gravador vazio mesmo assim pra gravar um
-  // fluxo novo (botão "Abrir mesmo assim" no aviso).
-  const abrirGravador = () => {
-    setErroGravador(null)
-    setUrlGravadorGerada(null)
-    setUrlGravadorPendente(null)
-    setStatusGravador(null)
-    if (!urlInicialGravador.trim()) {
-      setErroGravador('Informe a URL inicial — a página real do sistema onde o fluxo deste tour começa.')
-      return
-    }
-    let resultado: GravadorUrlResultado
-    try {
-      resultado = buildGravadorUrl({
-        urlInicial: urlInicialGravador.trim(),
+  // Cada clique emite uma autorização nova (rascunho no corpo do POST) para o
+  // sistema ativo do tour. Retorna null quando o clique foi ignorado/descartado.
+  const abrirTourAutorizado = async (modo: 'previa' | 'gravador', lista: ReturnType<typeof passosParaGravadorPayload>) => {
+    const preparo = prepararAberturaTour(
+      {
+        modo,
         titulo: form.titulo,
         descricao: form.descricao,
-        sistema: form.sistema,
         prioridade: Number(form.prioridade || 0),
-        passos: passosParaGravadorPayload(),
-        // Ajusta apenas os textos do painel final do widget: na criação o
-        // resultado volta para este formulário e ainda será salvo como novo.
-        tourExistente: isEdit,
-      })
-    } catch {
-      setErroGravador('URL inicial inválida — use uma URL completa, ex: https://meusistema.com/app/agenda')
-      return
-    }
-    setStatusGravador(resultado.status)
-    if (resultado.status === 'excedeu_limite') {
-      setUrlGravadorPendente(resultado.url)
-      return
-    }
-    setUrlGravadorGerada(resultado.url)
-    window.open(resultado.url, '_blank', 'noopener')
+        // No gravador, ajusta apenas os textos do painel final do widget.
+        tourExistente: modo === 'gravador' && isEdit,
+        passos: lista,
+      },
+      urlInicialGravador,
+      sistemasConfig.find(sistema => sistema.identificador === form.sistema.trim()),
+      corpo => post<AutorizacaoPreviaResposta>('/tours/autorizacao', corpo),
+    )
+    if ('erro' in preparo) return { status: 'erro' as const, mensagem: preparo.erro, httpStatus: undefined }
+    const resultado = await abrirAutorizado(preparo)
+    return resultado.status === 'aberto' || resultado.status === 'erro' ? resultado : null
+  }
+
+  // Fluxo grande demais para autorizar com os passos atuais: nada é aberto
+  // sozinho (um gravador vazio daria a impressão de passos perdidos); o aviso
+  // oferece copiar o JSON ou abrir vazio conscientemente.
+  const abrirGravador = async (semPassos = false) => {
+    setErroGravador(null)
+    setAvisoGravador(null)
+    setGravadorExcedeu(false)
+    const lista = semPassos ? [] : passosParaGravadorPayload()
+    const resultado = await abrirTourAutorizado('gravador', lista)
+    if (!resultado) return
+    if (resultado.status === 'aberto') { setAvisoGravador(avisoGravadorAberto(resultado.expira_em)); return }
+    setErroGravador(resultado.mensagem)
+    setGravadorExcedeu(lista.length > 0 && (lista.length > PASSOS_MAX || resultado.httpStatus === 413))
   }
 
   const abrirPainelGravador = () => {
@@ -1271,15 +1257,7 @@ function TourEditor() {
     })
   }
 
-  // Só usado a partir do aviso de "excedeu o limite" — o usuário decidiu
-  // conscientemente abrir mesmo sabendo que o gravador começa vazio.
-  const abrirGravadorMesmoAssim = () => {
-    if (!urlGravadorPendente) return
-    setUrlGravadorGerada(urlGravadorPendente)
-    window.open(urlGravadorPendente, '_blank', 'noopener')
-  }
-
-  // Alternativa segura ao gravador quando os passos não couberam na URL: os
+  // Alternativa segura quando os passos excedem o limite da autorização: os
   // passos atuais nunca são alterados por essa ação, só copiados — mesmo
   // envelope "userpulse.tour.v1" aceito por "Colar passos gravados" abaixo,
   // pra poder reimportar (aqui ou em outro tour) sem reescrever nada à mão.
@@ -1385,48 +1363,21 @@ function TourEditor() {
     }
   }
 
-  // "Testar estes passos" — preview real do JSON colado, sem salvar nada em
-  // lugar nenhum (nem aqui no admin, nem no banco). Mesmo mecanismo de
-  // URL/compactação de abrirGravador (buildPreviewUrl reaproveita
-  // encodePassosBase64Url), só que com parâmetros próprios
-  // (userpulse_preview/up_preview_passos) que widget.js reconhece como "só
-  // rode este tour temporário em memória" — nunca ativa o gravador, nunca
-  // persiste em sessionStorage, nunca gera evento (tourState.preview=true
-  // suprime isso sozinho, ver iniciarPreviewSeNecessario em widget.js). Não
-  // chama setPassos em nenhum momento — o estado atual do formulário nunca
-  // muda só por testar.
-  const testarPassosColados = () => {
+  // "Testar estes passos" — prévia do JSON colado, sem salvar nada e sem
+  // eventos, cliques ou captura no widget. Não chama setPassos: o estado do
+  // formulário nunca muda só por testar.
+  const testarPassosColados = async () => {
     setErroTestarPassos(null)
-    setUrlPreviewGerada(null)
-    const resultado = extrairPassosDoJson(jsonColadoTexto)
-    if ('erro' in resultado) {
-      setErroTestarPassos(resultado.erro)
+    setAvisoTeste(null)
+    const colados = extrairPassosDoJson(jsonColadoTexto)
+    if ('erro' in colados) {
+      setErroTestarPassos(colados.erro)
       return
     }
-    if (!urlInicialGravador.trim()) {
-      setErroTestarPassos('Informe a URL inicial — a página real do sistema onde este tour começa — antes de testar.')
-      return
-    }
-    let previewResultado: PreviewUrlResultado
-    try {
-      previewResultado = buildPreviewUrl({
-        urlInicial: urlInicialGravador.trim(),
-        titulo: form.titulo,
-        passos: passosParaGravadorPayload(resultado.passos),
-      })
-    } catch {
-      setErroTestarPassos('URL inicial inválida — use uma URL completa, ex: https://meusistema.com/app/agenda')
-      return
-    }
-    if (previewResultado.status === 'excedeu_limite') {
-      setErroTestarPassos(
-        `Os ${resultado.passos.length} passo(s) colados são grandes demais para testar pela URL. ` +
-        'Abra o gravador acima e use "Pré-visualizar tour" nele para testar um fluxo grande.'
-      )
-      return
-    }
-    setUrlPreviewGerada(previewResultado.url)
-    window.open(previewResultado.url, '_blank', 'noopener')
+    const resultado = await abrirTourAutorizado('previa', passosParaGravadorPayload(colados.passos))
+    if (!resultado) return
+    if (resultado.status === 'aberto') setAvisoTeste(avisoPreviaAberta(resultado.expira_em))
+    else setErroTestarPassos(resultado.mensagem)
   }
 
   // Ações discretas por passo — só copiam para a área de transferência, não
@@ -1843,13 +1794,13 @@ function TourEditor() {
                     )}
                   </div>
 
-                  {statusGravador === 'excedeu_limite' && (
+                  {gravadorExcedeu && (
                     <div className="flex items-start gap-2 rounded-xl border border-[#ffe082] bg-[#fff8e1] p-3 text-body-sm text-[#e65100]">
                       <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px]">warning</span>
                       <div className="space-y-2">
                         <p>
-                          Os {passos.length} passo{passos.length === 1 ? '' : 's'} atuais excederam o limite seguro da URL.
-                          Abrir o gravador agora faria ele começar <strong>vazio</strong>. Os passos deste formulário não
+                          Os {passos.length} passo{passos.length === 1 ? '' : 's'} atuais excedem o limite para pré-carregar
+                          o gravador. Aberto sem eles, ele começa <strong>vazio</strong>. Os passos deste formulário não
                           serão perdidos; apenas não aparecerão pré-carregados no gravador.
                         </p>
                         <p>
@@ -1870,7 +1821,8 @@ function TourEditor() {
                           </button>
                           <button
                             type="button"
-                            onClick={abrirGravadorMesmoAssim}
+                            onClick={() => abrirGravador(true)}
+                            disabled={autorizando}
                             className="flex items-center gap-1 rounded-lg px-3 py-1.5 text-label-sm font-bold text-[#e65100] transition-colors hover:bg-[#fff3d6]"
                           >
                             <span className="material-symbols-outlined text-[15px]">videocam</span>
@@ -1888,23 +1840,21 @@ function TourEditor() {
                     </div>
                   )}
 
-                  {urlGravadorGerada && (
-                    <div className="flex items-start gap-2 rounded-xl bg-tertiary/10 p-3 text-body-md text-tertiary">
+                  {avisoGravador && (
+                    <div role="status" className="flex items-start gap-2 rounded-xl bg-tertiary/10 p-3 text-body-md text-tertiary">
                       <span className="material-symbols-outlined mt-0.5 shrink-0 text-[18px]">check_circle</span>
-                      <span>
-                        Gravação iniciada numa nova aba. Se o navegador bloqueou o pop-up, abra manualmente:{' '}
-                        <a href={urlGravadorGerada} target="_blank" rel="noreferrer" className="break-all underline">{urlGravadorGerada}</a>
-                      </span>
+                      <span>{avisoGravador}</span>
                     </div>
                   )}
 
                   <button
                     type="button"
-                    onClick={abrirGravador}
-                    className="flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-label-md font-bold text-on-secondary shadow-md transition-all hover:opacity-90 active:scale-95"
+                    onClick={() => abrirGravador()}
+                    disabled={autorizando}
+                    className="flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-label-md font-bold text-on-secondary shadow-md transition-all hover:opacity-90 active:scale-95 disabled:opacity-50"
                   >
                     <span className="material-symbols-outlined text-[18px]">videocam</span>
-                    {isEdit ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}
+                    {autorizando ? 'Autorizando…' : isEdit ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}
                   </button>
 
                   <div className="border-t border-outline-variant/40 pt-3">
@@ -1959,21 +1909,17 @@ function TourEditor() {
                         {erroTestarPassos}
                       </div>
                     )}
-                    {urlPreviewGerada && (
-                      <div className="mt-2 flex items-start gap-2 rounded-xl bg-tertiary/10 p-3 text-body-sm text-tertiary">
+                    {avisoTeste && (
+                      <div role="status" className="mt-2 flex items-start gap-2 rounded-xl bg-tertiary/10 p-3 text-body-sm text-tertiary">
                         <span className="material-symbols-outlined mt-0.5 shrink-0 text-[16px]">check_circle</span>
-                        <span>
-                          Teste iniciado numa nova aba — nada foi salvo. Se o navegador bloqueou o pop-up, abra
-                          manualmente:{' '}
-                          <a href={urlPreviewGerada} target="_blank" rel="noreferrer" className="break-all underline">{urlPreviewGerada}</a>
-                        </span>
+                        <span>{avisoTeste}</span>
                       </div>
                     )}
                     <div className="mt-2 flex flex-wrap justify-end gap-2">
                       <button
                         type="button"
                         onClick={testarPassosColados}
-                        disabled={!jsonColadoTexto.trim()}
+                        disabled={!jsonColadoTexto.trim() || autorizando}
                         title="Roda os passos colados como um tour temporário na URL informada acima, direto no sistema real — sem salvar nada aqui nem no banco."
                         className="flex items-center gap-1.5 rounded-xl border border-outline-variant px-4 py-2 text-label-md font-bold text-on-surface transition-all hover:bg-surface-container-low disabled:opacity-50"
                       >

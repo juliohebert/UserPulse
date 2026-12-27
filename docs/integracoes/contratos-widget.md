@@ -27,7 +27,7 @@ Rotas públicas em `server/src/routes/widget.ts`:
 | POST | `/api/widget/tour/evento` | Eventos de tour |
 | GET | `/api/widget/aparencia` | Aparência por tenant/sistema |
 | GET | `/api/widget/jornadas` | Jornadas elegíveis |
-| GET | `/api/widget/jornadas/preview` | Preview em modo teste, autorizado por token próprio emitido no admin; não por `public_key` |
+| POST | `/api/widget/autorizacao/{tour,tour/retomar,jornada}` | Resgate de prévia/gravador por autorização emitida no painel ([contrato](#autorização-de-prévia-e-gravador-sec-preview-01)) |
 | POST | `/api/widget/jornada/evento` | Progresso de jornada |
 | GET | `/api/widget/ajuda/conteudos` | Catálogo publicado lazy, por sistema/tipo/cursor; flag externa + opt-in do sistema ativo |
 | POST | `/api/widget/regua/proxima` | Reserva de entrega in-app elegível (não conta exibição) |
@@ -37,6 +37,76 @@ Rotas públicas em `server/src/routes/widget.ts`:
 `/aparencia` pode incluir, só na Central externa confirmada e quando diferentes do padrão, `central_botao_posicao` (`"esquerda"`), `central_botao_inferior` (16–240; padrão 88), `central_botao_lateral` (16–160; padrão 24) e `central_abas_com_conteudo` (`true`). Ausência = padrão. Não entram no cache local de aparência. Com `central_abas_com_conteudo`, o clique que abre o painel faz, em paralelo, `GET /jornadas` e a primeira página de `/ajuda/conteudos` para `DOCUMENTACAO` e `NOVIDADE` (nada no init; trocar de aba não pede de novo). Regras no [guia da Central](../produto/central-ajuda-mvp.md#ux-ajuda-04--posição-do-botão-e-abas-com-conteúdo).
 
 Flags/opt-ins e estados de indisponibilidade: [inventário](../funcionalidades/inventario.md), [Central](../produto/central-ajuda-mvp.md) e [régua REG-05a/b](../produto/regua-pos-feedback.md). Não inferir ativação pelo fato de a rota estar montada.
+
+## Autorização de prévia e gravador (SEC-PREVIEW-01)
+
+Backend (01A), widget (01B) e painel (01C) implementados; **não publicado**. Publicar os três juntos. As rotas antigas `GET /api/widget/jornadas/preview` e `POST /api/jornadas/:id/preview-token` foram removidas e respondem 404. Links gerados antes deixam de funcionar; um widget antigo em cache não entende os links novos.
+
+Emissão e resgate recusam usuário com senha temporária.
+
+### Emissão (painel, cookie de sessão; não grava nada)
+
+| Rota | Permissão | Corpo (schema estrito) | 200 |
+|---|---|---|---|
+| `POST /api/tours/autorizacao` | TOURS/GERENCIAR (guard de escrita) | `modo` (`previa`/`gravador`), `sistema_id`, `url`; opcionais `titulo` ≤200, `descricao` ≤2000, `prioridade`, `tour_existente`, `passos` | `token`, `expira_em`, `modo`, `origin`, `sistema` |
+| `POST /api/jornadas/:id/autorizacao-previa` | JORNADAS/VISUALIZAR | `sistema_id`, `url` | `token`, `expira_em`, `jornada_id`, `origin`, `sistema` |
+
+`passos` aceita só `titulo`, `descricao`, `seletor_tipo`, `seletor`, `tooltip_posicao`, `acao_ao_avancar`, `modo_avanco_interacao`, `seletor_confirmacao`, `secao` (sem `id`/`ordem`), validados por `validarPassos` e normalizados como na gravação do Tour. Seletor pode estar vazio; prévia exige ao menos um passo. Erros: 400 dados/URL, 403 papel/conta/plano, 404 sistema ou jornada, 413 fluxo grande.
+
+Limites, sem truncar: 100 passos, rascunho de 32 KiB (corpo HTTP 100 kB). Fluxo maior: dividir em Tours menores ou encurtar textos.
+
+### Resgate (widget, sem cookie, header `Origin` obrigatório)
+
+Corpo `{ public_key, token }`; token nunca em query. O painel deve entregá-lo no fragmento `#` e o widget removê-lo da barra antes do POST.
+
+| Rota `/api/widget/…` | Token aceito | 200 |
+|---|---|---|
+| `autorizacao/tour` | lançamento (10 min) | `modo`, `sistema`, `expira_em`, `rascunho`; no gravador, `sessao: { token, expira_em }` |
+| `autorizacao/tour/retomar` | sessão do gravador (2 h) | `modo`, `sistema`, `expira_em` (não renova; passos ficam no widget) |
+| `autorizacao/jornada` | lançamento de Jornada (10 min) | `modo_teste: true`, `sistema`, `expira_em`, `jornada` |
+
+Recusa única: 404 `{ codigo: "AUTORIZACAO_INVALIDA" }`. Toda resposta usa `no-store`.
+
+### Lançamento pelo painel (fragmento)
+
+| Uso | Parâmetro no `#` |
+|---|---|
+| Prévia ou gravador de Tour (o `modo` vem no token) | `userpulse_autorizacao_tour=<token>` |
+| Prévia de Jornada | `userpulse_autorizacao_jornada=<token>` |
+
+- Formas aceitas: `url#userpulse_autorizacao_tour=T`, `url#/rota?x=1&userpulse_autorizacao_tour=T` e `url#ancora&userpulse_autorizacao_tour=T`. O token vai sem reescapar (JWT). O painel deve preservar query e rota existentes e **não** enviar outros parâmetros: rascunho, título e passos vão no corpo da emissão.
+- O widget lê no `init()`, remove só os próprios parâmetros (`history.replaceState`) e mantém o token apenas em memória.
+- São recusados e removidos: `userpulse_preview`, `userpulse_recorder`, `userpulse_jornada_preview`, `up_preview_*`, `up_rec_*` (query ou fragmento) e os parâmetros novos na query.
+- O `init()` precisa informar `public_key` e `sistema` (igual ao identificador emitido). Sem eles o conteúdo fica suspenso e um `init()` posterior pode completar. `modo_interno` ignora a URL.
+
+### Comportamento no widget
+
+- Do link até recarregar a página (ou trocar `public_key`, `sistema`, usuário identificado, ou logout via `init()`): sem campanhas, réguas, tours ou jornadas reais e sem eventos, feedback, visualização ou marcas de "já visto". Vale também para validação em voo, recusa, falha e depois de encerrar a prévia ou a gravação.
+- Reload durante a validação ou a prévia: `userpulse:previa_marca:v1` (sem credencial) mantém a aba suspensa até `expira_em` e pede novo link. A prévia não é retomada.
+- Prévia não clica, não observa o elemento do host, não chama `history.back()`, não abre links nem envia formulários; "Próximo"/"Voltar" simulam o avanço, com aviso quando o passo exige interação. Na Jornada, etapa `indisponivel_no_destino` fica desabilitada.
+- Gravador: a captura do usuário real continua ativa. `userpulse:recorder:v2` (sessionStorage) guarda captura, sessão, `public_key`, `sistema`, usuário, origem e expiração; caminhos visitados não são salvos (só a contagem). Retoma após reload só com `autorizacao/tour/retomar` aceito; 4xx (exceto 429) apaga, rede/429/5xx preserva para novo reload. Cancelar, gerar o JSON, expirar ou trocar de escopo apaga.
+- Há um aviso 5 minutos antes de a sessão expirar. Na expiração **por tempo**, captura, prévia e armazenamento encerram e os passos já capturados ficam só em memória, na mesma aba, para copiar ou baixar o JSON (sem "abrir importação"). Recarregar, fechar o painel, gerar link novo ou `init()` com outro `public_key`/`sistema`/usuário (inclusive logout) descarta. Recusa na retomada nunca oferece exportação. Logout do host que não chame `init()` não é detectável.
+- Troca de escopo também fecha o painel final já gerado.
+
+### Painel
+
+- Cada clique emite uma autorização nova. A aba `about:blank` abre no próprio clique, só navega após resposta válida (origem igual à pedida e não expirada) e fecha em qualquer falha; popup bloqueado não emite. Clique repetido é ignorado; saída da tela, logout ou troca de conta descartam a resposta atrasada.
+- O corpo leva só a **origem** da URL digitada; caminho, query e rota hash ficam no navegador e voltam no destino. Token nunca vai para estado, storage, log ou tela.
+- Tour usa o sistema ativo selecionado; Jornada vinculada usa o próprio sistema e Jornada global exige escolha explícita. `segmentar_dominios` continua restringindo a URL do teste.
+- Pontos: `web/src/utils/autorizacaoPrevia.ts`, `hooks/useAutorizacaoPrevia.ts`, `pages/tours/{Form,Gravador}.tsx`, `pages/jornadas/TestarJornadaModal.tsx`.
+
+### UX e erros
+
+Avisos na página de destino (10 s): link antigo; não autorizado ou expirado; falha ao validar (abrir novo link); falha ao retomar (recarregar); página sem `public_key`/`sistema`; prévia encerrada pelo reload; gravação expirando e expirada. O painel deve gerar um link a cada clique (10 min), orientar a permitir o host em `url_base`/`dominios` e não reaproveitar links.
+
+Limites: host que redireciona (ex.: login em outra página) ou remove o fragmento antes do `init()` perde o token; é preciso novo link após autenticar. Prévia não atravessa navegação com carga completa. Na Jornada, "simular" não muda a validade do token.
+
+### Regras
+
+- JWT HS256 com `ADMIN_JWT_SECRET`, sem `sub`, audiências distintas (`userpulse:tour-autorizacao:v1`, `userpulse:gravador-sessao:v1`, `userpulse:jornada-preview:v2`), claims estritos, assinado e não cifrado.
+- Destino: origem exata da `url_base`, ou HTTPS porta padrão com hostname exato em `dominios`; HTTP só em localhost/127.0.0.1/[::1] igual à `url_base`. Sem curinga ou credenciais; o servidor não acessa a URL.
+- Cada resgate relê `public_key`/tenant, usuário ativo, troca de senha, RBAC, bloqueios comerciais, sistema ativo e origem. Tour usa os guards de escrita e `permite_tours`; Jornada segue a leitura (sem `permite_jornadas`).
+- Limites de segurança: token ao portador, legível e utilizável por script da página de destino; `Origin` só restringe navegadores. Sem persistência não há uso único nem revogação individual (logout não revoga): resgates repetidos em 10 min geram novas sessões, janela máxima de cerca de 2h10. Sem rate limit próprio.
 
 ## Onboarding interno autenticado
 
@@ -60,7 +130,7 @@ Prefixo distinto `/api/onboarding/widget`, montado sem CORS, atrás de `requireA
 
 Eventos de campanha e eventos de negócio do usuário têm contratos distintos; respostas silenciosas podem ser no-op. A janela de 5 s de `/eventos` é deduplicação por consulta, não exclusão atômica de concorrentes. Locks/histórico de feedback e confirmação são específicos: ver [campanhas](../funcionalidades/campanhas.md#eventos-e-avaliações) e [reexibição](../funcionalidades/reexibicao.md).
 
-Eventos comuns de jornada exigem execução e chave idempotente compatíveis com usuário/referência; conclusão de tour/campanha passa pelo endpoint do conteúdo. `feedback_jornada` deriva sua chave no servidor e depende de opt-in/conclusão. Preview usa token temporário emitido em `POST /api/jornadas/:id/preview-token`, retorna modo teste e o runtime não registra progresso. Ver [tours/jornadas](../funcionalidades/tours-jornadas.md), sem generalizar essas garantias para todo tracking.
+Eventos comuns de jornada exigem execução e chave idempotente compatíveis com usuário/referência; conclusão de tour/campanha passa pelo endpoint do conteúdo. `feedback_jornada` deriva sua chave no servidor e depende de opt-in/conclusão. Prévia usa a [autorização](#autorização-de-prévia-e-gravador-sec-preview-01), retorna modo teste e o runtime não registra progresso. Ver [tours/jornadas](../funcionalidades/tours-jornadas.md), sem generalizar essas garantias para todo tracking.
 
 ## Fechamento e reexibição
 
@@ -72,7 +142,7 @@ Identidade no runtime = `public_key` (ou o fallback sem chave), `sistema` e `usu
 
 - Trocar a identidade, inclusive A→B→A, descarta sucesso e erro do clique em "Ajuda" ainda em voo (e o painel na fila), a resposta atrasada de aparência, a marcação de etapa de link e o botão flutuante anterior. Navegação legítima, `updateContext` e `init()` da mesma identidade preservam o clique no fluxo legado, desde que `jornadaContextoValido()` siga verdadeiro: se o contexto estiver em rota pré-login quando a resposta chega ou quando o painel for aberto pela fila, a resposta/item é descartado. A checagem vale nesses momentos; navegar ao pré-login e voltar antes da resposta pode deixar o clique continuar. O modo Central mantém as regras próprias.
 - A resposta de `POST /jornada/evento` não regrava `execucao_jornada_id`: o widget salva o ID antes do envio e o servidor apenas o ecoa. Se o servidor passar a gerar outro ID, este contrato precisa ser revisto.
-- A continuação de tour (`userpulse:tour_resume:v1`, 60 s) guarda o dono: `public_key` (sem ela, também o `sistema`), `usuario_id` e o documento interno. Com `public_key`, trocar de sistema não impede a retomada. Sem `usuario_id` no `init()`, a continuação identificada não retoma e é preservada; com outro usuário identificado, é descartada. Continuação sem dono (formato anterior) não retoma. Tour anônimo retoma somente sem usuário. A prévia do gravador não usa dono.
+- A continuação de tour (`userpulse:tour_resume:v1`, 60 s) guarda o dono: `public_key` (sem ela, também o `sistema`), `usuario_id` e o documento interno. Com `public_key`, trocar de sistema não impede a retomada. Sem `usuario_id` no `init()`, a continuação identificada não retoma e é preservada; com outro usuário identificado, é descartada. Continuação sem dono (formato anterior) não retoma. Tour anônimo retoma somente sem usuário. Continuação de prévia fica só em memória (navegação SPA).
 - Um `init()` aplicado durante a retomada invalida a anterior: o GET antigo não sobrescreve a lista, não limpa a continuação nem roda o callback do `init()` antigo.
 - Limite: enquanto a continuação identificada espera o `usuario_id`, um tour automático anônimo iniciado nesse intervalo ocupa o mesmo slot e a substitui.
 
@@ -80,7 +150,7 @@ Regressões em `server/src/widgetIsolamentoContexto.test.ts` (runtime em `vm`, s
 
 ## Retomada de tour de jornada após reload (JORN-AUD02)
 
-Continuação com `jornadaContexto` (todo tour aberto por etapa, exclusivo ou não) não usa `GET /tour?slug=`: a retomada consulta `GET /jornadas`, também no modo interno, e usa o tour embutido na etapa. O "Ajuda" legado mantém sua própria consulta de elegibilidade. Tour autônomo e prévia do gravador seguem como antes.
+Continuação com `jornadaContexto` (todo tour aberto por etapa, exclusivo ou não) não usa `GET /tour?slug=`: a retomada consulta `GET /jornadas`, também no modo interno, e usa o tour embutido na etapa. O "Ajuda" legado mantém sua própria consulta de elegibilidade. Tour autônomo segue como antes; prévia não é retomada após reload.
 
 - Só retoma se jornada, pacote e etapa salvos vierem no retorno atual, a etapa for `tour` com o mesmo `tour.id` (gravado como `tourId`) e `slug`, o pacote não estiver bloqueado por ordem e a etapa não estiver concluída (ou tiver sido aberta como "refazer" e `permitir_refazer` continuar ligado). Continuação de jornada sem `tourId` é descartada.
 - `200` sem essa combinação descarta em silêncio, sem nova consulta. Vale para contexto de segmentação que o host ainda não entregou no `init()`.

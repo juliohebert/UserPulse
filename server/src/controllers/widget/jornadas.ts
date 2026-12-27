@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client'
 import prisma from '../../lib/prisma'
 import { resolverTenantPublico } from '../../lib/tenantGuards'
 import { validarUrlExternaHttps } from '../../lib/validacao'
-import { verificarTokenPreviewJornada } from '../../lib/jornadaPreviewToken'
 import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
 import {
@@ -15,7 +14,7 @@ import {
   filtroSistemaJornada, referenciaCompativelComSistema, sistemaInformado,
 } from '../../lib/jornadaConclusao'
 
-// Endpoints públicos de Jornada do widget (GET /api/widget/jornadas e /jornadas/preview,
+// Endpoints públicos de Jornada do widget (GET /api/widget/jornadas,
 // POST /api/widget/jornada/evento). Extraídos de controllers/widget.ts na REF-005
 // (ARQ-002/M6); corpo dos handlers idêntico.
 
@@ -193,35 +192,21 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
   return ocultarTenantId(resultado)
 }
 
-export async function buscarPreviewJornada(req: Request, res: Response) {
-  try {
-    const token = typeof req.query.token === 'string' ? req.query.token : ''
-    const payload = verificarTokenPreviewJornada(token)
-    if (!payload) return res.status(404).json({ erro: 'Preview de Jornada inválido ou expirado.' })
-    const jornada = await prisma.jornada.findFirst({
-    where: { id: payload.jornada_id, tenant_id: payload.tenant_id },
+// Prévia mostra também itens inativos. Compartilhado com a prévia autorizada (controllers/widget/autorizacao.ts).
+export const INCLUDE_PREVIEW_JORNADA = {
+  blocos: {
+    orderBy: { ordem: 'asc' },
     include: {
-      blocos: {
+      etapas: {
         orderBy: { ordem: 'asc' },
         include: {
-          etapas: {
-            orderBy: { ordem: 'asc' },
-            include: {
-              tour: { include: { passos: { orderBy: { ordem: 'asc' } } } },
-              campanha: { include: { regras: { orderBy: { ordem: 'asc' } }, destaques: { where: { ativo: true }, orderBy: { ordem: 'asc' } }, conteudos: { orderBy: { ordem: 'asc' } } } },
-            },
-          },
+          tour: { include: { passos: { orderBy: { ordem: 'asc' } } } },
+          campanha: { include: { regras: { orderBy: { ordem: 'asc' } }, destaques: { where: { ativo: true }, orderBy: { ordem: 'asc' } }, conteudos: { orderBy: { ordem: 'asc' } } } },
         },
       },
     },
-    })
-    if (!jornada) return res.status(404).json({ erro: 'Preview de Jornada não encontrado.' })
-    res.json({ modo_teste: true, jornada: ocultarTenantId(jornada), expira_em: payload.exp ? new Date(payload.exp * 1000).toISOString() : null })
-  } catch (err) {
-    console.error(err)
-    res.status(500).json({ erro: 'Erro ao buscar preview da Jornada.' })
-  }
-}
+  },
+} satisfies Prisma.JornadaInclude
 
 export async function registrarEventoJornada(req: Request, res: Response) {
   try {

@@ -16,7 +16,7 @@ import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
 import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour } from './jornadaForm.utils'
-import { abrirPreviewJornada } from './abrirPreviewJornada'
+import { TestarJornadaModal } from './TestarJornadaModal'
 
 interface FormState {
   titulo: string
@@ -213,7 +213,7 @@ function JornadaEditor() {
   const [selecionado, setSelecionado] = useState<Selecionado>({ tipo: 'jornada' })
   const [previewAberto, setPreviewAberto] = useState(true) // aberta por padrão: a composição (pacotes/etapas) fica visível sem rolar
   const [previewBlocoIndex, setPreviewBlocoIndex] = useState<number | null>(null)
-  const [gerandoPreview, setGerandoPreview] = useState(false)
+  const [testeAberto, setTesteAberto] = useState(false)
   const [criandoTourInline, setCriandoTourInline] = useState(false)
   const [erroTourInline, setErroTourInline] = useState<string | null>(null)
   const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(() => (id ? null : assinaturaRascunho(EMPTY, [])))
@@ -478,7 +478,7 @@ function JornadaEditor() {
     }
   }
 
-  const abrirPreviewHospedado = async () => {
+  const abrirPreviewHospedado = () => {
     if (!id) {
       setError('Salve a Jornada como rascunho antes de iniciar o teste.')
       return
@@ -487,7 +487,8 @@ function JornadaEditor() {
       setError('Salve as alterações da Jornada antes de testar. O preview sempre usa a última versão salva.')
       return
     }
-    await abrirPreviewJornada({ jornadaId: id, dominios: form.segmentar_dominios, setErro: setError, setGerando: setGerandoPreview })
+    setError(null)
+    setTesteAberto(true)
   }
 
   const criarTourInline = async (onCreated: (tour: TourGuiado) => void) => {
@@ -615,7 +616,7 @@ function JornadaEditor() {
                       variant="secondary"
                       iconLeft={<span className="material-symbols-outlined text-[18px]">visibility</span>}
                     >
-                      {gerandoPreview ? 'Gerando teste...' : 'Testar na aplicação'}
+                      Testar na aplicação
                     </Button>
                   </div>
                 </div>
@@ -713,6 +714,12 @@ function JornadaEditor() {
         </form>
 
       </section>
+      {testeAberto && id && (
+        <TestarJornadaModal
+          jornada={{ id, titulo: form.titulo, sistema_id: form.sistema_id || null, dominios: form.segmentar_dominios }}
+          onFechar={() => setTesteAberto(false)}
+        />
+      )}
     </div>
   )
 }
