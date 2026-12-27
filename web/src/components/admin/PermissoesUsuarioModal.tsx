@@ -32,6 +32,7 @@ export function PermissoesUsuarioModal({
   error,
   form,
   onClose,
+  onRetry,
   onSubmit,
   onTogglePersonalizado,
   onChangeModulo,
@@ -42,7 +43,9 @@ export function PermissoesUsuarioModal({
   error: string | null
   form: FormPermissoes | null
   onClose: () => void
-  onSubmit: (event: FormEvent) => void
+  // Só releitura: aparece quando o GET inicial falha.
+  onRetry?: () => void
+  onSubmit:(event: FormEvent) => void
   onTogglePersonalizado: (v: boolean) => void
   onChangeModulo: (modulo: ModuloPainel, nivel: NivelAcessoModulo) => void
 }) {
@@ -54,8 +57,9 @@ export function PermissoesUsuarioModal({
           <Tooltip label="Fechar" className="inline-flex shrink-0">
             <button
               onClick={onClose}
+              disabled={saving}
               aria-label="Fechar"
-              className="shrink-0 p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+              className="shrink-0 p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-50"
             >
               <span className="material-symbols-outlined text-[20px]">close</span>
             </button>
@@ -72,6 +76,11 @@ export function PermissoesUsuarioModal({
           {!loading && !form && error && (
             <div className="px-5 py-4">
               <div className="p-3 bg-error-container text-on-error-container rounded-xl text-body-md">{error}</div>
+              {onRetry && (
+                <div className="flex justify-end pt-3">
+                  <Button type="button" onClick={onRetry}>Tentar novamente</Button>
+                </div>
+              )}
             </div>
           )}
 

@@ -8,6 +8,7 @@ import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/Empt
 import { Pagination } from '../../components/ui/Pagination'
 import { Select } from '../../components/ui/Select'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 
 const PER_PAGE = 10
 const NI = 'Não informado'
@@ -107,7 +108,7 @@ export function TourDashboard() {
     setError(null)
     get<TourDashboardData>(`/tours/${id}/dashboard${montarQuery(filtrosParaCarregar, pagina)}`)
       .then(d => { setData(d); setFiltrosCarregados(filtrosParaCarregar) })
-      .catch(e => setError(e.message))
+      .catch(e => setError(mensagemLeituraApi(e, 'o dashboard do tour')))
       .finally(() => setLoading(false))
   }
 

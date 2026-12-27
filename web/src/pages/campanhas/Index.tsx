@@ -29,6 +29,7 @@ import {
   AVISO_ACESSO_ALTERADO, ERRO_INCERTO, descricaoPublicacao, inicioAgendado, mensagemErroPublicacao, podeConfirmarPublicacao,
 } from './publicacao'
 import { escopoListas } from '../../utils/memoriaListas'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 
 const PER_PAGE = 10
 
@@ -408,7 +409,7 @@ export function CampanhasIndex() {
         setCampanhas(dados)
         if (confirma && !envioPendenteRef.current) listaSuspeitaRef.current = null
       })
-      .catch(e => { if (carga === cargaRef.current) setError(e.message) })
+      .catch(e => { if (carga === cargaRef.current) setError(mensagemLeituraApi(e, 'as campanhas')) })
       .finally(() => {
         if (carga !== cargaRef.current) return
         carregandoRef.current = false

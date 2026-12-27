@@ -17,6 +17,7 @@ import { DestaqueElementoSimulacao, SeletorDestaqueSimulacao } from '../../compo
 import { resolverConteudosPreview, corSistemaValida, corSistemaTranslucida, normalizarImagemUrl } from './campanhaForm.utils'
 import { ResumoConfiguracao } from './ResumoConfiguracao'
 import { RichTextRenderer } from '../../components/richText/RichTextRenderer'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 
 function maskPhone(raw: string): string {
   const d = raw.replace(/\D/g, '').slice(0, 11)
@@ -117,7 +118,7 @@ export function CampanhaPreview() {
           cliente_id: '', unidade_id: '', perfil: '', usuario_tipo: '', estado: '', dominio: '',
         })
       })
-      .catch(e => setError(e.message))
+      .catch(e => setError(mensagemLeituraApi(e, 'a prévia da campanha')))
       .finally(() => setLoading(false))
   }
 

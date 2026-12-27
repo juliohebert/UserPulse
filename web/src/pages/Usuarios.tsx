@@ -17,6 +17,8 @@ import {
 } from '../utils/permissoesUsuario'
 import { ToggleSwitch } from '../components/ui/ToggleSwitch'
 import { useAuth } from '../hooks/useAuth'
+import { mensagemLeituraApi } from '../utils/erroApi'
+import { criarGuardaAlvo } from '../utils/guardaAlvo'
 
 // Gestão de usuários self-service (ver server/src/controllers/usuarios.ts,
 // montado em /api/usuarios) — o próprio ADMIN do tenant convida/edita/
@@ -136,13 +138,15 @@ export function Usuarios() {
   const [permissoesLoading, setPermissoesLoading] = useState(false)
   const [permissoesSaving, setPermissoesSaving] = useState(false)
   const [permissoesError, setPermissoesError] = useState<string | null>(null)
+  const guardaPermissoesRef = useRef(criarGuardaAlvo())
+  useEffect(() => () => guardaPermissoesRef.current.fechar(), [])
 
   const carregar = () => {
     setLoading(true)
     setError(null)
     get<UsuariosResposta>('/usuarios')
       .then(setDados)
-      .catch(e => setError(e instanceof Error ? e.message : 'Erro ao carregar usuários.'))
+      .catch(e => setError(mensagemLeituraApi(e, 'os usuários')))
       .finally(() => setLoading(false))
   }
 
@@ -319,20 +323,34 @@ export function Usuarios() {
   // ─── Permissões — mesmo fluxo de Tenants.tsx (abrirPermissoes/
   // salvarPermissoes), só o path da API muda.
   const abrirPermissoes = (usuario: AdminDoTenant) => {
+    if (guardaPermissoesRef.current.enviando()) return
+    const leitura = guardaPermissoesRef.current.abrir(usuario.id)
     setPermissoesAlvo(usuario)
     setPermissoesForm(null)
     setPermissoesError(null)
+    setPermissoesSaving(false)
     setPermissoesLoading(true)
-    get<PermissoesUsuario>(`/usuarios/${usuario.id}/permissoes`)
-      .then(resp => setPermissoesForm(formularioInicialDePermissoes(resp)))
-      .catch(e => setPermissoesError(e instanceof Error ? e.message : 'Erro ao carregar permissões.'))
-      .finally(() => setPermissoesLoading(false))
+    get<PermissoesUsuario>(`/usuarios/${usuario.id}/permissoes`, { signal: leitura.signal })
+      .then(resp => {
+        if (!leitura.vigente()) return
+        setPermissoesForm(formularioInicialDePermissoes(resp))
+        leitura.pronta()
+      })
+      .catch(e => { if (leitura.vigente()) setPermissoesError(mensagemLeituraApi(e, 'as permissões')) })
+      .finally(() => { if (leitura.vigente()) setPermissoesLoading(false) })
   }
 
-  const fecharPermissoes = () => {
+  const limparPermissoes = () => {
+    guardaPermissoesRef.current.fechar()
     setPermissoesAlvo(null)
     setPermissoesForm(null)
     setPermissoesError(null)
+    setPermissoesLoading(false)
+    setPermissoesSaving(false)
+  }
+
+  const fecharPermissoes = () => {
+    if (!guardaPermissoesRef.current.enviando()) limparPermissoes()
   }
 
   const alternarPersonalizado = (v: boolean) => {
@@ -345,7 +363,9 @@ export function Usuarios() {
 
   const salvarPermissoes = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!permissoesAlvo || !permissoesForm || permissoesSaving) return
+    if (!permissoesAlvo || !permissoesForm || permissoesLoading || permissoesSaving) return
+    const envio = guardaPermissoesRef.current.iniciarEnvio(permissoesAlvo.id)
+    if (!envio) return
     setPermissoesSaving(true)
     setPermissoesError(null)
     const path = `/usuarios/${permissoesAlvo.id}/permissoes`
@@ -355,13 +375,15 @@ export function Usuarios() {
       } else {
         await del(path)
       }
-      fecharPermissoes()
+      if (!envio.vigente()) return
+      limparPermissoes()
       mostrarSucesso('Permissões atualizadas.')
       carregar()
     } catch (e) {
-      setPermissoesError(e instanceof Error ? e.message : 'Erro ao salvar permissões.')
+      if (envio.vigente()) setPermissoesError(e instanceof Error ? e.message : 'Erro ao salvar permissões.')
     } finally {
-      setPermissoesSaving(false)
+      envio.concluir()
+      if (envio.vigente()) setPermissoesSaving(false)
     }
   }
 
@@ -671,6 +693,7 @@ export function Usuarios() {
           error={permissoesError}
           form={permissoesForm}
           onClose={fecharPermissoes}
+          onRetry={() => abrirPermissoes(permissoesAlvo)}
           onSubmit={salvarPermissoes}
           onTogglePersonalizado={alternarPersonalizado}
           onChangeModulo={alterarNivelModulo}

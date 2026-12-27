@@ -14,6 +14,7 @@ import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { abrirPreviewJornada } from './abrirPreviewJornada'
+import { mensagemLeituraApi } from '../../utils/erroApi'
 
 const PER_PAGE = 10
 
@@ -178,7 +179,7 @@ export function JornadasIndex() {
     setError(null)
     get<Jornada[]>('/jornadas')
       .then(setJornadas)
-      .catch(e => setError(e.message))
+      .catch(e => setError(mensagemLeituraApi(e, 'as jornadas')))
       .finally(() => setLoading(false))
   }
 
