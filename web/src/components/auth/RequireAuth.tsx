@@ -7,7 +7,7 @@ import { raizVaiParaApresentacao } from '../../utils/dominioPublico'
 // (apresentacao, login). Sem sessão válida, redireciona pra /login guardando
 // a rota original em location.state.from, pra Login.tsx voltar pra lá depois.
 export function RequireAuth() {
-  const { user, loading } = useAuth()
+  const { user, loading, saiu } = useAuth()
   const location = useLocation()
 
   if (loading) {
@@ -19,6 +19,8 @@ export function RequireAuth() {
   }
 
   if (!user) {
+    // Saída explícita: sempre /login, sem `from`. Único ponto que navega (Sidebar e Topbar só chamam logout()).
+    if (saiu) return <Navigate to="/login" replace />
     // DOM-01: na raiz do domínio próprio, o visitante vê a apresentação em vez do login.
     if (raizVaiParaApresentacao(window.location.hostname, location.pathname, false)) {
       return <Navigate to="/apresentacao" replace />
