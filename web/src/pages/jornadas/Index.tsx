@@ -13,7 +13,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
 import { limiteTrial } from '../../utils/limiteTrial'
-import { abrirPreviewJornada } from './abrirPreviewJornada'
+import { TestarJornadaModal } from './TestarJornadaModal'
 import { mensagemLeituraApi } from '../../utils/erroApi'
 
 const PER_PAGE = 10
@@ -165,7 +165,7 @@ export function JornadasIndex() {
   const [colunasVisiveis, setColunasVisiveis] = useState(COLUNAS_INICIAIS)
   const [excluindoId, setExcluindoId] = useState<string | null>(null)
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
-  const [testandoId, setTestandoId] = useState<string | null>(null)
+  const [jornadaTestar, setJornadaTestar] = useState<Jornada | null>(null)
   const [jornadaExcluir, setJornadaExcluir] = useState<Jornada | null>(null)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const colunasRef = useRef<HTMLDivElement | null>(null)
@@ -276,16 +276,10 @@ export function JornadasIndex() {
     }
   }
 
-  // E03: mesmo fluxo do Form (abrirPreviewJornada), com a versão salva e os domínios já retornados na listagem.
-  const testarJornada = async (jornada: Jornada) => {
-    if (testandoId) return
+  // E03: mesmo fluxo do Form (TestarJornadaModal), com a versão salva e os domínios já retornados na listagem.
+  const testarJornada = (jornada: Jornada) => {
     setMensagem(null)
-    await abrirPreviewJornada({
-      jornadaId: jornada.id,
-      dominios: jornada.segmentar_dominios,
-      setErro: texto => setMensagem(texto ? { tipo: 'erro', texto } : null),
-      setGerando: gerando => setTestandoId(gerando ? jornada.id : null),
-    })
+    setJornadaTestar(jornada)
   }
 
   const excluirJornada = async () => {
@@ -566,7 +560,7 @@ export function JornadasIndex() {
                         {colunasVisiveis.atualizado && <td className="px-4 py-4 align-middle text-body-md text-on-surface-variant whitespace-nowrap hidden xl:table-cell">{formatDateTime(jornada.atualizado_em)}</td>}
                         {colunasVisiveis.acoes && <td className="px-4 py-4 align-middle whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                            <JornadaActions jornada={jornada} abrir={abrir} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
+                            <JornadaActions jornada={jornada} abrir={abrir} excluindoId={excluindoId} duplicandoId={duplicandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} />
                           </div>
                         </td>}
                       </tr>
@@ -605,7 +599,7 @@ export function JornadasIndex() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-label-sm text-outline">Atualizado {formatDateTime(jornada.atualizado_em)}</span>
                       <div className="flex flex-wrap items-center justify-end gap-1">
-                        <JornadaActions jornada={jornada} abrir={abrir} excluindoId={excluindoId} duplicandoId={duplicandoId} testandoId={testandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
+                        <JornadaActions jornada={jornada} abrir={abrir} excluindoId={excluindoId} duplicandoId={duplicandoId} onTestar={testarJornada} onDuplicar={duplicarJornada} onExcluir={setJornadaExcluir} podeEscrever={podeEscrever} podeExcluir={podeExcluir} size="lg" />
                       </div>
                     </div>
                   </div>
@@ -618,6 +612,12 @@ export function JornadasIndex() {
           </div>
         </div>
       </section>
+      {jornadaTestar && (
+        <TestarJornadaModal
+          jornada={{ id: jornadaTestar.id, titulo: jornadaTestar.titulo, sistema_id: jornadaTestar.sistema_id, dominios: jornadaTestar.segmentar_dominios }}
+          onFechar={() => setJornadaTestar(null)}
+        />
+      )}
       {jornadaExcluir && (
         <ConfirmDialog
           title={`Remover "${jornadaExcluir.titulo}"?`}
@@ -633,12 +633,11 @@ export function JornadasIndex() {
   )
 }
 
-function JornadaActions({ jornada, abrir, excluindoId, duplicandoId, testandoId, onTestar, onDuplicar, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
+function JornadaActions({ jornada, abrir, excluindoId, duplicandoId, onTestar, onDuplicar, onExcluir, podeEscrever, podeExcluir, size = 'md' }: {
   jornada: Jornada
   abrir: (path: string) => void
   excluindoId: string | null
   duplicandoId: string | null
-  testandoId: string | null
   onTestar: (jornada: Jornada) => void
   onDuplicar: (jornada: Jornada) => void
   onExcluir: (jornada: Jornada) => void
@@ -656,12 +655,10 @@ function JornadaActions({ jornada, abrir, excluindoId, duplicandoId, testandoId,
           <span className="material-symbols-outlined text-[18px]">query_stats</span>
         </button>
       </Tooltip>
-      {/* E03: mesma permissão do preview-token no backend (JORNADAS:VISUALIZAR) — a listagem já a exige. */}
+      {/* E03: mesma permissão da autorização de prévia no backend (JORNADAS:VISUALIZAR) — a listagem já a exige. */}
       <Tooltip label="Testar na aplicação">
-        <button onClick={() => onTestar(jornada)} disabled={testandoId !== null} aria-label={`Testar ${jornada.titulo} na aplicação`} className={`${btnCls} disabled:opacity-40`}>
-          <span className={`material-symbols-outlined text-[18px] ${testandoId === jornada.id ? 'animate-spin' : ''}`}>
-            {testandoId === jornada.id ? 'progress_activity' : 'visibility'}
-          </span>
+        <button onClick={() => onTestar(jornada)} aria-label={`Testar ${jornada.titulo} na aplicação`} className={btnCls}>
+          <span className="material-symbols-outlined text-[18px]">visibility</span>
         </button>
       </Tooltip>
       {podeEscrever && (

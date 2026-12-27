@@ -6,7 +6,7 @@ import { passaSegmentacao, lerCampoContexto, SegCtx } from '../lib/segmentacao'
 import { isAlwaysShowUser } from '../lib/usuarioValidacao'
 import { buscarCampanha, buscarCandidatas, construirFiltroCandidatas, destaquesRespondidos } from './widget/campanhas'
 import { buscarTour, buscarTourCandidatos, registrarEventoTour } from './widget/tours'
-import { buscarJornadas, buscarPreviewJornada, registrarEventoJornada } from './widget/jornadas'
+import { buscarJornadas, registrarEventoJornada } from './widget/jornadas'
 import {
   TIPO_EVENTO_FECHAMENTO_MANUAL, avaliarReexibicaoPorDias,
 } from '../lib/reexibicao'
@@ -41,7 +41,7 @@ export { buscarCampanha, buscarCandidatas, construirFiltroCandidatas, destaquesR
 // Tours públicos (REF-004): handlers em ./widget/tours e helpers em lib/tourContracts; re-exportados para a rota e testes legados.
 export { buscarTour, buscarTourCandidatos, registrarEventoTour }
 // Jornadas públicas (REF-005): handlers em ./widget/jornadas; re-exportados para a rota e testes legados.
-export { buscarJornadas, buscarPreviewJornada, registrarEventoJornada }
+export { buscarJornadas, registrarEventoJornada }
 export { chaveEventoTour, contextoEventoTourCorresponde } from '../lib/tourContracts'
 
 // Tipos de evento aceitos por /api/widget/evento. Os 2 primeiros já

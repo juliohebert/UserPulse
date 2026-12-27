@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import * as jornadas from '../controllers/jornadas'
+import { emitirAutorizacaoJornada } from '../controllers/autorizacaoPrevia'
 import { requireEscritaConteudo, requireExclusaoOuImportacaoConteudo } from '../middleware/requireEscritaTenant'
 import { requireAcessoModulo } from '../middleware/requireAcessoModulo'
 
@@ -12,7 +13,8 @@ router.get('/', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), jornadas.listar)
 router.post('/', requireEscritaConteudo('JORNADAS'), jornadas.criar)
 router.get('/:id', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), jornadas.buscarPorId)
 router.get('/:id/resultados', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), jornadas.buscarResultados)
-router.post('/:id/preview-token', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), jornadas.emitirTokenPreview)
+// SEC-PREVIEW-01 — autorização de prévia (somente leitura).
+router.post('/:id/autorizacao-previa', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), emitirAutorizacaoJornada)
 router.put('/:id', requireEscritaConteudo('JORNADAS'), jornadas.atualizar)
 // E02: copia inativa (mesmo guard de criação/edição — ADMIN+EDITOR; hard-delete continua só ADMIN).
 router.post('/:id/duplicar', requireEscritaConteudo('JORNADAS'), jornadas.duplicar)

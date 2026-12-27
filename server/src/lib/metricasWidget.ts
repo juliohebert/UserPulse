@@ -10,7 +10,8 @@ import type { NextFunction, Request, Response } from 'express'
 export const ROTAS_CONHECIDAS = [
   'GET /campanha', 'GET /candidatas', 'POST /evento', 'POST /feedback', 'PATCH /feedback/:id/telefone',
   'POST /feedback/utilidade-destaque', 'POST /confirmacao', 'POST /conclusao-evento', 'POST /eventos', 'GET /tour',
-  'GET /aparencia', 'GET /tour/candidatas', 'POST /tour/evento', 'GET /jornadas', 'GET /jornadas/preview', 'POST /jornada/evento',
+  'GET /aparencia', 'GET /tour/candidatas', 'POST /tour/evento', 'GET /jornadas', 'POST /jornada/evento',
+  'POST /autorizacao/tour', 'POST /autorizacao/tour/retomar', 'POST /autorizacao/jornada',
 ] as const
 const CONHECIDAS = new Set<string>(ROTAS_CONHECIDAS)
 const ROTA_OPTIONS = 'OPTIONS' // preflight CORS: contado à parte, sem path

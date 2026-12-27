@@ -89,7 +89,7 @@ export function validarSegmentacaoRegras(regras: unknown): { erro: string | null
   return { erro: null, lista }
 }
 
-interface PassoInput {
+export interface PassoInput {
   titulo?: string
   descricao?: string
   seletor_tipo?: string
@@ -172,6 +172,22 @@ export function validarPassos(passos: unknown, exigirSeletor: boolean): { erro: 
     }
   }
   return { erro: null, lista: passos as PassoInput[] }
+}
+
+// Forma persistida de um passo já validado — usada nas gravações e no rascunho das autorizações de prévia.
+export function normalizarPassoTour(p: PassoInput, i: number) {
+  return {
+    ordem: i,
+    titulo: p.titulo!.trim(),
+    descricao: p.descricao?.trim() || null,
+    seletor_tipo: p.seletor_tipo?.trim() || 'data_cy',
+    seletor: p.seletor?.trim() || '',
+    tooltip_posicao: p.tooltip_posicao?.trim() || 'auto',
+    acao_ao_avancar: p.acao_ao_avancar?.trim() || 'apenas_avancar',
+    modo_avanco_interacao: p.modo_avanco_interacao?.trim() || 'manual',
+    seletor_confirmacao: p.seletor_confirmacao?.trim() || null,
+    secao: p.secao?.trim() || null,
+  }
 }
 
 export interface FiltrosListaTours {
@@ -430,18 +446,7 @@ export async function criar(req: Request, res: Response) {
         // no default (NULL), igual a um tour criado antes desta feature existir.
         ...(listaSegmentacao && { segmentacao_regras: listaSegmentacao as unknown as Prisma.InputJsonValue }),
         passos: {
-          create: listaPassos.map((p, i) => ({
-            ordem: i,
-            titulo: p.titulo!.trim(),
-            descricao: p.descricao?.trim() || null,
-            seletor_tipo: p.seletor_tipo?.trim() || 'data_cy',
-            seletor: p.seletor?.trim() || '',
-            tooltip_posicao: p.tooltip_posicao?.trim() || 'auto',
-            acao_ao_avancar: p.acao_ao_avancar?.trim() || 'apenas_avancar',
-            modo_avanco_interacao: p.modo_avanco_interacao?.trim() || 'manual',
-            seletor_confirmacao: p.seletor_confirmacao?.trim() || null,
-            secao: p.secao?.trim() || null,
-          })),
+          create: listaPassos.map(normalizarPassoTour),
         },
       },
       include: { passos: { orderBy: { ordem: 'asc' } } },
@@ -600,18 +605,7 @@ export async function atualizar(req: Request, res: Response) {
           ...(segmentacaoInformada && { segmentacao_regras: (listaSegmentacao as unknown as Prisma.InputJsonValue) ?? Prisma.DbNull }),
           ...(listaPassos && {
             passos: {
-              create: listaPassos.map((p, i) => ({
-                ordem: i,
-                titulo: p.titulo!.trim(),
-                descricao: p.descricao?.trim() || null,
-                seletor_tipo: p.seletor_tipo?.trim() || 'data_cy',
-                seletor: p.seletor?.trim() || '',
-                tooltip_posicao: p.tooltip_posicao?.trim() || 'auto',
-                acao_ao_avancar: p.acao_ao_avancar?.trim() || 'apenas_avancar',
-                modo_avanco_interacao: p.modo_avanco_interacao?.trim() || 'manual',
-                seletor_confirmacao: p.seletor_confirmacao?.trim() || null,
-                secao: p.secao?.trim() || null,
-              })),
+              create: listaPassos.map(normalizarPassoTour),
             },
           }),
         },
@@ -882,18 +876,7 @@ export async function importar(req: Request, res: Response) {
         frequencia_intervalo_dias: distribuicao.valor.frequencia_intervalo_dias,
         ...(listaSegmentacao && { segmentacao_regras: listaSegmentacao as unknown as Prisma.InputJsonValue }),
         passos: {
-          create: listaPassos.map((p, i) => ({
-            ordem: i,
-            titulo: p.titulo!.trim(),
-            descricao: p.descricao?.trim() || null,
-            seletor_tipo: p.seletor_tipo?.trim() || 'data_cy',
-            seletor: p.seletor?.trim() || '',
-            tooltip_posicao: p.tooltip_posicao?.trim() || 'auto',
-            acao_ao_avancar: p.acao_ao_avancar?.trim() || 'apenas_avancar',
-            modo_avanco_interacao: p.modo_avanco_interacao?.trim() || 'manual',
-            seletor_confirmacao: p.seletor_confirmacao?.trim() || null,
-            secao: p.secao?.trim() || null,
-          })),
+          create: listaPassos.map(normalizarPassoTour),
         },
       },
       include: { passos: { orderBy: { ordem: 'asc' } } },

@@ -1,25 +1,29 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { buildGravadorUrl } from '../../utils/tour'
+import { get, post } from '../../services/api'
+import type { AutorizacaoPreviaResposta, Sistema } from '../../types'
+import { Select } from '../../components/ui/Select'
+import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
+import { avisoGravadorAberto, prepararAberturaTour } from '../../utils/autorizacaoPrevia'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 
 interface GravadorForm {
   titulo: string
   descricao: string
-  sistema: string
+  sistemaId: string
   urlInicial: string
   prioridade: string
 }
 
 const EMPTY: GravadorForm = {
-  titulo: '', descricao: '', sistema: '', urlInicial: '', prioridade: '0',
+  titulo: '', descricao: '', sistemaId: '', urlInicial: '', prioridade: '0',
 }
 
 const field = 'w-full h-11 rounded-lg border border-[#ced0d4] bg-white px-3 text-body-md text-on-surface outline-none transition-colors focus:border-2 focus:border-primary'
 const card = 'w-full bg-surface p-6 rounded-3xl border border-outline-variant'
 
 // ─── Gravador de fluxo (MVP) ────────────────────────────────────────────────
-// Esta tela só monta a URL de gravação e abre numa nova aba — toda a gravação
+// Esta tela só pede a autorização de gravação e abre numa nova aba — toda a gravação
 // em si (barra flutuante, captura de cliques/campos, geração do JSON) roda
 // dentro do widget.js na página real do sistema integrado. Isso evita
 // depender de extensão de navegador ou de comunicação entre abas: ao
@@ -31,14 +35,24 @@ export function TourGravador() {
   const retornoLista = useRetornoLista()
   const [form, setForm] = useState<GravadorForm>(EMPTY)
   const [error, setError] = useState<string | null>(null)
-  const [urlGerada, setUrlGerada] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const [sistemas, setSistemas] = useState<Sistema[] | null>(null)
+  const { abrir, abrindo } = useAutorizacaoPrevia()
 
   const set = (key: keyof GravadorForm, value: string) => setForm(prev => ({ ...prev, [key]: value }))
 
-  const iniciarGravacao = () => {
+  useEffect(() => {
+    let ativo = true
+    get<Sistema[]>('/sistemas?ativo=true')
+      .then(lista => { if (ativo) setSistemas(lista) })
+      .catch(() => { if (ativo) setError('Não foi possível carregar os sistemas. Atualize a página.') })
+    return () => { ativo = false }
+  }, [])
+
+  const iniciarGravacao = async () => {
     setError(null)
-    setUrlGerada(null)
-    if (!form.titulo.trim() || !form.sistema.trim()) {
+    setAviso(null)
+    if (!form.titulo.trim() || !form.sistemaId) {
       setError('Informe ao menos o título e o sistema antes de iniciar a gravação.')
       return
     }
@@ -46,21 +60,22 @@ export function TourGravador() {
       setError('Informe a URL inicial (a página real onde o fluxo começa).')
       return
     }
-    let resultado: ReturnType<typeof buildGravadorUrl>
-    try {
-      resultado = buildGravadorUrl({
-        urlInicial: form.urlInicial.trim(),
+    const preparo = prepararAberturaTour(
+      {
+        modo: 'gravador',
         titulo: form.titulo,
         descricao: form.descricao,
-        sistema: form.sistema,
         prioridade: Number(form.prioridade || 0),
-      })
-    } catch {
-      setError('URL inicial inválida — use uma URL completa, ex: https://meusistema.com/app/agenda')
-      return
-    }
-    setUrlGerada(resultado.url)
-    window.open(resultado.url, '_blank', 'noopener')
+        passos: [],
+      },
+      form.urlInicial,
+      sistemas?.find(sistema => sistema.id === form.sistemaId),
+      corpo => post<AutorizacaoPreviaResposta>('/tours/autorizacao', corpo),
+    )
+    if ('erro' in preparo) { setError(preparo.erro); return }
+    const resultado = await abrir(preparo)
+    if (resultado.status === 'erro') setError(resultado.mensagem)
+    if (resultado.status === 'aberto') setAviso(avisoGravadorAberto(resultado.expira_em))
   }
 
   return (
@@ -110,7 +125,7 @@ export function TourGravador() {
           </ul>
         </div>
 
-        <form onSubmit={e => { e.preventDefault(); iniciarGravacao() }} className={card}>
+        <form onSubmit={e => { e.preventDefault(); void iniciarGravacao() }} className={card}>
           <div className="flex items-center gap-3 mb-4">
             <span className="p-1.5 bg-secondary-fixed rounded-lg text-secondary material-symbols-outlined text-[20px]">tune</span>
             <h3 className="text-title-lg font-bold text-on-surface">Dados do tour</h3>
@@ -141,12 +156,21 @@ export function TourGravador() {
               <label className="block text-label-md text-on-surface-variant mb-1.5">
                 Sistema <span className="text-error">*</span>
               </label>
-              <input
-                value={form.sistema}
-                onChange={e => set('sistema', e.target.value)}
-                placeholder="Ex: portal, crm, mobile"
-                className={field}
+              <Select
+                ariaLabel="Sistema"
+                value={form.sistemaId}
+                onChange={id => setForm(prev => ({
+                  ...prev,
+                  sistemaId: id,
+                  urlInicial: prev.urlInicial || (sistemas?.find(s => s.id === id)?.url_base ?? ''),
+                }))}
+                disabled={sistemas === null}
+                placeholder={sistemas === null ? 'Carregando…' : 'Escolha o sistema'}
+                options={(sistemas ?? []).map(s => ({ value: s.id, label: s.nome }))}
               />
+              {sistemas?.length === 0 && (
+                <p className="text-[11px] text-error mt-1">Cadastre um sistema ativo, com URL base ou domínios, em Sistemas.</p>
+              )}
             </div>
             <div>
               <label className="block text-label-md text-on-surface-variant mb-1.5">
@@ -159,7 +183,8 @@ export function TourGravador() {
                 className={`${field} font-mono text-[13px]`}
               />
               <p className="text-[11px] text-on-surface-variant mt-1">
-                A página real onde o fluxo começa (precisa já ter o widget UserPulse instalado).
+                A página real onde o fluxo começa: endereço cadastrado no sistema escolhido, com o widget informando a
+                public_key e o identificador dele no init().
               </p>
             </div>
             <div className="max-w-[160px]">
@@ -182,22 +207,20 @@ export function TourGravador() {
             </div>
           )}
 
-          {urlGerada && (
-            <div className="mt-4 p-3 bg-tertiary/10 rounded-xl text-body-md text-tertiary flex items-start gap-2">
+          {aviso && (
+            <div role="status" className="mt-4 p-3 bg-tertiary/10 rounded-xl text-body-md text-tertiary flex items-start gap-2">
               <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5">check_circle</span>
-              <span>
-                Gravação iniciada numa nova aba. Se o navegador bloqueou o pop-up, abra manualmente:{' '}
-                <a href={urlGerada} target="_blank" rel="noreferrer" className="underline break-all">{urlGerada}</a>
-              </span>
+              <span>{aviso}</span>
             </div>
           )}
 
           <div className="flex justify-end mt-5">
             <button
               type="submit"
-              className="px-5 py-2 bg-primary text-on-primary rounded-xl text-label-md font-bold shadow-md hover:opacity-90 transition-all active:scale-95"
+              disabled={abrindo || sistemas === null}
+              className="px-5 py-2 bg-primary text-on-primary rounded-xl text-label-md font-bold shadow-md hover:opacity-90 transition-all active:scale-95 disabled:opacity-50"
             >
-              Iniciar gravação
+              {abrindo ? 'Autorizando…' : 'Iniciar gravação'}
             </button>
           </div>
         </form>

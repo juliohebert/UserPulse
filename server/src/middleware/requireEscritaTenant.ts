@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express'
 import { AdminRole, ModuloPainel } from '@prisma/client'
-import { possuiNivelMinimo } from '../lib/permissoesModulo'
+import { possuiNivelMinimo, type SujeitoPermissao } from '../lib/permissoesModulo'
 
 // RBAC real dos usuários DE UM CLIENTE (ADMIN/EDITOR/VIEWER) sobre os
 // próprios recursos do tenant — não confundir com requireSuperAdmin.ts
@@ -43,13 +43,16 @@ const PODE_EXCLUIR_OU_IMPORTAR_CONTEUDO = new Set<AdminRole>(['SUPER_ADMIN', 'AD
 // ex.: o seletor de telas usado ao criar uma campanha).
 const PODE_ESCREVER_CONFIGURACAO = new Set<AdminRole>(['SUPER_ADMIN', 'ADMIN'])
 
+// Regra pura do guard abaixo — também revalidada no consumo das autorizações de prévia (lib/autorizacaoPrevia.ts).
+export function podeEscreverConteudo(adminUser: SujeitoPermissao, modulo: ModuloPainel): boolean {
+  return adminUser.permissoes_personalizadas
+    ? possuiNivelMinimo(adminUser, modulo, 'GERENCIAR')
+    : PODE_ESCREVER_CONTEUDO.has(adminUser.role)
+}
+
 export function requireEscritaConteudo(modulo: ModuloPainel) {
   return function (req: Request, res: Response, next: NextFunction): void {
-    const adminUser = req.adminUser!
-    const permitido = adminUser.permissoes_personalizadas
-      ? possuiNivelMinimo(adminUser, modulo, 'GERENCIAR')
-      : PODE_ESCREVER_CONTEUDO.has(adminUser.role)
-    if (!permitido) {
+    if (!podeEscreverConteudo(req.adminUser!, modulo)) {
       res.status(403).json({ erro: 'Seu papel não tem permissão para esta ação.' })
       return
     }

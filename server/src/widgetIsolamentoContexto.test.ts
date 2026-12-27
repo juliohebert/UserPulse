@@ -346,11 +346,12 @@ describe('F3: continuação de tour após reload', () => {
     assert.equal(w.tourAtivo(), false)
   })
 
-  test('prévia do gravador retoma sem dono, como antes', async () => {
+  test('prévia antiga no armazenamento nunca é retomada sem autorização', async () => {
     const previa = { v: 1, modo: 'preview_usuario', tourInline: tour, indiceProximo: 1, savedAt: Date.now() }
     const w = criarWidget({ sessao: new Map([[PREVIA, JSON.stringify(previa)]]), search: '?userpulse_preview=1' })
     await w.init('b')
-    assert.equal(w.tourAtivo(), true)
+    assert.equal(w.tourAtivo(), false)
+    assert.equal(w.sessao.has(PREVIA), false)
   })
 
   test('tour de jornada: troca de conta durante o GET de resumo não retoma nem dispara o callback antigo', async () => {

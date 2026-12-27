@@ -2710,7 +2710,7 @@
   }
 
   function markShown(campanha, config, itemId) {
-    if (config.usuario_id) return;
+    if (config.usuario_id || runtimeEmPreview()) return;
     // 24h: grava o instante da EXIBIÇÃO (protege contra reabertura imediata
     // quando a modal é interrompida sem fechamento manual); o fechamento
     // manual sobrescreve com o instante do fechamento (ver doClose).
@@ -4168,13 +4168,13 @@
         event.preventDefault();
         event.stopPropagation();
         var ctaUrl = ctaButton.getAttribute('data-up-url');
-        if (ctaUrl) window.open(ctaUrl, '_blank', 'noopener');
+        var ctaEmPreview = runtimeEmPreview();
+        if (ctaUrl && !ctaEmPreview) window.open(ctaUrl, '_blank', 'noopener');
         // Etapa 2 de analytics por conteúdo — atribui o clique ao
         // CampanhaConteudoItem que renderizou este CTA (ver conteudoIdAttr em
         // conteudoRenderItemHtml). Ausente no fallback legado (id:null) — aí
         // o clique é registrado sem conteudo_item_id, igual a antes.
         var ctaConteudoId = ctaButton.getAttribute('data-up-conteudo-id');
-        var ctaEmPreview = runtimeEmPreview();
         var origemJornada = campanhaJornadaCapturar();
         Promise.resolve(registrarEvento('clique_cta', null, null, null, ctaConteudoId ? { conteudo_item_id: ctaConteudoId } : undefined))
           .then(function (data) {
@@ -4890,6 +4890,7 @@
     if (
       state.config &&
       (state.open || state.timer || tourState.ativo || jornadaState.aberto || reguaState.modal) &&
+      !previaLerUrl(false).presente &&
       !Object.keys(pendingContext).length &&
       initConfigEfetivaIgual(normalizeConfig(config || {}), state.config)
     ) {
@@ -4967,12 +4968,12 @@
       renderJornadaFab(false);
     }
     var epocaInit = identidadeEpoca;
-    jornadaPreviewGeracao++;
-    jornadaPreviewPendente = false;
     jornadaState.modoTeste = false;
     jornadaState.jornadas = [];
     jornadaState.execucoes = {};
-    var previewJornadaAtivo = modoInterno ? false : iniciarPreviewJornadaSeNecessario();
+    // Modo interno ignora a URL: nenhum parâmetro concede prévia ou gravador ao painel.
+    var previaAtiva = modoInterno ? false : previaNoInit(normalized);
+    if (previaState.modo === 'jornada') previaRestaurarJornada();
     debugLog('Widget carregado / init()', {
       config: debugSanitizar(normalized),
       url: debugStatusUrl(),
@@ -4984,11 +4985,6 @@
     // bloqueia o init) — visível só com window.UserPulse.debug(true).
     if (!normalized.public_key && !modoInterno) {
       debugLog('public_key ausente em init() — usando fallback temporário pro tenant Quark. Defina { public_key: "..." } antes que isso deixe de funcionar.', {});
-    }
-    var previewTourAtivo = false;
-    if (!previewJornadaAtivo && !modoInterno) {
-      iniciarGravadorSeNecessario();
-      previewTourAtivo = iniciarPreviewSeNecessario();
     }
     campanhaNovaExibicao();
     state.campanha = null;
@@ -5020,9 +5016,15 @@
 
     ensureStyles();
 
-    // O token de preview é reconhecido de forma síncrona, antes de qualquer
-    // busca real. A única chamada permitida nesta sessão é a do snapshot.
-    if (previewJornadaAtivo || previewTourAtivo) return;
+    // Prévia/gravador é reconhecido de forma síncrona, antes de qualquer busca real. A única chamada permitida nesta
+    // sessão é a da própria autorização.
+    if (previaAtiva) {
+      if (previaState.modo !== 'jornada') {
+        jornadaState.fabDisponivel = false;
+        renderJornadaFab(false);
+      }
+      return;
+    }
 
     // Aparência do widget (cor principal + logo do tour) — a busca em si roda
     // em paralelo com tudo abaixo (nunca bloqueia o fetch de campanha/tour
@@ -6878,7 +6880,7 @@
   // igual ao runtime real — é o objetivo desse modo (ver
   // recorderPreVisualizarComoUsuarioFinal).
   function tourRotuloEncerrar() {
-    return (tourState.preview && !tourState.previewModoUsuarioFinal) ? 'Voltar à revisão' : 'Encerrar tour';
+    return (tourState.preview && recorderState.ativo && !tourState.previewModoUsuarioFinal) ? 'Voltar à revisão' : 'Encerrar tour';
   }
 
   function renderTourNaoEncontrado() {
@@ -6904,7 +6906,7 @@
       // deixa o usuário corrigir o seletor na hora, em vez de precisar
       // encerrar a prévia, achar o passo no painel lateral e clicar Trocar
       // manualmente.
-      (tourState.preview && !tourState.previewModoUsuarioFinal
+      (tourState.preview && recorderState.ativo && !tourState.previewModoUsuarioFinal
         ? '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-trocar-passo="true">Trocar elemento deste passo</button>'
         : ''),
       '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular este passo</button>',
@@ -7069,6 +7071,10 @@
   // (igual a "manual": só o botão Próximo/Voltar mesmo).
   function tourHintTexto(passo) {
     var modo = passo.modo_avanco_interacao;
+    if (tourState.preview) {
+      var exigeInteracao = (modo && modo !== 'manual') || passo.acao_ao_avancar === 'clicar_elemento';
+      return exigeInteracao ? 'Este passo depende de uma interação. Na prévia, use o botão para simular o avanço.' : '';
+    }
     if (modo === 'ao_alterar_valor') return 'Preencha o campo destacado para continuar.';
     if (modo === 'ao_clicar') return 'Clique no elemento destacado para continuar.';
     return '';
@@ -7250,9 +7256,10 @@
   // continuação normalmente no mesmo ciclo — ela só sobra em sessionStorage
   // pra ser lida de fato quando o reload de fato interrompeu o JS no meio.
   var TOUR_RESUME_STORAGE_KEY = 'userpulse:tour_resume:v1';
-  var TOUR_PREVIEW_RESUME_STORAGE_KEY = 'userpulse:tour_preview_resume:v1';
-  function tourChaveRetomada(preview) {
-    return armazenamentoChave(preview ? TOUR_PREVIEW_RESUME_STORAGE_KEY : TOUR_RESUME_STORAGE_KEY);
+  // Prévia só continua dentro da SPA, em memória: nada dela é retomado após reload.
+  var tourContinuacaoPrevia = null;
+  function tourChaveRetomada() {
+    return armazenamentoChave(TOUR_RESUME_STORAGE_KEY);
   }
   // Generoso o bastante pra cobrir uma navegação/carregamento lento de SPA,
   // mas curto o bastante pra nunca retomar algo que o usuário claramente já
@@ -7273,26 +7280,17 @@
   }
 
   // Persiste pra QUALQUER sessão de tour (runtime, jornada e também prévia do
-  // gravador) — prévia usa tourInline (o tour montado em memória, sem slug
-  // real) em vez de tourSlug, e guarda previewContexto (mapeamento de índice
-  // usado por "Trocar elemento") pra restaurar a prévia coerentemente depois
-  // de uma navegação/reload, em vez de deixar a barra/painel do gravador
-  // (que tem sua própria persistência independente, sem noção de "estava numa
-  // prévia") reaparecerem misturados com o que sobrou da prévia — ver
-  // tourRetomarSeHouver.
+  // gravador). A de prévia fica só em memória (tourContinuacaoPrevia): vale para
+  // navegação SPA e nunca sobrevive a reload.
   function tourSalvarContinuacao(indiceProximo, concluir) {
     if (!tourState.tour) return;
     if (jornadaState && jornadaState.modoTeste) return;
     try {
-      var modo = tourModoAtual();
-      var storageKey = tourChaveRetomada(tourState.preview);
-      window.sessionStorage.setItem(storageKey, JSON.stringify({
+      var dados = {
         v: 1,
-        modo: modo,
+        modo: tourModoAtual(),
         tourSlug: tourState.tour.slug || null,
         tourId: tourState.tour.id || null,
-        tourInline: tourState.tour.slug ? null : tourState.tour,
-        previewContexto: tourState.preview ? { previewIndices: recorderState.previewIndices || null } : null,
         indiceProximo: concluir ? null : indiceProximo,
         concluir: Boolean(concluir),
         jornadaContexto: tourState.jornadaContexto || null,
@@ -7305,7 +7303,9 @@
         // continuação (ver lá, onde vira 'retomando') — aqui é sempre uma
         // continuação nova, recém salva antes do clique arriscado acontecer.
         status: 'pendente',
-      }));
+      };
+      if (tourState.preview) tourContinuacaoPrevia = dados;
+      else window.sessionStorage.setItem(tourChaveRetomada(), JSON.stringify(dados));
     } catch (_e) { /* sessionStorage indisponível (modo privado, quota etc.) — sem retomada possível, sem quebrar nada */ }
   }
 
@@ -7317,8 +7317,9 @@
   }
 
   function tourLimparContinuacao() {
+    if (tourState.preview) { tourContinuacaoPrevia = null; return; }
     try {
-      window.sessionStorage.removeItem(tourChaveRetomada(tourState.preview));
+      window.sessionStorage.removeItem(tourChaveRetomada());
     } catch (_e) {}
   }
 
@@ -7336,11 +7337,10 @@
   // verdade, igual antes).
   function tourContinuacaoValidaParaSpa() {
     if (!tourState.ativo || !tourState.tour) return null;
-    var bruto;
-    try { bruto = window.sessionStorage.getItem(tourChaveRetomada(tourState.preview)); } catch (_e) { return null; }
-    if (!bruto) return null;
-    var dados;
-    try { dados = JSON.parse(bruto); } catch (_e) { return null; }
+    var dados = tourContinuacaoPrevia;
+    if (!tourState.preview) {
+      try { dados = JSON.parse(window.sessionStorage.getItem(tourChaveRetomada()) || 'null'); } catch (_e) { return null; }
+    }
     if (!dados || typeof dados !== 'object' || !dados.savedAt || Date.now() - dados.savedAt > TOUR_RESUME_EXPIRY_MS) return null;
     if (dados.modo !== tourModoAtual()) return null;
     if (dados.modo === 'runtime' || dados.modo === 'jornada') {
@@ -7482,19 +7482,13 @@
   // — e aqui mesmo, só nos casos de dado irrecuperável (expirado, corrompido,
   // sem tour pra retomar, índice inválido).
   function tourTemContinuacao() {
-    try { return Boolean(window.sessionStorage.getItem(tourChaveRetomada(false))); } catch (_e) { return false; }
+    try { return Boolean(window.sessionStorage.getItem(tourChaveRetomada())); } catch (_e) { return false; }
   }
 
   function tourRetomarSeHouver(callback) {
     var bruto;
-    var usarPreview = false;
-    var storageKeyRetomada = tourChaveRetomada(false);
-    try {
-      var paramsRetomada = new URLSearchParams(window.location.search || '');
-      usarPreview = !modoInterno && (recorderState.ativo || paramsRetomada.get('userpulse_preview') === '1' || paramsRetomada.get('userpulse_recorder') === '1');
-      storageKeyRetomada = tourChaveRetomada(usarPreview);
-      bruto = window.sessionStorage.getItem(storageKeyRetomada);
-    } catch (_e) { callback(); return; }
+    var storageKeyRetomada = tourChaveRetomada();
+    try { bruto = window.sessionStorage.getItem(storageKeyRetomada); } catch (_e) { callback(); return; }
     if (!bruto) { callback(); return; }
     var dados;
     try { dados = JSON.parse(bruto); } catch (_e) { tourLimparContinuacao(); callback(); return; }
@@ -7506,45 +7500,8 @@
     var modo = dados.modo || (dados.tourSlug ? 'runtime' : null);
     var jornadaContexto = dados.jornadaContexto || null;
 
-    // Prévia do gravador (usuário final ou revisão) — tour vem inline
-    // (tourInline), nunca por slug. Sempre esconde barra/painel do gravador
-    // antes de retomar: recorderRetomarDeSessao() (chamado antes, em
-    // iniciarGravadorSeNecessario) não tem noção de "estava numa prévia" e
-    // pode ter acabado de reexibi-los — sem isso, ficariam misturados com a
-    // prévia retomada (mesmo critério de recorderIniciarPreview, que já
-    // esconde os dois ao iniciar/retomar qualquer prévia).
-    if (modo === 'preview_usuario' || modo === 'preview_revisao') {
-      var tourPreview = dados.tourInline;
-      if (!tourPreview || !tourPreview.passos || tourPreview.passos.length === 0) { tourLimparContinuacao(); callback(); return; }
-      var barPreview = document.getElementById(RECORDER_BAR_ID);
-      if (barPreview) barPreview.style.display = 'none';
-      recorderFecharPainelLateral();
-      if (dados.previewContexto && dados.previewContexto.previewIndices) {
-        recorderState.previewIndices = dados.previewContexto.previewIndices;
-      }
-      dados.status = 'retomando';
-      try { window.sessionStorage.setItem(storageKeyRetomada, JSON.stringify(dados)); } catch (_e) {}
-      if (dados.concluir) {
-        finalizarTour('retomada_preview_concluir');
-        tourState.tour = tourPreview;
-        tourState.ativo = true;
-        tourState.preview = true;
-        tourState.previewModoUsuarioFinal = modo === 'preview_usuario';
-        tourState.indice = tourPreview.passos.length - 1;
-        tourConcluir();
-        callback();
-        return;
-      }
-      var indicePreview = dados.indiceProximo;
-      if (typeof indicePreview !== 'number' || indicePreview < 0 || indicePreview >= tourPreview.passos.length) {
-        tourLimparContinuacao();
-        callback();
-        return;
-      }
-       iniciarTour(tourPreview, true, true, modo === 'preview_usuario', null, indicePreview, true, null, dados.execucao_id || null);
-      callback();
-      return;
-    }
+    // Prévia nunca é retomada do armazenamento (não há autorização nele).
+    if (modo === 'preview_usuario' || modo === 'preview_revisao') { tourLimparContinuacao(); callback(); return; }
 
     // Só o dono retoma (continuação sem dono também não). Sem usuario_id ainda, preserva para um init() identificado;
     // com outro usuário identificado, descarta.
@@ -7740,6 +7697,7 @@
   // elemento do passo atual. Guarda em tourState.interacaoCleanup a função que
   // desfaz o que foi ligado — limparInteracao() chama isso ao trocar de passo.
   function bindInteracao(el, passo) {
+    if (tourState.preview) return; // prévia avança só pelos botões do próprio tour
     var modo = passo.modo_avanco_interacao || 'manual';
 
     if (modo === 'ao_clicar') {
@@ -7922,7 +7880,8 @@
     var passo = tourState.tour.passos[tourState.indice];
     var el = tourState.elementoAtual;
 
-    if (passo && passo.acao_ao_avancar === 'clicar_elemento' && el && !isEditableTarget(el)) {
+    // Prévia só simula o avanço: nunca clica no sistema do host.
+    if (!tourState.preview && passo && passo.acao_ao_avancar === 'clicar_elemento' && el && !isEditableTarget(el)) {
       // O elemento pode ter listener/observador de modo_avanco_interacao ligado
       // (ex.: ao_clicar); remove antes do clique sintético para não agendar um
       // segundo avanço concorrente a partir do mesmo clique.
@@ -7973,7 +7932,7 @@
       });
     }
 
-    if (!precisaNavegar) {
+    if (!precisaNavegar || tourState.preview) { // prévia nunca navega o host
       irParaPasso(indiceAlvo);
       return;
     }
@@ -8149,8 +8108,7 @@
 
   // Snapshot derivado do tour ativo — só titulo/contagem/seletorTipos (nunca
   // seletor de verdade, id, descrição ou o array de passos em si). Usado só
-  // por widgetRecorderPause.test.ts pra validar que iniciarPreviewSeNecessario
-  // montou o tour temporário certo a partir dos passos colados.
+  // pelos testes da prévia autorizada.
   function tourGetTestStepSnapshot() {
     var passos = (tourState.tour && tourState.tour.passos) || [];
     return {
@@ -8577,7 +8535,7 @@
   var RECORDER_INPUT_DEBOUNCE_MS = 500;
   var RECORDER_CLIQUE_DEDUPE_MS = 600;
   var RECORDER_URL_POLL_MS = 500;
-  var RECORDER_STORAGE_KEY = 'userpulse:recorder:v1';
+  var RECORDER_STORAGE_KEY = 'userpulse:recorder:v2';
 
   var recorderState = {
     ativo: false,
@@ -8587,8 +8545,7 @@
     meta: null,
     // null (padrão) = gravador aberto pra um Tour novo (TourGravador.tsx) ou
     // sem contexto especial. 'editar_tour_existente' = aberto via "Editar
-    // fluxo no sistema" de um Tour já existente (Form.tsx, up_rec_context na
-    // URL) — só ajusta textos/CTA do painel final (recorderRenderPainelFinal);
+    // fluxo no sistema" de um Tour já existente (rascunho.tour_existente) — só ajusta textos/CTA do painel final (recorderRenderPainelFinal);
     // nunca decide nada de captura, persistência ou dado em si.
     contexto: null,
     ultimoEl: null,
@@ -9112,47 +9069,51 @@
     recorderState.listaDinamicaTimer = window.setTimeout(recorderPararDeteccaoListaDinamica, RECORDER_LISTA_DINAMICA_JANELA_MS);
   }
 
-  // Persistência em sessionStorage — sobrevive a reload/navegação de página
-  // inteira na mesma aba (o que uma SPA sem reload já não precisa, resolvido
-  // à parte pelo poll de URL). Só grava o que é serializável e faz sentido
-  // atravessar um reload: ativo/pausado/meta/passos/navegações. Nunca grava
-  // referências a elementos do DOM (inputTimers/elParaIndice/ultimoEl) — não
-  // sobreviveriam a um reload de qualquer forma, então são sempre zerados de
-  // novo ao (re)iniciar a captura, na página nova.
+  // Persistência em sessionStorage, para sobreviver a reload na mesma aba: SÓ a captura e a credencial de retomada,
+  // presas a public_key/sistema/origem/expiração. Sem autorização nada é gravado. Caminhos visitados não vão (só a
+  // contagem). A retomada sempre revalida no servidor (ver previaRetomar).
   function recorderPersistir() {
     try {
-      if (!recorderState.ativo) {
+      if (!recorderState.ativo || !previaState.sessao || !previaState.escopo) {
         window.sessionStorage.removeItem(RECORDER_STORAGE_KEY);
         return;
       }
-      var dados = {
-        ativo: true,
-        pausado: recorderState.pausado,
-        meta: recorderState.meta,
-        contexto: recorderState.contexto,
-        passos: recorderState.passos,
-        navegacoes: recorderState.navegacoes,
-        revisarCadaPasso: recorderState.revisarCadaPasso,
-        revisarTempoReal: recorderState.revisarTempoReal,
-      };
-      window.sessionStorage.setItem(RECORDER_STORAGE_KEY, JSON.stringify(dados));
+      window.sessionStorage.setItem(RECORDER_STORAGE_KEY, JSON.stringify({
+        v: 2,
+        sessao: previaState.sessao.token,
+        expira_em: previaState.sessao.expira_em,
+        public_key: previaState.escopo.public_key,
+        sistema: previaState.escopo.sistema,
+        usuario: previaState.escopo.usuario,
+        origem: window.location.origin,
+        dados: {
+          pausado: recorderState.pausado,
+          meta: recorderState.meta,
+          contexto: recorderState.contexto,
+          passos: recorderState.passos,
+          total_navegacoes: recorderState.navegacoes.length,
+          revisarCadaPasso: recorderState.revisarCadaPasso,
+          revisarTempoReal: recorderState.revisarTempoReal,
+        },
+      }));
     } catch (_e) { /* sessionStorage indisponível (modo privado, quota etc.) — segue só em memória */ }
   }
 
   function recorderLimparPersistencia() {
+    previaState.sessao = null;
+    previaLimparTimers();
     try { window.sessionStorage.removeItem(RECORDER_STORAGE_KEY); } catch (_e) {}
   }
 
-  function recorderCarregarPersistido() {
-    try {
-      var bruto = window.sessionStorage.getItem(RECORDER_STORAGE_KEY);
-      if (!bruto) return null;
-      var dados = JSON.parse(bruto);
-      if (!dados || !dados.ativo) return null;
-      return dados;
-    } catch (_e) {
-      return null;
-    }
+  // Devolve a sessão salva só se ainda for deste escopo e estiver válida; senão apaga.
+  function recorderCarregarPersistido(config) {
+    var salvo = previaLer(RECORDER_STORAGE_KEY);
+    if (!salvo) return null;
+    var valido = salvo.v === 2 && salvo.sessao && salvo.dados && Date.parse(salvo.expira_em) > Date.now() &&
+      salvo.public_key === config.public_key && salvo.sistema === config.sistema && salvo.origem === window.location.origin &&
+      !(salvo.usuario && config.usuario_id && salvo.usuario !== config.usuario_id);
+    if (!valido) { previaApagar(RECORDER_STORAGE_KEY); return null; }
+    return salvo;
   }
 
   // Cobre TODA a UI própria do gravador: barra principal, painel (revisão,
@@ -10742,7 +10703,7 @@
   // Nunca chamadas pelo runtime real — só existem pra
   // server/src/widgetRecorderPause.test.ts conseguir exercitar os guards de
   // captura/pausa sem depender de query params de URL nem dos efeitos
-  // colaterais de iniciarGravadorSeNecessario (render da barra, persistência,
+  // colaterais de recorderIniciarDoRascunho (render da barra, persistência,
   // injeção de CSS). recorderState em si NUNCA é exposto em _internal — só
   // estas duas funções, pra não vazar títulos/seletores/descrições/contexto
   // dos passos já capturados pro browser do cliente (mesmo widget público).
@@ -10858,16 +10819,52 @@
   // passos em memória, e não gera nenhum JSON (ao contrário de Finalizar).
   function recorderCancelar() {
     if (!window.confirm('Cancelar a gravação e descartar os passos capturados?')) return;
+    recorderDescartar();
+  }
+
+  // Também usado sem confirmação quando a autorização expira ou o escopo muda.
+  function recorderDescartar() {
+    if (recorderState.trocaIndice != null) {
+      recorderPararEscutaTroca();
+      recorderState.trocaIndice = null;
+    }
+    recorderRemoverDestaque();
+    recorderUnbindDestaqueReposicao();
     recorderState.ativo = false;
+    recorderState.expirado = false;
     recorderState.passos = [];
     recorderState.navegacoes = [];
     recorderPararCaptura();
     recorderLimparPersistencia();
     var bar = document.getElementById(RECORDER_BAR_ID);
     if (bar) bar.remove();
+    var localizar = document.getElementById(RECORDER_LOCALIZAR_BAR_ID);
+    if (localizar) localizar.remove();
     var painel = document.getElementById(RECORDER_PAINEL_ID);
     if (painel) painel.remove();
     recorderFecharPainelLateral();
+  }
+
+  // Só expiração por tempo: encerra captura, prévia e persistência e mantém os passos APENAS em memória
+  // para copiar/baixar o JSON. Recusa, troca de escopo ou link novo usam recorderDescartar().
+  function recorderExpirar() {
+    var passos = recorderState.passos;
+    var navegacoes = recorderState.navegacoes;
+    recorderDescartar();
+    if (!passos.length) { previaAviso('expiradaVazia'); return; }
+    recorderState.passos = passos;
+    recorderState.navegacoes = navegacoes;
+    recorderState.expirado = true;
+    recorderRenderPainelFinal();
+    previaAviso('expirada');
+  }
+
+  // Conferido a cada clique do painel expirado: mesmo tenant, sistema e usuário exatos.
+  function recorderExportacaoValida() {
+    var salvo = previaState.escopo;
+    if (!salvo || !state.config) return false;
+    var atual = previaEscopo(state.config);
+    return atual.public_key === salvo.public_key && atual.sistema === salvo.sistema && atual.usuario === salvo.usuario;
   }
 
   // ─── Painel de revisão (antes de gerar o JSON) ────────────────────────────
@@ -11857,7 +11854,7 @@
   // recorderRenderPainelFinal só pra poder testar "contexto muda os textos
   // certos" direto, sem precisar montar um DOM completo. paraTourExistente
   // vem de recorderState.contexto === 'editar_tour_existente' (ver
-  // iniciarGravadorSeNecessario); totalPassos vem de recorderMontarJson().
+  // recorderIniciarDoRascunho); totalPassos vem de recorderMontarJson().
   function recorderTextosPainelFinal(paraTourExistente, totalPassos) {
     return {
       titulo: paraTourExistente
@@ -11887,7 +11884,7 @@
     var importarTimer = null;
 
     // Aberto via "Editar fluxo no sistema" de um Tour existente
-    // (recorderState.contexto, ver iniciarGravadorSeNecessario) — painel final
+    // (recorderState.contexto, ver recorderIniciarDoRascunho) — painel final
     // orientado a ATUALIZAR aquele Tour, não a criar um novo. Só muda texto/
     // CTA (recorderTextosPainelFinal); a lista de passos, o JSON gerado e o
     // restante do fluxo (Copiar JSON, Baixar JSON, Fechar) continuam
@@ -11895,6 +11892,11 @@
     var paraTourExistente = recorderState.contexto === 'editar_tour_existente';
     var textos = recorderTextosPainelFinal(paraTourExistente, json.tour.passos.length);
     var textoBotaoCopiar = textos.textoBotaoCopiar;
+    var expirado = recorderState.expirado === true;
+    if (expirado) {
+      textos.subtitulo = 'Autorização expirada: a captura parou. Copie ou baixe o JSON agora; ao recarregar ou sair, os passos serão descartados.';
+      textos.mostrarBotaoImportar = false; // abriria outra página
+    }
     var botaoImportarHtml = textos.mostrarBotaoImportar
       ? '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-up-rec-importar>Copiar e abrir importação</button>'
       : '';
@@ -11926,6 +11928,7 @@
     root.addEventListener('click', function (event) {
       var alvo = event.target;
       if (!(alvo instanceof Element)) return;
+      if (expirado && !recorderExportacaoValida()) { recorderDescartar(); return; }
 
       var botaoCopiar = alvo.closest('[data-up-rec-copiar]');
       if (botaoCopiar) {
@@ -12002,6 +12005,10 @@
       }
 
       if (alvo.closest('[data-up-rec-fechar]')) {
+        if (expirado) {
+          if (window.confirm('Fechar descarta os passos capturados. Continuar?')) recorderDescartar();
+          return;
+        }
         root.remove();
         return;
       }
@@ -12095,7 +12102,7 @@
     recorderState.ativo = true;
     recorderState.pausado = Boolean(dados.pausado);
     recorderState.passos = Array.isArray(dados.passos) ? dados.passos : [];
-    recorderState.navegacoes = Array.isArray(dados.navegacoes) ? dados.navegacoes : [];
+    recorderState.navegacoes = new Array(Number(dados.total_navegacoes) || 0).fill('');
     recorderState.meta = dados.meta || { titulo: '', descricao: '', sistema: '', prioridade: 0, url_contem: window.location.pathname };
     recorderState.contexto = dados.contexto || null;
     recorderState.revisarCadaPasso = Boolean(dados.revisarCadaPasso);
@@ -12122,23 +12129,7 @@
     }
   }
 
-  // Decodifica o parâmetro up_rec_passos (base64url de um JSON.stringify de
-  // array de passos — ver encodePassosBase64Url em web/src/utils/tour.ts,
-  // gerado a partir de "Editar fluxo no sistema" em Form.tsx, modo edição).
-  // Base64 padrão (com +/=) quebraria dentro de uma query string sem
-  // encodeURIComponent extra; base64url evita isso.
-  function recorderDecodificarBase64Url(valor) {
-    var base64 = valor.replace(/-/g, '+').replace(/_/g, '/');
-    var resto = base64.length % 4;
-    if (resto) base64 += new Array(5 - resto).join('=');
-    var binario = window.atob(base64);
-    var bytes = new Uint8Array(binario.length);
-    for (var i = 0; i < binario.length; i++) bytes[i] = binario.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
-  }
-
-  // Sanitiza cada item antes de aceitar no gravador — nunca confia direto no
-  // que veio da URL. Item sem título é descartado individualmente (em vez de
+  // Sanitiza cada passo do rascunho autorizado antes de aceitar. Item sem título é descartado individualmente (em vez de
   // invalidar o lote inteiro); demais campos caem pro mesmo default usado por
   // recorderRegistrarPasso quando ausentes/tipo errado.
   function recorderSanitizarPassoInicial(p) {
@@ -12152,7 +12143,7 @@
       // de passo (destaca um grupo/container, ver selecionarElementoPasso),
       // não só um rótulo de UI do admin. Sem isso, um passo tipo Área perdia
       // o tipo (virava data_cy) ao ser carregado no gravador via "Editar
-      // fluxo no sistema" (up_rec_passos), mesmo sem o usuário mexer em nada.
+      // fluxo no sistema", mesmo sem o usuário mexer em nada.
       seletor_tipo: (p.seletor_tipo === 'css' || p.seletor_tipo === 'id' || p.seletor_tipo === 'area') ? p.seletor_tipo : 'data_cy',
       seletor: typeof p.seletor === 'string' ? p.seletor : '',
       tooltip_posicao: typeof p.tooltip_posicao === 'string' ? p.tooltip_posicao : 'auto',
@@ -12163,134 +12154,34 @@
     };
   }
 
-  // Lê up_rec_passos (ou, via nomeParam, um parâmetro equivalente — ver
-  // up_preview_passos em iniciarPreviewSeNecessario) pra decodificar uma
-  // lista de passos vinda da URL, já sanitizados um a um. Usada tanto pra
-  // pré-carregar o gravador com os passos já cadastrados do tour (modo
-  // edição — ver "Editar fluxo no sistema" em Form.tsx) quanto pelo preview
-  // de passos colados (sem gravador nenhum envolvido). Qualquer falha
-  // (parâmetro ausente, base64/JSON inválido, formato inesperado) retorna []
-  // em silêncio: quem chama decide o que fazer com uma lista vazia.
-  function recorderLerPassosIniciais(params, nomeParam) {
-    var bruto = params.get(nomeParam || 'up_rec_passos');
-    if (!bruto) return [];
-    try {
-      var texto = recorderDecodificarBase64Url(bruto);
-      var lista = JSON.parse(texto);
-      if (!Array.isArray(lista)) return [];
-      var passos = [];
-      for (var i = 0; i < lista.length; i++) {
-        var sanitizado = recorderSanitizarPassoInicial(lista[i]);
-        if (sanitizado) passos.push(sanitizado);
-      }
-      return passos;
-    } catch (_e) {
-      return [];
-    }
-  }
-
-  // Chamado no início de init(). Prioridade: retoma uma gravação já em
-  // andamento (sessionStorage) mesmo sem ?userpulse_recorder=1 na URL — é
-  // exatamente isso que permite sobreviver a um reload de página inteira.
-  // Sem sessão persistida, só ativa do zero se o parâmetro estiver presente.
-  // Guardado por recorderState.ativo pra não reiniciar (perdendo os passos já
-  // capturados) se o host chamar init() de novo na mesma página.
-  function iniciarGravadorSeNecessario() {
-    if (recorderState.ativo) return;
-
-    var persistido = recorderCarregarPersistido();
-    if (persistido) {
-      recorderRetomarDeSessao(persistido);
-      return;
-    }
-
-    var params;
-    try { params = new URLSearchParams(window.location.search); } catch (_e) { return; }
-    if (params.get('userpulse_recorder') !== '1') return;
-
+  // Começa a gravação a partir do rascunho autorizado pelo servidor (nunca da URL).
+  // `tour_existente` só ajusta o texto do painel final (ver recorderRenderPainelFinal).
+  function recorderIniciarDoRascunho(rascunho, passos, sistema) {
     ensureStyles();
     recorderState.ativo = true;
+    recorderState.expirado = false;
     recorderState.pausado = false;
-    // up_rec_passos é opcional (só presente quando "Editar fluxo no sistema"
-    // é aberto em modo edição, com passos já cadastrados) — na criação
-    // (Gravador de Fluxo / TourGravador.tsx) o parâmetro não é enviado e
-    // recorderLerPassosIniciais retorna [], preservando o início vazio de
-    // sempre.
-    recorderState.passos = recorderLerPassosIniciais(params);
+    recorderState.passos = passos;
     recorderState.navegacoes = [];
     recorderState.ultimoEl = null;
     recorderState.ultimoElTimestamp = 0;
     recorderState.inputTimers = new WeakMap();
     recorderState.elParaIndice = new WeakMap();
     recorderState.meta = {
-      titulo: params.get('up_rec_titulo') || '',
-      descricao: params.get('up_rec_descricao') || '',
-      sistema: params.get('up_rec_sistema') || (state.config && state.config.sistema) || '',
-      prioridade: Number(params.get('up_rec_prioridade') || 0),
+      titulo: rascunho.titulo || '',
+      descricao: rascunho.descricao || '',
+      sistema: sistema,
+      prioridade: Number(rascunho.prioridade || 0),
       url_contem: window.location.pathname,
     };
-    // up_rec_context é opcional, mesmo padrão de up_rec_passos acima — só
-    // presente quando "Editar fluxo no sistema" é aberto a partir de um Tour
-    // já existente (Form.tsx). Nunca contém id/token/dado sensível, só ajusta
-    // texto do painel final (ver recorderRenderPainelFinal) — nunca decide
-    // nada de captura ou persistência.
-    recorderState.contexto = params.get('up_rec_context') || null;
-
+    recorderState.contexto = rascunho.tour_existente ? 'editar_tour_existente' : null;
+    // Passos já cadastrados aparecem de cara na lista lateral; gravação do zero começa com o painel desligado.
+    recorderState.revisarTempoReal = passos.length > 0;
+    recorderState.painelLateralIndiceSelecionado = passos.length ? passos.length - 1 : null;
     recorderIniciarCaptura();
     recorderPersistir();
     recorderRenderBarra();
-    // Passos pré-carregados devem aparecer de cara na revisão/lista lateral
-    // (ligar revisarTempoReal só quando há algo pra mostrar — comportamento
-    // padrão de gravação do zero continua igual, painel desligado até o
-    // usuário optar).
-    if (recorderState.passos.length > 0) {
-      recorderState.revisarTempoReal = true;
-      recorderState.painelLateralIndiceSelecionado = recorderState.passos.length - 1;
-      recorderPersistir();
-      recorderRenderPainelLateral();
-    }
-  }
-
-  // Ativado quando a URL tem ?userpulse_preview=1 (aberta pelo admin em
-  // "Colar passos gravados" → "Testar estes passos", ver buildPreviewUrl em
-  // web/src/utils/tour.ts) — roda os passos colados como um Tour temporário,
-  // só em memória, sem nenhuma escrita no banco: iniciarTour() aqui recebe um
-  // objeto solto (id: null), nunca um tour buscado por slug/id via API.
-  //
-  // Deliberadamente PARALELO ao gravador, não uma variação dele: não ativa
-  // recorderState (sem captura, sem barra, sem pausa, sem persistência em
-  // sessionStorage), e preview=true em iniciarTour já suprime
-  // registrarEventoTour/tourMarkShown sozinho (ver definições) — sem
-  // precisar de nenhuma checagem extra aqui pra "não trackear".
-  //
-  // Precedência: o gravador sempre vence se os dois parâmetros aparecerem
-  // juntos por engano. iniciarGravadorSeNecessario() já rodou antes desta
-  // função (chamada logo em seguida, em init()) — se ele ativou
-  // recorderState (novo ou retomado de uma sessão persistida), a checagem
-  // abaixo já é suficiente pra nunca iniciar um preview por cima. A checagem
-  // explícita de userpulse_recorder=1 é redundante com a de
-  // recorderState.ativo na maioria dos casos, mas cobre o cenário em que os
-  // dois parâmetros vêm juntos numa URL nova (sem sessão persistida) —
-  // preferimos nunca iniciar preview nesse caso, mesmo que por algum motivo
-  // futuro o gravador viesse a não ativar de fato.
-  function iniciarPreviewSeNecessario() {
-    if (recorderState.ativo || tourState.ativo) return false;
-    var params;
-    try { params = new URLSearchParams(window.location.search); } catch (_e) { return false; }
-    if (params.get('userpulse_recorder') === '1') return false;
-    if (params.get('userpulse_preview') !== '1') return false;
-
-    var passos = recorderLerPassosIniciais(params, 'up_preview_passos');
-    if (passos.length === 0) return false;
-
-    var tourPreview = {
-      id: null,
-      titulo: params.get('up_preview_titulo') || 'Pré-visualização',
-      descricao: '',
-      passos: passos,
-    };
-    iniciarTour(tourPreview, false, true);
-    return true;
+    if (recorderState.revisarTempoReal) recorderRenderPainelLateral();
   }
 
   // API pública para disparar um tour manualmente (ex.: botão "Ver tour" no host):
@@ -12357,13 +12248,12 @@
     modoTeste: false,
   };
 
-  var jornadaPreviewStorageKey = 'userpulse:jornada_preview:v1';
-  var jornadaPreviewGeracao = 0;
-  var jornadaPreviewPendente = false;
   var JORNADA_EXECUCAO_STORAGE_PREFIX = 'userpulse:jornada_execucao:v1:';
 
+  // Prévia/gravador (em validação, ativo, recusado ou já encerrado neste documento) nunca mostra nem registra conteúdo real.
   function runtimeEmPreview() {
-    return jornadaPreviewPendente || Boolean(jornadaState && jornadaState.modoTeste) || Boolean(tourState && tourState.preview);
+    return previaState.modo !== null || Boolean(recorderState && recorderState.ativo) ||
+      Boolean(jornadaState && jornadaState.modoTeste) || Boolean(tourState && tourState.preview);
   }
 
   function jornadaExecucaoStorageKey(jornadaId) {
@@ -12392,69 +12282,276 @@
     return execucao;
   }
 
-  function lerTokenPreviewJornada() {
-    var token = null;
+  // ─── Prévia e gravador: só com autorização validada pelo servidor ─────────
+  // O painel entrega um token curto no FRAGMENTO; ele fica só em memória, sai da URL na leitura e vai no corpo do POST.
+  // Nada vindo da URL além desse token é aceito. Contrato: docs/integracoes/contratos-widget.md.
+  var PREVIA_PARAM_TOUR = 'userpulse_autorizacao_tour';
+  var PREVIA_PARAM_JORNADA = 'userpulse_autorizacao_jornada';
+  var PREVIA_PARAM_ANTIGO_RE = /^(userpulse_(preview|recorder|jornada_preview)|up_(preview|rec)_[a-z]+)$/;
+  var PREVIA_MARCA_KEY = 'userpulse:previa_marca:v1'; // sem credencial: mantém a prévia suspensa após reload
+  var PREVIA_CHAVES_ANTIGAS = ['userpulse:recorder:v1', 'userpulse:jornada_preview:v1', 'userpulse:tour_preview_resume:v1'];
+  var PREVIA_AVISO_MS = 10000;
+  var GRAVADOR_AVISO_ANTES_MS = 5 * 60 * 1000;
+  var PREVIA_TEXTOS = {
+    antigo: 'Este link de prévia é antigo. Gere um novo no painel UserPulse.',
+    recusado: 'Prévia não autorizada ou expirada. Gere um novo link no painel UserPulse.',
+    falha: 'Não foi possível validar a prévia agora. Abra um novo link pelo painel UserPulse.',
+    falhaRetomada: 'Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.',
+    contexto: 'Esta página não informou public_key e sistema: a prévia não pode ser validada.',
+    recarregada: 'Prévia encerrada pelo recarregamento. Gere um novo link no painel UserPulse.',
+    expirando: 'A gravação expira em 5 minutos. Finalize e copie o JSON.',
+    expirada: 'A autorização de gravação expirou e a captura parou. Copie ou baixe o JSON antes de recarregar ou sair.',
+    expiradaVazia: 'A autorização de gravação expirou. Gere um novo link no painel UserPulse.',
+  };
+  // modo: null (normal) | 'pendente' | 'previa' | 'jornada' | 'gravador' | 'bloqueada'. geracao invalida respostas atrasadas.
+  var previaState = { modo: null, geracao: 0, lancamento: null, escopo: null, sessao: null, jornada: null, timers: [] };
+
+  function previaAviso(chave) { jornadaMostrarAvisoIndisponivel(PREVIA_TEXTOS[chave], PREVIA_AVISO_MS); }
+  function previaLer(chave) {
+    try { return JSON.parse(window.sessionStorage.getItem(chave) || 'null'); } catch (_e) { return null; }
+  }
+  function previaApagar(chave) {
+    try { window.sessionStorage.removeItem(chave); } catch (_e) {}
+  }
+  function previaMarcar(config, expiraEm) {
     try {
-      var fragmento = (window.location.hash || '').replace(/^#/, '');
-      var indiceQuery = fragmento.indexOf('?');
-      var rotaHash = indiceQuery >= 0 ? fragmento.slice(0, indiceQuery) : '';
-      var queryHash = indiceQuery >= 0 ? fragmento.slice(indiceQuery + 1) : fragmento;
-      var params = new URLSearchParams(queryHash);
-      token = params.get('userpulse_jornada_preview');
-      if (token) {
-        params.delete('userpulse_jornada_preview');
-        var queryRestante = params.toString();
-        var fragmentoSemToken = rotaHash + (queryRestante ? '?' + queryRestante : '');
-        var urlSemToken = window.location.href.replace(/#.*$/, '') + (fragmentoSemToken ? '#' + fragmentoSemToken : '');
-        window.history.replaceState(window.history.state, document.title, urlSemToken);
-        window.sessionStorage.setItem(jornadaPreviewStorageKey, JSON.stringify({ token: token }));
-      } else {
-        var salvo = window.sessionStorage.getItem(jornadaPreviewStorageKey);
-        if (salvo) token = JSON.parse(salvo).token || null;
-      }
-    } catch (_e) { return null; }
-    return token;
+      window.sessionStorage.setItem(PREVIA_MARCA_KEY, JSON.stringify({ public_key: config.public_key, sistema: config.sistema, expira_em: expiraEm }));
+    } catch (_e) {}
   }
 
-  function iniciarPreviewJornadaSeNecessario() {
-    var token = lerTokenPreviewJornada();
-    if (!token) return false;
-    jornadaPreviewPendente = true;
-    jornadaState.modoTeste = true;
-    var minhaGeracao = ++jornadaPreviewGeracao;
-    fetch(apiUrl('/api/widget/jornadas/preview?token=' + encodeURIComponent(token)), { headers: { Accept: 'application/json' } })
-      .then(function (response) {
-        if (!response.ok) throw new Error('Preview de Jornada expirado.');
-        return response.json();
-      })
-      .then(function (dados) {
-        if (minhaGeracao !== jornadaPreviewGeracao) return;
-        if (!dados || !dados.modo_teste || !dados.jornada) throw new Error('Snapshot de Jornada inválido.');
-        jornadaPreviewPendente = false;
-        jornadaState.modoTeste = true;
-        jornadaState.jornadas = [dados.jornada];
-        var jornadaId = dados.jornada.id;
-        jornadaState.execucoes[jornadaId] = 'preview_' + Date.now().toString(36);
-        jornadaState.fabDisponivel = true;
-        presentationEnfileirar({
-          key: 'jornada_panel:preview:' + jornadaId, tipo: 'jornada_panel', origem: 'usuario', gatilho: 'fab',
-          prioridadeClasse: 1, modoTeste: true,
-          abrir: function () {
-            jornadaState.aberto = true;
-            jornadaState.blocoAtivo = null;
-            jornadaState.busca = '';
-            renderJornadaFab(false);
-            renderJornadaPainel();
-          },
-        });
-      })
-      .catch(function () {
-        if (minhaGeracao !== jornadaPreviewGeracao) return;
-        jornadaPreviewPendente = false;
-        jornadaState.modoTeste = false;
-        try { window.sessionStorage.removeItem(jornadaPreviewStorageKey); } catch (_e) {}
-      });
+  // Remove SÓ os parâmetros próprios, sem reserializar o que é do host.
+  function previaSepararQuery(query, achados) {
+    return query.split('&').filter(function (par) {
+      var igual = par.indexOf('=');
+      var nome = igual < 0 ? par : par.slice(0, igual);
+      var valor = igual < 0 ? '' : par.slice(igual + 1);
+      if (nome === PREVIA_PARAM_TOUR) achados.tour = valor;
+      else if (nome === PREVIA_PARAM_JORNADA) achados.jornada = valor;
+      else if (PREVIA_PARAM_ANTIGO_RE.test(nome)) achados.antigo = true;
+      else return true;
+      achados.presente = true;
+      return false;
+    }).join('&');
+  }
+
+  function previaLerUrl(limpar) {
+    var achados = { tour: '', jornada: '', antigo: false, presente: false };
+    try {
+      var daQuery = { presente: false };
+      var busca = previaSepararQuery(String(window.location.search || '').replace(/^\?/, ''), daQuery);
+      var fragmento = String(window.location.hash || '').replace(/^#/, '');
+      var corte = fragmento.indexOf('?');
+      var rota = corte >= 0 ? fragmento.slice(0, corte) : '';
+      var resto = previaSepararQuery(corte >= 0 ? fragmento.slice(corte + 1) : fragmento, achados);
+      // Token na query já foi enviado ao servidor do host: não vale, só é removido.
+      if (daQuery.presente) { achados.antigo = true; achados.presente = true; }
+      if (achados.presente && limpar) {
+        var novoFragmento = corte >= 0 ? rota + (resto ? '?' + resto : '') : resto;
+        var url = String(window.location.href).split('#')[0].split('?')[0] +
+          (busca ? '?' + busca : '') + (novoFragmento ? '#' + novoFragmento : '');
+        window.history.replaceState(window.history.state, document.title, url);
+      }
+    } catch (_e) { /* location/history indisponível: nada é aceito */ }
+    return achados;
+  }
+
+  function previaEscopo(config) {
+    return { public_key: config.public_key || '', sistema: config.sistema || '', usuario: config.usuario_id || '' };
+  }
+
+  // Troca de tenant/sistema, de usuário ou logout encerram; identificar-se depois (vazio → id) não.
+  function previaMesmoEscopo(config) {
+    var atual = previaEscopo(config);
+    var salvo = previaState.escopo;
+    if (atual.public_key !== salvo.public_key || atual.sistema !== salvo.sistema) return false;
+    if (salvo.usuario && atual.usuario !== salvo.usuario) return false;
+    salvo.usuario = atual.usuario;
     return true;
+  }
+
+  function previaLimparTimers() {
+    for (var i = 0; i < previaState.timers.length; i++) window.clearTimeout(previaState.timers[i]);
+    previaState.timers = [];
+  }
+
+  function previaEncerrar() {
+    previaState.geracao++;
+    previaState.modo = null;
+    previaState.lancamento = null;
+    previaState.escopo = null;
+    previaState.jornada = null;
+    jornadaState.modoTeste = false;
+    previaLimparTimers();
+    previaApagar(PREVIA_MARCA_KEY);
+    recorderDescartar(); // inclui o painel final/expirado: nada exportável sobrevive à troca de escopo
+  }
+
+  // Falha fechada: nada de conteúdo real neste documento até recarregar ou trocar de escopo.
+  function previaBloquear(chave) {
+    previaState.modo = 'bloqueada';
+    previaState.lancamento = null;
+    var config = state.config;
+    if (!previaState.escopo && config && config.public_key && config.sistema) previaState.escopo = previaEscopo(config);
+    previaApagar(PREVIA_MARCA_KEY);
+    previaAviso(chave);
+  }
+
+  // Chamado por todo init() externo. true = nenhum conteúdo real neste documento.
+  function previaNoInit(config) {
+    for (var i = 0; i < PREVIA_CHAVES_ANTIGAS.length; i++) previaApagar(PREVIA_CHAVES_ANTIGAS[i]);
+    previaState.geracao++; // resposta pedida por init() anterior nunca se aplica
+    // Com gravação expirada em memória, até identificar um usuário conta como troca.
+    var trocouUsuarioExpirado = recorderState.expirado && previaState.escopo && (config.usuario_id || '') !== previaState.escopo.usuario;
+    if (previaState.escopo && (trocouUsuarioExpirado || !previaMesmoEscopo(config))) previaEncerrar();
+    // Retomada em voo ou aguardando identificação é sempre redecidida a partir da sessão salva.
+    if (previaState.modo === 'pendente' && !previaState.lancamento) previaState.modo = null;
+    var url = previaLerUrl(true);
+    if (url.tour || url.jornada) {
+      previaEncerrar(); // link novo substitui prévia/gravação anterior
+      previaState.modo = 'pendente';
+      previaState.lancamento = url.tour ? { jornada: false, token: url.tour } : { jornada: true, token: url.jornada };
+    } else if (url.antigo) {
+      previaEncerrar();
+      previaBloquear('antigo');
+      return true;
+    }
+    if (previaState.lancamento) { previaResgatar(config); return true; }
+    if (recorderState.ativo) return true;
+    var salvo = recorderCarregarPersistido(config);
+    if (salvo) { previaRetomar(config, salvo); return true; }
+    if (previaState.modo === null) {
+      var marca = previaLer(PREVIA_MARCA_KEY);
+      if (marca && Date.parse(marca.expira_em) > Date.now() && marca.public_key === config.public_key && marca.sistema === config.sistema) {
+        previaState.modo = 'bloqueada';
+        previaState.escopo = previaEscopo(config);
+        previaAviso('recarregada');
+      } else if (marca) {
+        previaApagar(PREVIA_MARCA_KEY);
+      }
+    }
+    return previaState.modo !== null;
+  }
+
+  // POST sem cache nem cookie; o navegador envia o Origin. Nunca loga token nem resposta.
+  function previaPost(caminho, config, token) {
+    var geracao = previaState.geracao;
+    return fetch(apiUrl('/api/widget/autorizacao/' + caminho), {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ public_key: config.public_key, token: token }),
+    }).then(function (response) {
+      if (!response.ok) return { obsoleta: geracao !== previaState.geracao, recusada: response.status >= 400 && response.status < 500 && response.status !== 429 };
+      return response.json().then(function (dados) {
+        return { obsoleta: geracao !== previaState.geracao, dados: dados };
+      });
+    }).catch(function () { return { obsoleta: geracao !== previaState.geracao }; });
+  }
+
+  function previaRespostaValida(dados) {
+    return Boolean(dados && state.config && dados.sistema === state.config.sistema && Date.parse(dados.expira_em) > Date.now());
+  }
+
+  function previaResgatar(config) {
+    previaState.modo = 'pendente';
+    if (!config.public_key || !config.sistema) { previaAviso('contexto'); return; } // um próximo init() pode completar
+    previaState.escopo = previaEscopo(config);
+    previaMarcar(config, new Date(Date.now() + 10 * 60 * 1000).toISOString());
+    var lancamento = previaState.lancamento;
+    previaPost(lancamento.jornada ? 'jornada' : 'tour', config, lancamento.token).then(function (r) {
+      if (r.obsoleta) return;
+      previaState.lancamento = null;
+      if (!previaRespostaValida(r.dados)) { previaBloquear(r.recusada || r.dados ? 'recusado' : 'falha'); return; }
+      if (lancamento.jornada) previaAplicarJornada(r.dados);
+      else previaAplicarTour(r.dados);
+    });
+  }
+
+  function previaPassos(rascunho) {
+    var lista = rascunho && Array.isArray(rascunho.passos) ? rascunho.passos : [];
+    return lista.map(recorderSanitizarPassoInicial).filter(Boolean);
+  }
+
+  function previaAplicarTour(dados) {
+    var rascunho = dados.rascunho || {};
+    if (dados.modo === 'previa') {
+      var passos = previaPassos(rascunho);
+      if (!passos.length) { previaBloquear('recusado'); return; }
+      previaState.modo = 'previa';
+      previaMarcar(state.config, dados.expira_em);
+      iniciarTour({ id: null, titulo: rascunho.titulo || 'Pré-visualização', descricao: rascunho.descricao || '', passos: passos }, false, true, true);
+      return;
+    }
+    if (dados.modo !== 'gravador' || !dados.sessao || !dados.sessao.token || !(Date.parse(dados.sessao.expira_em) > Date.now())) {
+      previaBloquear('recusado');
+      return;
+    }
+    previaState.modo = 'gravador';
+    previaApagar(PREVIA_MARCA_KEY); // a sessão persistida do gravador passa a ser a marca
+    previaDefinirSessao(dados.sessao.token, dados.sessao.expira_em);
+    recorderIniciarDoRascunho(rascunho, previaPassos(rascunho), dados.sistema);
+  }
+
+  function previaAplicarJornada(dados) {
+    if (dados.modo_teste !== true || !dados.jornada) { previaBloquear('recusado'); return; }
+    previaState.modo = 'jornada';
+    previaState.jornada = dados.jornada;
+    previaMarcar(state.config, dados.expira_em);
+    previaRestaurarJornada();
+    presentationEnfileirar({
+      key: 'jornada_panel:preview:' + dados.jornada.id, tipo: 'jornada_panel', origem: 'usuario', gatilho: 'fab',
+      prioridadeClasse: 1, modoTeste: true,
+      abrir: function () {
+        jornadaState.aberto = true;
+        jornadaState.blocoAtivo = null;
+        jornadaState.busca = '';
+        renderJornadaFab(false);
+        renderJornadaPainel();
+      },
+    });
+  }
+
+  function previaRestaurarJornada() {
+    var jornada = previaState.jornada;
+    jornadaState.modoTeste = true;
+    jornadaState.jornadas = [jornada];
+    jornadaState.execucoes[jornada.id] = 'preview_' + Date.now().toString(36);
+    jornadaState.fabDisponivel = true;
+  }
+
+  // Sessão do gravador: avisa antes; ao expirar só resta exportar o que está em memória.
+  function previaDefinirSessao(token, expiraEm) {
+    previaLimparTimers();
+    previaState.sessao = { token: token, expira_em: expiraEm };
+    var restante = Date.parse(expiraEm) - Date.now();
+    if (restante > GRAVADOR_AVISO_ANTES_MS) {
+      previaState.timers.push(window.setTimeout(function () { previaAviso('expirando'); }, restante - GRAVADOR_AVISO_ANTES_MS));
+    }
+    previaState.timers.push(window.setTimeout(function () {
+      previaState.modo = 'bloqueada';
+      recorderExpirar();
+    }, restante));
+  }
+
+  function previaRetomar(config, salvo) {
+    previaState.modo = 'pendente';
+    previaState.escopo = { public_key: salvo.public_key, sistema: salvo.sistema, usuario: salvo.usuario };
+    // Sem identificação ainda (ou logout antes do reload): não retoma nem apaga; um init() identificado decide.
+    if (salvo.usuario && !config.usuario_id) { previaState.escopo = null; return; }
+    previaState.escopo.usuario = config.usuario_id || '';
+    previaPost('tour/retomar', config, salvo.sessao).then(function (r) {
+      if (r.obsoleta) return;
+      if (previaRespostaValida(r.dados) && r.dados.modo === 'gravador') {
+        previaState.modo = 'gravador';
+        previaDefinirSessao(salvo.sessao, new Date(Math.min(Date.parse(salvo.expira_em), Date.parse(r.dados.expira_em))).toISOString());
+        recorderRetomarDeSessao(salvo.dados);
+        return;
+      }
+      if (r.recusada || r.dados) { recorderLimparPersistencia(); previaBloquear('recusado'); return; }
+      previaState.modo = 'bloqueada'; // falha transitória: mantém a sessão para o próximo reload
+      previaAviso('falhaRetomada');
+    });
   }
 
   // estrito (só retomada de tour): erro HTTP (com status) ou corpo inválido rejeita, nunca vira lista vazia.
@@ -12583,7 +12680,8 @@
     // jornadaPainelClick, que fica como segunda camada de segurança.
     // Link inválido nunca fica acionável (nem em "refazer"); concluída continua concluída e o progresso não muda.
     var linkIndisponivel = etapa.tipo === 'link' && !urlExternaHttpsSegura(etapa.url);
-    var desabilitada = linkIndisponivel || (concluida && !podeRefazer && !podeRever);
+    var foraDoDestino = Boolean(etapa.indisponivel_no_destino); // só existe na prévia
+    var desabilitada = foraDoDestino || linkIndisponivel || (concluida && !podeRefazer && !podeRever);
     var classe = 'up-jorn-etapa' + (concluida ? ' up-jorn-etapa-concluida' : '');
     var marcador = concluida
       ? '<span class="up-jorn-etapa-check">' + icon('check') + '</span>'
@@ -12593,7 +12691,8 @@
         : '';
     var tipoTexto = concluida
         ? (podeRefazer ? 'Concluída · Refazer' : (podeRever ? 'Concluída · Rever tour' : 'Concluída'))
-        : (linkIndisponivel ? 'Link indisponível' : jornadaTipoLabel(etapa) + (etapa.obrigatoria ? '' : ' · opcional'));
+        : (foraDoDestino ? 'Indisponível neste destino'
+          : (linkIndisponivel ? 'Link indisponível' : jornadaTipoLabel(etapa) + (etapa.obrigatoria ? '' : ' · opcional')));
     return (
       '<button type="button" class="' + classe + '"' +
         ' data-up-jorn-jornada="' + escapeHtml(jornada.id) + '"' +
@@ -13496,6 +13595,7 @@
     if (concluida && !refazendo && !revendoTour) return;
     // Link inválido (legado): não abre, não registra abertura/conclusão e não avança a etapa.
     var urlLink = etapa.tipo === 'link' ? urlExternaHttpsSegura(etapa.url) : null;
+    if (etapa.indisponivel_no_destino) { jornadaMostrarAvisoIndisponivel('Esta etapa está indisponível neste destino.'); return; }
     if (etapa.tipo === 'link' && !urlLink) { jornadaMostrarAvisoIndisponivel('Este link está indisponível.'); return; }
     // Modo interno: etapa de campanha indisponível ANTES de qualquer evento (nenhuma rota pública, nada registrado).
     if (modoInterno && etapa.tipo === 'campanha') { jornadaMostrarAvisoIndisponivel('Esta etapa está indisponível.'); return; }
@@ -13514,10 +13614,11 @@
     registrarEventoJornada(jornada.id, bloco.id, etapa.id, 'etapa_aberta', contextoExtra);
 
     if (etapa.tipo === 'link' && urlLink) {
-      window.open(urlLink, etapa.abrir_nova_aba ? '_blank' : '_self', 'noopener,noreferrer');
       if (jornadaState.modoTeste) {
+        jornadaMostrarAvisoIndisponivel('Prévia: o link não é aberto.');
         jornadaMarcarConcluida(jornada, bloco, etapa, contextoExtra, { etapa_concluida: true, bloco_concluido: true, jornada_concluida: true });
       } else {
+        window.open(urlLink, etapa.abrir_nova_aba ? '_blank' : '_self', 'noopener,noreferrer');
         var epocaEtapa = identidadeEpoca;
         registrarEventoJornada(jornada.id, bloco.id, etapa.id, 'etapa_concluida', contextoExtra).then(function (dados) {
           if (epocaEtapa !== identidadeEpoca) return;
@@ -13600,7 +13701,7 @@
     return jornadaContextoValido();
   }
 
-  function jornadaMostrarAvisoIndisponivel(texto) {
+  function jornadaMostrarAvisoIndisponivel(texto, duracaoMs) {
     ensureStyles();
     var existente = document.getElementById(JORNADA_AVISO_ID);
     if (existente) existente.remove();
@@ -13614,7 +13715,7 @@
     window.setTimeout(function () {
       var el = document.getElementById(JORNADA_AVISO_ID);
       if (el) el.remove();
-    }, 3000);
+    }, duracaoMs || 3000);
   }
 
   // Reavalia o FAB com a última elegibilidade conhecida (sem novo fetch) —
@@ -13661,7 +13762,7 @@
   // sistema/tela, só por segmentação) só para decidir se o botão flutuante
   // aparece. Nunca abre o painel sozinho, nunca inicia tour sozinho.
   function avaliarJornadasParaBotao(config) {
-    if (jornadaState.modoTeste) return;
+    if (runtimeEmPreview()) return;
     if (centralState.modo !== 'legado') return; // HELP-03: Central nova (ou decisão pendente) nunca consulta jornadas aqui
     var meuToken = ++jornadaElegibilidadeToken;
     var contexto = resolveContexto();
@@ -13819,6 +13920,7 @@
   function abrirJornadasDepoisGatilho() {
     var config = state.config;
     if (!config) return;
+    if (!jornadaState.modoTeste && (previaState.modo !== null || recorderState.ativo)) return; // prévia/gravador: nada real
     if (jornadaState.modoTeste) {
       if (!jornadaState.jornadas.length) return;
       presentationEnfileirar({
@@ -14014,20 +14116,9 @@
   //     devolve só { ativo, pausado, totalPassos, contexto }, nunca a lista
   //     de passos em si.
   //   - recorderSanitizarPassoInicial: função pura (só recebe um objeto solto
-  //     e devolve outro sanitizado, nunca toca em recorderState) usada por
-  //     recorderLerPassosIniciais pra validar cada passo de up_rec_passos —
-  //     testa diretamente que seletor_tipo 'area' (e demais tipos válidos)
-  //     sobrevivem à sanitização, e que um tipo inválido cai no fallback
-  //     data_cy — ver server/src/widgetRecorderPause.test.ts.
-  //   - iniciarPreviewSeNecessario: só orquestra funções puras/já expostas
-  //     (recorderLerPassosIniciais + iniciarTour) a partir de
-  //     window.location.search — nenhum estado novo exposto por causa dela;
-  //     o teste confere o resultado via tourState/recorderGetTestSnapshot já
-  //     expostos acima — ver server/src/widgetRecorderPause.test.ts.
-  //   - iniciarGravadorSeNecessario: mesma função real chamada em init(),
-  //     logo antes de iniciarPreviewSeNecessario — exposta só pra testar a
-  //     precedência real entre os dois (gravador sempre vence quando os dois
-  //     parâmetros aparecem juntos), na mesma ordem de chamada de init().
+  //     e devolve outro sanitizado, nunca toca em recorderState) aplicada aos
+  //     passos do rascunho autorizado. Prévia e gravador só são testáveis pelo
+  //     fluxo real de autorização — ver server/src/widgetPreviaAutorizada.test.ts.
   //   - recorderTextosPainelFinal: função pura (sem DOM, sem recorderState —
   //     só título/subtítulo/CTA calculados a partir de paraTourExistente +
   //     totalPassos) usada por recorderRenderPainelFinal — testa que
@@ -14096,8 +14187,6 @@
     recorderPrepararTesteCaptura: recorderPrepararTesteCaptura,
     recorderGetTestSnapshot: recorderGetTestSnapshot,
     recorderSanitizarPassoInicial: recorderSanitizarPassoInicial,
-    iniciarPreviewSeNecessario: iniciarPreviewSeNecessario,
-    iniciarGravadorSeNecessario: iniciarGravadorSeNecessario,
     recorderTextosPainelFinal: recorderTextosPainelFinal,
     // Destaque em elemento — funções puras (sem efeito colateral): só
     // validam/montam um seletor CSS a partir de data-cy (sem tocar em

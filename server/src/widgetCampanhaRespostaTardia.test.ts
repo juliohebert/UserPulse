@@ -44,7 +44,7 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
     elementos.push(el)
     return el
   }
-  const local = { pathname: '/app/home', href: 'http://localhost/app/home', search: '', hash: opcoes.preview ? '#userpulse_jornada_preview=t' : '' }
+  const local = { pathname: '/app/home', href: 'http://localhost/app/home', search: '', hash: opcoes.preview ? '#userpulse_autorizacao_jornada=t' : '' }
   const history = { state: null, pushState() {}, replaceState() {} }
   const storage = () => {
     const dados = new Map<string, string>()
@@ -63,7 +63,10 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
         const lista = opcoes.campanhas?.[alvo.searchParams.get('usuario_id') ?? '']
         return Promise.resolve(resposta(200, lista ? [lista] : []))
       }
-      if (alvo.pathname.endsWith('/jornadas/preview')) return Promise.resolve(resposta(200, opcoes.preview))
+      if (alvo.pathname.endsWith('/autorizacao/jornada')) {
+        const autorizada = { sistema: 'erp', expira_em: new Date(Date.now() + 60_000).toISOString(), ...(opcoes.preview as object) }
+        return Promise.resolve(resposta(200, autorizada))
+      }
       if (alvo.pathname.endsWith('/jornadas')) return Promise.resolve(resposta(200, opcoes.jornadas ?? []))
       if (alvo.pathname.endsWith('/evento')) return Promise.resolve(resposta(200, {}))
       return Promise.resolve(resposta(404, {}))

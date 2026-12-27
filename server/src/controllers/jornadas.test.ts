@@ -51,15 +51,6 @@ describe('jornadas.ts — persistência de segmentar_dominios', () => {
 })
 
 describe('contratos de preview e publicação de Jornada', () => {
-  test('emite preview autenticado e o endpoint público filtra a Jornada pelo tenant do token', () => {
-    const inicio = FONTE_JORNADAS.indexOf('export async function emitirTokenPreview')
-    const fim = FONTE_JORNADAS.indexOf('export async function remover')
-    const controller = FONTE_JORNADAS.slice(inicio, fim)
-    assert.match(controller, /tenant_id: req\.adminUser!\.tenant_id/)
-    assert.match(controller, /assinarTokenPreviewJornada/)
-    assert.match(controller, /requireAcessoModulo|motivoRecursoNaoPermitido|jornada_id/)
-  })
-
   test('publicação valida referências de Campanha/Tour antes de persistir uma Jornada ativa', () => {
     const inicio = FONTE_JORNADAS.indexOf('async function validarReferenciasConteudo')
     const fim = FONTE_JORNADAS.indexOf('export async function listar')
