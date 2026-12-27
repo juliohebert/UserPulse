@@ -66,6 +66,8 @@ Fontes: `server/src/controllers/auth.ts`, `adminTenants.ts` (`resetarSenha`), `r
 
 `server/src/lib/email/EmailService.ts` depende da interface `EmailProvider`, nunca do SDK concreto. `providers/ResendEmailProvider.ts` concentra o import de `resend`; `provider.ts` resolve a implementação. Ausência de `EMAIL_PROVIDER` apenas loga/não envia, sem fingir sucesso; `resend` sem `RESEND_API_KEY`/`EMAIL_FROM` falha na inicialização. Controllers de cadastro/reset enviam best-effort com `.catch(...)`, sem aguardar/bloquear o fluxo por falha de envio. Não confundir essa capacidade com e-mail da régua, ainda indisponível; nenhuma variável foi lida nesta missão.
 
+Os quatro e-mails (recuperação de senha, convite, boas-vindas e alertas de trial) usam o HTML de `lib/email/templates/layout.ts`. Os templates entregam só texto puro e o layout faz o escape; o CTA só vira link se a URL começar com `http://` ou `https://`. A versão texto é montada em cada template. Não incluir imagens, fontes ou recursos externos, rastreio, nem convite para responder ao remetente. Os estilos de mobile e modo escuro são reforço: cada cliente aplica o seu próprio modo escuro, e a renderização em Gmail, Outlook e iOS não é coberta por teste automatizado.
+
 ## Billing e licenciamento Asaas
 
 - `/api/billing/*`: tenant exclusivamente da sessão; `requireEscritaConfiguracao` mantém ADMIN/SUPER_ADMIN inclusive para leitura, fora da personalização CONFIGURACOES. Tenant dedicado de onboarding é bloqueado em todas essas rotas por `bloquearBillingTenantInterno`.

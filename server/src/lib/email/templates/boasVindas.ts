@@ -1,4 +1,5 @@
 import type { EmailMessage } from '../EmailProvider'
+import { montarLayoutEmail } from './layout'
 
 // Dados que o template precisa — sempre valores já resolvidos pelo chamador
 // (nunca lidos de novo aqui, nunca uma segunda fonte de verdade sobre plano/
@@ -40,29 +41,19 @@ export function montarEmailBoasVindas(destinatario: string, dados: DadosBoasVind
     ...beneficios.map(b => `- ${b}`),
     '',
     `Acesse o UserPulse: ${dados.urlProduto}`,
-    '',
-    'Qualquer dúvida, é só responder este e-mail.',
   ].join('\n')
 
-  const itensHtml = beneficios.map(b => `<li style="margin:0 0 6px;">${b}</li>`).join('')
-  const html = `
-<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;max-width:480px;margin:0 auto;color:#0a1317;">
-  <h1 style="font-size:20px;margin:0 0 16px;">Olá, ${dados.nomeResponsavel}.</h1>
-  <p style="font-size:15px;line-height:22px;margin:0 0 16px;">
-    Bem-vindo ao UserPulse. Você já pode criar campanhas, tours guiados e jornadas dentro do seu produto,
-    sem instalar nada além do widget.
-  </p>
-  <p style="font-size:15px;line-height:22px;margin:0 0 8px;">
-    Seu teste grátis começou e vale por ${contagem(dados.diasTrial, 'dia', 'dias')}. Durante esse período você pode explorar:
-  </p>
-  <ul style="font-size:15px;line-height:22px;margin:0 0 24px;padding-left:20px;">${itensHtml}</ul>
-  <p style="margin:0 0 24px;">
-    <a href="${dados.urlProduto}" style="background:#0064e0;color:#ffffff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold;display:inline-block;">
-      Acessar o UserPulse
-    </a>
-  </p>
-  <p style="font-size:13px;color:#444950;margin:0;">Qualquer dúvida, é só responder este e-mail.</p>
-</div>`.trim()
+  const html = montarLayoutEmail({
+    titulo: 'Bem-vindo ao UserPulse',
+    saudacao: `Olá, ${dados.nomeResponsavel}.`,
+    paragrafos: ['Você já pode criar campanhas, tours guiados e jornadas dentro do seu produto, sem instalar nada além do widget.'],
+    cta: { rotulo: 'Acessar o UserPulse', url: dados.urlProduto },
+    destaque: {
+      titulo: `Seu teste grátis começou e vale por ${contagem(dados.diasTrial, 'dia', 'dias')}.`,
+      texto: 'Durante esse período você pode explorar:',
+      itens: beneficios,
+    },
+  })
 
   return { to: destinatario, subject, html, text }
 }
