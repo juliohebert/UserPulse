@@ -1,12 +1,19 @@
-import { useEffect, useState } from 'react'
-import { get, post, put } from '../../services/api'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { del, get, post, put } from '../../services/api'
 import type { Sistema, TelaCatalogo } from '../../types'
-import { LoadingSpinner } from '../../components/ui/EmptyState'
+import { ErrorState, LoadingSpinner } from '../../components/ui/EmptyState'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { Button } from '../../components/ui/Button'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, formTelaCatalogoDeTela, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo } from '../../utils/permissions'
+import { CONFERENCIA_FALHOU, ERRO_INCERTO, REGISTRO_MUDOU, type Resultado } from '../../utils/sistemas'
+import {
+  AVISO_CRIACAO_INCERTA, CRIACAO_INCERTA, conferirStatusTela, mensagemLeituraCatalogo, mesmaTela,
+  payloadDaTela, prepararStatusTela, recusaTela, textoImpactoTela, type PayloadTela,
+} from '../../utils/catalogoTelas'
 
 const MODO_ICONE: Record<string, string> = {
   url_contem: 'link',
@@ -18,6 +25,29 @@ const MODO_LABEL: Record<string, string> = {
   url_contem: 'Caminho da URL',
   sistema_tela: 'Tela informada pelo sistema',
   data_cy: 'Elemento da tela (data-cy)',
+}
+
+// Confirmação de ativar/desativar: pela lista (alvo capturado na abertura) ou pelo formulário.
+type Dialogo =
+  | { origem: 'lista'; alvo: TelaCatalogo; erro: string | null; incerto: boolean }
+  | { origem: 'form'; nome: string; ativar: boolean }
+
+const FOCAVEL = 'button:not(:disabled), input:not(:disabled), [tabindex="0"]'
+
+// Mantém o Tab dentro do modal.
+function prenderFoco(e: KeyboardEvent<HTMLElement>) {
+  if (e.key !== 'Tab') return
+  const itens = e.currentTarget.querySelectorAll<HTMLElement>(FOCAVEL)
+  const primeiro = itens[0]
+  const ultimo = itens[itens.length - 1]
+  if (!primeiro) { e.preventDefault(); return }
+  if (e.shiftKey && (document.activeElement === primeiro || document.activeElement === e.currentTarget)) {
+    e.preventDefault()
+    ultimo.focus()
+  } else if (!e.shiftKey && document.activeElement === ultimo) {
+    e.preventDefault()
+    primeiro.focus()
+  }
 }
 
 function AtivoBadge({ ativo }: { ativo: boolean }) {
@@ -40,102 +70,326 @@ export function CatalogoTelasIndex() {
   // CONFIGURACOES (ver App.tsx); escrever (criar/editar/inativar tela)
   // continua exigindo GERENCIAR, checado botão a botão.
   const podeGerenciar = podeGerenciarModulo(user, 'CONFIGURACOES')
-  const [telas, setTelas] = useState<TelaCatalogo[]>([])
-  const [sistemas, setSistemas] = useState<Sistema[]>([])
+  // Troca de identidade, tenant ou permissão remonta a tela: formulário e diálogo são descartados
+  // e respostas antigas são ignoradas.
+  return <CatalogoTelas key={`${user?.id}:${user?.tenant.id}:${podeGerenciar}`} podeGerenciar={podeGerenciar} />
+}
+
+function CatalogoTelas({ podeGerenciar }: { podeGerenciar: boolean }) {
+  // `null` = nenhuma leitura concluída ainda.
+  const [telas, setTelas] = useState<TelaCatalogo[] | null>(null)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [erroLista, setErroLista] = useState<string | null>(null)
+  const [sistemas, setSistemas] = useState<Sistema[] | null>(null)
+  const [loadingSistemas, setLoadingSistemas] = useState(true)
+  const [erroSistemas, setErroSistemas] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<Resultado | null>(null)
   const [busca, setBusca] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [editando, setEditando] = useState<TelaCatalogo | null>(null)
   const [form, setForm] = useState(TELA_CATALOGO_EMPTY_FORM)
-  const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
-  const [toggling, setToggling] = useState<string | null>(null)
+  // Envio sem resultado confirmado: o rascunho fica congelado.
+  const [incerto, setIncerto] = useState(false)
+  // O registro em edição mudou no servidor: só salva depois de fechar e reabrir.
+  const [desatualizado, setDesatualizado] = useState(false)
+  const [dialogo, setDialogo] = useState<Dialogo | null>(null)
+  const [ocupado, setOcupado] = useState(false)
 
-  const load = () => {
+  const travaRef = useRef(false)
+  const montadoRef = useRef(true)
+  const leituraRef = useRef(0)
+  const leituraSistemasRef = useRef(0)
+  const enviadoRef = useRef<PayloadTela | null>(null)
+  const origemRef = useRef<HTMLElement | null>(null)
+  const formRef = useRef<HTMLDivElement>(null)
+  const dialogoRef = useRef<HTMLDivElement>(null)
+
+  // Uma operação por vez, travada de forma síncrona (o estado só serve para a tela).
+  const travar = () => {
+    if (travaRef.current) return false
+    travaRef.current = true
+    setOcupado(true)
+    return true
+  }
+  const destravar = () => {
+    travaRef.current = false
+    setOcupado(false)
+  }
+
+  // Só leitura. Devolve null se falhou, foi superada ou a tela saiu.
+  const load = async (): Promise<TelaCatalogo[] | null> => {
+    const leitura = ++leituraRef.current
+    const vigente = () => montadoRef.current && leituraRef.current === leitura
     setLoading(true)
-    Promise.all([get<TelaCatalogo[]>('/catalogo-telas'), get<Sistema[]>('/sistemas?ativo=true')])
-      .then(([telas, sistemas]) => { setTelas(telas); setSistemas(sistemas) })
-      .catch(e => setError(e.message))
-      .finally(() => setLoading(false))
+    setErroLista(null)
+    try {
+      const lista = await get<TelaCatalogo[]>('/catalogo-telas')
+      if (!vigente()) return null
+      setTelas(lista)
+      return lista
+    } catch (e) {
+      if (vigente()) setErroLista(mensagemLeituraCatalogo(e, 'as telas'))
+      return null
+    } finally {
+      if (vigente()) setLoading(false)
+    }
   }
 
-  useEffect(() => { load() }, [])
-
-  const openNova = () => {
-    setEditando(null)
-    setForm(TELA_CATALOGO_EMPTY_FORM)
-    setFormError(null)
-    setShowForm(true)
+  // Inclui inativos: a edição precisa mostrar o sistema atual da tela.
+  const loadSistemas = async () => {
+    const leitura = ++leituraSistemasRef.current
+    const vigente = () => montadoRef.current && leituraSistemasRef.current === leitura
+    setLoadingSistemas(true)
+    setErroSistemas(null)
+    try {
+      const lista = await get<Sistema[]>('/sistemas')
+      if (vigente()) setSistemas(lista)
+    } catch (e) {
+      if (vigente()) setErroSistemas(mensagemLeituraCatalogo(e, 'os sistemas'))
+    } finally {
+      if (vigente()) setLoadingSistemas(false)
+    }
   }
 
-  const openEditar = (tela: TelaCatalogo) => {
+  useEffect(() => {
+    montadoRef.current = true
+    void load()
+    void loadSistemas()
+    return () => { montadoRef.current = false }
+  }, [])
+
+  // Foco: fica no modal aberto (inclusive com controles desabilitados) e volta à origem ao fechar.
+  // No formulário vai para um campo, nunca para "Fechar", que um Enter seguinte acionaria.
+  useEffect(() => {
+    const area = dialogo ? dialogoRef.current : showForm ? formRef.current : null
+    if (area) {
+      if (!area.contains(document.activeElement)) {
+        (area.querySelector<HTMLElement>(dialogo ? FOCAVEL : 'input:not(:disabled)') ?? area).focus()
+      }
+    } else if (!ocupado && !loading && origemRef.current) {
+      if (origemRef.current.isConnected) origemRef.current.focus()
+      origemRef.current = null
+    }
+  })
+
+  // Sem leitura concluída (em andamento ou com falha) não se inicia escrita.
+  const semLeitura = loading || erroLista !== null
+  const semSistemas = loadingSistemas || erroSistemas !== null || sistemas === null
+
+  const abrirForm = (tela: TelaCatalogo | null) => {
+    if (travaRef.current || semLeitura || semSistemas) return
+    origemRef.current = document.activeElement as HTMLElement | null
     setEditando(tela)
-    setForm(formTelaCatalogoDeTela(tela))
+    setForm(tela ? formTelaCatalogoDeTela(tela) : TELA_CATALOGO_EMPTY_FORM)
     setFormError(null)
+    setIncerto(false)
+    setDesatualizado(false)
+    setAviso(null)
     setShowForm(true)
   }
 
-  const fecharForm = () => {
+  const limparForm = () => {
     setShowForm(false)
     setEditando(null)
     setFormError(null)
+    setIncerto(false)
+    setDesatualizado(false)
   }
 
-  const salvar = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSaving(true)
+  const fecharForm = () => {
+    if (travaRef.current || dialogo) return
+    limparForm()
+    if (!incerto) return
+    if (!editando) setAviso({ tipo: 'aviso', texto: AVISO_CRIACAO_INCERTA })
+    void load()
+  }
+
+  const enviar = async () => {
+    if (!travar()) return
     setFormError(null)
+    const payload: PayloadTela = {
+      ...form,
+      sistema: sistemas?.find(s => s.id === form.sistema_id)?.identificador ?? form.sistema,
+      tela: form.tela.trim() || null,
+      url_contem: normalizarPathUrl(form.url_contem) || null,
+      data_cy: form.data_cy.trim() || null,
+    }
+    enviadoRef.current = payload
     try {
-      const urlConterNormalizada = normalizarPathUrl(form.url_contem)
-      if (form.modo_identificacao === 'url_contem' && !pathUrlValido(urlConterNormalizada)) {
-        setFormError('Informe apenas um caminho relativo, como /app/faturamento. A URL completa vem do embed do widget no sistema.')
-        return
-      }
-      const payload = {
-        ...form,
-        sistema: sistemas.find(s => s.id === form.sistema_id)?.identificador ?? form.sistema,
-        tela: form.tela.trim() || null,
-        url_contem: urlConterNormalizada || null,
-        data_cy: form.data_cy.trim() || null,
-      }
       if (editando) {
+        // Reduz, sem eliminar, a chance de sobrescrever alteração feita depois de abrir o editor.
+        const lista = await load()
+        if (!montadoRef.current) return
+        if (!lista) { setFormError('Não foi possível reler a tela. Nada foi enviado; tente salvar novamente.'); return }
+        if (!mesmaTela(lista.find(t => t.id === editando.id), payloadDaTela(editando))) {
+          setDesatualizado(true)
+          setFormError(REGISTRO_MUDOU)
+          return
+        }
         await put(`/catalogo-telas/${editando.id}`, payload)
       } else {
         await post('/catalogo-telas', payload)
       }
-      fecharForm()
-      load()
+      if (!montadoRef.current) return
+      limparForm()
+      setAviso({ tipo: 'sucesso', texto: editando ? 'Alterações salvas.' : 'Tela criada.' })
+      void load()
     } catch (e) {
-      setFormError(e instanceof Error ? e.message : 'Erro ao salvar.')
+      if (!montadoRef.current) return
+      const recusa = recusaTela(e)
+      setIncerto(!recusa)
+      setFormError(recusa ?? ERRO_INCERTO)
     } finally {
-      setSaving(false)
+      destravar()
     }
   }
 
-  const toggleAtivo = async (tela: TelaCatalogo) => {
-    setToggling(tela.id)
+  const salvar = (e: FormEvent) => {
+    e.preventDefault()
+    // Na edição, uma releitura falha não impede tentar de novo: o envio relê antes do PUT.
+    if (dialogo || incerto || desatualizado || travaRef.current || loading || (!editando && erroLista)) return
+    if (form.modo_identificacao === 'url_contem' && !pathUrlValido(normalizarPathUrl(form.url_contem))) {
+      setFormError('Informe apenas um caminho relativo, como /app/faturamento. A URL completa vem do embed do widget no sistema.')
+      return
+    }
+    // Sistema inativo só é aceito quando já é o da tela em edição.
+    const escolhido = sistemas?.find(s => s.id === form.sistema_id)
+    if (!escolhido || (!escolhido.ativo && escolhido.id !== editando?.sistema_id)) {
+      setFormError('Selecione um sistema ativo.')
+      return
+    }
+    if (editando && form.ativo !== editando.ativo) {
+      setDialogo({ origem: 'form', nome: editando.nome, ativar: form.ativo })
+      return
+    }
+    void enviar()
+  }
+
+  const conferirForm = async () => {
+    const enviado = enviadoRef.current
+    if (!enviado || !travar()) return
     try {
-      const atualizada = await put<TelaCatalogo>(`/catalogo-telas/${tela.id}`, {
-        nome: tela.nome,
-        sistema_id: tela.sistema_id,
-        sistema: tela.sistema,
-        categoria: tela.categoria,
-        modo_identificacao: tela.modo_identificacao,
-        tela: tela.tela,
-        url_contem: tela.url_contem,
-        data_cy: tela.data_cy,
-        ativo: !tela.ativo,
-      })
-      setTelas(prev => prev.map(item => item.id === tela.id ? { ...item, ...atualizada, sistemaConfig: item.sistemaConfig } : item))
-    } catch {
-      // ignore — visual permanece sem alteração
+      const lista = await load()
+      if (!montadoRef.current) return
+      if (!lista) { setFormError(CONFERENCIA_FALHOU); return }
+      // Criação incerta não tem id nem unicidade: este formulário nunca volta a enviar.
+      if (!editando) { setFormError(CRIACAO_INCERTA); return }
+      const atual = lista.find(t => t.id === editando.id)
+      if (mesmaTela(atual, enviado)) {
+        limparForm()
+        setAviso({ tipo: 'sucesso', texto: 'Resultado conferido: as alterações estão salvas.' })
+      } else if (mesmaTela(atual, payloadDaTela(editando))) {
+        setIncerto(false)
+        setFormError('O registro continua como antes do envio. Revise o rascunho e, se quiser, salve novamente.')
+      } else {
+        // Rascunho preservado, sem trocar a base em silêncio.
+        setIncerto(false)
+        setDesatualizado(true)
+        setFormError(REGISTRO_MUDOU)
+      }
     } finally {
-      setToggling(null)
+      destravar()
     }
   }
 
-  const filtradas = telas.filter(t => {
+  const pedirStatus = (tela: TelaCatalogo) => {
+    if (travaRef.current || semLeitura) return
+    origemRef.current = document.activeElement as HTMLElement | null
+    setAviso(null)
+    setDialogo({ origem: 'lista', alvo: tela, erro: null, incerto: false })
+  }
+
+  const confirmarStatus = async (alvo: TelaCatalogo) => {
+    if (!travar()) return
+    setDialogo({ origem: 'lista', alvo, erro: null, incerto: false })
+    const falhar = (erro: string, incertoEnvio = false) =>
+      setDialogo({ origem: 'lista', alvo, erro, incerto: incertoEnvio })
+    try {
+      const lista = await load()
+      // Contexto mudou ou tela saiu durante a releitura: não envia.
+      if (!montadoRef.current) return
+      if (!lista) { falhar('Não foi possível reler a tela. Nada foi enviado.'); return }
+      const preparo = prepararStatusTela(alvo, lista.find(t => t.id === alvo.id))
+      if ('motivo' in preparo) {
+        setDialogo(null)
+        setAviso({ tipo: 'aviso', texto: preparo.motivo })
+        return
+      }
+      if (alvo.ativo) await del(`/catalogo-telas/${alvo.id}`)
+      else await put(`/catalogo-telas/${alvo.id}`, preparo.payload)
+      if (!montadoRef.current) return
+      setDialogo(null)
+      setAviso({ tipo: 'sucesso', texto: alvo.ativo ? 'Tela desativada.' : 'Tela ativada.' })
+      void load()
+    } catch (e) {
+      if (!montadoRef.current) return
+      const recusa = recusaTela(e)
+      falhar(recusa ?? ERRO_INCERTO, !recusa)
+    } finally {
+      destravar()
+    }
+  }
+
+  const conferirAlvo = async (alvo: TelaCatalogo) => {
+    if (!travar()) return
+    try {
+      const lista = await load()
+      if (!montadoRef.current) return
+      if (!lista) {
+        setDialogo({ origem: 'lista', alvo, erro: CONFERENCIA_FALHOU, incerto: true })
+        return
+      }
+      setDialogo(null)
+      setAviso(conferirStatusTela(lista.find(t => t.id === alvo.id), !alvo.ativo))
+    } finally {
+      destravar()
+    }
+  }
+
+  const cancelarDialogo = () => {
+    if (travaRef.current) return
+    const reler = dialogo?.origem === 'lista' && dialogo.erro !== null
+    setDialogo(null)
+    if (reler) void load()
+  }
+
+  const bloqueado = ocupado || dialogo !== null || showForm || semLeitura
+  const formBloqueado = ocupado || dialogo !== null
+
+  // Novo cadastro oferece só sistemas ativos; a edição mantém também o atual da tela, mesmo inativo.
+  const sistemasDoForm = (sistemas ?? [])
+    .filter(s => s.ativo || s.id === editando?.sistema_id)
+    .map(s => (s.ativo ? s : { ...s, nome: `${s.nome} (inativo)` }))
+  const sistemaInativo = sistemas?.some(s => s.id === form.sistema_id && !s.ativo)
+
+  let confirmacao = null
+  if (dialogo) {
+    const ativar = dialogo.origem === 'lista' ? !dialogo.alvo.ativo : dialogo.ativar
+    const nome = dialogo.origem === 'lista' ? dialogo.alvo.nome : dialogo.nome
+    const conferir = dialogo.origem === 'lista' && dialogo.incerto
+    confirmacao = (
+      <div ref={dialogoRef} tabIndex={-1} onKeyDown={prenderFoco}>
+        <ConfirmDialog
+          title={`${ativar ? 'Ativar' : 'Desativar'} "${nome}"?`}
+          description={textoImpactoTela(ativar)}
+          confirmLabel={conferir ? 'Conferir resultado' : ativar ? 'Ativar' : 'Desativar'}
+          cancelLabel={conferir ? 'Fechar' : 'Cancelar'}
+          variant={ativar ? 'default' : 'warning'}
+          loading={dialogo.origem === 'lista' && ocupado}
+          erro={dialogo.origem === 'lista' ? dialogo.erro : null}
+          onConfirm={() => {
+            if (dialogo.origem === 'form') { setDialogo(null); void enviar() }
+            else if (conferir) void conferirAlvo(dialogo.alvo)
+            else void confirmarStatus(dialogo.alvo)
+          }}
+          onCancel={cancelarDialogo}
+        />
+      </div>
+    )
+  }
+
+  const filtradas = (telas ?? []).filter(t => {
     if (!busca.trim()) return true
     const q = busca.toLowerCase()
     return (
@@ -151,6 +405,12 @@ export function CatalogoTelasIndex() {
     a.nome.localeCompare(b.nome)
   )
 
+  const botaoNova = (size: 'md' | 'lg', className: string) => (
+    <Button onClick={() => abrirForm(null)} disabled={bloqueado || semSistemas} variant="gradient" size={size} className={className} iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>
+      Nova Tela
+    </Button>
+  )
+
   return (
     <div>
       <section className="px-4 lg:px-margin-desktop py-5 overflow-x-hidden">
@@ -162,11 +422,7 @@ export function CatalogoTelasIndex() {
                 Telas cadastradas para preenchimento automático em campanhas.
               </p>
             </div>
-            {podeGerenciar && (
-              <Button onClick={openNova} variant="gradient" size="lg" className="shrink-0" iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>
-                Nova Tela
-              </Button>
-            )}
+            {podeGerenciar && botaoNova('lg', 'shrink-0')}
           </div>
 
           <div className="p-5">
@@ -177,10 +433,12 @@ export function CatalogoTelasIndex() {
                 value={busca}
                 onChange={e => setBusca(e.target.value)}
                 placeholder="Buscar por nome, sistema ou URL…"
+                aria-label="Buscar por nome, sistema ou URL"
                 className="h-11 w-full rounded-full border border-outline-variant bg-surface-container-low pl-11 pr-10 text-body-sm text-on-surface outline-none placeholder:text-on-surface-variant focus:border-primary focus:bg-surface focus:ring-2 focus:ring-primary/10"
               />
               {busca && (
                 <button
+                  type="button"
                   onClick={() => setBusca('')}
                   title="Limpar busca"
                   aria-label="Limpar busca"
@@ -191,17 +449,31 @@ export function CatalogoTelasIndex() {
               )}
             </div>
 
-            {/* Conteúdo */}
-            {loading && <LoadingSpinner />}
+            {aviso && (
+              <p role="status" className={`mb-3 rounded-xl p-3 text-body-md ${aviso.tipo === 'sucesso' ? 'bg-primary/10 text-on-surface' : 'bg-amber-100 text-on-surface'}`}>
+                {aviso.texto}
+              </p>
+            )}
 
-            {!loading && error && (
-              <div className="flex items-center gap-2 p-3 rounded-xl text-body-md bg-error-container text-on-error-container">
-                <span className="material-symbols-outlined text-[18px] shrink-0">error</span>
-                {error}
+            {podeGerenciar && erroSistemas && (
+              <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-error-container p-3 text-body-md text-on-error-container">
+                <span className="min-w-0">{erroSistemas} Criar e editar telas ficam bloqueados até carregar.</span>
+                <Button onClick={() => void loadSistemas()} disabled={ocupado} variant="ghost">Tentar novamente</Button>
               </div>
             )}
 
-            {!loading && !error && filtradas.length === 0 && (
+            {/* Conteúdo */}
+            {loading && telas === null && <LoadingSpinner />}
+            {!loading && telas === null && erroLista && <ErrorState message={erroLista} onRetry={() => void load()} />}
+
+            {telas !== null && erroLista && (
+              <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-error-container p-3 text-body-md text-on-error-container">
+                <span className="min-w-0">{erroLista} A lista abaixo pode estar desatualizada; alterações ficam bloqueadas até atualizar.</span>
+                <Button onClick={() => void load()} disabled={ocupado} variant="ghost">Tentar novamente</Button>
+              </div>
+            )}
+
+            {telas !== null && filtradas.length === 0 && (
               <div className="rounded-2xl border border-outline-variant bg-surface px-6 py-16 text-center">
                 <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary">
                   <span className="material-symbols-outlined text-[24px] leading-none">grid_view</span>
@@ -209,15 +481,11 @@ export function CatalogoTelasIndex() {
                 <p className="text-body-md text-on-surface-variant">
                   {busca ? 'Nenhuma tela encontrada para essa busca.' : 'Nenhuma tela cadastrada ainda.'}
                 </p>
-                {!busca && podeGerenciar && (
-                  <Button onClick={openNova} variant="gradient" size="md" className="mt-5" iconLeft={<span className="material-symbols-outlined text-[18px]">add</span>}>
-                    Nova Tela
-                  </Button>
-                )}
+                {!busca && podeGerenciar && botaoNova('md', 'mt-5')}
               </div>
             )}
 
-            {!loading && !error && filtradas.length > 0 && (
+            {filtradas.length > 0 && (
               <div className="min-h-[calc(100vh-320px)] overflow-x-auto rounded-2xl border border-outline-variant bg-surface">
                 <table className="min-w-full table-fixed text-left">
                   <thead className="bg-surface-container-low/50">
@@ -226,7 +494,7 @@ export function CatalogoTelasIndex() {
                       <th className="w-[40%] px-4 py-3">Tela (tipo)</th>
                       <th className="w-[30%] px-4 py-3">Alvo</th>
                       <th className="w-[96px] px-4 py-3">Status</th>
-                      <th className="w-[100px] px-4 py-3 text-right">Ações</th>
+                      <th className="w-[112px] px-4 py-3 text-right">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-outline-variant/40">
@@ -239,8 +507,8 @@ export function CatalogoTelasIndex() {
                         </td>
                         <td className="px-4 py-3 align-middle">
                           <div className="flex min-w-[180px] items-center gap-2">
-                            <span className="group/tipo relative flex h-8 w-8 shrink-0 cursor-help items-center justify-center rounded-full bg-primary/10 text-primary" tabIndex={0}>
-                              <span className="material-symbols-outlined text-[18px] leading-none">{MODO_ICONE[tela.modo_identificacao] ?? 'link'}</span>
+                            <span className="group/tipo relative flex h-8 w-8 shrink-0 cursor-help items-center justify-center rounded-full bg-primary/10 text-primary" tabIndex={0} aria-label={MODO_LABEL[tela.modo_identificacao] ?? tela.modo_identificacao}>
+                              <span aria-hidden="true" className="material-symbols-outlined text-[18px] leading-none">{MODO_ICONE[tela.modo_identificacao] ?? 'link'}</span>
                               <span className="pointer-events-none absolute left-1/2 top-full z-50 mt-2 hidden -translate-x-1/2 whitespace-nowrap rounded-full bg-on-surface px-3 py-2 text-label-sm font-bold text-surface group-hover/tipo:block group-focus/tipo:block">
                                 {MODO_LABEL[tela.modo_identificacao] ?? tela.modo_identificacao}
                               </span>
@@ -256,38 +524,18 @@ export function CatalogoTelasIndex() {
                         </td>
                         <td className="px-4 py-3 align-middle text-right">
                           {podeGerenciar && (
-                            <div className="flex items-center justify-end gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
-                              <TooltipIconButton
-                                label="Editar"
-                                onClick={() => openEditar(tela)}
-                                ariaLabel={`Editar ${tela.nome}`}
-                                className="p-2 text-on-surface-variant hover:text-primary hover:bg-surface-container-high rounded-full transition-all"
-                              >
-                                <span className="material-symbols-outlined text-[18px]">edit</span>
-                              </TooltipIconButton>
-                              {tela.ativo ? (
+                            <div className="flex items-center justify-end gap-1">
+                              <fieldset disabled={bloqueado || semSistemas} className="contents">
                                 <TooltipIconButton
-                                  label="Inativar"
-                                  onClick={() => toggleAtivo(tela)}
-                                  ariaLabel={`Inativar ${tela.nome}`}
-                                  className="p-2 text-on-surface-variant hover:text-error hover:bg-error-container rounded-full transition-all"
+                                  label="Editar"
+                                  onClick={() => abrirForm(tela)}
+                                  ariaLabel={`Editar ${tela.nome}`}
+                                  className="flex h-10 w-10 items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-all disabled:opacity-50"
                                 >
-                                  <span className={`material-symbols-outlined text-[18px] ${toggling === tela.id ? 'animate-spin' : ''}`}>
-                                    {toggling === tela.id ? 'progress_activity' : 'block'}
-                                  </span>
+                                  <span aria-hidden="true" className="material-symbols-outlined text-[18px]">edit</span>
                                 </TooltipIconButton>
-                              ) : (
-                                <TooltipIconButton
-                                  label="Reativar"
-                                  onClick={() => toggleAtivo(tela)}
-                                  ariaLabel={`Reativar ${tela.nome}`}
-                                  className="p-2 text-on-surface-variant hover:text-tertiary hover:bg-tertiary/10 rounded-full transition-all"
-                                >
-                                  <span className={`material-symbols-outlined text-[18px] ${toggling === tela.id ? 'animate-spin' : ''}`}>
-                                    {toggling === tela.id ? 'progress_activity' : 'check_circle'}
-                                  </span>
-                                </TooltipIconButton>
-                              )}
+                              </fieldset>
+                              <ToggleSwitch checked={tela.ativo} onChange={() => pedirStatus(tela)} disabled={bloqueado} ariaLabel={`Tela ativa: ${tela.nome}`} />
                             </div>
                           )}
                         </td>
@@ -302,17 +550,36 @@ export function CatalogoTelasIndex() {
       </section>
 
       {showForm && (
-        <TelaCatalogoModal
-          form={form}
-          sistemas={sistemas}
-          editando={editando}
-          saving={saving}
-          error={formError}
-          onClose={fecharForm}
-          onSubmit={salvar}
-          setForm={setForm}
-        />
+        <div
+          ref={formRef}
+          tabIndex={-1}
+          onKeyDown={e => {
+            // Com a lista de sistemas aberta, Esc fecha só ela.
+            if (e.key !== 'Escape') prenderFoco(e)
+            else if (!formRef.current?.querySelector('[aria-expanded="true"]')) fecharForm()
+          }}
+        >
+          <TelaCatalogoModal
+            form={form}
+            sistemas={sistemasDoForm}
+            editando={editando}
+            saving={ocupado}
+            error={formError}
+            avisoSistema={sistemaInativo ? 'Este sistema está inativo. Você pode salvar mantendo-o ou escolher um sistema ativo.' : undefined}
+            bloqueado={formBloqueado}
+            // Com envio incerto o rascunho fica congelado: é o que será conferido.
+            camposBloqueados={formBloqueado || incerto}
+            submitDisabled={desatualizado}
+            fecharLabel={incerto || desatualizado ? 'Fechar' : undefined}
+            onConferir={incerto ? () => void conferirForm() : undefined}
+            onClose={fecharForm}
+            onSubmit={salvar}
+            setForm={setForm}
+          />
+        </div>
       )}
+
+      {confirmacao}
     </div>
   )
 }

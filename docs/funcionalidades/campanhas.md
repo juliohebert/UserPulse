@@ -60,6 +60,11 @@ Proteção **parcial**, só no frontend (`CampanhaForm.tsx`); sem autosave ou ra
 - **Prova extra, só em desktop:** texto rico e segmentação restaurados; "Gerenciar sistemas" cancelado; erro ao salvar preserva a edição, sucesso navega e a saída fica bloqueada durante o salvamento; o preenchimento assíncrono do padrão preserva a edição.
 - **Limite da prova:** nem todas as variantes foram testadas.
 
+## Catálogo de telas e destino
+
+- Campanhas e tours copiam o destino, sem vínculo com a tela. Desativar ou reativar no catálogo ([UXR-05B](../arquitetura/frontend.md#catálogo-de-telas-erros-e-recuperação-uxr-05b)) só tira ou devolve a tela nos seletores, sem alterar o que está salvo.
+- **Hipótese a investigar, por leitura de código e não reproduzida:** o editor carrega só telas ativas. Se a tela do destino for desativada e houver, ativa em outro sistema, uma tela com modo e alvo idênticos, `destinoPertenceAOutroSistema` pode limpar o destino ao abrir a campanha; salvar persistiria a perda.
+
 ## Eventos e avaliações
 
 - `/api/widget/evento` registra eventos de campanha; `visualizacao`, clique CTA, interação de badge, dispensa e fechamento manual têm semânticas distintas. Rascunho/início futuro recusam gravação; campanha inativa/vencida só admite os fluxos com prova de exibição anterior previstos em `lib/campanhaGravacao.ts`. Evento sem essa prova pode retornar sucesso silencioso sem persistir; não interpretar todo HTTP 201 como nova linha.
