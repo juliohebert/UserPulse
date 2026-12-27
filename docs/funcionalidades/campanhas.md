@@ -18,6 +18,34 @@ Criação, edição, duplicação, reordenação, encerramento, inativação, si
 - Leitura/CSV/simulação exigem CAMPANHAS/VISUALIZAR; escrita exige `requireEscritaConteudo('CAMPANHAS')`, sensível à personalização por módulo. A simulação usa POST, mas não escreve. Reordenação recebe o grupo concorrente inteiro, não todos os IDs do tenant.
 - Tenant vem da sessão no admin; limites/status e bloqueio operacional são camadas adicionais (incluindo leitura quando aplicável), não substituídas por esconder botões.
 
+## Criar e duplicar sem repetir (CONS-04A)
+
+`POST /api/campanhas` e `POST /api/campanhas/:id/duplicar` aceitam `chave_criacao` (UUID, opcional) no corpo. A web envia sempre; clientes sem a chave continuam podendo repetir.
+
+| Pedido | Resposta |
+|---|---|
+| Sem a chave | Como antes, sem consulta de chave |
+| Chave fora do formato UUID (inclusive `null` ou vazio) | 400 `{ erro }` |
+| Chave nova | 201; campanha e chave gravadas na mesma transação |
+| Mesma chave, usuário, operação, origem e corpo | 201 com a campanha já criada, no estado atual e no mesmo formato da rota; não conta limite, não gera slug, não insere |
+| Mesma chave com qualquer um desses diferente | 409 `{ codigo: "CHAVE_CRIACAO_REUTILIZADA", erro }`, sem dados do pedido anterior |
+
+- A chave vale por tenant. A busca roda sob o lock de cadastro e antes do limite, então a repetição funciona com o trial lotado.
+- RBAC, bloqueio comercial, validações do corpo e o 404 da origem continuam antes, também na repetição.
+- O hash é do corpo recebido: ordem dos campos não importa; campo a mais, a menos ou com outro valor muda o pedido.
+- Pedido recusado ou desfeito não consome a chave.
+- Persistência, rollback e rollout: [banco](../arquitetura/banco-de-dados.md#chaves-de-criação-de-campanha-cons-04a). Regras: `lib/campanhaChaveCriacao.ts`, `lib/campanhaCadastro.ts` e `lib/campanhaIdempotencia.test.ts`.
+
+### Na web
+
+- A tentativa (chave e corpo exato) fica só em memória; nada vai para o storage. Não há reenvio automático.
+- Recusa é 400/401/403/404 com `erro` da API. Rede, timeout, 5xx, HTML, 429 e outros são incertos. 409 `CHAVE_CRIACAO_REUTILIZADA` não é reenviado.
+- Depois de um resultado incerto, a chave só sai com sucesso ou descarte confirmado: recusa num reenvio não prova que o primeiro não gravou.
+- **Criar:** o formulário fica bloqueado; há "Tentar o mesmo envio", lista em nova aba e "Voltar a editar" (mantém a chave: se o primeiro gravou, vem 409). Novo cadastro após o 409 exige confirmação.
+- **Duplicar:** uma pendência por campanha de origem, no aviso acima da lista; a lista é relida, sem afirmar qual item veio do envio. O ícone não reenvia origem pendente. Um envio por vez na conta.
+- **Limites:** recarregar ou fechar a aba perde a tentativa. No editor, sair da tela ou mudar de conta/permissão também (os botões do editor avisam; menu, topo e histórico não). Na listagem, a pendência volta ao retornar; um sucesso que chega com ela fechada ou reaberta não navega nem insere a linha. Duas abas e dois usuários usam chaves diferentes.
+- Regras em `web/src/utils/cadastroCampanha.ts` e teste correspondente.
+
 ## Publicar e reativar pela listagem (UXR-04A)
 
 Só frontend (`campanhas/Index.tsx`, textos em `publicacao.ts`); contrato `PUT /api/campanhas/:id {status:'ATIVA'}` e regras do backend inalterados.

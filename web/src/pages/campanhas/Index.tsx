@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
 import { useAcaoStatusCampanha } from './useAcaoStatusCampanha'
@@ -30,6 +30,7 @@ import {
 } from './publicacao'
 import { escopoListas } from '../../utils/memoriaListas'
 import { mensagemLeituraApi } from '../../utils/erroApi'
+import { avaliarFalhaCadastro, montarTentativa, registroDuplicacoes, type Duplicacao, type TentativaCadastro } from '../../utils/cadastroCampanha'
 
 const PER_PAGE = 10
 
@@ -306,7 +307,9 @@ export function CampanhasIndex() {
   const setFiltroRespostas = (respostas: FiltroRespostas) => atualizarLista({ respostas })
 
   const [quickView, setQuickView] = useState<Campanha | null>(null)
-  const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
+  const duplicacoes = useSyncExternalStore(registroDuplicacoes.assinar, registroDuplicacoes.ler)
+  const [avisoDuplicacao, setAvisoDuplicacao] = useState<string | null>(null)
+  const [descarteDuplicacao, setDescarteDuplicacao] = useState<Duplicacao | null>(null)
   const [reordenarAberto, setReordenarAberto] = useState(false)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [colunasAberto, setColunasAberto] = useState(false)
@@ -340,7 +343,10 @@ export function CampanhasIndex() {
   const cargaRef = useRef(0)
   // Uma confirmação por vez: os botões atrás do diálogo seguem alcançáveis por teclado.
   const confirmacaoAbertaRef = useRef(false)
-  confirmacaoAbertaRef.current = Boolean(campanhaPublicar || reordenarAberto)
+  confirmacaoAbertaRef.current = Boolean(campanhaPublicar || reordenarAberto || descarteDuplicacao)
+  const duplicacoesDaConta = duplicacoes.filter(d => d.conta === conta)
+  const duplicandoId = duplicacoesDaConta.find(d => d.estado === 'enviando')?.origemId ?? null
+  const duplicacoesPendentes = duplicacoesDaConta.filter(d => d.estado !== 'enviando')
 
   const carregandoRef = useRef(false)
 
@@ -526,18 +532,46 @@ export function CampanhasIndex() {
     setPage(1)
   }
 
-  const duplicarCampanha = async (c: Campanha) => {
-    if (duplicandoId) return
-    setDuplicandoId(c.id)
+  // CONS-04A — só por clique. A entrada fica no registro até o sucesso, a recusa do primeiro envio ou o descarte.
+  const enviarDuplicacao = async (origemId: string, nome: string, tentativa: TentativaCadastro) => {
+    const dono = conta
+    if (!podeEscrever || registroDuplicacoes.enviando(dono)) return
+    const item = { conta: dono, origemId, nome, tentativa }
+    registroDuplicacoes.gravar({ ...item, estado: 'enviando' })
+    setAvisoDuplicacao(null)
+    // Resposta atrasada de outra conta ou de uma listagem já fechada não navega nem mexe na tela.
+    const vigente = () => montadoRef.current && contaRef.current === dono
     try {
-      const copia = await post<Campanha>(`/campanhas/${c.id}/duplicar`, {})
-      setCampanhas(prev => [{ ...copia, _count: copia._count ?? { feedbacks: 0 } }, ...prev])
+      const copia = await post<Campanha>(`/campanhas/${origemId}/duplicar`, tentativa.corpo)
+      registroDuplicacoes.remover(dono, origemId)
+      if (!vigente()) return
+      setCampanhas(prev => [{ ...copia, _count: copia._count ?? { feedbacks: 0 } }, ...prev.filter(c => c.id !== copia.id)])
       abrir(rotaEditarCampanha(copia))
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'Não foi possível duplicar a campanha. Tente novamente.')
-    } finally {
-      setDuplicandoId(null)
+      const falha = avaliarFalhaCadastro(tentativa, e)
+      if (falha.tentativa) {
+        registroDuplicacoes.gravar({
+          ...item,
+          tentativa: falha.tentativa,
+          estado: falha.tipo === 'conflito' ? 'conflito' : 'incerta',
+          mensagem: falha.mensagem,
+        })
+      } else {
+        registroDuplicacoes.remover(dono, origemId)
+        if (vigente()) setAvisoDuplicacao(falha.mensagem)
+      }
+      // A cópia pode ter sido gravada: relê a lista (ela não identifica qual envio criou cada item).
+      if (vigente() && falha.tipo !== 'recusa') load()
     }
+  }
+
+  const duplicarCampanha = (c: Campanha) => {
+    if (registroDuplicacoes.buscar(conta, c.id)) {
+      // Envio pendente desta origem: o ícone não reenvia nem gera chave nova.
+      if (!registroDuplicacoes.enviando(conta)) setAvisoDuplicacao(`Há um envio sem confirmação para "${c.nome_interno}". Use o aviso acima da lista.`)
+      return
+    }
+    enviarDuplicacao(c.id, c.nome_interno, montarTentativa({}))
   }
 
   // Publicação em voo ou sem resultado: nenhuma outra escrita até a lista ser relida.
@@ -715,6 +749,61 @@ export function CampanhasIndex() {
           <div className="mx-5 my-3">
             <ConferenciasPendentes incertas={acaoStatus.incertas} conferindo={acaoStatus.conferindo} onConferir={acaoStatus.conferir} />
           </div>
+        )}
+
+        <div role="alert">
+          {avisoDuplicacao && (
+            <div className="mx-5 my-3 flex items-start justify-between gap-2 rounded-xl bg-error-container p-3 text-body-md text-on-error-container">
+              <span className="min-w-0 break-words">{avisoDuplicacao}</span>
+              <button type="button" onClick={() => setAvisoDuplicacao(null)} aria-label="Fechar aviso" className="shrink-0">
+                <span className="material-symbols-outlined text-[18px]">close</span>
+              </button>
+            </div>
+          )}
+          {duplicacoesPendentes.map(d => (
+            <div key={d.origemId} className="mx-5 my-3 rounded-2xl bg-error-container p-4 text-body-md text-on-error-container">
+              <p className="font-bold break-words">
+                {d.estado === 'conflito' ? `Cópia de "${d.nome}": ${d.mensagem}` : `Cópia de "${d.nome}" sem confirmação. ${d.mensagem}`}
+              </p>
+              <p className="mt-1">
+                {d.estado === 'conflito'
+                  ? 'Confira a lista antes de duplicar de novo.'
+                  : 'Ela pode ter sido criada. Repetir o mesmo envio não cria outra cópia. Se recarregar a página, este envio se perde.'}
+                {' '}As cópias nascem como rascunho: confira o filtro de status.
+              </p>
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                {d.estado === 'incerta' && podeEscrever && (
+                  <Button type="button" variant="primary" className="min-h-11" disabled={duplicandoId !== null} onClick={() => enviarDuplicacao(d.origemId, d.nome, d.tentativa)}>
+                    Tentar o mesmo envio
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="min-h-11"
+                  onClick={() => (d.estado === 'conflito' ? registroDuplicacoes.remover(d.conta, d.origemId) : setDescarteDuplicacao(d))}
+                >
+                  {d.estado === 'conflito' ? 'Entendi' : 'Descartar tentativa'}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {descarteDuplicacao && (
+          <ConfirmDialog
+            title="Descartar tentativa?"
+            description={`A cópia de "${descarteDuplicacao.nome}" pode já ter sido criada. Se duplicar de novo depois de descartar, poderá haver duas. Confira os rascunhos antes.`}
+            confirmLabel="Descartar tentativa"
+            cancelLabel="Manter"
+            variant="warning"
+            onCancel={() => setDescarteDuplicacao(null)}
+            onConfirm={() => {
+              registroDuplicacoes.remover(descarteDuplicacao.conta, descarteDuplicacao.origemId)
+              setDescarteDuplicacao(null)
+              setAvisoDuplicacao(null)
+            }}
+          />
         )}
 
         {!loading && !error && (

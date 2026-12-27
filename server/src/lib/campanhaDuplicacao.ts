@@ -5,6 +5,7 @@ import { normalizarRegrasExibicao } from './regrasExibicao'
 import { STATUS_INICIAL_CAMPANHA, sincronizarAtivoComStatus } from './campanhaStatus'
 import { vigenciaCopiaCampanha } from './campanhaVigencia'
 import { cadastrarCampanhaNoLimite } from './campanhaCadastro'
+import type { ChaveCriacao } from './campanhaChaveCriacao'
 
 // Duplicação de campanha (REF-010, ARQ-002/M7). HTTP, autorização e o bloqueio de escrita do tenant ficam
 // no controller. Aqui: busca no tenant, limite de cadastro, slug e um único create aninhado (que o Prisma
@@ -118,10 +119,19 @@ function montarDadosCopia(original: CampanhaComItens, tenantId: string, nomeInte
 export type ResultadoDuplicacao =
   | { resultado: 'nao_encontrada' }
   | { resultado: 'limite_atingido'; motivo: string }
+  | { resultado: 'chave_em_conflito' }
   | { resultado: 'duplicada'; copia: unknown }
 
+// Formato da resposta, igual na cópia nova e na repetição com a mesma chave.
+const INCLUDE_COPIA = {
+  _count: { select: { feedbacks: true } },
+  destaques: { orderBy: { ordem: 'asc' } },
+  conteudos: { orderBy: { ordem: 'asc' } },
+  regras: { orderBy: { ordem: 'asc' } },
+} satisfies Prisma.CampanhaInclude
+
 // BUG-001/BUG-002 — limite, slug e insert rodam em cadastrarCampanhaNoLimite (lock por tenant compartilhado com criar).
-export async function duplicarCampanha(id: string, tenantId: string, tenant: TenantComPlano): Promise<ResultadoDuplicacao> {
+export async function duplicarCampanha(id: string, tenantId: string, tenant: TenantComPlano, pedido?: ChaveCriacao): Promise<ResultadoDuplicacao> {
   // Só os destaques ATIVOS — a cópia reflete o que está configurado hoje,
   // nunca itens já removidos (ativo:false) que só existem pra preservar
   // histórico de eventos da campanha original.
@@ -140,13 +150,11 @@ export async function duplicarCampanha(id: string, tenantId: string, tenant: Ten
   // feedbacks, eventos, confirmações nem etapas de jornada da campanha original.
   const r = await cadastrarCampanhaNoLimite(tenantId, tenant, nomeInternoCopia, (tx, slug) => tx.campanha.create({
     data: montarDadosCopia(original, tenantId, nomeInternoCopia, slug),
-    include: {
-      _count: { select: { feedbacks: true } },
-      destaques: { orderBy: { ordem: 'asc' } },
-      conteudos: { orderBy: { ordem: 'asc' } },
-      regras: { orderBy: { ordem: 'asc' } },
-    },
-  }))
-  if (r.resultado === 'limite_atingido') return r
+    include: INCLUDE_COPIA,
+  }), pedido && {
+    ...pedido,
+    buscar: (tx, campanhaId) => tx.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, include: INCLUDE_COPIA }),
+  })
+  if (r.resultado !== 'cadastrada') return r
   return { resultado: 'duplicada', copia: r.campanha }
 }

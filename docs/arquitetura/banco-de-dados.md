@@ -32,6 +32,15 @@ Raiz `db:migrate` delega a `server db:migrate:deploy` (`prisma migrate deploy`);
 
 `prisma generate` gera client/artefatos. Registro operacional histórico: Windows pode dar EPERM se `tsx watch` retiver a DLL do engine; parar o processo local autorizado antes de regenerar, sem encerrar processos alheios. Conferir [ambiente](../operacao/ambiente-local.md) e [deploy](../operacao/deploy.md); nenhum comando foi executado aqui.
 
+## Chaves de criação de campanha (CONS-04A)
+
+`CampanhaCadastroChave` (`campanha_cadastro_chaves`): chave primária `(tenant_id, chave)`, `campanha_id` único com FK `ON DELETE CASCADE`, `hash_pedido` (SHA-256) e `criado_em`. Tabela separada para que chave e hash não entrem em respostas, inclusive a pública do widget. No máximo uma linha por campanha, mantida enquanto ela existir (a aplicação só inativa campanhas); sem job de limpeza.
+
+- Migration `20261227120000_add_campanha_cadastro_chaves`: só cria a tabela, o índice e a FK; sem backfill. Criar a FK bloqueia escritas em `campanhas` por um instante. Implementada no repositório, sem registro de aplicação em ambiente algum.
+- Aplicar **antes** de servir o código novo: sem a tabela, pedidos com chave falham com 500 (sem chave seguem iguais).
+- Rollback: voltar o código e manter a tabela, que o código antigo ignora. Remover a tabela exige decisão própria e faz perder a proteção dos reenvios pendentes.
+- Rollout misto: instância antiga ignora a chave; um reenvio atendido por ela, ou um primeiro envio que ela processou, pode duplicar.
+
 ## Referências
 
 `server/prisma/schema.prisma`, `server/prisma/migrations/`, `server/prisma/seed.ts`, `seedAdmin.ts`, `seedPlanos.ts`, manifests npm e `docker-compose.yml`.

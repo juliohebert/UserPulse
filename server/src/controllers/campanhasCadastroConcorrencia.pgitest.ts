@@ -54,7 +54,7 @@ describe('criar + duplicar concorrentes contra PostgreSQL real', { skip: !url &&
     console.error = () => undefined
   })
   beforeEach(async () => {
-    for (const t of ['campanhas', 'campanha_regras_exibicao']) await sql(`DROP TRIGGER IF EXISTS falha ON ${t}`)
+    for (const t of ['campanhas', 'campanha_regras_exibicao', 'campanha_cadastro_chaves']) await sql(`DROP TRIGGER IF EXISTS falha ON ${t}`)
     await prisma.campanha.deleteMany()
     await base('orig', 'tA', 'Base')
   })
@@ -149,6 +149,47 @@ describe('criar + duplicar concorrentes contra PostgreSQL real', { skip: !url &&
     await sql('DROP TRIGGER falha ON campanhas')
     assert.deepEqual(codigos(rs), { 500: 30 })
     assert.equal((await criar('tA', null, 'Ok')).code, 201)
+    assert.equal(await total('tA'), 2)
+  })
+
+  // CONS-04A — chave_criacao. As chaves somem com as campanhas (cascade) no beforeEach.
+  const CHAVE = '3f2b8c1a-9d4e-4f6a-8b2c-1e5d7a9c0b3f'
+  const comChave = (fn: 'criar' | 'duplicar', opts: { tenantId?: string; usuario?: string; plano?: unknown; extra?: object } = {}) => {
+    const { tenantId = 'tA', usuario = 'u1', plano = null, extra = {} } = opts
+    const body = { ...(fn === 'criar' ? BODY('Com chave') : {}), chave_criacao: CHAVE, ...extra }
+    return rodar(fn, { body, params: fn === 'criar' ? {} : { id: tenantId === 'tA' ? 'orig' : 'origB' }, adminUser: { id: usuario, ...adm(tenantId, plano) } })
+  }
+  const json = (v: unknown) => JSON.parse(JSON.stringify(v))
+
+  for (const fn of ['criar', 'duplicar'] as const) {
+    test(`chave: ${fn} simultâneo com o trial na última vaga grava uma campanha e todos recebem a mesma resposta`, async () => {
+      const rs = await Promise.all(Array.from({ length: 10 }, () => comChave(fn, { plano: TRIAL(2) })))
+      assert.deepEqual(codigos(rs), { 201: 10 })
+      for (const r of rs) assert.deepEqual(json(r.body), json(rs[0].body))
+      assert.ok(!('cadastroChave' in rs[0].body))
+      assert.deepEqual([await total('tA'), await prisma.campanhaCadastroChave.count()], [2, 1])
+    })
+  }
+
+  test('chave: outro corpo, usuário ou operação → 409; outro tenant é independente', async () => {
+    await base('origB', 'tB', 'Base')
+    assert.equal((await comChave('criar')).code, 201)
+    for (const r of [await comChave('criar', { extra: { titulo: 'Outro' } }), await comChave('criar', { usuario: 'u2' }), await comChave('duplicar')]) {
+      assert.deepEqual([r.code, r.body.codigo], [409, 'CHAVE_CRIACAO_REUTILIZADA'])
+    }
+    assert.equal(await total('tA'), 2)
+    assert.equal((await comChave('criar', { tenantId: 'tB' })).code, 201)
+    assert.equal(await total('tB'), 2)
+  })
+
+  test('chave: falha ao gravá-la desfaz a campanha, e o reenvio cria uma só', async () => {
+    await sql(`CREATE OR REPLACE FUNCTION falhar() RETURNS trigger AS $f$ BEGIN RAISE EXCEPTION 'falha injetada'; END $f$ LANGUAGE plpgsql`)
+    await sql('CREATE TRIGGER falha BEFORE INSERT ON campanha_cadastro_chaves FOR EACH ROW EXECUTE FUNCTION falhar()')
+    const antes = await partes('tA')
+    assert.equal((await comChave('criar')).code, 500)
+    await sql('DROP TRIGGER falha ON campanha_cadastro_chaves')
+    assert.deepEqual(await partes('tA'), antes)
+    assert.equal((await comChave('criar')).code, 201)
     assert.equal(await total('tA'), 2)
   })
 

@@ -31,6 +31,7 @@ import { gerarSlugBase, slugUnico } from '../lib/campanhaSlug'
 import { ativarCampanhaNoLimite, cadastrarCampanhaNoLimite, OPCOES_TRANSACAO } from '../lib/campanhaCadastro'
 import { ErroEdicaoConcorrente, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
 import { duplicarCampanha } from '../lib/campanhaDuplicacao'
+import { CODIGO_CHAVE_REUTILIZADA, lerChaveCriacao, MENSAGEM_CHAVE_INVALIDA, MENSAGEM_CHAVE_REUTILIZADA } from '../lib/campanhaChaveCriacao'
 import { avaliarElegibilidadeCampanha } from '../lib/campanhaElegibilidade'
 
 // Compatibilidade (REF-006): status e vigência foram extraídos para lib/. Estes re-exports
@@ -264,6 +265,11 @@ export async function buscarPorId(req: Request, res: Response) {
   }
 }
 
+// CONS-04A — genérico de propósito: não revela id nem dados do pedido que usou a chave.
+function responderChaveReutilizada(res: Response) {
+  return res.status(409).json({ codigo: CODIGO_CHAVE_REUTILIZADA, erro: MENSAGEM_CHAVE_REUTILIZADA })
+}
+
 export async function criar(req: Request, res: Response) {
   try {
     const erroBooleanos = validarBooleanosEstritos(req.body, [
@@ -277,7 +283,11 @@ export async function criar(req: Request, res: Response) {
     const bloqueioEscrita = motivoBloqueioEscrita(tenant)
     if (bloqueioEscrita) return res.status(403).json({ erro: bloqueioEscrita })
 
-    const modoExibicaoResolvido = String(req.body.modo_exibicao || 'modal_automatica').trim() || 'modal_automatica'
+    // CONS-04A — lido aqui porque o hash é do corpo ORIGINAL: as normalizações abaixo alteram req.body.
+    const idem = lerChaveCriacao(req.body, { operacao: 'criar', usuarioId: req.adminUser!.id })
+    if (idem.invalida) return res.status(400).json({ erro: MENSAGEM_CHAVE_INVALIDA })
+
+    const modoExibicaoResolvido =String(req.body.modo_exibicao || 'modal_automatica').trim() || 'modal_automatica'
 
     let listaDestaques: DestaqueItemInput[] = []
     if (modoExibicaoResolvido === FORMATO_DESTAQUE_ELEMENTO) {
@@ -416,6 +426,12 @@ export async function criar(req: Request, res: Response) {
     // precisa checar motivoBloqueioAtivacao aqui: nada está sendo ativado.
     const statusInicial: CampanhaStatus = STATUS_INICIAL_CAMPANHA
     const nomeInterno = nome_interno.trim()
+    // Formato da resposta, igual na campanha nova e na repetição com a mesma chave.
+    const include = {
+      destaques: { orderBy: { ordem: 'asc' } },
+      conteudos: { orderBy: { ordem: 'asc' } },
+      regras: { orderBy: { ordem: 'asc' } },
+    } satisfies Prisma.CampanhaInclude
 
     // BUG-002 — limite do plano (em trial conta TOTAL cadastrado, mesmo criando em RASCUNHO), slug único e insert
     // na mesma transação, com o lock por tenant compartilhado com duplicar (ver lib/campanhaCadastro).
@@ -487,13 +503,13 @@ export async function criar(req: Request, res: Response) {
           })),
         },
       },
-      include: {
-        destaques: { orderBy: { ordem: 'asc' } },
-        conteudos: { orderBy: { ordem: 'asc' } },
-        regras: { orderBy: { ordem: 'asc' } },
-      },
-    }))
+      include,
+    }), idem.pedido && {
+      ...idem.pedido,
+      buscar: (tx, campanhaId) => tx.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, include }),
+    })
     if (cadastro.resultado === 'limite_atingido') return res.status(403).json({ erro: cadastro.motivo })
+    if (cadastro.resultado === 'chave_em_conflito') return responderChaveReutilizada(res)
 
     res.status(201).json(cadastro.campanha)
   } catch (err) {
@@ -1136,9 +1152,12 @@ export async function duplicar(req: Request, res: Response) {
     if (bloqueioEscrita) return res.status(403).json({ erro: bloqueioEscrita })
 
     const id = req.params.id as string
-    const r = await duplicarCampanha(id, tenantId, tenant)
+    const idem = lerChaveCriacao(req.body, { operacao: 'duplicar', usuarioId: req.adminUser!.id, origemId: id })
+    if (idem.invalida) return res.status(400).json({ erro: MENSAGEM_CHAVE_INVALIDA })
+    const r = await duplicarCampanha(id, tenantId, tenant, idem.pedido)
     if (r.resultado === 'nao_encontrada') return res.status(404).json({ erro: 'Campanha não encontrada.' })
     if (r.resultado === 'limite_atingido') return res.status(403).json({ erro: r.motivo })
+    if (r.resultado === 'chave_em_conflito') return responderChaveReutilizada(res)
 
     res.status(201).json(r.copia)
   } catch (err) {
