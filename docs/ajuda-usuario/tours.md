@@ -1,0 +1,115 @@
+# Criar e manter tours guiados
+
+**Categoria:** Tours e jornadas  
+**Para quem:** pessoas com permissão para gerenciar Tours, com apoio técnico para identificar elementos da tela.  
+**Versão:** 1.2 · 27/12/2026
+
+Um tour apresenta orientações em sequência, destacando partes da tela. Use-o para ensinar uma tarefa curta, com começo e fim claros.
+
+## Planejar antes de cadastrar
+
+Defina o sistema, a tela inicial e o objetivo. Escolha os elementos que serão destacados e peça ao responsável técnico sua identificação correta. Não adivinhe o conteúdo dos campos de identificação.
+
+**Exemplo fictício:** ensinar a consultar relatórios em três passos: escolher o período, aplicar o filtro e ler o resultado.
+
+## Preparar o sistema para gravar ou testar
+
+1. Entre no painel com seu acesso. Gravar e testar passos de Tour exigem permissão para **Gerenciar Tours**, além da disponibilidade do recurso para sua conta. Se estiver usando uma senha temporária, troque-a antes.
+2. Confira se o sistema está cadastrado e ativo em **Configurações → Sistemas**. Se você não acessa essa área, peça a conferência à administração.
+3. Separe o endereço completo da página onde o fluxo começa. O site precisa corresponder à **URL base** ou aos **Domínios** cadastrados naquele sistema. Não basta o nome do produto ser parecido.
+4. Confira com o responsável pela integração se essa página já tem o widget ligado à mesma conta e ao mesmo sistema.
+5. Se a aplicação exigir login, entre nela antes de abrir o teste ou gravador pelo painel.
+
+O painel pede uma autorização ao abrir cada nova aba. Aguarde **Autorizando…** e o aviso de abertura. Essa autorização não salva nem publica o tour. Sempre abra pelo painel; não reutilize links antigos nem tente montar o endereço do teste manualmente.
+
+## Criar o tour
+
+1. Abra **Tours Guiados** e clique em **Novo Tour Guiado**.
+2. Na seção **Geral**, preencha **Nome do Tour** e **Descrição**.
+3. Em **Destino do tour**, selecione **Sistema**. Para uso independente de uma jornada, configure também como identificar a tela inicial: **Tela informada pelo sistema**, **Elemento da tela** ou **Caminho da URL**.
+4. Na área **Passos**, selecione um passo ou use **Adicionar passo**.
+5. Preencha **Título do passo**, **Descrição**, **Tipo de seletor** e **Seletor**. O seletor é a identificação do ponto da tela que será destacado; confirme esse valor com a equipe técnica.
+6. Confira **Posição do tooltip** — a posição da caixa de orientação — e **Como avançar este passo?**. A opção **Avançar pelo botão Próximo** permite uma sequência conduzida pela pessoa.
+7. Organize a ordem dos passos.
+8. Em **Exibição e distribuição**, confira se o tour será usado sozinho, dentro de uma jornada ou das duas formas. Revise frequência e gatilhos quando houver uso autônomo.
+9. Revise **Segmentação**, se precisar limitar o público.
+10. Clique em **Revisar e criar**, confira o resumo e conclua em **Criar tour**.
+
+Ao editar, as ações correspondentes são **Revisar e salvar** e **Confirmar salvamento**.
+
+## Uso autônomo e uso em jornada
+
+**Exibição autônoma** controla a apresentação do tour por conta própria. O uso em uma jornada tem configuração própria. Um tour sem exibição autônoma pode ser preparado para uma etapa de jornada; confira **Como este tour pode ser usado**.
+
+Um tour exclusivo de jornada não exige o destino de execução independente. Nesse caso, confira o sistema e os elementos dos passos que serão usados nas etapas da jornada.
+
+Não ative apresentação automática apenas para tornar um tour utilizável em uma jornada. Primeiro defina a forma de uso desejada.
+
+## Gravar ou completar um fluxo no sistema
+
+1. No editor do tour, confira **Nome do Tour** e **Sistema** na seção **Geral**.
+2. No topo, clique em **Gravar fluxo**, para um tour novo, ou **Editar fluxo**, para um já cadastrado. A área de gravação abre na mesma tela.
+3. Preencha **URL inicial** com a página preparada para esse sistema.
+4. Clique em **Iniciar gravação no sistema** ou **Editar fluxo no sistema**, conforme o caso.
+5. Aguarde a nova aba e a barra **Gravando Tour**. No tour existente, os passos atuais também são levados ao gravador, se estiverem dentro do limite indicado pela tela.
+6. Faça a sequência de cliques e preenchimentos que deseja ensinar. Use **Pausar** para deixar de capturar por um momento e **Continuar** para voltar. Use **Desfazer último passo** se capturar algo por engano.
+7. Ao terminar, clique em **Finalizar** na barra ou **Finalizar e revisar** no painel lateral. Isso abre **Revisar passos**; ainda não gera o arquivo final.
+
+**Gravar é diferente de visualizar uma prévia:** na gravação, você está interagindo com a aplicação e seus próprios cliques podem realizar ações normais nela. Prepare o exemplo com sua equipe antes de começar. A gravação não é contabilizada pelo UserPulse como uso real do tour.
+
+Outra entrada disponível, conforme seu acesso, é **Dashboard → Gravar fluxo**. Na tela de gravação, preencha **Título do Tour**, **Sistema** e **URL inicial** e clique em **Iniciar gravação**. A captura e a revisão na aba aberta seguem os mesmos passos acima.
+
+## Retomar e respeitar a validade da gravação
+
+O link de abertura vale por **10 minutos**; o painel mostra até que horário ele é válido. Depois de abrir o gravador, a sessão de captura vale por **2 horas**, com aviso **5 minutos antes** do término. Retomar não reinicia esse prazo.
+
+Se a página recarregar durante a gravação, o UserPulse tenta retomar na mesma aba, com a mesma pessoa, sistema e site, enquanto a sessão estiver válida. Aguarde a barra voltar antes de continuar. Se aparecer **“Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.”**, recarregue para uma nova tentativa.
+
+Se o prazo terminar e houver passos capturados, a captura para e aparece a opção de copiar ou baixar o JSON. Faça isso **na própria aba, antes de recarregar, fechar ou sair**. Depois de sair, não conte com a recuperação desses passos. Se a autorização for recusada, volte ao painel para iniciar uma nova gravação.
+
+## Revisar, gerar o JSON e salvar no painel
+
+JSON é o formato do arquivo que leva os passos de volta ao painel. Você pode usar os botões para copiar e colar, sem editar o arquivo manualmente.
+
+1. Em **Revisar passos**, confira títulos, descrições, ordem e forma de avanço. Ajuste ou remova os passos que não devem fazer parte do tour.
+2. Se quiser voltar à captura, clique em **Fechar**. A barra retorna; se estiver pausada, use **Continuar**. Isso não é o mesmo que **Cancelar**, que pede confirmação para descartar a gravação.
+3. Quando estiver pronto, clique em **Gerar JSON**. Essa ação encerra a captura e apresenta o resultado; **não salva o tour no painel**.
+4. Use **Copiar JSON** ou, na edição, **Copiar JSON para atualizar Tour existente**. Você também pode usar **Baixar JSON** para guardar o arquivo.
+5. Volte à aba do editor. Na área **Colar passos gravados**, use **Colar da área de transferência** ou cole manualmente no campo. Clique em **Substituir passos** e confira a lista que apareceu no formulário.
+6. Use **Revisar e criar → Criar tour**, para um tour novo, ou **Revisar e salvar → Confirmar salvamento**, para o existente. Aguarde a confirmação de salvamento.
+
+Em um tour existente, **Atualizar Tour existente** é outra ação disponível após colar o JSON: ela salva após a confirmação, sem exigir a etapa separada de Substituir passos. Leia o aviso antes de confirmar.
+
+Se começou pela tela de gravação do Dashboard, volte a **Tours Guiados → Importar JSON**, quando disponível para seu acesso, e siga o formulário de importação. Para atualizar um tour que já existe, prefira voltar ao editor daquele tour em vez de criar outro.
+
+## Testar os passos sem salvar nem realizar ações
+
+1. No editor, abra **Gravar fluxo** ou **Editar fluxo** para mostrar a área com **URL inicial** e **Colar passos gravados**.
+2. Confira o sistema ativo, o endereço e o JSON colado no campo.
+3. Clique em **Testar estes passos**. Aguarde a autorização e a nova aba.
+4. Leia as orientações do tour e use **Próximo** para simular o avanço. O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.
+
+**Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.** Quando um passo depende de interação, o aviso orienta a simular o avanço pelo botão. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.
+
+A abertura é válida por **10 minutos**, com horário informado no painel. Se recarregar a página, a prévia não é retomada: volte ao painel e abra um novo teste. Se a aba mostrar uma tela de login em vez da prévia, entre na aplicação e depois gere outra abertura pelo painel.
+
+## Se a gravação ou o teste não abrir
+
+| Mensagem ou situação | O que fazer em seguida |
+|---|---|
+| “Selecione um sistema ativo…” | Confira o Sistema do tour; peça à administração para cadastrar ou reativar o sistema correto. |
+| “A URL não pertence aos endereços cadastrados…” | Corrija a URL inicial ou peça a conferência da URL base e dos domínios. Abra novamente pelo painel. |
+| “O navegador bloqueou a nova aba…” | Permita pop-ups para o UserPulse e clique novamente na ação de abertura. |
+| “Sua sessão terminou” ou falta de permissão | Entre novamente no painel; se continuar bloqueado, peça à administração que confira seu acesso e a disponibilidade do recurso. |
+| Link antigo, prévia não autorizada ou expirada | Volte ao painel e abra um novo teste ou gravador. Não reutilize o link anterior. |
+| Aviso de que a página não informou o sistema necessário | Peça ao responsável técnico para conferir a integração da página com o sistema escolhido; depois abra novamente pelo painel. |
+| Fluxo grande demais | Divida em tours menores ou encurte os textos. Se a tela oferecer gravador vazio, copie os passos atuais antes e use essa opção apenas se quiser começar outra captura sem eles. |
+| Nenhum passo capturado | Faça ao menos uma interação que deva fazer parte do fluxo antes de finalizar. |
+
+## Manter o tour atualizado
+
+Se a tela mudar, revise os elementos destacados e a sequência. Um tour pode deixar de encontrar o alvo quando um botão é removido, renomeado ou passa a aparecer em outro momento.
+
+Antes de alterar ou excluir um tour usado em jornadas, leia os avisos de dependência e combine a mudança com quem mantém essas jornadas. Importação e exclusão definitiva têm permissões mais restritas que edição comum.
+
+Se surgir aviso de edição por outra pessoa, copie o que precisar e compare com a versão atual antes de descartar e recarregar. Veja [Jornadas](jornadas.md) e [Dúvidas frequentes](troubleshooting-faq.md).

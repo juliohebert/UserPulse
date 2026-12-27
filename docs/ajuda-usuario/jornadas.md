@@ -1,0 +1,96 @@
+# Organizar jornadas e acompanhar o progresso
+
+**Categoria:** Tours e jornadas  
+**Para quem:** pessoas que gerenciam Jornadas ou acompanham seus resultados.  
+**Versão:** 1.2 · 27/12/2026
+
+Uma jornada reúne atividades em pacotes. Cada etapa pode abrir um tour, uma campanha ou um link. Ela ajuda a orientar uma sequência de aprendizado e acompanhar o progresso de pessoas identificadas.
+
+## Criar uma jornada
+
+1. Abra **Jornadas** e clique em **Nova Jornada**.
+2. Preencha **Título** e **Descrição**.
+3. Escolha **Sistema**. Para uma jornada de um produto específico, selecione esse sistema; **Todos os sistemas** tem alcance mais amplo.
+4. Mantenha a jornada inativa enquanto prepara o conteúdo.
+5. Clique em **Adicionar pacote** e preencha **Título do pacote** e **Descrição**.
+6. Em **Adicionar etapa rápida**, escolha o tipo de atividade.
+7. Preencha **Título da etapa** e selecione o **Tour guiado**, a **Campanha** ou a **URL**, conforme o tipo. Para links, use endereço HTTPS válido.
+8. Confira quais pacotes e etapas ficam ativos e quais são obrigatórios.
+9. Revise **Permitir refazer etapas**, **Liberar pacotes fora de ordem** e **Público e segmentação**.
+10. Com a jornada inativa, use **Salvar como rascunho**. Confira a sequência pelo teste descrito abaixo. Para disponibilizá-la depois da revisão, edite, confira a opção **Jornada ativa** e salve as alterações.
+
+Em uma jornada vinculada a um sistema, tours e campanhas das etapas precisam ser desse mesmo sistema. Confira também se os conteúdos referenciados estão prontos para uso.
+
+## Exemplo fictício
+
+**Jornada:** Primeiros relatórios no Portal Horizonte.  
+**Pacote:** Conheça os relatórios.
+
+1. Tour para localizar os filtros.
+2. Campanha explicando como interpretar o resultado.
+3. Link para um guia de consulta já disponível em HTTPS.
+
+O link da etapa é diferente de um artigo da aba Documentações. Consultar Documentações e Novidades não altera o progresso da jornada.
+
+## Testar na aplicação antes de disponibilizar
+
+Para abrir o teste, você precisa estar conectado ao painel, com permissão para **Visualizar Jornadas** e acesso disponível à conta. Se estiver usando uma senha temporária, troque-a antes. Criar ou alterar a jornada continua exigindo permissão para gerenciar o módulo.
+
+1. Salve a jornada e as alterações feitas no editor. O teste usa **a última versão salva**, não o que ainda estiver sendo digitado.
+2. No editor, na área **Prévia no produto**, clique em **Testar na aplicação**. Você também encontra essa ação no ícone de olho da lista de **Jornadas**.
+3. Na janela **Testar na aplicação**, confira **Sistema**. Se a jornada pertence a um sistema específico, ele já vem escolhido e não pode ser trocado nessa janela. Se ela vale para **Todos os sistemas**, escolha onde quer testar.
+4. Preencha **URL da aplicação** com o endereço completo da página de início. Quando há URL base cadastrada para o sistema escolhido, ela pode vir preenchida; confira se é a página desejada.
+5. O sistema precisa estar cadastrado e ativo. O site da página deve corresponder à **URL base** ou aos **Domínios** desse sistema e, se a jornada tiver uma restrição de domínio, também respeitá-la.
+6. Confira com o responsável pela integração se essa página tem o widget associado à mesma conta e ao sistema escolhido. Se ela exigir login, entre na aplicação antes de abrir o teste.
+7. Clique em **Abrir teste** e aguarde **Autorizando…**. O painel autoriza a abertura e mostra o horário de validade; o teste aparece em uma nova aba.
+8. Na aba aberta, percorra os pacotes e etapas disponíveis e confira os textos e a sequência.
+
+Escolher um sistema para testar uma jornada global não altera o cadastro da jornada. No teste, etapas que pertencem a outros sistemas ficam indisponíveis. Para conferi-las, volte ao painel e abra outro teste com o sistema correspondente.
+
+## O que a prévia faz e o que não faz
+
+O teste é uma simulação. **Ele não realiza ações na aplicação nem contabiliza eventos, respostas ou conclusões nos resultados reais da jornada.**
+
+- Ao abrir uma etapa de tour, use os controles da prévia para simular o avanço. Eles não acionam os botões da aplicação nem enviam formulários.
+- Ao escolher uma etapa de link, a prévia avisa **“Prévia: o link não é aberto.”**; ela não abre a página de destino.
+- O progresso mostrado no teste é apenas da simulação; não é o progresso real de uma pessoa.
+
+A autorização de abertura vale por **10 minutos**. Cada clique em **Abrir teste** gera uma nova autorização. Não reutilize endereços antigos. Se recarregar a página da prévia, ela não retoma: volte ao painel e abra outro teste. Se a aplicação redirecionar para login, entre nela e depois volte ao painel para uma nova abertura.
+
+Para criar ou ajustar o tour de uma etapa, use o editor de **Tours Guiados**. A gravação, a retomada e a revisão antes de **Gerar JSON** estão em [Criar e manter tours guiados](tours.md). Testar uma jornada não grava um fluxo nem salva mudanças nos tours.
+
+## Se o teste não abrir
+
+| Mensagem ou situação | O que fazer em seguida |
+|---|---|
+| “Salve a Jornada como rascunho…” ou aviso de alterações não salvas | Salve a jornada; depois clique novamente em Testar na aplicação. |
+| “Escolha o sistema onde o teste será aberto” | Na janela de teste da jornada global, selecione um sistema ativo. |
+| Sistema inativo ou indisponível | Peça à administração para conferir ou reativar o sistema vinculado. Não escolha outro sistema para contornar o vínculo. |
+| URL fora dos endereços do sistema ou dos domínios da jornada | Corrija o endereço ou peça a conferência do cadastro e das restrições de domínio. |
+| Nova aba bloqueada | Permita pop-ups para o UserPulse e clique novamente em Abrir teste. |
+| Sessão encerrada ou falta de permissão | Entre novamente no painel; se o aviso continuar, peça à administração que confira seu acesso e a situação da conta. |
+| Prévia antiga, expirada ou encerrada pelo recarregamento | Volte ao painel e abra outro teste. |
+| Falha ao carregar os sistemas | Feche a janela e use Testar na aplicação novamente. Se persistir, procure a administração. |
+
+## Pedir uma avaliação ao final
+
+A opção **Pedir avaliação ao concluir** oferece três respostas: não ajudou, ajudou e muito útil. A participação é opcional, sem texto livre, com uma resposta por pessoa nessa jornada. Essa avaliação não é o NPS de uma campanha.
+
+## Acompanhar resultados
+
+Na lista de **Jornadas**, abra **Resultados** da jornada desejada.
+
+- **Abriram:** pessoas identificadas que abriram a jornada.
+- **Iniciaram:** pessoas identificadas que iniciaram.
+- **Concluíram:** pessoas identificadas com conclusão registrada.
+- **Taxa de conclusão:** entre quem iniciou, a proporção que também concluiu.
+
+Os resultados são acumulados desde o início, por pessoas distintas identificadas. “Ainda não concluíram” não significa abandono. Uma conclusão histórica sem início registrado pode aparecer em Concluíram sem entrar na taxa; leia a observação exibida pela tela.
+
+## Cuidados ao mudar uma jornada
+
+Trocar o sistema só é permitido com a jornada inativa e sem eventos registrados. Se o sistema vinculado ficar inativo, a jornada não passa automaticamente a valer para todos os outros sistemas.
+
+Se houver conflito de edição, preserve suas anotações e compare com a versão atual antes de recarregar.
+
+Veja também [Tours guiados](tours.md).

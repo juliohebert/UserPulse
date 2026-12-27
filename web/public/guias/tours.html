@@ -1,0 +1,141 @@
+<!doctype html>
+<!-- Gerado por docs/ajuda-usuario/gerar_guias.py; edite a fonte. -->
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Organize passos de orientação na tela, confira a forma de distribuição e saiba quando pedir apoio técnico para os alvos.">
+  <title>Criar e manter tours guiados · UserPulse</title>
+  <link rel="stylesheet" href="guias.css">
+</head>
+<body id="topo">
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="index.html" aria-label="UserPulse — índice dos guias">User<span>Pulse</span></a>
+      <span class="header-label">Guia de uso</span>
+      <span class="edition">Versão 1.2</span>
+    </div>
+  </header>
+  <div class="page-shell">
+    <nav class="breadcrumbs" aria-label="Caminho de navegação"><ol><li><a href="index.html">Guias de uso</a></li><li><a href="index.html#categoria-tours-e-jornadas">Tours e jornadas</a></li><li aria-current="page">Criar e manter tours guiados</li></ol></nav>
+    <main id="conteudo" tabindex="-1">
+      <article aria-labelledby="titulo-artigo">
+        <header class="article-header">
+          <p class="eyebrow">Tours e jornadas</p>
+          <h1 id="titulo-artigo">Criar e manter tours guiados</h1>
+          <p class="lead">Organize passos de orientação na tela, confira a forma de distribuição e saiba quando pedir apoio técnico para os alvos.</p>
+          <p class="audience"><strong>Para quem:</strong> pessoas com permissão para gerenciar Tours, com apoio técnico para identificar elementos da tela.</p>
+        </header>
+        <details class="toc" open>
+          <summary>Neste artigo</summary>
+          <nav aria-label="Seções deste artigo"><ul><li><a href="#planejar-antes-de-cadastrar">Planejar antes de cadastrar</a></li>
+<li><a href="#preparar-o-sistema-para-gravar-ou-testar">Preparar o sistema para gravar ou testar</a></li>
+<li><a href="#criar-o-tour">Criar o tour</a></li>
+<li><a href="#uso-autonomo-e-uso-em-jornada">Uso autônomo e uso em jornada</a></li>
+<li><a href="#gravar-ou-completar-um-fluxo-no-sistema">Gravar ou completar um fluxo no sistema</a></li>
+<li><a href="#retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</a></li>
+<li><a href="#revisar-gerar-o-json-e-salvar-no-painel">Revisar, gerar o JSON e salvar no painel</a></li>
+<li><a href="#testar-os-passos-sem-salvar-nem-realizar-acoes">Testar os passos sem salvar nem realizar ações</a></li>
+<li><a href="#se-a-gravacao-ou-o-teste-nao-abrir">Se a gravação ou o teste não abrir</a></li>
+<li><a href="#manter-o-tour-atualizado">Manter o tour atualizado</a></li></ul></nav>
+        </details>
+        <div class="prose"><p>Um tour apresenta orientações em sequência, destacando partes da tela. Use-o para ensinar uma tarefa curta, com começo e fim claros.</p>
+<h2 id="planejar-antes-de-cadastrar">Planejar antes de cadastrar</h2>
+<p>Defina o sistema, a tela inicial e o objetivo. Escolha os elementos que serão destacados e peça ao responsável técnico sua identificação correta. Não adivinhe o conteúdo dos campos de identificação.</p>
+<p><strong>Exemplo fictício:</strong> ensinar a consultar relatórios em três passos: escolher o período, aplicar o filtro e ler o resultado.</p>
+<h2 id="preparar-o-sistema-para-gravar-ou-testar">Preparar o sistema para gravar ou testar</h2>
+<ol>
+<li>Entre no painel com seu acesso. Gravar e testar passos de Tour exigem permissão para <strong>Gerenciar Tours</strong>, além da disponibilidade do recurso para sua conta. Se estiver usando uma senha temporária, troque-a antes.</li>
+<li>Confira se o sistema está cadastrado e ativo em <strong>Configurações → Sistemas</strong>. Se você não acessa essa área, peça a conferência à administração.</li>
+<li>Separe o endereço completo da página onde o fluxo começa. O site precisa corresponder à <strong>URL base</strong> ou aos <strong>Domínios</strong> cadastrados naquele sistema. Não basta o nome do produto ser parecido.</li>
+<li>Confira com o responsável pela integração se essa página já tem o widget ligado à mesma conta e ao mesmo sistema.</li>
+<li>Se a aplicação exigir login, entre nela antes de abrir o teste ou gravador pelo painel.</li>
+</ol>
+<p>O painel pede uma autorização ao abrir cada nova aba. Aguarde <strong>Autorizando…</strong> e o aviso de abertura. Essa autorização não salva nem publica o tour. Sempre abra pelo painel; não reutilize links antigos nem tente montar o endereço do teste manualmente.</p>
+<h2 id="criar-o-tour">Criar o tour</h2>
+<ol>
+<li>Abra <strong>Tours Guiados</strong> e clique em <strong>Novo Tour Guiado</strong>.</li>
+<li>Na seção <strong>Geral</strong>, preencha <strong>Nome do Tour</strong> e <strong>Descrição</strong>.</li>
+<li>Em <strong>Destino do tour</strong>, selecione <strong>Sistema</strong>. Para uso independente de uma jornada, configure também como identificar a tela inicial: <strong>Tela informada pelo sistema</strong>, <strong>Elemento da tela</strong> ou <strong>Caminho da URL</strong>.</li>
+<li>Na área <strong>Passos</strong>, selecione um passo ou use <strong>Adicionar passo</strong>.</li>
+<li>Preencha <strong>Título do passo</strong>, <strong>Descrição</strong>, <strong>Tipo de seletor</strong> e <strong>Seletor</strong>. O seletor é a identificação do ponto da tela que será destacado; confirme esse valor com a equipe técnica.</li>
+<li>Confira <strong>Posição do tooltip</strong> — a posição da caixa de orientação — e <strong>Como avançar este passo?</strong>. A opção <strong>Avançar pelo botão Próximo</strong> permite uma sequência conduzida pela pessoa.</li>
+<li>Organize a ordem dos passos.</li>
+<li>Em <strong>Exibição e distribuição</strong>, confira se o tour será usado sozinho, dentro de uma jornada ou das duas formas. Revise frequência e gatilhos quando houver uso autônomo.</li>
+<li>Revise <strong>Segmentação</strong>, se precisar limitar o público.</li>
+<li>Clique em <strong>Revisar e criar</strong>, confira o resumo e conclua em <strong>Criar tour</strong>.</li>
+</ol>
+<p>Ao editar, as ações correspondentes são <strong>Revisar e salvar</strong> e <strong>Confirmar salvamento</strong>.</p>
+<h2 id="uso-autonomo-e-uso-em-jornada">Uso autônomo e uso em jornada</h2>
+<p><strong>Exibição autônoma</strong> controla a apresentação do tour por conta própria. O uso em uma jornada tem configuração própria. Um tour sem exibição autônoma pode ser preparado para uma etapa de jornada; confira <strong>Como este tour pode ser usado</strong>.</p>
+<p>Um tour exclusivo de jornada não exige o destino de execução independente. Nesse caso, confira o sistema e os elementos dos passos que serão usados nas etapas da jornada.</p>
+<p>Não ative apresentação automática apenas para tornar um tour utilizável em uma jornada. Primeiro defina a forma de uso desejada.</p>
+<h2 id="gravar-ou-completar-um-fluxo-no-sistema">Gravar ou completar um fluxo no sistema</h2>
+<ol>
+<li>No editor do tour, confira <strong>Nome do Tour</strong> e <strong>Sistema</strong> na seção <strong>Geral</strong>.</li>
+<li>No topo, clique em <strong>Gravar fluxo</strong>, para um tour novo, ou <strong>Editar fluxo</strong>, para um já cadastrado. A área de gravação abre na mesma tela.</li>
+<li>Preencha <strong>URL inicial</strong> com a página preparada para esse sistema.</li>
+<li>Clique em <strong>Iniciar gravação no sistema</strong> ou <strong>Editar fluxo no sistema</strong>, conforme o caso.</li>
+<li>Aguarde a nova aba e a barra <strong>Gravando Tour</strong>. No tour existente, os passos atuais também são levados ao gravador, se estiverem dentro do limite indicado pela tela.</li>
+<li>Faça a sequência de cliques e preenchimentos que deseja ensinar. Use <strong>Pausar</strong> para deixar de capturar por um momento e <strong>Continuar</strong> para voltar. Use <strong>Desfazer último passo</strong> se capturar algo por engano.</li>
+<li>Ao terminar, clique em <strong>Finalizar</strong> na barra ou <strong>Finalizar e revisar</strong> no painel lateral. Isso abre <strong>Revisar passos</strong>; ainda não gera o arquivo final.</li>
+</ol>
+<p><strong>Gravar é diferente de visualizar uma prévia:</strong> na gravação, você está interagindo com a aplicação e seus próprios cliques podem realizar ações normais nela. Prepare o exemplo com sua equipe antes de começar. A gravação não é contabilizada pelo UserPulse como uso real do tour.</p>
+<p>Outra entrada disponível, conforme seu acesso, é <strong>Dashboard → Gravar fluxo</strong>. Na tela de gravação, preencha <strong>Título do Tour</strong>, <strong>Sistema</strong> e <strong>URL inicial</strong> e clique em <strong>Iniciar gravação</strong>. A captura e a revisão na aba aberta seguem os mesmos passos acima.</p>
+<h2 id="retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</h2>
+<p>O link de abertura vale por <strong>10 minutos</strong>; o painel mostra até que horário ele é válido. Depois de abrir o gravador, a sessão de captura vale por <strong>2 horas</strong>, com aviso <strong>5 minutos antes</strong> do término. Retomar não reinicia esse prazo.</p>
+<p>Se a página recarregar durante a gravação, o UserPulse tenta retomar na mesma aba, com a mesma pessoa, sistema e site, enquanto a sessão estiver válida. Aguarde a barra voltar antes de continuar. Se aparecer <strong>“Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.”</strong>, recarregue para uma nova tentativa.</p>
+<p>Se o prazo terminar e houver passos capturados, a captura para e aparece a opção de copiar ou baixar o JSON. Faça isso <strong>na própria aba, antes de recarregar, fechar ou sair</strong>. Depois de sair, não conte com a recuperação desses passos. Se a autorização for recusada, volte ao painel para iniciar uma nova gravação.</p>
+<h2 id="revisar-gerar-o-json-e-salvar-no-painel">Revisar, gerar o JSON e salvar no painel</h2>
+<p>JSON é o formato do arquivo que leva os passos de volta ao painel. Você pode usar os botões para copiar e colar, sem editar o arquivo manualmente.</p>
+<ol>
+<li>Em <strong>Revisar passos</strong>, confira títulos, descrições, ordem e forma de avanço. Ajuste ou remova os passos que não devem fazer parte do tour.</li>
+<li>Se quiser voltar à captura, clique em <strong>Fechar</strong>. A barra retorna; se estiver pausada, use <strong>Continuar</strong>. Isso não é o mesmo que <strong>Cancelar</strong>, que pede confirmação para descartar a gravação.</li>
+<li>Quando estiver pronto, clique em <strong>Gerar JSON</strong>. Essa ação encerra a captura e apresenta o resultado; <strong>não salva o tour no painel</strong>.</li>
+<li>Use <strong>Copiar JSON</strong> ou, na edição, <strong>Copiar JSON para atualizar Tour existente</strong>. Você também pode usar <strong>Baixar JSON</strong> para guardar o arquivo.</li>
+<li>Volte à aba do editor. Na área <strong>Colar passos gravados</strong>, use <strong>Colar da área de transferência</strong> ou cole manualmente no campo. Clique em <strong>Substituir passos</strong> e confira a lista que apareceu no formulário.</li>
+<li>Use <strong>Revisar e criar → Criar tour</strong>, para um tour novo, ou <strong>Revisar e salvar → Confirmar salvamento</strong>, para o existente. Aguarde a confirmação de salvamento.</li>
+</ol>
+<p>Em um tour existente, <strong>Atualizar Tour existente</strong> é outra ação disponível após colar o JSON: ela salva após a confirmação, sem exigir a etapa separada de Substituir passos. Leia o aviso antes de confirmar.</p>
+<p>Se começou pela tela de gravação do Dashboard, volte a <strong>Tours Guiados → Importar JSON</strong>, quando disponível para seu acesso, e siga o formulário de importação. Para atualizar um tour que já existe, prefira voltar ao editor daquele tour em vez de criar outro.</p>
+<h2 id="testar-os-passos-sem-salvar-nem-realizar-acoes">Testar os passos sem salvar nem realizar ações</h2>
+<ol>
+<li>No editor, abra <strong>Gravar fluxo</strong> ou <strong>Editar fluxo</strong> para mostrar a área com <strong>URL inicial</strong> e <strong>Colar passos gravados</strong>.</li>
+<li>Confira o sistema ativo, o endereço e o JSON colado no campo.</li>
+<li>Clique em <strong>Testar estes passos</strong>. Aguarde a autorização e a nova aba.</li>
+<li>Leia as orientações do tour e use <strong>Próximo</strong> para simular o avanço. O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.</li>
+</ol>
+<p><strong>Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.</strong> Quando um passo depende de interação, o aviso orienta a simular o avanço pelo botão. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.</p>
+<p>A abertura é válida por <strong>10 minutos</strong>, com horário informado no painel. Se recarregar a página, a prévia não é retomada: volte ao painel e abra um novo teste. Se a aba mostrar uma tela de login em vez da prévia, entre na aplicação e depois gere outra abertura pelo painel.</p>
+<h2 id="se-a-gravacao-ou-o-teste-nao-abrir">Se a gravação ou o teste não abrir</h2>
+<table>
+<caption class="sr-only">Se a gravação ou o teste não abrir</caption>
+<thead><tr><th scope="col">Mensagem ou situação</th><th scope="col">O que fazer em seguida</th></tr></thead>
+<tbody>
+<tr><td>“Selecione um sistema ativo…”</td><td>Confira o Sistema do tour; peça à administração para cadastrar ou reativar o sistema correto.</td></tr>
+<tr><td>“A URL não pertence aos endereços cadastrados…”</td><td>Corrija a URL inicial ou peça a conferência da URL base e dos domínios. Abra novamente pelo painel.</td></tr>
+<tr><td>“O navegador bloqueou a nova aba…”</td><td>Permita pop-ups para o UserPulse e clique novamente na ação de abertura.</td></tr>
+<tr><td>“Sua sessão terminou” ou falta de permissão</td><td>Entre novamente no painel; se continuar bloqueado, peça à administração que confira seu acesso e a disponibilidade do recurso.</td></tr>
+<tr><td>Link antigo, prévia não autorizada ou expirada</td><td>Volte ao painel e abra um novo teste ou gravador. Não reutilize o link anterior.</td></tr>
+<tr><td>Aviso de que a página não informou o sistema necessário</td><td>Peça ao responsável técnico para conferir a integração da página com o sistema escolhido; depois abra novamente pelo painel.</td></tr>
+<tr><td>Fluxo grande demais</td><td>Divida em tours menores ou encurte os textos. Se a tela oferecer gravador vazio, copie os passos atuais antes e use essa opção apenas se quiser começar outra captura sem eles.</td></tr>
+<tr><td>Nenhum passo capturado</td><td>Faça ao menos uma interação que deva fazer parte do fluxo antes de finalizar.</td></tr>
+</tbody>
+</table>
+<h2 id="manter-o-tour-atualizado">Manter o tour atualizado</h2>
+<p>Se a tela mudar, revise os elementos destacados e a sequência. Um tour pode deixar de encontrar o alvo quando um botão é removido, renomeado ou passa a aparecer em outro momento.</p>
+<p>Antes de alterar ou excluir um tour usado em jornadas, leia os avisos de dependência e combine a mudança com quem mantém essas jornadas. Importação e exclusão definitiva têm permissões mais restritas que edição comum.</p>
+<p>Se surgir aviso de edição por outra pessoa, copie o que precisar e compare com a versão atual antes de descartar e recarregar. Veja <a href="jornadas.html">Jornadas</a> e <a href="troubleshooting-faq.html">Dúvidas frequentes</a>.</p></div>
+      </article>
+      <nav class="article-navigation" aria-label="Navegação entre artigos"><a class="neighbour" href="indicadores.html"><span>Anterior</span><strong>Entender os indicadores de campanhas</strong></a><a class="neighbour" href="jornadas.html"><span>Próximo</span><strong>Organizar jornadas e acompanhar o progresso</strong></a></nav>
+      <p class="back-index"><a href="index.html">Ver todos os guias</a></p>
+    </main>
+    <footer class="site-footer">
+      <p>UserPulse · Guia de uso · Versão 1.2 · 27/12/2026</p>
+      <p>Para imprimir, use a opção de impressão do navegador.</p>
+      <a href="#topo">Voltar ao topo</a>
+    </footer>
+  </div>
+</body>
+</html>
