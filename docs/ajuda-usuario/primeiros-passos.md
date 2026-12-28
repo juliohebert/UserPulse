@@ -24,6 +24,7 @@ As opções disponíveis dependem das suas permissões e dos recursos liberados 
 | Jornadas | Reunir atividades em pacotes e acompanhar o progresso. |
 | Régua pós-feedback | Configurar pedidos de comentário complementar, quando disponíveis. |
 | Configurações | Organizar sistemas, catálogo de telas, aparência e integração. |
+| Suporte | Abrir e acompanhar seus chamados com a equipe UserPulse. |
 
 Se um item não aparecer, consulte [Usuários e permissões](permissoes.md). Ter acesso de consulta não significa poder editar.
 
@@ -33,7 +34,23 @@ Quando a ajuda estiver disponível no painel, abra **Ajuda** e escolha a aba **D
 
 Quem administra esses conteúdos encontra a gestão em **Jornadas → Central de Ajuda**. Para consultar orientações, não é necessário criar uma nova Central.
 
-## 4. Escolha seu primeiro objetivo
+## 4. Fale com o suporte
+
+**Suporte** e **Ajuda** são coisas diferentes. Em **Ajuda** você consulta guias, jornadas e novidades. Em **Suporte**, no menu lateral, você conversa com a equipe UserPulse sobre um erro, uma dúvida ou uma sugestão.
+
+Cada pessoa vê somente os próprios chamados.
+
+1. **Abrir:** escolha **Suporte → Novo chamado**, preencha assunto, categoria e descrição e selecione **Abrir chamado**.
+2. **Acompanhar e responder:** abra o chamado na lista, escreva em **Sua resposta** e selecione **Enviar resposta**. Use **Atualizar** para ver novas mensagens.
+3. **Reabrir:** responda a um chamado **Resolvido**. Ele volta para **Em atendimento**.
+
+Não inclua senhas, chaves de acesso, documentos pessoais ou outros dados sensíveis.
+
+Não há aviso por e-mail: volte ao chamado para conferir a resposta. O Suporte continua disponível quando o teste grátis termina ou a conta está bloqueada.
+
+**Se o envio falhar:** o texto permanece na tela. Quando a mensagem disser que não foi possível confirmar o envio, tente novamente na mesma tela; isso não duplica o registro. O rascunho não é salvo: recarregar a página, voltar pelo navegador ou sair da conta apaga o que foi digitado.
+
+## 5. Escolha seu primeiro objetivo
 
 - **Quero avisar sobre uma mudança:** siga [Criar uma campanha de aviso](campanha-aviso.md).
 - **Preciso registrar uma confirmação:** veja [Pedir confirmação de leitura](confirmacao-leitura.md).

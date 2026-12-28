@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { useEffect, useState, type MouseEvent } from 'react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
+import { useSaidaProtegida } from '../../hooks/useProtecaoSaida'
 import { Tooltip } from '../ui/Tooltip'
 import { podeEscreverConfiguracao, podeVisualizarModulo } from '../../utils/permissions'
+import { decidirCliqueLink, rotaComRascunho } from '../../utils/suporte'
 
 type LinkItem = { icon: string; label: string; to: string }
 type ActionItem = { icon: string; label: string; action: 'configuracoes' }
@@ -141,6 +143,8 @@ function RailAction({ item, active, onClick }: { item: ActionItem; active: boole
 export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = false, onCloseMobile }: Props) {
   const { user, logout } = useAuth()
   const location = useLocation()
+  const navigate = useNavigate()
+  const pedirSaida = useSaidaProtegida()
   // Sem VISUALIZAR em CONFIGURACOES, /configuracoes/integracao/mcp não abre o submenu das demais configurações.
   const rotaConfiguracoes = podeVisualizarModulo(user, 'CONFIGURACOES')
     && (location.pathname === '/configuracoes' || location.pathname.startsWith('/configuracoes/'))
@@ -166,6 +170,25 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
 
   function navegarMobile() {
     onCloseMobile?.()
+  }
+
+  // Nas telas de suporte, os links do menu passam pela proteção de rascunho. Só preventDefault: o NavLink deixa de
+  // navegar e os efeitos locais do clique (fechar menu/submenu) continuam.
+  function protegerSaida(e: MouseEvent<HTMLElement>) {
+    if (!rotaComRascunho(location.pathname)) return
+    const link = (e.target as Element).closest('a[href]')
+    if (!link) return
+    const decisao = decidirCliqueLink({
+      botao: e.button,
+      modificado: e.metaKey || e.ctrlKey || e.shiftKey || e.altKey,
+      prevenido: e.defaultPrevented,
+      alvo: link.getAttribute('target') ?? '',
+      download: link.hasAttribute('download'),
+      destino: link.getAttribute('href')!,
+    }, window.location.href)
+    if (decisao === 'navegador') return
+    e.preventDefault()
+    if (decisao !== 'ficar') pedirSaida(() => navigate(decisao.caminho))
   }
 
   function abrirSubmoduloConfiguracoes() {
@@ -195,12 +218,14 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
     // personalizável.
     ...(podeEscreverConfiguracao(user?.role) && !user?.tenant.onboarding_interno ? [ITEM_MINHA_ASSINATURA] : []),
     ...(user?.role === 'ADMIN' ? [ITEM_USUARIOS] : []),
+    // Suporte: todo usuário autenticado, inclusive com trial vencido ou bloqueio comercial.
+    { icon: 'support_agent', label: 'Suporte', to: '/suporte' },
     ...(user?.role === 'SUPER_ADMIN' ? [{ icon: 'admin_panel_settings', label: 'Gestão SaaS', to: '/admin/tenants' }] : []),
   ]
 
   if (emConfiguracoes) {
     return (
-      <aside className={`fixed left-4 top-3 bottom-3 z-50 flex overflow-hidden rounded-3xl border border-outline-variant bg-white shadow-panel transition-[transform,width] duration-200 ${collapsed ? 'lg:w-16' : 'lg:w-[264px]'} ${mobileOpen ? 'translate-x-0' : '-translate-x-[calc(100%+2rem)] lg:translate-x-0'}`}>
+      <aside onClickCapture={protegerSaida} className={`fixed left-4 top-3 bottom-3 z-50 flex overflow-hidden rounded-3xl border border-outline-variant bg-white shadow-panel transition-[transform,width] duration-200 ${collapsed ? 'lg:w-16' : 'lg:w-[264px]'} ${mobileOpen ? 'translate-x-0' : '-translate-x-[calc(100%+2rem)] lg:translate-x-0'}`}>
         <div className="flex w-16 flex-col items-center px-2.5 py-4">
           <div className="mb-7 flex h-10 items-center justify-center">
             {collapsed ? (
@@ -300,6 +325,7 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
 
   return (
     <aside
+      onClickCapture={protegerSaida}
       className={`fixed left-4 top-3 bottom-3 w-[264px] ${collapsed ? 'lg:w-16' : 'lg:w-[264px]'} bg-white border border-outline-variant flex flex-col px-2.5 py-4 z-50 shadow-panel overflow-hidden rounded-3xl transition-transform duration-200 ${mobileOpen ? 'translate-x-0' : '-translate-x-[calc(100%+2rem)] lg:translate-x-0'}`}
     >
       <div className={`mb-7 flex h-10 items-center ${collapsed ? 'justify-center' : 'justify-center lg:justify-between lg:px-1'}`}>

@@ -5,6 +5,7 @@ import { NavLink } from 'react-router-dom'
 const TABS = [
   { to: '/admin/tenants', label: 'Clientes' },
   { to: '/admin/planos', label: 'Planos' },
+  { to: '/admin/chamados', label: 'Chamados' },
 ]
 
 // Navegação entre as duas telas do painel Super Admin — cobre o pedido de

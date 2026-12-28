@@ -197,6 +197,19 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - `TelaCatalogoModal` é compartilhado com a criação rápida em Campanhas e Tours. Os controles de recuperação são props opcionais; Escape, contenção e retorno de foco são só da página do catálogo.
 - Limitações: criação sem idempotência nem unicidade pode duplicar (inclusive por outra aba ou criação rápida); escrita incerta pode ser aplicada depois da conferência. A criação rápida em Campanhas e Tours não tem este tratamento. A lista não é paginada.
 
+## Suporte do painel (UX-SUP-01B)
+
+- Rotas lazy: `/suporte`, `/suporte/novo` e `/suporte/:id` para qualquer autenticado (menu "Suporte"); `/admin/chamados` e `/admin/chamados/:id` sob `RequireSuperAdmin` (aba "Chamados" da Gestão SaaS). Sem módulo de permissão. O modal de contratação não aparece em `/suporte`. Nada no widget; o botão Ajuda não mudou. Contrato em [backend](backend.md#suporte-do-painel-ux-sup-01a).
+- Rascunho e chave de idempotência ficam só na memória da tela (sem storage). A chave é mantida após falha ou resultado incerto e só é trocada após sucesso ou descarte explícito (conflito de chave).
+- `PATCH` nunca é reenviado sozinho: depois de qualquer resultado o chamado é relido e os campos voltam ao valor do servidor. Resposta do atendente envia o `atualizado_em` lido.
+- `criarSincronia` serializa mensagem, `PATCH`, "Atualizar" e "Carregar anteriores" em cada chamado aberto. Para o atendente, escrita que pede releitura (todo `PATCH`; mensagem com sucesso ou conflito) bloqueia novas escritas até uma releitura do topo dar certo; para o cliente, falha de releitura não bloqueia. Mensagem incerta não relê: o rascunho fica e a nova tentativa usa a mesma chave.
+- "Carregar anteriores" só acrescenta histórico; o chamado e seu `atualizado_em` mudam apenas na leitura do topo.
+- A fila SaaS é ordenada pela abertura; "Última movimentação" (`atualizado_em`) aparece na lista e no detalhe, sem reordenar.
+- Modal de contratação e aviso de conta suspensa/cancelada têm "Falar com o suporte" (`/suporte`), sem mudar o bloqueio nem marcar a modal como fechada. O aviso omite o atalho dentro de `/suporte`.
+- Troca de usuário ou tenant remonta a tela; respostas atrasadas são ignoradas. Conteúdo é renderizado como texto.
+- Proteção de saída cobre Topbar, botões "Voltar"/"Cancelar", fechar aba e, apenas em `/suporte*` e `/admin/chamados*`, os links do menu lateral (clique simples, mesma origem e aba). Voltar do navegador, logout e links fora do menu/Topbar não são interceptados; nos demais editores o menu lateral segue sem proteção.
+- Regras puras em `web/src/utils/suporte.ts`. No Vite, só `/api/suporte` e `/api/admin/suporte` usam `changeOrigin: false`; produção é same-origin.
+
 ## Referências
 
 `web/src/App.tsx`, `web/src/components/auth/`, `web/src/utils/permissions.ts`, `web/src/services/api.ts`, `web/src/types.ts`, `web/src/pages/`, `web/vite.config.ts`, `web/tailwind.config.js`, `web/src/index.css`.

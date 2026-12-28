@@ -33,6 +33,10 @@ Server usa `node:test`, `node:assert/strict`, `tsx --test`, sem Jest/Vitest/Moch
 
 Widget é IIFE copiado pelo Vite, não passa pelo tsc/bundler: build verde não valida sua sintaxe. Build web/total gera artefatos (ver [ambiente](ambiente-local.md)). `--noEmit` não equivale a build; inspecionar tsconfig/ferramenta e autorização antes de executar ou permitir download por `npx`.
 
+**Suporte (UX-SUP-01A):** `src/lib/suporte.test.ts` (no `npm test`, sem DB) e `src/controllers/suporte.pgitest.ts` (HTTP em loopback + PostgreSQL local já migrado, nome com `descartavel`, variável `SUPORTE_PG_URL`; apaga só linhas `sup-`). Na entrega, nenhum dos dois foi executado.
+
+**Suporte, telas (UX-SUP-01B):** `web/src/utils/suporte.test.ts` (puro; no diretório web, `../server/node_modules/.bin/tsx --test src/utils/suporte.test.ts`). Cobre envio idempotente, serialização/releitura (`criarSincronia`), preservação do carimbo ao paginar e a decisão de clique no menu; não cobre componentes. O checkpoint `6c4089e5` teve testes e build aprovados (3264, informado pelo mentor). Os ajustes da revisão UX-SUP-01B não tiveram testes, type-check, build nem navegador (320, 820 e 1366 px) executados na entrega do executor.
+
 ## Referências
 
 `server/package.json`, tsconfigs, `server/src/**/*.test.ts`, `web/src/**/*.test.ts`, `AGENTS.md`.
