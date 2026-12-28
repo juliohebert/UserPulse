@@ -45,9 +45,26 @@ Tipo e sistema não são alterados depois da criação. Se o destino estiver err
 
 ## Como as pessoas buscam na Central
 
-Nas abas **Documentações** e **Novidades**, o campo de busca procura em todos os conteúdos publicados do sistema, inclusive os que estão em outras páginas. A busca considera o título, o resumo e a categoria; não considera o texto da página aberta pelo link.
+Nas abas **Documentações** e **Novidades**, o campo de busca procura em todos os conteúdos publicados e exibidos na Central do sistema, inclusive os que estão em outras páginas. A busca considera o título, o resumo e a categoria; não considera o texto da página aberta pelo link.
 
 Maiúsculas e minúsculas não fazem diferença, mas os acentos sim. Use o botão **×** ou a tecla Esc para limpar e voltar à lista completa. Cada aba tem sua própria busca, que é descartada ao fechar a Central. Escreva títulos e resumos com as palavras que as pessoas costumam procurar.
+
+## Escolher o que aparece na Central
+
+Para cada sistema, você pode esconder itens da Central sem desativar nem arquivar nada. Todos aparecem por padrão. A alteração exige a mesma permissão administrativa da configuração da Central; quem só visualiza Jornadas consulta a lista.
+
+1. Em **Sistema (obrigatório)**, escolha o sistema.
+2. Em **Exibição na Central**, clique em **Escolher itens**.
+3. Escolha **Jornadas**, **Documentações** ou **Novidades**. Use a busca e **Próxima página** para localizar o item.
+4. Marque ou desmarque **Exibir na Central**. Cada item é salvo na hora.
+
+A lista mostra as jornadas ativas, tanto as de todos os sistemas quanto as deste, e o conteúdo publicado neste sistema. Em uma jornada de todos os sistemas, a escolha vale somente para o sistema selecionado.
+
+Desmarcar apenas esconde o item naquela Central. Não muda publicação, outros sistemas, progresso, tours, campanhas nem permissões, e um tour já iniciado continua. **Não é controle de acesso:** quem tiver o link direto de um documento continua conseguindo abrir.
+
+A escolha é mantida se o item for desativado ou arquivado e depois voltar. Cópias e itens novos aparecem. A mudança vale na próxima abertura da Central; pode ser preciso recarregar a página. Sites que ainda usam o botão de ajuda antigo, sem a Central, continuam mostrando todas as jornadas.
+
+Se aparecer **Resultado não confirmado**, use **Conferir** antes de alterar o item novamente.
 
 ## Disponibilidade e cuidados
 

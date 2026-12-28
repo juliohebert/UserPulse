@@ -92,6 +92,7 @@ test('público com busca: mantém o escopo, soma ao cursor e o cursor só vale p
     const { where } = consultas[1]
     assert.deepEqual([where.tenant_id, where.sistema_id, where.tipo, where.status], ['t1', 's1', 'NOVIDADE', 'PUBLICADO'])
     assert.equal(where.OR.length, 2, 'condição do cursor preservada')
+    assert.equal(where.oculto_na_central, false, 'oculto sai antes de buscar e paginar')
     assert.equal(where.AND[0].OR[0].titulo.contains, 'guia')
     assert.equal((await pedir({ busca: 'invalida' })).codigo, 200, 'o termo literal é uma busca comum')
     assert.equal(consultas.at(-1).where.AND[0].OR[0].titulo.contains, 'invalida')

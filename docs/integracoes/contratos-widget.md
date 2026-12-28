@@ -26,7 +26,7 @@ Rotas públicas em `server/src/routes/widget.ts`:
 | GET | `/api/widget/tour`, `/tour/candidatas` | Busca tours |
 | POST | `/api/widget/tour/evento` | Eventos de tour |
 | GET | `/api/widget/aparencia` | Aparência por tenant/sistema |
-| GET | `/api/widget/jornadas` | Jornadas elegíveis |
+| GET | `/api/widget/jornadas` | Jornadas elegíveis. Com `sistema`, a jornada escondida da Central daquele sistema vem com `oculta_na_central: true` (marca de apresentação: continua na resposta, aceita eventos e aparece no legado; [regras](../produto/central-ajuda-mvp.md#ux-help-02--exibição-por-sistema-na-central)). O catálogo `/ajuda/conteudos` já não devolve os conteúdos escondidos |
 | POST | `/api/widget/autorizacao/{tour,tour/retomar,jornada}` | Resgate de prévia/gravador por autorização emitida no painel ([contrato](#autorização-de-prévia-e-gravador-sec-preview-01)) |
 | POST | `/api/widget/jornada/evento` | Progresso de jornada |
 | GET | `/api/widget/ajuda/conteudos` | Catálogo publicado lazy, por sistema/tipo/cursor e `busca` opcional (UX-HELP-01: até 100 caracteres, sem controle; título/resumo/categoria, sem diferenciar maiúsculas; cursor vinculado à busca, troca = 400); flag externa + opt-in do sistema ativo. No interno, `busca` está na allowlist de `aplicarContextoOnboarding` |

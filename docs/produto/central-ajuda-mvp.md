@@ -125,7 +125,7 @@ Etapas 1 (posição e preferência) e 2 (filtro das abas) implementadas no códi
 
 ## UX-HELP-01 — busca em Documentações e Novidades
 
-Implementado no código sobre a base `9cc7078`; sem commit, deploy nem prova em navegador ou PostgreSQL. Vale para a Central externa e a interna (mesmo widget e handler). Jornadas mantém a busca local de sempre.
+Publicado no GitHub pelo PR #356 (merge `3304ed2`); merge não comprova deploy, e este guia não registra prova em navegador nem em PostgreSQL. Vale para a Central externa e a interna (mesmo widget e handler). Jornadas mantém a busca local de sempre.
 
 - **Servidor:** `busca` opcional em `GET /ajuda/conteudos`, aplicada antes da paginação sobre `titulo`, `resumo` e `categoria`, dentro do mesmo escopo (tenant, sistema, tipo, `PUBLICADO`) e dos mesmos gates. Sem diferenciar maiúsculas; **acentos contam**. `%`, `_` e `\` são literais. Máximo de 100 caracteres; valor longo, repetido ou com controle = 400 sem consulta. O cursor carrega um resumo (hash) da busca: usado com outra busca = 400. Sem busca, o formato antigo do cursor segue válido.
 - **Widget:** um campo por aba, com o visual da busca de Jornadas. Consulta 300 ms após a última tecla (Enter e limpar são imediatos; Escape limpa). Termo novo cancela na hora o pedido e descarta lista e cursor anteriores, voltando à página 1. Termo preservado ao alternar abas; descartado ao fechar, mudar de contexto ou reiniciar. Sem resultado: "Nenhum resultado encontrado."; sem conteúdo: "Nenhum conteúdo disponível no momento.". A digitação atualiza só os resultados, sem recriar o campo. Durante composição de texto (IME, tecla morta) nada é consultado e o debounce fica suspenso; o `compositionend` o retoma. A busca local de Jornadas não recebeu esse tratamento.
@@ -134,6 +134,24 @@ Implementado no código sobre a base `9cc7078`; sem commit, deploy nem prova em 
 - **Custo e limites:** `ILIKE` sem índice textual, restrito pelo índice do catálogo (tenant+sistema+tipo+status); sem correspondência, percorre todo o catálogo daquele sistema e tipo. Sem migration, extensão ou dependência. Volume grande ou busca sem acentos exigiria `pg_trgm`/`unaccent` (decisão futura). O termo vai na query string e pode aparecer em logs de acesso.
 - **Publicação:** servidor e widget juntos; widget novo com servidor antigo mostraria a lista sem filtro.
 - **Prova prevista:** `lib/conteudoAjuda.test.ts`, `lib/onboardingInterno.test.ts`, `widgetCentralAjuda.test.ts`, `widgetModoInterno.test.ts` e, com PostgreSQL descartável, `lib/conteudoAjuda.pgitest.test.ts`. Manual: teclado com acentos, 320 px, tablet, desktop, Central interna e externa.
+
+## UX-HELP-02 — exibição por sistema na Central
+
+Implementado no código sobre a base `3304ed2`; sem commit, deploy, migration aplicada nem testes executados pelo autor. Visibilidade é separada de publicação e de execução: não desativa, não arquiva e **não é controle de acesso**.
+
+- **Persistência:** migration aditiva `20261228120000_add_central_visibilidade`, sem backfill (ausência = visível). Conteúdo: `conteudos_ajuda.oculto_na_central`. Jornada: `central_jornadas_ocultas`, por sistema, com FKs compostas por tenant e cascata. **Aplicar antes do código:** sem ela falham o catálogo e `GET /jornadas` com `sistema`, inclusive no legado.
+- **Admin** (`controllers/centralVisibilidade.ts`, sob `/api/ajuda`):
+  - `GET /sistemas/:id/visibilidade?tipo=JORNADA|DOCUMENTACAO|NOVIDADE&busca&cursor`: elegíveis (jornada ativa global ou do sistema; conteúdo publicado do sistema), ocultos ou não; até 50; cursor preso a sistema, tipo e busca.
+  - `GET /sistemas/:id/visibilidade/:tipo/:itemId`: conferência de um item.
+  - `PUT` no mesmo caminho, `{ exibir, anterior? }`: já no estado desejado = 200 sem escrita; `anterior` divergente = 409 `VISIBILIDADE_CONCORRENTE`; inelegível = 409 `ITEM_NAO_ELEGIVEL`; sistema inativo = 409 `SISTEMA_INATIVO`; item ou sistema alheio/inexistente = 404.
+  - Leitura: JORNADAS `VISUALIZAR`. Escrita: mesma guarda do opt-in (ADMIN e CONFIGURACOES `GERENCIAR`) e bloqueio comercial.
+- **Concorrência:** a transação trava (`FOR SHARE`) o sistema e (`FOR NO KEY UPDATE`) o item até o commit, serializando com desativação, arquivamento, transferência, exclusão e outro envio do mesmo item; a gravação de eventos da jornada não é bloqueada. Não altera `atualizado_em` de sistema, jornada ou conteúdo (no conteúdo, SQL parametrizado para evitar o `@updatedAt`).
+- **UI:** bloco "Exibição na Central" (`ExibicaoCentral.tsx`), fechado por padrão (sem consulta até abrir), três abas, busca e páginas. Grava item a item e mostra só o estado confirmado; resultado incerto trava apenas o item até "Conferir" (só GET). Sistema inativo e perfil sem permissão: somente leitura.
+- **Entrega:** o catálogo público filtra antes de buscar e paginar. `GET /jornadas` (e `/central`) **marca** `oculta_na_central: true` quando há `sistema`; não remove.
+- **Widget:** só o modo Central (fora da prévia) omite as marcadas na lista, na busca, na decisão de aba e no `jornada_aberta`. A lista completa continua em memória para retomada de tour, conclusão e avaliação.
+- **Mantido:** a escolha sobrevive a desativar/reativar, arquivar/republicar e transferir/voltar. Item novo ou cópia nasce visível; excluir a jornada remove a marca.
+- **Limites:** vale na próxima abertura (ou reload); widget antigo em aba aberta não filtra jornadas; se a aparência não chegar a tempo, o init usa o legado, que mostra tudo; link direto continua acessível; a listagem pública de jornadas segue sem paginação.
+- **Testes no repositório:** `lib/centralVisibilidade.test.ts`, `lib/conteudoAjuda.test.ts`, `widgetCentralAjuda.test.ts`, `web/src/utils/exibicaoCentral.test.ts` (no `npm test`) e `controllers/centralVisibilidade.pgitest.ts` (PG descartável, fora do `npm test`).
 
 ## Checklist
 

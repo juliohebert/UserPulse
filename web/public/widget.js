@@ -12926,10 +12926,19 @@
       return '<div class="up-jorn-vazio" role="alert"><p class="up-jorn-vazio-texto">Não foi possível carregar agora.</p>' +
         '<button type="button" class="up-jorn-voltar" data-up-central-retry>Tentar novamente</button></div>';
     }
-    if (jornadaState.jornadas.length === 0) {
+    var listadas = jornadasListadas();
+    if (listadas.length === 0) {
       return '<div class="up-jorn-vazio"><p class="up-jorn-vazio-texto">Nenhuma jornada disponível no momento.</p></div>';
     }
-    return jornadaState.jornadas.map(renderJornadaCardHtml).join('');
+    return listadas.map(renderJornadaCardHtml).join('');
+  }
+
+  // UX-HELP-02: o que a Central LISTA. jornadaState.jornadas segue completa (retomada de tour, conclusão e avaliação
+  // procuram por id); legado e prévia não filtram. Servidor antigo não envia a marca: tudo aparece.
+  function jornadasListadas() {
+    var todas = jornadaState.jornadas || [];
+    if (!centralAbasAtivas()) return todas;
+    return todas.filter(function (j) { return j.oculta_na_central !== true; });
   }
 
   function renderJornadaEtapasDoBlocoHtml(jornada, bloco) {
@@ -12966,7 +12975,7 @@
   function jornadaBuscarResultados(query) {
     var queryMinusculo = query.toLowerCase();
     var resultados = [];
-    (jornadaState.jornadas || []).forEach(function (jornada) {
+    jornadasListadas().forEach(function (jornada) {
       var jornadaBate = jornadaTextoContemBusca(jornada.titulo, queryMinusculo) || jornadaTextoContemBusca(jornada.descricao, queryMinusculo);
       (jornada.blocos || []).forEach(function (bloco) {
         var blocoBate = jornadaTextoContemBusca(bloco.titulo, queryMinusculo) || jornadaTextoContemBusca(bloco.descricao, queryMinusculo);
@@ -13101,7 +13110,7 @@
     if (cat && cat.consulta && estado !== 'negado') return;
     if (estado === 'erro') centralAbas.visivel[id] = true;
     else if (estado === 'negado') centralAbas.visivel[id] = false;
-    else if (estado === 'ok') centralAbas.visivel[id] = cat ? Boolean(cat.itens.length || cat.proximo || cat.indice > 0) : jornadaState.jornadas.length > 0;
+    else if (estado === 'ok') centralAbas.visivel[id] = cat ? Boolean(cat.itens.length || cat.proximo || cat.indice > 0) : jornadasListadas().length > 0;
   }
 
   // Mantém a aba em tela enquanto elegível; senão escolhe a primeira elegível NA ORDEM das abas, esperando as anteriores
@@ -13970,8 +13979,9 @@
   }
 
   function jornadaRegistrarAberturas() {
-    for (var i = 0; i < jornadaState.jornadas.length; i++) {
-      registrarEventoJornada(jornadaState.jornadas[i].id, null, null, 'jornada_aberta');
+    var listadas = jornadasListadas(); // jornada_aberta só do que aparece
+    for (var i = 0; i < listadas.length; i++) {
+      registrarEventoJornada(listadas[i].id, null, null, 'jornada_aberta');
     }
   }
 

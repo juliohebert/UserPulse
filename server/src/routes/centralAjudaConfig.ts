@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import * as config from '../controllers/centralAjudaConfig'
+import * as visibilidade from '../controllers/centralVisibilidade'
 import { requireEscritaConfiguracao, requireGerenciarModuloConfiguracoes } from '../middleware/requireEscritaTenant'
 import { requireAcessoModulo } from '../middleware/requireAcessoModulo'
 
@@ -12,5 +13,9 @@ router.get('/status', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), config.stat
 router.put('/sistemas/:id/central-ajuda', requireEscritaConfiguracao, requireGerenciarModuloConfiguracoes, config.definirOptIn)
 // UX-AJUDA-04 — posição do botão e modo das abas: mesma permissão do opt-in.
 router.put('/sistemas/:id/central-config', requireEscritaConfiguracao, requireGerenciarModuloConfiguracoes, config.definirConfig)
+// UX-HELP-02 — o que aparece na Central: leitura com JORNADAS VISUALIZAR; escrita com a mesma permissão da configuração.
+router.get('/sistemas/:id/visibilidade', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), visibilidade.listar)
+router.get('/sistemas/:id/visibilidade/:tipo/:itemId', requireAcessoModulo('JORNADAS', 'VISUALIZAR'), visibilidade.obter)
+router.put('/sistemas/:id/visibilidade/:tipo/:itemId', requireEscritaConfiguracao, requireGerenciarModuloConfiguracoes, visibilidade.definir)
 
 export default router

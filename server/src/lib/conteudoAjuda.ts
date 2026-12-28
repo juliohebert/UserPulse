@@ -90,16 +90,18 @@ export const vinculoBusca = (busca: string): string | undefined =>
  * Sem diferenciar maiúsculas (como a busca de Jornadas; acentos contam). `%`, `_` e `\` são literais: o Prisma não os
  * escapa em `contains`. Fica em AND para não sobrescrever o OR do cursor.
  */
+export const contemLiteral = (busca: string) => ({ contains: busca.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const })
+
 export function filtroBusca(busca: string) {
   if (!busca) return {}
-  const contem = { contains: busca.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const }
+  const contem = contemLiteral(busca)
   return { AND: [{ OR: [{ titulo: contem }, { resumo: contem }, { categoria: contem }] }] }
 }
 
 /** Catálogo público: só PUBLICADO, escopo tenant+sistema+tipo, cursor (publicado_em,id) desc, página ≤ 50 (+1 sonda). */
 export async function listarCatalogoPublico(tenantId: string, sistemaId: string, tipo: TipoConteudo, cursor: { data: Date; id: string } | null, busca = '') {
   const linhas = await prisma.conteudoAjuda.findMany({
-    where: { tenant_id: tenantId, sistema_id: sistemaId, tipo, status: 'PUBLICADO', publicado_em: { not: null }, ...depoisDoCursor('publicado_em', cursor), ...filtroBusca(busca) },
+    where: { tenant_id: tenantId, sistema_id: sistemaId, tipo, status: 'PUBLICADO', oculto_na_central: false, publicado_em: { not: null }, ...depoisDoCursor('publicado_em', cursor), ...filtroBusca(busca) },
     select: SELECAO_PUBLICA,
     orderBy: [{ publicado_em: 'desc' }, { id: 'desc' }],
     take: PAGINA_MAX + 1,

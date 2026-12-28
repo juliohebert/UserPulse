@@ -829,3 +829,45 @@ test('busca: digitar e receber a resposta troca só os resultados; o campo não 
   assert.ok(area.innerHTML.includes('ACHOU-abc'))
   assert.equal(tela.recriacoes, 0)
 })
+
+// ---- UX-HELP-02: jornada escondida da Central de um sistema (o servidor marca; o widget não lista) ----
+const jornadaDe = (id: string, titulo: string, oculta = false) => ({
+  id, titulo, permitir_pacotes_fora_ordem: true, ...(oculta ? { oculta_na_central: true } : {}),
+  progresso: { concluida: false, blocos_concluidos: 0, blocos_total: 1 },
+  blocos: [{ id: id + '-b', titulo: 'Pacote comum', ativo: true, obrigatorio: true, ordem: 0, etapas: [], progresso: { concluido: false, etapas_concluidas: 0, etapas_total: 0 } }],
+})
+const buscarJornada = (value: string) => {
+  const painel = painelEl()
+  painel.listeners.input({ target: { closest: (s: string) => (s === '[data-up-jorn-busca]' ? { value } : null) }, currentTarget: painel })
+}
+
+test('Central: oculta fica fora da lista, da busca e do jornada_aberta; payload sem a marca continua visível', async () => {
+  jornadasResp = [jornadaDe('j1', 'VISIVEL'), jornadaDe('j2', 'ESCONDIDA', true)]
+  await abrirPainel()
+  assert.ok(html().includes('VISIVEL') && !html().includes('ESCONDIDA'))
+  assert.equal(qtd('/jornada/evento'), 1, 'só a jornada listada registra abertura')
+  buscarJornada('pacote comum')
+  assert.ok(html().includes('VISIVEL') && !html().includes('ESCONDIDA'))
+  buscarJornada('escondida')
+  assert.ok(html().includes('Nenhum resultado encontrado.'))
+})
+
+test('Central: todas ocultas → vazio em "todas as abas"; aba some em "somente com conteúdo"', async () => {
+  jornadasResp = [jornadaDe('j2', 'ESCONDIDA', true)]
+  await abrirPainel()
+  assert.ok(html().includes('Nenhuma jornada disponível') && !html().includes('ESCONDIDA'))
+  assert.equal(qtd('/jornada/evento'), 0)
+
+  reiniciarCenario(); catalogoResp = () => comItem
+  await abrirFiltrado()
+  assert.deepEqual(abas(), ['DOCUMENTACAO', 'NOVIDADE'])
+  assert.equal(qtd('/jornada/evento'), 0)
+  assert.deepEqual(pedidos(), [1, 1, 1], 'sem pedidos extras')
+})
+
+test('legado não filtra: a jornada oculta na Central continua listada', async () => {
+  jornadasResp = [jornadaDe('j2', 'ESCONDIDA', true)]
+  configurar(); await decidir({})
+  janela.UserPulse.abrirJornadas(); await flush()
+  assert.ok(html().includes('ESCONDIDA'))
+})
