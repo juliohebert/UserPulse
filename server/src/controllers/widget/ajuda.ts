@@ -4,7 +4,7 @@ import prisma from '../../lib/prisma'
 import { centralAjudaDoSistema, centralAjudaHabilitada } from '../../lib/centralAjuda'
 import { tenantIdDaCapacidade } from '../../lib/onboardingInterno'
 import { decodificarCursor } from '../../lib/cursorPagina'
-import { ehTipo, listarCatalogoPublico } from '../../lib/conteudoAjuda'
+import { ehTipo, lerBusca, listarCatalogoPublico, vinculoBusca } from '../../lib/conteudoAjuda'
 
 /**
  * HELP-04 — catálogo público da Central (consumido pelo widget em HELP-05, sob demanda; sem polling). Só responde com a
@@ -22,8 +22,11 @@ export async function buscarConteudosAjuda(req: Request, res: Response) {
     if (!centralAjudaHabilitada() && tenantIdDaCapacidade(public_key) === null) return res.status(404).json(INDISPONIVEL)
     if (typeof sistema !== 'string' || !sistema.trim() || sistema.length > MAX) return res.status(400).json({ erro: 'sistema é obrigatório.' })
     if (!ehTipo(tipo)) return res.status(400).json({ erro: 'tipo deve ser DOCUMENTACAO ou NOVIDADE.' })
+    const busca = lerBusca(req.query.busca)
+    if (busca === null) return res.status(400).json({ erro: 'busca inválida.' })
     const c = decodificarCursor(cursor)
-    if (c === 'invalido') return res.status(400).json({ erro: 'cursor inválido.' })
+    // Cursor só vale para a mesma busca que o gerou.
+    if (c === 'invalido' || (c && c.vinculo !== vinculoBusca(busca))) return res.status(400).json({ erro: 'cursor inválido.' })
 
     const tenant = await resolverTenantPublico(public_key)
     if (!tenant.ok) return res.status(404).json(INDISPONIVEL)
@@ -31,7 +34,7 @@ export async function buscarConteudosAjuda(req: Request, res: Response) {
     const sistemaConfig = await prisma.sistema.findFirst({ where: { tenant_id: tenant.tenantId, identificador: sistema.trim() }, select: { id: true, ativo: true, central_ajuda: true } })
     if (!sistemaConfig || !centralAjudaDoSistema(sistemaConfig, tenant.interno === true)) return res.status(404).json(INDISPONIVEL)
 
-    res.json(await listarCatalogoPublico(tenant.tenantId, sistemaConfig.id, tipo, c))
+    res.json(await listarCatalogoPublico(tenant.tenantId, sistemaConfig.id, tipo, c, busca))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar a ajuda.' })

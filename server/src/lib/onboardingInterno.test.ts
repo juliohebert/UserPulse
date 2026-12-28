@@ -89,6 +89,11 @@ test('reescrita: identidade/segmentação do cliente descartadas; só campos té
   assert.equal(tenantIdDaCapacidade(aplicarContextoOnboarding(undefined, ctx, 'ob_x', 'ADMIN').public_key), 'ti')
 })
 
+test('catálogo interno: tipo, cursor e busca passam; escopo continua vindo do servidor', () => {
+  const r = aplicarContextoOnboarding({ tipo: 'NOVIDADE', cursor: 'c', busca: 'guia', sistema: 'outro' }, { tenantId: 'ti', sistema: 'painel' }, 'ob_x', 'VIEWER')
+  assert.deepEqual([r.tipo, r.cursor, r.busca, r.sistema], ['NOVIDADE', 'c', 'guia', 'painel'])
+})
+
 test('contexto de evento: contrato real por tipo (feedback jornada exato, feedback tour, refazer/rever); resto descartado', () => {
   const lixo = { email: 'a@b', cliente_id: 'c', n: { a: 1 }, valor: 'x' }
   assert.deepEqual(sanitizarContextoEvento({ feedback_valor: 'ajudou', ...lixo, refazer: true }, 'feedback_jornada'), { feedback_valor: 'ajudou' }) // exatamente 1 chave

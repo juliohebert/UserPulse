@@ -201,4 +201,32 @@ describe('HELP-04: catálogo da Central de Ajuda', { skip: !url && 'REF009_PG_UR
     assert.equal(paginas, 3); assert.equal(vistos.length, 120); assert.equal(new Set(vistos).size, 120)
     const adm = await admin(C.listar, 'ca4t1', { query: { sistema_id: sis.ca4t1a.id } }); assert.equal(adm.body.itens.length, 50); assert.ok(adm.body.proximo_cursor)
   })
+
+  test('busca (UX-HELP-01): catálogo inteiro antes de paginar; título, resumo e categoria; curingas literais; escopo mantido', async () => {
+    await prisma.conteudoAjuda.deleteMany({ where: { tenant_id: { in: TENANTS } } })
+    await optIn('ca4t1a', true)
+    const antigo = new Date('2026-01-01T00:00:00Z')
+    const linha = (i: number, extra: object = {}) => ({ tenant_id: 'ca4t1', sistema_id: sis.ca4t1a.id, tipo: 'NOVIDADE', titulo: `n${i}`, resumo: 'R', status: 'PUBLICADO', publicado_em: new Date(antigo.getTime() + i * 1000), ...extra })
+    await prisma.conteudoAjuda.createMany({ data: [
+      ...Array.from({ length: 60 }, (_, i) => linha(i + 100)), // mais novos, sem o termo
+      ...Array.from({ length: 55 }, (_, i) => linha(i, { titulo: `Fatura ${i}` })),
+      linha(56, { titulo: 'no-resumo', resumo: 'sobre FATURA' }),
+      linha(57, { titulo: 'na-categoria', categoria: 'Faturamento' }),
+      linha(58, { titulo: 'literal 50%_a\\b' }),
+      linha(59, { titulo: 'Fatura rascunho', status: 'RASCUNHO', publicado_em: null }),
+      linha(61, { titulo: 'Fatura outro sistema', sistema_id: sis.ca4t1b.id }),
+      linha(62, { titulo: 'Fatura outro tenant', tenant_id: 'ca4t2', sistema_id: sis.ca4t2a.id }),
+    ] })
+    const q = { public_key: 'pk-ca4t1', sistema: 'SIS-a', tipo: 'NOVIDADE' }
+    const p1 = await publico({ ...q, busca: 'fatura' }); assert.equal(p1.statusCode, 200); assert.equal(p1.body.itens.length, 50)
+    const p2 = await publico({ ...q, busca: 'fatura', cursor: p1.body.proximo_cursor }); assert.equal(p2.body.proximo_cursor, null)
+    const titulos = [...p1.body.itens, ...p2.body.itens].map((i: any) => i.titulo)
+    assert.equal(titulos.length, 57); assert.equal(new Set(titulos).size, 57)
+    assert.ok(titulos.includes('no-resumo') && titulos.includes('na-categoria'))
+    assert.ok(!titulos.some((t: string) => /outro|rascunho/.test(t)))
+    for (const busca of ['%', '_', '50%_a\\b']) {
+      assert.deepEqual((await publico({ ...q, busca })).body.itens.map((i: any) => i.titulo), ['literal 50%_a\\b'], busca)
+    }
+    assert.equal((await publico({ ...q, busca: 'fatura', tipo: 'DOCUMENTACAO' })).body.itens.length, 0)
+  })
 })

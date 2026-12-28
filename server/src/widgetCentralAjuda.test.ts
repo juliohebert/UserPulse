@@ -660,3 +660,172 @@ test('posição: painel já montado e FAB em reinit não ficam com posição ant
   const botao = fab(); h.presentationReiniciarRuntime()
   assert.deepEqual(Object.values(botao.style).filter(Boolean), [])
 })
+
+// ---- UX-HELP-01: busca nas abas de catálogo ----
+const painelEl = () => achar(body, PAINEL)! as any
+const disparar = async () => { timers.at(-1)!(); await flush() } // vence o último timer (debounce ou timeout)
+const alvoBusca = (value: string) => ({ closest: (s: string) => (s === '[data-up-central-busca]' ? { value } : null) })
+const digitar = (value: string) => painelEl().listeners.input({ target: alvoBusca(value), currentTarget: painelEl() })
+const tecla = (key: string, value: string) => painelEl().listeners.keydown({ key, preventDefault() {}, stopPropagation() {}, target: alvoBusca(value), currentTarget: painelEl() })
+const limparBusca = () => painelEl().listeners.click({ target: { closest: (s: string) => (s === '[data-up-central-limpar]' ? {} : null) }, currentTarget: painelEl() })
+const catalogoPedidos = () => chamadas.filter((u) => u.includes('/ajuda/conteudos'))
+const parametro = (url: string, nome: string) => new URL(url).searchParams.get(nome)
+const porBusca = (url: string) => {
+  const busca = parametro(url, 'busca')
+  if (!busca) return { itens: [item({ titulo: 'DA-LISTA' })], proximo_cursor: 'L1' }
+  if (busca === 'nada') return semItem
+  return { itens: [item({ titulo: `ACHOU-${busca}-${parametro(url, 'cursor') ?? 'P1'}` })], proximo_cursor: parametro(url, 'cursor') ? null : 'B1' }
+}
+const abrirDocs = async () => { await abrirPainel(); clicar('data-up-central-aba', 'DOCUMENTACAO'); await flush() }
+
+test('busca: debounce com um só pedido ao servidor, sem cursor anterior; paginação mantém o termo; limpar restaura', async () => {
+  catalogoResp = porBusca
+  await abrirDocs()
+  assert.ok(html().includes('placeholder="Buscar documentações"'))
+  chamadas = []
+  for (const v of ['f', 'fa', 'fat', 'fatura ']) digitar(v)
+  await flush()
+  assert.equal(chamadas.length, 0, 'nada por tecla')
+  assert.ok(!html().includes('DA-LISTA') && !html().includes('data-up-central-pag'), 'lista e cursor anteriores saem na hora')
+  await disparar()
+  assert.equal(catalogoPedidos().length, 1)
+  assert.deepEqual(['busca', 'cursor', 'sistema', 'public_key'].map((n) => parametro(chamadas[0], n)), ['fatura', null, 'SIS', 'pk-1'])
+  assert.ok(html().includes('ACHOU-fatura-P1'), 'item que não estava na página carregada')
+  digitar('fatura'); await flush()
+  assert.equal(catalogoPedidos().length, 1, 'mesmo termo não repete o pedido')
+  clicar('data-up-central-pag', 'prox'); await flush()
+  assert.deepEqual([parametro(chamadas.at(-1)!, 'busca'), parametro(chamadas.at(-1)!, 'cursor')], ['fatura', 'B1'])
+  assert.ok(html().includes('Página 2'))
+  digitar('nada'); await disparar()
+  assert.deepEqual([parametro(chamadas.at(-1)!, 'cursor'), html().includes('Página')], [null, false], 'termo novo volta à página 1')
+  assert.ok(html().includes('Nenhum resultado encontrado.') && !html().includes('Nenhum conteúdo disponível'))
+  limparBusca(); await flush() // limpar não espera o debounce
+  assert.equal(parametro(chamadas.at(-1)!, 'busca'), null)
+  assert.ok(html().includes('DA-LISTA') && html().includes('value=""'))
+})
+
+test('busca: Enter consulta já, Escape limpa, termo escapado no campo e nenhum pedido pendente ou evento', async () => {
+  catalogoResp = porBusca
+  await abrirDocs(); chamadas = []
+  digitar('"<x>'); tecla('Enter', '"<x>'); await flush()
+  assert.equal(parametro(chamadas[0], 'busca'), '"<x>')
+  assert.ok(html().includes('value="&quot;&lt;x&gt;"') && !html().includes('<x>'))
+  tecla('Escape', '"<x>'); await flush()
+  assert.equal(catalogoPedidos().length, 2); assert.ok(html().includes('DA-LISTA'))
+  timers.forEach((t) => t()); await flush()
+  assert.equal(chamadas.length, 2)
+})
+
+test('busca: resposta de termo anterior é abortada e descartada; fechar ou mudar contexto cancela o debounce', async () => {
+  catalogoResp = porBusca
+  await abrirDocs(); segurarCatalogo = []
+  digitar('um'); await disparar()
+  abortados = 0
+  digitar('dois')
+  assert.equal(abortados, 1, 'digitar já cancela o pedido anterior')
+  segurarCatalogo[0](); await flush()
+  assert.ok(!html().includes('ACHOU-um') && html().includes('Carregando…'))
+  await disparar(); segurarCatalogo[1](); await flush()
+  assert.ok(html().includes('ACHOU-dois'))
+  segurarCatalogo = null
+
+  for (const mudar of [() => clicar('data-up-jorn-fechar'), () => h.presentationNovoContexto(), () => h.presentationReiniciarRuntime()]) {
+    reiniciarCenario(); await abrirDocs()
+    digitar('tres'); mudar(); chamadas = []
+    timers.forEach((t) => t()); await flush()
+    assert.equal(catalogoPedidos().length, 0)
+    reiniciarCenario(); await abrirDocs()
+    assert.equal(parametro(catalogoPedidos().at(-1)!, 'busca'), null, 'reabrir não herda a busca')
+  }
+})
+
+test('busca: independente por aba e preservada na troca, inclusive com debounce pendente', async () => {
+  catalogoResp = porBusca
+  await abrirDocs()
+  digitar('docs'); clicar('data-up-central-aba', 'NOVIDADE'); await flush()
+  assert.ok(html().includes('placeholder="Buscar novidades"') && html().includes('value=""') && html().includes('DA-LISTA'))
+  chamadas = []
+  timers.forEach((t) => t()); await flush()
+  assert.equal(chamadas.length, 0, 'debounce da aba que saiu não dispara nem cancela a atual')
+  clicar('data-up-central-aba', 'DOCUMENTACAO'); await flush()
+  assert.deepEqual([parametro(chamadas[0], 'busca'), parametro(chamadas[0], 'tipo')], ['docs', 'DOCUMENTACAO'])
+  assert.ok(html().includes('value="docs"') && html().includes('ACHOU-docs-P1'))
+  clicar('data-up-central-aba', 'NOVIDADE'); clicar('data-up-central-aba', 'DOCUMENTACAO'); await flush()
+  assert.equal(chamadas.length, 1, 'cache da sessão')
+})
+
+test('busca: falha e timeout mantêm o termo e o retry repete a mesma consulta', async () => {
+  catalogoResp = porBusca
+  await abrirDocs()
+  statusResp = () => 500; digitar('erro'); await disparar()
+  assert.ok(html().includes('Tentar novamente') && html().includes('value="erro"'))
+  statusResp = () => 200; chamadas = []
+  clicar('data-up-central-retry'); await flush()
+  assert.equal(parametro(chamadas[0], 'busca'), 'erro'); assert.ok(html().includes('ACHOU-erro'))
+  segurarCatalogo = []; digitar('lento'); await disparar()
+  await disparar() // timeout do pedido
+  assert.ok(html().includes('Tentar novamente'))
+})
+
+test('busca com abas filtradas: sem resultado não esconde a aba nem troca a seleção; aba sem conteúdo segue oculta', async () => {
+  jornadasResp = UMA_JORNADA
+  catalogoResp = (url) => (url.includes('tipo=NOVIDADE') ? semItem : porBusca(url))
+  await abrirFiltrado(); clicar('data-up-central-aba', 'DOCUMENTACAO'); await flush()
+  chamadas = []; digitar('nada'); await disparar()
+  assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO']); assert.equal(selecionada(), 'DOCUMENTACAO')
+  assert.ok(html().includes('Nenhum resultado encontrado.'))
+  assert.deepEqual(pedidos(), [0, 1, 0])
+  limparBusca(); await flush()
+  assert.ok(html().includes('DA-LISTA')); assert.deepEqual(abas(), ['jornadas', 'DOCUMENTACAO'])
+})
+
+test('busca: composição (IME) não consulta nem vence debounce anterior; compositionend retoma com debounce', async () => {
+  catalogoResp = porBusca
+  await abrirDocs(); chamadas = []
+  const compor = (value: string) => painelEl().listeners.input({ isComposing: true, target: alvoBusca(value), currentTarget: painelEl() })
+  const concluir = (value: string) => painelEl().listeners.compositionend({ target: alvoBusca(value), currentTarget: painelEl() })
+  compor('´'); timers.forEach((t) => t()); await flush()
+  assert.equal(chamadas.length, 0)
+  concluir('é'); await flush()
+  assert.equal(chamadas.length, 0, 'o fim da composição ainda respeita o debounce')
+  await disparar()
+  assert.deepEqual(chamadas.map((u) => parametro(u, 'busca')), ['é'])
+
+  chamadas = []
+  digitar('ét'); compor('ét~'); timers.forEach((t) => t()); await flush()
+  assert.equal(chamadas.length, 0, 'debounce agendado antes fica suspenso')
+  concluir('ét'); await disparar() // composição cancelada: mesmo termo, não fica preso em "Carregando…"
+  assert.deepEqual(chamadas.map((u) => parametro(u, 'busca')), ['ét'])
+  assert.ok(html().includes('ACHOU-ét-P1'))
+  digitar('ét'); await flush() // Firefox: input sem isComposing depois do compositionend
+  assert.equal(chamadas.length, 1)
+})
+
+test('busca com abas filtradas: fechar e reabrir ou mudar contexto durante busca sem resultado não traz resposta antiga', async () => {
+  jornadasResp = UMA_JORNADA; catalogoResp = porBusca
+  for (const sair of [() => clicar('data-up-jorn-fechar'), () => h.presentationNovoContexto(), () => h.presentationReiniciarRuntime()]) {
+    reiniciarCenario(); await abrirFiltrado(); clicar('data-up-central-aba', 'DOCUMENTACAO'); await flush()
+    retidos = []; digitar('velho'); await disparar() // pedido em voo
+    digitar('pendente') // e um debounce agendado
+    sair(); retidos.forEach((r) => r.liberar()); retidos = null
+    chamadas = []; timers.forEach((t) => t()); await flush()
+    assert.equal(catalogoPedidos().length, 0, 'debounce cancelado')
+    reiniciarCenario(); await abrirFiltrado(); clicar('data-up-central-aba', 'DOCUMENTACAO'); await flush()
+    assert.ok(html().includes('value=""') && html().includes('DA-LISTA') && !html().includes('ACHOU-'))
+    assert.ok(catalogoPedidos().every((u) => parametro(u, 'busca') === null))
+  }
+})
+
+test('busca: digitar e receber a resposta troca só os resultados; o campo não é recriado', async () => {
+  catalogoResp = porBusca
+  await abrirDocs()
+  const tela = instrumentar()
+  const area = { innerHTML: '', contains: () => false }
+  const original = painelEl().querySelector
+  painelEl().querySelector = (s: string) => (s === '[data-up-central-resultados]' ? area : original(s))
+  digitar('abc')
+  assert.ok(area.innerHTML.includes('Carregando…'))
+  await disparar()
+  assert.ok(area.innerHTML.includes('ACHOU-abc'))
+  assert.equal(tela.recriacoes, 0)
+})
