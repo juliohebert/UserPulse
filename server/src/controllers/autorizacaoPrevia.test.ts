@@ -235,6 +235,26 @@ describe('resgate de prévia de Jornada', () => {
     assert.doesNotMatch(JSON.stringify(r.body), /OUTRO-SISTEMA|OUTRO-TENANT|tenant_id/)
   })
 
+  test('SEC-CTA-01: campanha do destino sai sem URL inválida e mantém ids e valores válidos', async () => {
+    jornada.blocos[0].etapas[2] = {
+      ...jornada.blocos[0].etapas[2], campanha_id: 'c1',
+      campanha: {
+        id: 'c1', tenant_id: 'ta', sistema: 'erp', url_botao: 'javascript:marcador', video_url: 'javascript:marcador',
+        conteudos: [{ id: 'k1', url_botao: 'https://exemplo.invalid/cta', video_url: 'data:text/plain,marcador' }, { id: 'k2', url_botao: 'javascript:marcador', video_url: '/video' }],
+        destaques: [{ id: 'd1', url_botao: 'vbscript:marcador' }],
+      },
+    }
+    const r = await resgatar('jornada', (await emitirJornada()).body.token)
+    assert.equal(r.status, 200)
+    const etapa = r.body.jornada.blocos[0].etapas[2]
+    assert.deepEqual([etapa.campanha_id, etapa.indisponivel_no_destino], ['c1', false])
+    assert.deepEqual(etapa.campanha, {
+      id: 'c1', sistema: 'erp', url_botao: null, video_url: null,
+      conteudos: [{ id: 'k1', url_botao: 'https://exemplo.invalid/cta', video_url: null }, { id: 'k2', url_botao: null, video_url: '/video' }],
+      destaques: [{ id: 'd1', url_botao: null }],
+    })
+  })
+
   test('mudança de escopo ou exclusão depois da emissão recusa', async () => {
     const token = (await emitirJornada()).body.token
     jornada.sistema_id = 's2'

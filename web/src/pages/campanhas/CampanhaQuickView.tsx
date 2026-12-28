@@ -6,7 +6,7 @@ import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { RichTextRenderer } from '../../components/richText/RichTextRenderer'
-import { FORMATO_DESTAQUE_ELEMENTO } from './campanhaForm.utils'
+import { FORMATO_DESTAQUE_ELEMENTO, urlCampanhaSegura } from './campanhaForm.utils'
 
 interface Props {
   campanha: Campanha
@@ -106,10 +106,10 @@ export function CampanhaQuickView({ campanha, onClose, onAbrir }: Props) {
             </p>
 
             {/* Mídia */}
-            {campanha.video_url ? (
+            {urlCampanhaSegura(campanha.video_url, 'video') ? (
               <div className="aspect-video overflow-hidden rounded-xl bg-surface-container">
                 <iframe
-                  src={campanha.video_url}
+                  src={campanha.video_url ?? undefined}
                   title="Vídeo da campanha"
                   className="h-full w-full border-0"
                 />
@@ -130,9 +130,9 @@ export function CampanhaQuickView({ campanha, onClose, onAbrir }: Props) {
             />
 
             {/* CTA */}
-            {campanha.texto_botao && campanha.url_botao && (
+            {campanha.texto_botao && urlCampanhaSegura(campanha.url_botao, 'cta') && (
               <a
-                href={campanha.url_botao}
+                href={campanha.url_botao ?? undefined}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-center gap-2 w-full rounded-xl bg-secondary py-2.5 text-label-md font-bold text-on-secondary hover:opacity-90 transition-opacity"
@@ -141,10 +141,10 @@ export function CampanhaQuickView({ campanha, onClose, onAbrir }: Props) {
                 <span className="material-symbols-outlined text-[15px]">open_in_new</span>
               </a>
             )}
-            {campanha.texto_botao && !campanha.url_botao && (
+            {campanha.texto_botao && !urlCampanhaSegura(campanha.url_botao, 'cta') && (
               <div className="w-full rounded-xl bg-secondary/30 py-2.5 text-center text-label-md font-bold text-secondary">
                 {campanha.texto_botao}
-                <span className="ml-1 text-[10px] normal-case font-normal opacity-60">(URL não configurada)</span>
+                <span className="ml-1 text-[10px] normal-case font-normal opacity-60">({campanha.url_botao ? 'link inválido' : 'URL não configurada'})</span>
               </div>
             )}
           </div>

@@ -3,6 +3,7 @@ import prisma from '../../lib/prisma'
 import { resolverTenantPublico } from '../../lib/tenantGuards'
 import { sessaoInvalidadaPorTrocaSenha } from '../../lib/auth'
 import { ocultarTenantId } from '../../lib/respostaPublica'
+import { neutralizarUrlsCampanha } from '../../lib/validacao'
 import {
   assinarGravadorSessao, motivoRequerenteNegado, origemAutorizada, resgateSchema, verificarGravadorSessao, verificarJornada,
   verificarTour, type ClaimsGravadorSessao, type UsoAutorizacao,
@@ -98,7 +99,7 @@ export const resgatarJornada = rota(verificarJornada, 'jornada', async (res, cla
         ...e,
         tour,
         tour_id: tour ? e.tour_id : null,
-        campanha,
+        campanha: campanha && neutralizarUrlsCampanha(campanha),
         campanha_id: campanha ? e.campanha_id : null,
         indisponivel_no_destino: (e.tipo === 'tour' && !tour) || (e.tipo === 'campanha' && !campanha),
       }

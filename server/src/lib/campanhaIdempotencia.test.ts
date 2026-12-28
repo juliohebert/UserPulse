@@ -90,6 +90,27 @@ describe('chave_criacao em criar e duplicar', () => {
     assert.equal(campanhas.length, 3)
   })
 
+  test('SEC-CTA-01: origem com URL inválida não grava campanha nem consome a chave', async () => {
+    campanhas[0].url_botao = 'javascript:marcador'
+    const recusada = await duplicarCom()
+    assert.equal(recusada.code, 400)
+    assert.match(recusada.body.erro, /^Não foi possível duplicar/)
+    assert.deepEqual([campanhas.length, chaves.length], [1, 0])
+    campanhas[0].url_botao = 'https://exemplo.com'
+    assert.equal((await duplicarCom()).code, 201)
+    assert.deepEqual([campanhas.length, chaves.length], [2, 1])
+  })
+
+  test('SEC-CTA-01: replay, conflito de chave e limite vêm antes, mesmo com a origem já inválida', async () => {
+    const primeira = await duplicarCom()
+    campanhas[0].url_botao = 'javascript:marcador'
+    const repetida = await duplicarCom()
+    assert.deepEqual([repetida.code, repetida.body.id], [201, primeira.body.id])
+    assertConflito(await duplicarCom({ chave_criacao: CHAVE, extra: 1 }))
+    assert.equal((await duplicarCom({}, 'orig', { limite: 2 })).code, 403)
+    assert.deepEqual([campanhas.length, chaves.length], [2, 1])
+  })
+
   test('mesma chave em outro tenant é independente', async () => {
     const a = await criarCom()
     const b = await criarCom(undefined, { tenant: 'tB' })

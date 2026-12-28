@@ -159,6 +159,10 @@ Continuação com `jornadaContexto` (todo tour aberto por etapa, exclusivo ou n�
 - Novo `init()` ou mudança de contexto (`updateContext`, navegação SPA) invalida resposta e repetições, sem apagar a continuação. Outro tour, prévia, painel aberto ou continuação substituída também impedem a retomada.
 - `execucao_id`, `execucaoJornadaId` e `contextoExtra` salvos são reaproveitados. Se o servidor já tiver registrado a conclusão antes do reload, a etapa vem concluída e a tela final não é reapresentada.
 
+## URLs de campanha (SEC-CTA-01)
+
+`GET /api/widget/campanha`, `/candidatas`, `/jornadas` (e a abertura interna `/central`, que o reaproveita) e o resgate da prévia autorizada de Jornada devolvem `url_botao`/`video_url` inválidos como `null` (inclusive em `conteudos` e `destaques`), sem alterar o banco; isso cobre widgets antigos em cache. O `widget.js` atual repete a checagem antes de criar botão/iframe e antes de `window.open`. Regra e efeitos em [campanhas](../funcionalidades/campanhas.md#urls-de-botão-e-vídeo-sec-cta-01).
+
 ## Cache e versionamento
 
 `/widget-loader.js` usa `no-cache, must-revalidate`; `/widget.js` usa `max-age=31536000, immutable`; loader injeta `?v=` (`server/src/index.ts`, `web/public/widget-loader.js`). `widgetVersion.ts` prioriza `WIDGET_VERSION`, `.widget-version`, `npm_package_version`, timestamp. Determinismo depende do artefato/pipeline utilizado; arquivos versionados não provam o deployment efetivo.

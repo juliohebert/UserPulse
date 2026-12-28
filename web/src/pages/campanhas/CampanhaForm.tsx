@@ -58,6 +58,9 @@ import {
   montarPayloadEdicao,
   validarVigenciaForm,
   validarCtaForm,
+  validarUrlsForm,
+  urlCampanhaSegura,
+  urlCampanhaInvalida,
   reconciliarVigencia,
   resolverConteudosPreview,
   corSistemaValida,
@@ -222,11 +225,17 @@ function PillDropdown({ label, value, options, onChange, placeholder = 'Selecion
 
 const ID_LINK_CTA = 'campanha-cta-url'
 
-// Link vazio só vira erro depois da tentativa de salvar (`cobrado`). Formato fora
-// de http(s) continua só avisando: o servidor grava o link como foi digitado.
+// Link vazio só vira erro depois da tentativa de salvar (`cobrado`). Esquema não permitido impede
+// salvar (validarUrlsForm); caminho relativo continua só avisando.
 function erroLinkCta(url: string, cobrado: boolean): string | undefined {
+  if (urlCampanhaInvalida(url, 'cta')) return 'Link inválido. Use http(s)://, mailto:, tel: ou um caminho relativo, sem usuário e senha.'
   if (!url.trim()) return cobrado ? 'Informe o link de destino ou remova o botão.' : undefined
-  return urlHttpValida(url) ? undefined : 'Use o endereço completo, com http:// ou https://. Do jeito que está, o link pode não abrir.'
+  if (urlHttpValida(url) || /^\s*(mailto|tel):/i.test(url)) return undefined
+  return 'Use o endereço completo, com http:// ou https://. Do jeito que está, o link pode não abrir.'
+}
+
+function erroLinkVideo(url: string): string | undefined {
+  return urlCampanhaInvalida(url, 'video') ? 'Link de vídeo inválido. Use http(s):// ou um caminho relativo.' : undefined
 }
 
 function CampoDock({ id, label, hint, tooltip, value, onChange, placeholder, type = 'text', error }: {
@@ -967,6 +976,16 @@ function DockLateral({
                 </button>
               </div>
 
+              {/* SEC-CTA-01 — vídeo legado não tem campo neste formato: só sai por ação explícita. */}
+              {urlCampanhaInvalida(form.video_url, 'video') && (
+                <div role="alert" className="rounded-xl border border-[#e41e3f]/40 bg-white px-3 py-2 text-[12px] leading-4 text-[#444950]">
+                  Há um link de vídeo antigo e inválido salvo nesta campanha. Ele não é exibido, mas impede a duplicação.
+                  <button type="button" onClick={() => setCampo('video_url', '')} className="mt-1 block font-bold text-[#e41e3f] underline">
+                    Remover link de vídeo (vale ao salvar)
+                  </button>
+                </div>
+              )}
+
               {form.destaques.map((item, indice) => {
                 const expandido = destaqueExpandido === indice
                 return (
@@ -1598,7 +1617,7 @@ function DestaqueElementoCard({ form, sistemas, sistemaPadraoIdentificador, apar
             titulo={item?.titulo.trim() || 'Título da novidade'}
             descricao={item?.descricao.trim() || 'Explique brevemente a novidade para o usuário.'}
             ctaTexto={item?.cta_habilitado ? (item.texto_botao.trim() || 'Saiba mais') : null}
-            ctaUrl={item?.cta_habilitado ? (item.url_botao.trim() || null) : null}
+            ctaUrl={item?.cta_habilitado && urlCampanhaSegura(item.url_botao, 'cta') ? item.url_botao.trim() : null}
             permitirDispensar
           />
         </div>
@@ -1659,7 +1678,7 @@ function CardEditavel({
   }
   const multiConteudo = form.conteudos.length > 1
   const modoSlides = form.modo_navegacao === 'SLIDES' && multiConteudo
-  const embedUrlAtivo = itemAtivo.video_url.trim() ? converterVideoEmbed(itemAtivo.video_url) : ''
+  const embedUrlAtivo = urlCampanhaSegura(itemAtivo.video_url, 'video') ? converterVideoEmbed(itemAtivo.video_url) : ''
   const temVideo = Boolean(embedUrlAtivo)
   const temImagem = Boolean(itemAtivo.imagem_url.trim())
   const ctaHabilitado = itemAtivo.cta_habilitado
@@ -1879,6 +1898,7 @@ function CardEditavel({
                     placeholder="https://..."
                     className="h-11 w-full rounded-lg border border-[#ced0d4] bg-white px-3 text-[14px] text-[#1c1e21] outline-none transition focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0]"
                   />
+                  {erroLinkVideo(itemAtivo.video_url) && <p role="alert" className="text-[12px] leading-4 text-[#e41e3f]">{erroLinkVideo(itemAtivo.video_url)}</p>}
 
                 </div>
               </div>
@@ -2355,7 +2375,7 @@ function PreviewCampanhaModal({ form, aparencia, onClose }: {
             titulo={item?.titulo.trim() || titulo}
             descricao={item?.descricao.trim() || descricao}
             ctaTexto={item?.cta_habilitado ? (item.texto_botao.trim() || null) : null}
-            ctaUrl={item?.cta_habilitado ? (item.url_botao.trim() || null) : null}
+            ctaUrl={item?.cta_habilitado && urlCampanhaSegura(item.url_botao, 'cta') ? item.url_botao.trim() : null}
             permitirDispensar={form.permitir_fechar_modal !== false}
             onFechar={onClose}
           />
@@ -2397,10 +2417,10 @@ function PreviewCampanhaModal({ form, aparencia, onClose }: {
               {subtitulo && <p className="m-0 text-[13px] font-extrabold leading-[18px]" style={{ color: corAcao }}>{subtitulo}</p>}
 
               {itensConteudoExibidos.map((item, indice) => {
-                const itemEmbedUrl = item.video_url.trim() ? converterVideoEmbed(item.video_url) : ''
+                const itemEmbedUrl = urlCampanhaSegura(item.video_url, 'video') ? converterVideoEmbed(item.video_url) : ''
                 const itemImagemUrl = normalizarImagemUrl(item.imagem_url)
                 const itemDescricao = item.descricao.trim()
-                const itemTemCta = Boolean(item.texto_botao.trim() && item.url_botao.trim())
+                const itemTemCta = Boolean(item.texto_botao.trim() && urlCampanhaSegura(item.url_botao, 'cta'))
                 return (
                   <div key={item.id ?? `conteudo-preview-${indice}`} className="space-y-3">
                     {mostrarTituloPorConteudo && item.titulo.trim() && (
@@ -2624,7 +2644,8 @@ function CampanhaEditor() {
   // primeira mudança.
   function aplicarLinkMidiaConteudo(indice: number, valor: string) {
     const link = valor.trim()
-    const video = link && pareceUrlVideo(link) ? link : ''
+    // Vídeo fica como digitado até validarUrlsForm: o trim esconderia controles nas pontas.
+    const video = link && pareceUrlVideo(link) ? valor : ''
     const imagem = link && !video ? link : ''
     setCampo('conteudos', form.conteudos.map((item, i) => (i === indice ? { ...item, video_url: video, imagem_url: imagem } : item)))
   }
@@ -2662,6 +2683,7 @@ function CampanhaEditor() {
           onChange={valor => aplicarLinkMidiaConteudo(indice, valor)}
           placeholder="https://..."
           hint='YouTube, Vimeo e Loom viram vídeo; outros links viram imagem. Nunca os dois ao mesmo tempo. Link do Google Drive precisa estar compartilhado como "Qualquer pessoa com o link" (arquivo privado não aparece). Opcional.'
+          error={erroLinkVideo(item.video_url)}
         />
         <CampoBooleanoDock label="Mostrar botão de ação (CTA)" checked={item.cta_habilitado} onChange={valor => atualizarConteudo(indice, 'cta_habilitado', valor)} />
         {item.cta_habilitado && (
@@ -3043,6 +3065,12 @@ function CampanhaEditor() {
       setConteudoAtivo(erroCta.indice)
       // Depois do render: o card passa a mostrar o conteúdo com o problema.
       requestAnimationFrame(() => document.getElementById(ID_LINK_CTA)?.focus())
+      return
+    }
+    const erroUrl = validarUrlsForm(form)
+    if (erroUrl) {
+      setErro(erroUrl.mensagem)
+      if (erroUrl.indice !== null) setConteudoAtivo(erroUrl.indice)
       return
     }
     if (!base) {

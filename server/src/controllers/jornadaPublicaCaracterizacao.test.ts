@@ -170,6 +170,21 @@ describe('handlers públicos de Jornada: status, corpo, operações Prisma (orde
       assert.equal(h, GOLDEN[nome])
     })
   }
+  test('SEC-CTA-01: campanha aninhada sai sem URL inválida (anônimo e identificado), com ids e progresso', async () => {
+    const campanha = {
+      ...CAMP_OK, url_botao: 'javascript:marcador', video_url: 'javascript:marcador',
+      conteudos: [{ id: 'k1', url_botao: 'https://exemplo.invalid/cta', video_url: 'javascript:marcador' }, { id: 'k2', url_botao: 'javascript:marcador', video_url: '/video' }],
+    }
+    for (const query of [{ public_key: 'pk' }, { public_key: 'pk', usuario_id: 'u1' }]) {
+      instalar(base([JO([BL('b1', [ET('e1', { tipo: 'campanha', url: null, campanha })])])], [ev('e1', 'etapa_concluida')]))
+      const r = res()
+      await buscarJornadas({ params: {}, body: {}, query } as any, r)
+      const etapa = r.body[0].blocos[0].etapas[0]
+      assert.deepEqual([r.body[0].id, etapa.id, etapa.campanha.id, etapa.status], ['j1', 'e1', 'c1', 'usuario_id' in query ? 'concluida' : 'pendente'])
+      assert.deepEqual([etapa.campanha.url_botao, etapa.campanha.video_url], [null, null])
+      assert.deepEqual(etapa.campanha.conteudos, [{ id: 'k1', url_botao: 'https://exemplo.invalid/cta', video_url: null }, { id: 'k2', url_botao: null, video_url: '/video' }])
+    }
+  })
   test('contratos legíveis: DTO sem tenant_id, filtros de tenant e progresso', async () => {
     const r = await executar('buscarJornadas')
     const por = (n: string) => r.find(x => x.cenario === n)!

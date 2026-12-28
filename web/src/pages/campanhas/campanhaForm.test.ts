@@ -33,6 +33,8 @@ import {
   reconciliarVigencia,
   validarVigenciaForm,
   validarCtaForm,
+  validarUrlsForm,
+  urlCampanhaSegura,
   type FormState,
 } from './campanhaForm.utils'
 
@@ -1298,6 +1300,24 @@ describe('botão de ação no cadastro (UX-CAD03)', () => {
   test('legado mantido: formato do link e destaque sem link não bloqueiam', () => {
     assert.equal(validarCtaForm(comBotao('/agenda')), null)
     assert.equal(validarCtaForm({ ...comBotao(''), modo_exibicao: FORMATO_DESTAQUE_ELEMENTO }), null)
+  })
+
+  test('SEC-CTA-01: URL inválida bloqueia o salvamento; formatos legítimos passam', () => {
+    for (const ok of ['/agenda', '//exemplo.com', 'mailto:a@exemplo.com', 'tel:123']) assert.equal(validarUrlsForm(comBotao(ok)), null, ok)
+    assert.equal(urlCampanhaSegura('mailto:a@exemplo.com', 'video'), false)
+    for (const ruim of ['javascript:marcador', 'https://u:p@exemplo.com', 'https://exemplo.com\\x', '\n']) assert.equal(validarUrlsForm(comBotao(ruim))?.indice, 0, JSON.stringify(ruim))
+    const video = { ...formInicial, conteudos: [{ ...formInicial.conteudos[0], video_url: 'javascript:marcador' }] }
+    assert.match(validarUrlsForm(video)?.mensagem ?? '', /vídeo inválido/)
+  })
+
+  test('SEC-CTA-01: espelho legado inválido segue o conteúdo corrigido e não trava o salvamento', () => {
+    const form: FormState = { ...comBotao('https://exemplo.com/novo'), cta_habilitado: true, url_botao: 'javascript:marcador', video_url: 'javascript:marcador' }
+    const payload = montarPayloadCampanha(form)
+    assert.equal(payload.url_botao, 'https://exemplo.com/novo')
+    assert.equal(payload.video_url, null)
+    const destaque = montarPayloadCampanha({ ...form, modo_exibicao: FORMATO_DESTAQUE_ELEMENTO })
+    assert.equal('video_url' in destaque, false)
+    assert.equal(destaque.url_botao, null)
   })
 
   test('campanha existente mantém o botão salvo ao editar', () => {
