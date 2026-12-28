@@ -14,6 +14,139 @@ export function tipoSeletorGatilho(gatilho: GatilhoTour): NonNullable<GatilhoTou
   return gatilho.seletor_tipo ?? (gatilho.seletor ? 'data_cy' : 'css')
 }
 
+const TIPOS_GATILHO = ['entrada_tela', 'url', 'elemento', 'botao_ajuda', 'manual', 'evento']
+
+// Gatilho elemento cujo tipo de identificação o backend recusa e que precisa de
+// escolha explícita. Sem tipo e sem valor não entra: digitar já define o tipo.
+export function tipoSeletorInvalido(g: GatilhoTour): boolean {
+  return g.tipo === 'elemento'
+    && Boolean(g.seletor_tipo || g.seletor?.trim())
+    && !['data_cy', 'id', 'css'].includes(g.seletor_tipo?.trim() ?? '')
+}
+
+// Espelha validarGatilhosTour (server/src/lib/tourContracts.ts), aplicado em todo
+// salvamento, inclusive de rascunho. Não criar exigência que o backend não tenha.
+export function errosGatilhos(gatilhos: GatilhoTour[]): Array<{ indice: number; mensagem: string }> {
+  return gatilhos.flatMap((g, indice) => {
+    const mensagem =
+      !TIPOS_GATILHO.includes(g.tipo) ? 'Escolha o tipo do gatilho.'
+      : tipoSeletorInvalido(g) ? 'Escolha o tipo de identificação do elemento.'
+      : g.tipo === 'entrada_tela' && !g.tela?.trim() ? 'Informe o nome da tela.'
+      : g.tipo === 'url' && !g.url_contem?.trim() ? 'Informe o trecho do endereço (URL).'
+      : g.tipo === 'evento' && !g.evento?.trim() ? 'Informe o nome do evento.'
+      : g.tipo === 'elemento' && !g.seletor?.trim() ? 'Informe a identificação do elemento.'
+      : null
+    return mensagem ? [{ indice, mensagem }] : []
+  })
+}
+
+// Mesmo critério do backend, que confere o intervalo mesmo sem uso independente.
+export function intervaloInvalido(frequencia: string, intervalo: string): boolean {
+  return frequencia === 'intervalo_dias' && !(Number.isInteger(Number(intervalo)) && Number(intervalo) > 0)
+}
+
+interface Destino {
+  modo_identificacao: string
+  tela: string
+  data_cy: string
+  url_contem: string
+}
+
+function valorDestino(form: Destino): string {
+  const valor = form.modo_identificacao === 'data_cy' ? form.data_cy
+    : form.modo_identificacao === 'url_contem' ? form.url_contem : form.tela
+  return valor.trim()
+}
+
+// Gatilho equivalente ao destino (mesma correspondência de gatilhosLegados no
+// backend). Só sugestão: null sem destino ou quando já existe um igual.
+export function sugerirGatilho(form: Destino & { gatilhos: GatilhoTour[] }): GatilhoTour | null {
+  const valor = valorDestino(form)
+  if (!valor) return null
+  if (form.modo_identificacao === 'data_cy') {
+    const existe = form.gatilhos.some(g => g.tipo === 'elemento' && g.seletor?.trim() === valor && tipoSeletorGatilho(g) === 'data_cy')
+    return existe ? null : { tipo: 'elemento', seletor_tipo: 'data_cy', seletor: valor }
+  }
+  if (form.modo_identificacao === 'url_contem') {
+    return form.gatilhos.some(g => g.tipo === 'url' && g.url_contem?.trim() === valor) ? null : { tipo: 'url', url_contem: valor }
+  }
+  return form.gatilhos.some(g => g.tipo === 'entrada_tela' && g.tela?.trim() === valor) ? null : { tipo: 'entrada_tela', tela: valor }
+}
+
+type ValoresDestino = Pick<Destino, 'tela' | 'data_cy' | 'url_contem'>
+
+// Conferência pendente após trocar o sistema: de onde os itens vieram e o
+// destino herdado, para saber se ele já foi substituído.
+export interface PendenciaSistema {
+  origem: string
+  destino: ValoresDestino
+}
+
+const CAMPOS_DESTINO = ['tela', 'data_cy', 'url_contem'] as const
+
+function copiarDestino({ tela, data_cy, url_contem }: ValoresDestino): ValoresDestino {
+  return { tela, data_cy, url_contem }
+}
+
+// Gatilhos com valor próprio do sistema (manual/botão de ajuda não têm) e domínios.
+function temGatilhoOuDominio(gatilhos: GatilhoTour[], dominios: string[]): boolean {
+  return dominios.length > 0 || gatilhos.some(g => [g.tela, g.url_contem, g.seletor, g.evento].some(v => v?.trim()))
+}
+
+// O destino do modo atual ainda é o que veio do sistema anterior.
+export function destinoHerdado(pendencia: PendenciaSistema | null, form: Destino): boolean {
+  const atual = valorDestino(form)
+  return Boolean(pendencia && atual && atual === valorDestino({ ...pendencia.destino, modo_identificacao: form.modo_identificacao }))
+}
+
+// `form` é o estado com o destino de antes da troca (null = nada a conferir).
+export function pendenciaAposTrocaDeSistema(
+  pendencia: PendenciaSistema | null, anterior: string, novo: string,
+  form: Destino & { gatilhos: GatilhoTour[] }, dominios: string[],
+): PendenciaSistema | null {
+  const de = anterior.trim()
+  const para = novo.trim()
+  if (de === para) return pendencia
+  if (!valorDestino(form) && !temGatilhoOuDominio(form.gatilhos, dominios)) return null
+  if (pendencia?.origem === para) {
+    // Voltou ao original: só resta conferir um destino preenchido no intervalo.
+    return valorDestino(form) && !destinoHerdado(pendencia, form) ? { origem: de, destino: copiarDestino(form) } : null
+  }
+  const origem = pendencia?.origem ?? de
+  return origem ? { origem, destino: copiarDestino(form) } : null
+}
+
+// Após editar, escolher ou limpar o destino: a pendência só termina sozinha se
+// não sobrar destino herdado, gatilho específico nem domínio.
+export function pendenciaAposDestino(
+  pendencia: PendenciaSistema | null, form: ValoresDestino & { gatilhos: GatilhoTour[] }, dominios: string[],
+): PendenciaSistema | null {
+  if (!pendencia) return null
+  const sobraDestino = CAMPOS_DESTINO.some(campo => form[campo].trim() && form[campo] === pendencia.destino[campo])
+  return sobraDestino || temGatilhoOuDominio(form.gatilhos, dominios) ? pendencia : null
+}
+
+interface UsoTour {
+  ativo: boolean
+  permite_autonomo: boolean
+  gatilhos: GatilhoTour[]
+}
+
+// Regra atual de GET /api/widget/tour, usada por iniciarTour(slug).
+export function inicioPorIntegracao(tour: UsoTour): 'disponivel' | 'sem_manual' | 'indisponivel' {
+  if (!tour.ativo || !tour.permite_autonomo) return 'indisponivel'
+  return tour.gatilhos.some(g => g.tipo === 'manual') ? 'disponivel' : 'sem_manual'
+}
+
+export function descreverUsoIndependente(uso: UsoTour & { permite_jornada: boolean }): string {
+  if (!uso.permite_autonomo) return uso.permite_jornada ? 'Somente dentro de Jornadas.' : 'Escolha onde o tour será usado.'
+  if (!uso.ativo) return `Inativa: não abre sozinho nem pela integração.${uso.permite_jornada ? ' Continua disponível para Jornadas.' : ''}`
+  if (uso.gatilhos.length === 0) return 'Ativa, mas sem gatilho: adicione ao menos um para salvar.'
+  if (uso.gatilhos.some(g => ['entrada_tela', 'url', 'elemento'].includes(g.tipo))) return 'Ativa: pode abrir sozinho quando um gatilho for atendido.'
+  if (uso.gatilhos.some(g => g.tipo !== 'manual')) return 'Ativa: abre somente quando o usuário ou o sistema acionar o gatilho.'
+  return 'Ativa: abre somente pelo comando de integração, nunca sozinho.'
+}
+
 interface FormTour {
   descricao: string
   modo_identificacao: string

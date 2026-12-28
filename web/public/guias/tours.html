@@ -63,14 +63,32 @@
 <li>Preencha <strong>Título do passo</strong>, <strong>Descrição</strong>, <strong>Tipo de seletor</strong> e <strong>Seletor</strong>. O seletor é a identificação do ponto da tela que será destacado; confirme esse valor com a equipe técnica.</li>
 <li>Confira <strong>Posição do tooltip</strong> — a posição da caixa de orientação — e <strong>Como avançar este passo?</strong>. A opção <strong>Avançar pelo botão Próximo</strong> permite uma sequência conduzida pela pessoa.</li>
 <li>Organize a ordem dos passos.</li>
-<li>Em <strong>Exibição e distribuição</strong>, confira se o tour será usado sozinho, dentro de uma jornada ou das duas formas. Revise frequência e gatilhos quando houver uso autônomo. No gatilho <strong>Elemento</strong>, o nome do campo informa o tipo de identificação esperado.</li>
+<li>Em <strong>Exibição e distribuição</strong>, escolha primeiro onde o tour será usado e, se for fora de uma jornada, defina a ativação e os gatilhos. Veja a seção seguinte.</li>
 <li>Revise <strong>Segmentação</strong>, se precisar limitar o público. Separe os valores por vírgula; cada valor pode ter mais de uma palavra.</li>
 <li>Clique em <strong>Revisar e criar</strong>, confira o resumo e conclua em <strong>Criar tour</strong>.</li>
 </ol>
 <p>Ao editar, as ações correspondentes são <strong>Revisar e salvar</strong> e <strong>Confirmar salvamento</strong>.</p>
 <h2 id="uso-autonomo-e-uso-em-jornada">Uso autônomo e uso em jornada</h2>
-<p><strong>Exibição autônoma</strong> controla a apresentação do tour por conta própria. O uso em uma jornada tem configuração própria. Um tour sem exibição autônoma pode ser preparado para uma etapa de jornada; confira <strong>Como este tour pode ser usado</strong>.</p>
-<p>Um tour exclusivo de jornada não exige o destino de execução independente. Nesse caso, confira o sistema e os elementos dos passos que serão usados nas etapas da jornada.</p>
+<p>Em <strong>Onde este tour será usado?</strong>, marque <strong>Dentro de uma Jornada</strong>, <strong>Autônomo, fora de Jornada</strong> ou as duas opções. Uma jornada não exige que o tour esteja ativado nem que tenha gatilho.</p>
+<p>No uso autônomo, <strong>Exibição autônoma</strong> mostra se ele está <strong>Ativa</strong> ou <strong>Inativa</strong>. Inativa, o tour não abre sozinho nem pelo comando da integração. O texto logo abaixo resume a situação atual.</p>
+<p><strong>Destino e gatilho são coisas diferentes.</strong> O <strong>destino</strong>, na seção <strong>Geral</strong>, registra o sistema e a tela onde o tour começa. O <strong>gatilho</strong> é o que abre o tour. Basta um dos gatilhos cadastrados ser atendido. O destino só decide a abertura em tours antigos salvos sem nenhum gatilho.</p>
+<table>
+<caption class="sr-only">Uso autônomo e uso em jornada</caption>
+<thead><tr><th scope="col">Gatilho</th><th scope="col">Quando o tour abre</th></tr></thead>
+<tbody>
+<tr><td>Entrada na tela</td><td>O sistema informa exatamente o nome de tela cadastrado.</td></tr>
+<tr><td>Endereço (URL)</td><td>O endereço da página contém o texto cadastrado.</td></tr>
+<tr><td>Elemento na tela</td><td>O elemento está na página quando o UserPulse verifica.</td></tr>
+<tr><td>Botão de ajuda</td><td>A pessoa aciona a ajuda, em integrações sem a Central de Ajuda nova.</td></tr>
+<tr><td>Evento do sistema</td><td>O sistema envia o evento cadastrado.</td></tr>
+<tr><td>Manual (integração)</td><td>A equipe técnica inicia por comando. Sozinho, não abre o tour.</td></tr>
+</tbody>
+</table>
+<p>Quando o destino já está preenchido, a tela pode sugerir o gatilho equivalente. Ele só é incluído se você clicar, e os gatilhos existentes continuam. Confira o texto sugerido: no endereço, o gatilho procura o trecho em qualquer parte.</p>
+<p>Gatilho incompleto impede salvar, mesmo com o tour inativo ou com o uso autônomo desmarcado. A tela indica o campo a corrigir. Se ela pedir o tipo de identificação de um elemento, confirme o valor correto com a equipe técnica. Se não precisar do gatilho, remova-o.</p>
+<p>Se você trocar o <strong>Sistema</strong>, nada é apagado: destino, gatilhos e domínios anteriores continuam preenchidos e aparece um aviso. Ajuste o que for preciso e clique em <strong>Manter como está</strong>, ou volte ao sistema anterior. <strong>Limpar tela de início</strong> apaga somente o destino; o aviso continua enquanto houver gatilhos ou domínios a conferir.</p>
+<p>O comando para iniciar o tour pela integração aparece na tela <strong>Testar tour</strong>, em <strong>Avançado</strong>, somente com a exibição autônoma ativa e o gatilho <strong>Manual (integração)</strong> salvo.</p>
+<p>Um tour exclusivo de jornada não exige destino. Nesse caso, confira o sistema e os elementos dos passos que serão usados nas etapas da jornada.</p>
 <p>Não ative apresentação automática apenas para tornar um tour utilizável em uma jornada. Primeiro defina a forma de uso desejada.</p>
 <h2 id="gravar-ou-completar-um-fluxo-no-sistema">Gravar ou completar um fluxo no sistema</h2>
 <ol>

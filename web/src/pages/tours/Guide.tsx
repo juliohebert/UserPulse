@@ -77,7 +77,7 @@ const BOAS_PRATICAS = [
   { icon: 'code', text: 'Use data-cy sempre que possível. É o seletor mais estável — sobrevive a mudanças de estilo que quebrariam um seletor CSS.' },
   { icon: 'warning', text: 'Evite CSS frágil (classes geradas automaticamente, seletores muito específicos). Se mudar o layout, o passo para de encontrar o elemento.' },
   { icon: 'play_circle', text: 'Teste antes de ativar a exibição autônoma ou de usar o tour numa jornada. Use o botão "Testar tour" para percorrer o fluxo real.' },
-  { icon: 'alt_route', text: 'Um tour aparece para o usuário de duas formas: sozinho, quando a exibição autônoma está ativa e as regras de identificação/segmentação batem; ou como etapa de uma jornada, a qualquer momento.' },
+  { icon: 'alt_route', text: 'Um tour aparece para o usuário de duas formas: sozinho, quando a exibição autônoma está ativa, um gatilho é atendido e a segmentação permite; ou como etapa de uma jornada, a qualquer momento.' },
   { icon: 'monitoring', text: 'Revise o dashboard depois que o tour estiver em uso, autônomo ou numa jornada. "Elementos não encontrados" alto é sinal de seletor frágil ou tela que mudou.' },
 ]
 
@@ -86,7 +86,7 @@ const COMO_CRIAR = [
   { titulo: 'Preencha o destino', desc: 'Defina sistema e como o tour deve ser identificado: tela informada pelo sistema, data-cy ou caminho da URL.' },
   { titulo: 'Cadastre os passos', desc: 'Cada passo aponta para um elemento (seletor) com título e descrição do que destacar.' },
   { titulo: 'Teste', desc: 'Use "Testar tour" para percorrer o fluxo real e confirmar que cada passo encontra seu elemento.' },
-  { titulo: 'Ative a exibição autônoma (opcional)', desc: 'Só é possível ativar quando todos os passos têm seletor preenchido. O tour passa a poder autoabrir ou ser iniciado por window.UserPulse.iniciarTour(slug).' },
+  { titulo: 'Ative a exibição autônoma (opcional)', desc: 'Só é possível ativar quando todos os passos têm seletor preenchido. Ela exige ao menos um gatilho; para iniciar por window.UserPulse.iniciarTour(slug), inclua o gatilho Manual.' },
   { titulo: 'Ou use como etapa de uma jornada', desc: 'Independentemente da exibição autônoma, adicione este tour como etapa de uma jornada a qualquer momento. Os dois usos não se excluem.' },
 ]
 
@@ -114,7 +114,7 @@ const GRAVADOR_BOAS_PRATICAS = [
 
 const COMO_TESTAR = [
   { icon: 'play_circle', titulo: 'Testar no sistema real', desc: 'Para quem gerencia Tours. Abra "Testar tour", confira a URL e clique em "Testar no sistema real": o tour salvo abre na sua aplicação (que precisa ter o widget) em modo teste, sem ativar o tour e sem registrar eventos ou cliques.' },
-  { icon: 'terminal', titulo: 'Avançado: comando da integração (uso real)', desc: 'window.UserPulse.iniciarTour("slug") não é um teste: inicia o tour de verdade e registra resultados. Disponível apenas com a exibição autônoma ativa.' },
+  { icon: 'terminal', titulo: 'Avançado: comando da integração (uso real)', desc: 'window.UserPulse.iniciarTour("slug") não é um teste: inicia o tour de verdade e registra resultados. Disponível apenas com a exibição autônoma ativa e o gatilho Manual.' },
   { icon: 'route', titulo: 'Preview pela jornada', desc: 'Para validar a experiência final como etapa de jornada, adicione o tour a uma jornada e use o preview real da criação de jornada. Funciona com exibição autônoma ativa ou inativa.' },
 ]
 
@@ -185,11 +185,11 @@ export function TourGuide() {
                 Tour autônomo
               </p>
               <ul className="space-y-1.5 text-body-md text-on-surface-variant leading-relaxed list-disc list-inside">
-                <li>Abre automaticamente quando a tela, data-cy ou URL configurados batem e a segmentação permite.</li>
+                <li>Abre automaticamente quando um gatilho (tela, URL ou elemento) é atendido e a segmentação permite.</li>
                 <li>
                   Pode ser iniciado manualmente pela integração: <code className="bg-surface-container px-1 py-0.5 rounded text-[12px] font-mono">window.UserPulse.iniciarTour("slug")</code>.
                 </li>
-                <li>Exige a exibição autônoma ativa (seção "Configurações de exibição" do formulário) e todos os passos com seletor preenchido.</li>
+                <li>Exige a exibição autônoma ativa (seção "Exibição e distribuição") e todos os passos com seletor preenchido. O comando também exige o gatilho Manual.</li>
               </ul>
             </div>
             <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant/50">
@@ -311,7 +311,7 @@ export function TourGuide() {
             ))}
           </div>
           <CodeBlock code={CODE_INICIAR_TOUR} />
-          <Tip>Troque "slug-do-tour" pelo slug do tour, visível na tela de preview de cada tour. Exige a exibição autônoma ativa.</Tip>
+          <Tip>Troque "slug-do-tour" pelo slug do tour, visível na tela de preview de cada tour. Exige a exibição autônoma ativa e o gatilho Manual.</Tip>
         </SectionCard>
 
         {/* E — Como interpretar o dashboard */}
