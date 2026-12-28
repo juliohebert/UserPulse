@@ -8,7 +8,7 @@ import { EmptyState, LoadingSpinner } from '../../components/ui/EmptyState'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { ASSUNTO_MAX, CATEGORIA_LABEL, criarEnvio, TEXTO_MAX, type FalhaEnvio } from '../../utils/suporte'
 import {
-  Aviso, CAMPO_CLS, CARD_CLS, PAGINA_CLS, StatusChamadoBadge, dataHora, useDetalhe, useIdentidade, useLista, useVivo,
+  Aviso, CAMPO_CLS, CARD_CLS, PAGINA_CLS, StatusChamadoBadge, dataHora, useDetalhe, useIdentidade, useLista, useSincronia, useVivo,
 } from './comum'
 import { Historico, Resposta } from './Conversa'
 
@@ -137,12 +137,13 @@ function Detalhe({ id }: { id: string }) {
   const navigate = useNavigate()
   const pedirSaida = useSaidaProtegida()
   const d = useDetalhe<Chamado>(`/suporte/${encodeURIComponent(id)}`)
+  const sincronia = useSincronia(d.recarregar)
   const chamado = d.dados?.chamado
   return (
     <div className={`${PAGINA_CLS} space-y-4`}>
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" onClick={() => pedirSaida(() => navigate('/suporte'))}>Voltar</Button>
-        <Button variant="ghost" onClick={d.recarregar} disabled={d.carregando}>Atualizar</Button>
+        <Button variant="ghost" onClick={sincronia.atualizar} disabled={d.carregando || sincronia.ocupado}>Atualizar</Button>
       </div>
       {d.erro && <Aviso>{d.erro}</Aviso>}
       {!d.dados && d.carregando && <LoadingSpinner />}
@@ -154,8 +155,8 @@ function Detalhe({ id }: { id: string }) {
             description={`${chamado.protocolo} · ${CATEGORIA_LABEL[chamado.categoria]} · aberto em ${dataHora(chamado.criado_em)}`}
             actions={<StatusChamadoBadge status={chamado.status} />}
           />
-          <Historico eventos={d.dados.eventos} temAnteriores={Boolean(d.dados.proximo_cursor)} carregando={d.carregando} onAnteriores={d.anteriores} />
-          <Resposta caminho={`/suporte/${chamado.id}`} recarregar={d.recarregar} />
+          <Historico eventos={d.dados.eventos} temAnteriores={Boolean(d.dados.proximo_cursor)} carregando={d.carregando || sincronia.ocupado} onAnteriores={() => sincronia.ler(d.anteriores)} />
+          <Resposta caminho={`/suporte/${chamado.id}`} sincronia={sincronia} />
         </>
       )}
     </div>

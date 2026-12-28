@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
+import { useSaidaProtegida } from '../../hooks/useProtecaoSaida'
 import { podeEscreverConfiguracao } from '../../utils/permissions'
 import { get } from '../../services/api'
 import type { PlanoContratavel } from '../../types'
@@ -45,6 +46,7 @@ export function ModalContratacaoBloqueio() {
   const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
+  const pedirSaida = useSaidaProtegida()
   const [fechada, setFechada] = useState(false)
 
   // /suporte fica livre: quem está bloqueado precisa conseguir pedir ajuda.
@@ -205,6 +207,12 @@ export function ModalContratacaoBloqueio() {
               Fale com o administrador da sua conta para contratar um plano e continuar usando o UserPulse.
             </p>
           )}
+          {/* Não marca a modal como fechada: ela só não aparece em /suporte. */}
+          <div className="mt-3 flex flex-col sm:flex-row sm:justify-end">
+            <Button variant="ghost" fullWidthMobile onClick={() => pedirSaida(() => navigate('/suporte'))}>
+              Falar com o suporte
+            </Button>
+          </div>
         </div>
       </div>
     </div>

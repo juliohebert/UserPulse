@@ -71,6 +71,8 @@ interface Aviso {
   cta?: { label: string; to: string }
 }
 
+const CTA_SUPORTE = { label: 'Falar com o suporte', to: '/suporte' }
+
 // Mesma decisão que já bloqueia escrita no backend (situacao_comercial, ver
 // obterSituacaoComercialTenant em server/src/lib/tenantGuards.ts) — nunca
 // recalculada aqui, só traduzida em texto/cor. trial_ativo mostra a
@@ -81,9 +83,9 @@ interface Aviso {
 function resolverAviso(tenant: AdminUser['tenant'], role: AdminUser['role'] | undefined): Aviso | null {
   switch (tenant.situacao_comercial) {
     case 'suspenso':
-      return { texto: 'Sua conta está suspensa. Entre em contato com o suporte.', variante: 'danger' }
+      return { texto: 'Sua conta está suspensa. Entre em contato com o suporte.', variante: 'danger', cta: CTA_SUPORTE }
     case 'cancelado':
-      return { texto: 'Sua conta foi cancelada. Entre em contato com o suporte.', variante: 'danger' }
+      return { texto: 'Sua conta foi cancelada. Entre em contato com o suporte.', variante: 'danger', cta: CTA_SUPORTE }
     case 'trial_vencido':
       return {
         texto: 'Seu teste grátis terminou. Escolha um plano para continuar usando o UserPulse.',
@@ -172,7 +174,8 @@ export function AvisoComercial() {
         {aviso.textoDestaque && <span className="font-bold">{aviso.textoDestaque} </span>}
         {aviso.texto}
       </span>
-      {aviso.cta && (
+      {/* Dentro do suporte o atalho não faz falta e descartaria um rascunho. */}
+      {aviso.cta && !(aviso.cta === CTA_SUPORTE && /^\/suporte(\/|$)/.test(location.pathname)) && (
         <Link
           to={aviso.cta.to}
           className="ml-auto shrink-0 rounded-full border border-current px-3 py-1 text-label-md font-bold hover:opacity-80 transition-opacity"

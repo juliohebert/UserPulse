@@ -4,7 +4,7 @@ import type { Chamado, DetalheChamado, PaginaChamados, StatusChamado } from '../
 import { DesignStatusBadge, type DesignStatusBadgeVariant } from '../../components/ui/DesignStatusBadge'
 import { useAuth } from '../../hooks/useAuth'
 import { mensagemLeituraApi } from '../../utils/erroApi'
-import { anexarSemRepetir, comConsulta, STATUS_CHAMADO_LABEL } from '../../utils/suporte'
+import { anexarAnteriores, anexarSemRepetir, comConsulta, criarSincronia, STATUS_CHAMADO_LABEL } from '../../utils/suporte'
 
 export const PAGINA_CLS = 'mx-auto w-full max-w-4xl px-4 py-6 sm:px-6 min-w-0'
 export const CARD_CLS = 'rounded-3xl border border-outline-variant bg-surface-container-lowest p-4 sm:p-6 min-w-0'
@@ -100,9 +100,7 @@ export function useDetalhe<T extends Chamado>(caminho: string) {
     try {
       const pagina = await get<DetalheChamado<T>>(comConsulta(caminho, { cursor }))
       if (vez !== seq.current) return false
-      setDados(atual => cursor && atual
-        ? { ...pagina, eventos: anexarSemRepetir(atual.eventos, pagina.eventos) }
-        : pagina)
+      setDados(atual => cursor && atual ? anexarAnteriores(atual, pagina) : pagina)
       return true
     } catch (e) {
       if (vez === seq.current) setErro(mensagemLeituraApi(e, 'o chamado'))
@@ -121,4 +119,14 @@ export function useDetalhe<T extends Chamado>(caminho: string) {
     anteriores: () => carregar(dados?.proximo_cursor ?? null),
     recarregar: () => carregar(null),
   }
+}
+
+// Uma por chamado aberto (a tela é remontada por identidade e id). Relê sempre o topo.
+export function useSincronia(reler: () => Promise<boolean>, travarAteReler = false) {
+  const relerAtual = useRef(reler)
+  relerAtual.current = reler
+  const [, setVersao] = useState(0)
+  const [sincronia] = useState(() =>
+    criarSincronia(() => relerAtual.current(), { travarAteReler, aoMudar: () => setVersao(v => v + 1) }))
+  return sincronia
 }

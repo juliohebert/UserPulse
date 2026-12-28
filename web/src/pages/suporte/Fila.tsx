@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useSaidaProtegida } from '../../hooks/useProtecaoSaida'
 import { patch } from '../../services/api'
@@ -11,7 +11,7 @@ import {
   avaliarFalhaEnvio, CATEGORIA_LABEL, comConsulta, corpoAtualizacao, PRIORIDADE_LABEL, STATUS_CHAMADO_LABEL,
 } from '../../utils/suporte'
 import {
-  Aviso, CAMPO_CLS, CARD_CLS, PAGINA_CLS, StatusChamadoBadge, dataHora, useDetalhe, useIdentidade, useLista, useVivo,
+  Aviso, CAMPO_CLS, CARD_CLS, PAGINA_CLS, StatusChamadoBadge, dataHora, useDetalhe, useIdentidade, useLista, useSincronia, useVivo,
 } from './comum'
 import { Historico, Resposta } from './Conversa'
 
@@ -44,18 +44,18 @@ function Lista() {
   return (
     <div className={PAGINA_CLS}>
       <AdminSaasTabs />
-      <PageHeader title="Chamados" description="Fila de suporte de todos os clientes." />
+      <PageHeader title="Chamados" description="Fila de suporte de todos os clientes, ordenada pela data de abertura (mais recentes primeiro)." />
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
         <label className="text-label-md font-bold text-on-surface">
           Status
-          <select className={CAMPO_CLS} value={status} onChange={e => filtrar('status', e.target.value)}>
+          <select aria-label="Filtrar por status" className={CAMPO_CLS} value={status} onChange={e => filtrar('status', e.target.value)}>
             <option value="">Todos</option>
             <Opcoes rotulos={STATUS_CHAMADO_LABEL} />
           </select>
         </label>
         <label className="text-label-md font-bold text-on-surface">
           Prioridade
-          <select className={CAMPO_CLS} value={prioridade} onChange={e => filtrar('prioridade', e.target.value)}>
+          <select aria-label="Filtrar por prioridade" className={CAMPO_CLS} value={prioridade} onChange={e => filtrar('prioridade', e.target.value)}>
             <option value="">Todas</option>
             <Opcoes rotulos={PRIORIDADE_LABEL} />
           </select>
@@ -80,8 +80,9 @@ function Lista() {
                 <span className="block text-title-md font-bold text-on-surface">{c.assunto}</span>
                 <span className="block text-label-md text-on-surface-variant">{c.cliente.nome} (#{c.cliente.codigo}) · {c.autor.nome}</span>
                 <span className="block text-label-md text-on-surface-variant">
-                  {c.protocolo} · {CATEGORIA_LABEL[c.categoria]} · Prioridade {PRIORIDADE_LABEL[c.prioridade]} · {dataHora(c.criado_em)}
+                  {c.protocolo} · {CATEGORIA_LABEL[c.categoria]} · Prioridade {PRIORIDADE_LABEL[c.prioridade]} · Aberto em {dataHora(c.criado_em)}
                 </span>
+                <span className="block text-label-md text-on-surface-variant">Última movimentação: {dataHora(c.atualizado_em)}</span>
               </span>
               <span className="shrink-0"><StatusChamadoBadge status={c.status} /></span>
             </Link>
@@ -111,13 +112,13 @@ function Controles({ chamado, bloqueado, onSalvar }: {
     <form onSubmit={salvar} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
       <label className="text-label-md font-bold text-on-surface">
         Status
-        <select className={CAMPO_CLS} value={status} disabled={bloqueado} onChange={e => setStatus(e.target.value as StatusChamado)}>
+        <select aria-label="Status do chamado" className={CAMPO_CLS} value={status} disabled={bloqueado} onChange={e => setStatus(e.target.value as StatusChamado)}>
           <Opcoes rotulos={STATUS_CHAMADO_LABEL} />
         </select>
       </label>
       <label className="text-label-md font-bold text-on-surface">
         Prioridade
-        <select className={CAMPO_CLS} value={prioridade} disabled={bloqueado} onChange={e => setPrioridade(e.target.value as PrioridadeChamado)}>
+        <select aria-label="Prioridade do chamado" className={CAMPO_CLS} value={prioridade} disabled={bloqueado} onChange={e => setPrioridade(e.target.value as PrioridadeChamado)}>
           <Opcoes rotulos={PRIORIDADE_LABEL} />
         </select>
       </label>
@@ -129,49 +130,41 @@ function Controles({ chamado, bloqueado, onSalvar }: {
 function Detalhe({ id }: { id: string }) {
   const caminho = `/admin/suporte/${encodeURIComponent(id)}`
   const d = useDetalhe<ChamadoFila>(caminho)
-  const [salvando, setSalvando] = useState(false)
-  const [desatualizado, setDesatualizado] = useState(false)
+  const sincronia = useSincronia(d.recarregar, true)
   const [aviso, setAviso] = useState<{ erro: boolean; texto: string } | null>(null)
-  const emVoo = useRef(false)
   const vivo = useVivo()
   const navigate = useNavigate()
   const pedirSaida = useSaidaProtegida()
   const filtros = (useLocation().state as { filtros?: string } | null)?.filtros ?? ''
 
-  const atualizar = async () => {
-    if (await d.recarregar()) setDesatualizado(false)
-  }
-
   // Um PATCH por clique. Sem chave de idempotência: resultado incerto só se resolve por releitura.
-  const salvar = async (corpo: Atualizacao) => {
-    if (emVoo.current) return
-    emVoo.current = true
-    setSalvando(true)
-    setAviso(null)
-    let resultado = { erro: false, texto: 'Alteração salva.' }
-    try {
-      await patch(caminho, corpo)
-    } catch (e) {
-      const falha = avaliarFalhaEnvio(e)
-      resultado = {
-        erro: true,
-        texto: falha.tipo === 'incerto' ? 'Não foi possível confirmar a alteração. Confira o status e a prioridade antes de salvar de novo.' : falha.mensagem,
+  const salvar = (corpo: Atualizacao) => sincronia.escrever(
+    async () => {
+      setAviso(null)
+      try {
+        await patch(caminho, corpo)
+        return { erro: false, texto: 'Alteração salva.' }
+      } catch (e) {
+        const falha = avaliarFalhaEnvio(e)
+        return {
+          erro: true,
+          texto: falha.tipo === 'incerto' ? 'Não foi possível confirmar a alteração. Confira o status e a prioridade antes de salvar de novo.' : falha.mensagem,
+        }
       }
-    }
-    if (!vivo.current) return
-    setAviso(resultado)
-    setDesatualizado(true)
-    await atualizar()
-    emVoo.current = false
-    if (vivo.current) setSalvando(false)
-  }
+    },
+    resultado => {
+      if (!vivo.current) return false
+      setAviso(resultado)
+      return true
+    },
+  )
 
   const chamado = d.dados?.chamado
   return (
     <div className={`${PAGINA_CLS} space-y-4`}>
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" onClick={() => pedirSaida(() => navigate({ pathname: '/admin/chamados', search: filtros }))}>Voltar à fila</Button>
-        <Button variant="ghost" onClick={atualizar} disabled={d.carregando || salvando}>Atualizar</Button>
+        <Button variant="ghost" onClick={sincronia.atualizar} disabled={d.carregando || sincronia.ocupado}>Atualizar</Button>
       </div>
       {d.erro && <Aviso>{d.erro}</Aviso>}
       {!d.dados && d.carregando && <LoadingSpinner />}
@@ -180,7 +173,7 @@ function Detalhe({ id }: { id: string }) {
           <PageHeader
             className="[overflow-wrap:anywhere]"
             title={chamado.assunto}
-            description={`${chamado.protocolo} · ${CATEGORIA_LABEL[chamado.categoria]} · aberto em ${dataHora(chamado.criado_em)}`}
+            description={`${chamado.protocolo} · ${CATEGORIA_LABEL[chamado.categoria]} · aberto em ${dataHora(chamado.criado_em)} · Última movimentação: ${dataHora(chamado.atualizado_em)}`}
             actions={<StatusChamadoBadge status={chamado.status} />}
           />
           <div className={`${CARD_CLS} space-y-4`}>
@@ -188,12 +181,12 @@ function Detalhe({ id }: { id: string }) {
               {chamado.cliente.nome} (#{chamado.cliente.codigo}) · {chamado.autor.nome} · {chamado.autor.email}
               {!chamado.autor.ativo && ' · usuário desativado'}
             </p>
-            <Controles key={chamado.atualizado_em} chamado={chamado} bloqueado={salvando || desatualizado || d.carregando} onSalvar={salvar} />
+            <Controles key={chamado.atualizado_em} chamado={chamado} bloqueado={sincronia.ocupado || sincronia.desatualizado || d.carregando} onSalvar={salvar} />
             {aviso && (aviso.erro ? <Aviso>{aviso.texto}</Aviso> : <p role="status" className="text-body-md text-on-surface-variant">{aviso.texto}</p>)}
-            {desatualizado && !salvando && <Aviso>Os dados não foram relidos. Use “Atualizar” antes de fazer alterações.</Aviso>}
+            {sincronia.desatualizado && !sincronia.ocupado && <Aviso>Os dados não foram relidos. Use “Atualizar” antes de fazer alterações.</Aviso>}
           </div>
-          <Historico eventos={d.dados.eventos} temAnteriores={Boolean(d.dados.proximo_cursor)} carregando={d.carregando} onAnteriores={d.anteriores} />
-          <Resposta caminho={caminho} carimbo={chamado.atualizado_em} bloqueado={salvando || desatualizado} recarregar={d.recarregar} />
+          <Historico eventos={d.dados.eventos} temAnteriores={Boolean(d.dados.proximo_cursor)} carregando={d.carregando || sincronia.ocupado} onAnteriores={() => sincronia.ler(d.anteriores)} />
+          <Resposta caminho={caminho} carimbo={chamado.atualizado_em} sincronia={sincronia} />
         </>
       )}
     </div>

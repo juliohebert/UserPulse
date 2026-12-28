@@ -89,3 +89,76 @@ export function descreverMudanca(tipo: 'STATUS' | 'PRIORIDADE', de: string | nul
   const nome = (v: string | null) => (v && rotulos[v]) || '—'
   return `${tipo === 'STATUS' ? 'Status' : 'Prioridade'}: ${nome(de)} → ${nome(para)}`
 }
+
+// Uma operação por vez no chamado aberto: mensagem, PATCH, releitura do topo e página antiga. `null` = já havia outra.
+// `travarAteReler` (atendente): depois de uma escrita que pede releitura, nada novo é escrito até ela dar certo.
+export function criarSincronia(
+  reler: () => Promise<boolean>,
+  { travarAteReler = false, aoMudar = () => {} }: { travarAteReler?: boolean; aoMudar?: () => void } = {},
+) {
+  let ocupado = false
+  let desatualizado = false
+
+  async function exclusivo<T>(fazer: () => Promise<T>): Promise<T | null> {
+    if (ocupado) return null
+    ocupado = true
+    aoMudar()
+    try {
+      return await fazer()
+    } finally {
+      ocupado = false
+      aoMudar()
+    }
+  }
+
+  async function sincronizar(): Promise<boolean> {
+    const ok = await reler().catch(() => false)
+    if (ok) desatualizado = false
+    return ok
+  }
+
+  return {
+    get ocupado() { return ocupado },
+    get desatualizado() { return desatualizado },
+    ler: exclusivo,
+    atualizar: () => exclusivo(sincronizar),
+    // `aplicar` trata o resultado na tela antes da releitura e diz se ela é necessária.
+    async escrever<T>(fazer: () => Promise<T>, aplicar: (resultado: T) => boolean): Promise<T | null> {
+      if (desatualizado) return null
+      return exclusivo(async () => {
+        const resultado = await fazer()
+        if (aplicar(resultado)) {
+          desatualizado = travarAteReler
+          await sincronizar()
+        }
+        return resultado
+      })
+    },
+  }
+}
+
+export type Sincronia = ReturnType<typeof criarSincronia>
+
+// Página antiga só acrescenta histórico: o chamado (e seu carimbo) continua o da última leitura do topo.
+export function anexarAnteriores<C, E extends { id: string }>(
+  atual: { chamado: C; eventos: E[]; proximo_cursor: string | null },
+  pagina: { eventos: E[]; proximo_cursor: string | null },
+) {
+  return { chamado: atual.chamado, eventos: anexarSemRepetir(atual.eventos, pagina.eventos), proximo_cursor: pagina.proximo_cursor }
+}
+
+export interface CliqueLink {
+  botao: number; modificado: boolean; prevenido: boolean; alvo: string; download: boolean; destino: string
+}
+
+// Clique num link do menu: 'navegador' segue o padrão, 'ficar' não repete o histórico, objeto = caminho a proteger.
+export function decidirCliqueLink(clique: CliqueLink, atual: string): 'navegador' | 'ficar' | { caminho: string } {
+  const aqui = new URL(atual)
+  const destino = new URL(clique.destino, aqui)
+  if (clique.botao !== 0 || clique.modificado || clique.prevenido || clique.download) return 'navegador'
+  if ((clique.alvo && clique.alvo !== '_self') || destino.origin !== aqui.origin) return 'navegador'
+  const caminho = `${destino.pathname}${destino.search}${destino.hash}`
+  return caminho === `${aqui.pathname}${aqui.search}${aqui.hash}` ? 'ficar' : { caminho }
+}
+
+export const rotaComRascunho = (pathname: string) => /^\/(suporte|admin\/chamados)(\/|$)/.test(pathname)

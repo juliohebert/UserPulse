@@ -3,7 +3,7 @@ import { post } from '../../services/api'
 import type { EventoChamado } from '../../types'
 import { Button } from '../../components/ui/Button'
 import { useProtecaoSaida } from '../../hooks/useProtecaoSaida'
-import { criarEnvio, descreverMudanca, TEXTO_MAX, type FalhaEnvio } from '../../utils/suporte'
+import { criarEnvio, descreverMudanca, TEXTO_MAX, type FalhaEnvio, type Sincronia } from '../../utils/suporte'
 import { Aviso, CAMPO_CLS, CARD_CLS, dataHora, useVivo } from './comum'
 
 /** Histórico em ordem cronológica (a API devolve o mais recente primeiro). Texto puro: nunca HTML. */
@@ -37,8 +37,8 @@ export function Historico({ eventos, temAnteriores, carregando, onAnteriores }: 
 }
 
 /** `carimbo` só para o atendente (CAS). Após sucesso ou conflito o histórico é relido; nada é reenviado sozinho. */
-export function Resposta({ caminho, carimbo, bloqueado, recarregar }: {
-  caminho: string; carimbo?: string; bloqueado?: boolean; recarregar: () => Promise<boolean>
+export function Resposta({ caminho, carimbo, sincronia }: {
+  caminho: string; carimbo?: string; sincronia: Sincronia
 }) {
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
@@ -48,24 +48,32 @@ export function Resposta({ caminho, carimbo, bloqueado, recarregar }: {
   const vivo = useVivo()
   useProtecaoSaida(texto.trim() !== '', enviando)
 
+  const bloqueado = sincronia.ocupado || sincronia.desatualizado
+
   const enviar = async (e: FormEvent) => {
     e.preventDefault()
     const limpo = texto.trim()
     if (!limpo || bloqueado) return
-    setEnviando(true)
-    setFalha(null)
-    setEnviada(false)
-    const r = await envio.enviar(chave_criacao =>
-      post(`${caminho}/mensagens`, { texto: limpo, chave_criacao, ...(carimbo ? { atualizado_em: carimbo } : {}) }))
-    if (!r || !vivo.current) return
-    if (r.ok) {
-      setTexto('')
-      setEnviada(true)
-    } else {
-      setFalha(r.falha)
-    }
-    // Mantém o botão travado até a releitura, para o próximo envio usar o carimbo atual.
-    if (r.ok || r.falha.tipo === 'edicao' || r.falha.tipo === 'chave') await recarregar()
+    // O botão segue travado até a releitura, para o próximo envio usar o carimbo atual.
+    await sincronia.escrever(
+      () => {
+        setEnviando(true)
+        setFalha(null)
+        setEnviada(false)
+        return envio.enviar(chave_criacao =>
+          post(`${caminho}/mensagens`, { texto: limpo, chave_criacao, ...(carimbo ? { atualizado_em: carimbo } : {}) }))
+      },
+      r => {
+        if (!r || !vivo.current) return false
+        if (r.ok) {
+          setTexto('')
+          setEnviada(true)
+          return true
+        }
+        setFalha(r.falha)
+        return r.falha.tipo === 'edicao' || r.falha.tipo === 'chave'
+      },
+    )
     if (vivo.current) setEnviando(false)
   }
 
@@ -91,7 +99,7 @@ export function Resposta({ caminho, carimbo, bloqueado, recarregar }: {
             Já conferi, enviar como nova
           </Button>
         )}
-        <Button type="submit" fullWidthMobile disabled={enviando || bloqueado || !texto.trim() || falha?.tipo === 'chave'}>
+        <Button type="submit" fullWidthMobile disabled={bloqueado || !texto.trim() || falha?.tipo === 'chave'}>
           {enviando ? 'Enviando…' : 'Enviar resposta'}
         </Button>
       </div>
