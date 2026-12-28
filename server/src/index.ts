@@ -32,6 +32,7 @@ import { montarParserAutorizacao } from './middleware/parserAutorizacao'
 import { resolverWidgetVersion, lerWidgetVersionDoArquivo, injetarVersaoNoLoader } from './lib/widgetVersion'
 import { iniciarSchedulerAlertasTrial } from './services/trialAlertasScheduler'
 import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
+import { iniciarReprocessamentoAsaas } from './services/asaasReprocessamentoScheduler'
 import { iniciarSchedulerNotificacoes } from './services/notificacoesProdutorScheduler'
 import { montarMcpRemoto } from './mcpRemotoMontagem'
 import { criarRouterMcpConexoes } from './routes/mcpConexoes'
@@ -211,6 +212,7 @@ iniciarSchedulerAlertasTrial()
 // certa). Mesmo padrão de scheduler interno (setInterval, sem serviço
 // externo) — ver services/downgradeScheduler.ts.
 iniciarSchedulerDowngrade()
+iniciarReprocessamentoAsaas() // eventos Asaas que chegaram antes do vínculo ou falharam
 iniciarSchedulerNotificacoes() // NOT-03: no-op sem NOTIFICACOES_ENABLED + NOTIFICACOES_PRODUTORES_ENABLED
 
 app.listen(PORT, () => {

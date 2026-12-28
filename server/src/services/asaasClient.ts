@@ -221,6 +221,10 @@ export async function buscarCobrancaAsaas(id: string): Promise<CobrancaAsaas> {
 // inesperada na assinatura em vez de um cobrança avulsa única. billingType
 // fixo em 'UNDEFINED' (mesmo padrão de criarAssinaturaAsaas — quem escolhe
 // Pix ou cartão é o pagador, na página hospedada).
+// Marca a cobrança proporcional de upgrade: o webhook a reconhece mesmo depois
+// de plano_pendente_payment_id já ter sido limpo (ex.: RECEIVED após CONFIRMED).
+export const PREFIXO_DESCRICAO_UPGRADE = 'Upgrade de plano:'
+
 export interface DadosCobrancaAvulsaAsaas {
   value: number
   dueDate: string
@@ -1188,6 +1192,8 @@ export type AcaoWebhookAsaas =
       asaasStatus: string
       dataPagamento: Date
       dataVencimento: Date | null
+      // Só presente (true) na cobrança avulsa criada por solicitarUpgrade.
+      cobrancaDeUpgrade?: true
     }
   | {
       tipo: 'pagamento_vencido'
@@ -1246,7 +1252,11 @@ export function mapearEventoAsaas(payloadBruto: unknown): AcaoWebhookAsaas {
         null
       const dataPagamento = dataPagamentoBruta ? new Date(dataPagamentoBruta) : new Date()
       const dataVencimento = typeof p.dueDate === 'string' ? new Date(p.dueDate) : null
-      return { tipo: 'pagamento_confirmado', paymentId, customerId, subscriptionId, asaasStatus, dataPagamento, dataVencimento }
+      const cobrancaDeUpgrade = !subscriptionId && typeof p.description === 'string' && p.description.startsWith(PREFIXO_DESCRICAO_UPGRADE)
+      return {
+        tipo: 'pagamento_confirmado', paymentId, customerId, subscriptionId, asaasStatus, dataPagamento, dataVencimento,
+        ...(cobrancaDeUpgrade ? { cobrancaDeUpgrade: true as const } : {}),
+      }
     }
     return { tipo: 'pagamento_vencido', paymentId, customerId, subscriptionId, asaasStatus }
   }
@@ -1337,7 +1347,9 @@ function montarDadosEvento(eventId: string | null, payload: unknown, acao: AcaoW
   const base = {
     asaas_event_id: eventId,
     evento: extrairEventoNome(payload),
-    payload: payload as Prisma.InputJsonValue,
+    payload: payload as Prisma.InputJsonValue, // como recebido; nunca reescrito
+    // Entra na fila de retentativa. Sem id não há como reprocessar.
+    reprocessamento_proxima_em: eventId ? new Date() : null,
   }
   switch (acao.tipo) {
     case 'pagamento_confirmado':
@@ -1512,14 +1524,18 @@ export function calcularAtualizacaoTenant(
     return { dados: null, ignorado }
   }
 
+  // A diferença proporcional do upgrade não paga ciclo nenhum: aplica o plano
+  // pendente (abaixo) sem mexer em licenca_fim/proxima_cobranca. Outras
+  // cobranças avulsas seguem como antes.
+  const avulsaDeUpgrade = !acao.subscriptionId &&
+    (acao.cobrancaDeUpgrade === true || acao.paymentId === tenantAtual.plano_pendente_payment_id)
   const proximoVencimento = calcularProximoVencimento(acao.dataVencimento ?? acao.dataPagamento, cicloPlano)
   const dadosBase = {
     asaas_ultima_sincronizacao: agora,
     status: 'ACTIVE' as const,
     ultimo_pagamento_em: acao.dataPagamento,
     licenca_inicio: tenantAtual.licenca_inicio ?? acao.dataPagamento,
-    licenca_fim: proximoVencimento,
-    proxima_cobranca: proximoVencimento,
+    ...(avulsaDeUpgrade ? {} : { licenca_fim: proximoVencimento, proxima_cobranca: proximoVencimento }),
   }
 
   // Fase 6B (conversão trial->pago / troca de plano): plano_pendente_id é
@@ -1580,6 +1596,16 @@ export function deveSincronizarAssinaturaAntesDeAplicar(
   return tipoAcao === 'pagamento_confirmado' && tinhaPendenciaAntes && dadosAplicados !== null && pagamentoCorresponde
 }
 
+// Nunca marca erro num evento que outra entrega já concluiu; um reenvio que
+// falha depois do limite mantém o estado final visível na Gestão SaaS.
+async function registrarFalhaSincronizacao(evento: { id: string; reprocessamento_tentativas: number }, erro: string) {
+  const esgotado = evento.reprocessamento_tentativas >= MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS
+  await prisma.asaasWebhookEvent.updateMany({
+    where: { id: evento.id, processado: false },
+    data: { erro: esgotado ? `Retentativas automáticas esgotadas. ${erro}` : erro },
+  })
+}
+
 // Ponto único chamado pelo controller do webhook (ver
 // controllers/webhooksAsaas.ts) — faz idempotência (via asaas_event_id),
 // mapeamento (mapearEventoAsaas) e aplica o efeito no Tenant vinculado
@@ -1631,11 +1657,24 @@ export async function tratarWebhookAsaas(payloadBruto: unknown): Promise<Resulta
     ? await prisma.tenant.findFirst({ where: { OR: condicoes }, include: { plano: true, plano_pendente: true } })
     : null
 
-  if (!tenant) {
-    await prisma.asaasWebhookEvent.update({
-      where: { id: evento.id },
-      data: { processado: true, processado_em: new Date(), erro: 'Nenhum tenant vinculado a este customer/subscription Asaas.' },
+  // Antes do vínculo (nenhum tenant, ou pagamento de uma assinatura que o
+  // tenant do customer ainda não persistiu): fica processado=false e é
+  // reprocessado por reprocessarEventosAsaasPendentes. O filtro processado=false
+  // evita sobrescrever o resultado de um reprocessamento concorrente.
+  const aguardandoAssinatura = acao.tipo === 'pagamento_confirmado' && Boolean(acao.subscriptionId) && !tenant?.asaas_subscription_id
+  if (!tenant || aguardandoAssinatura) {
+    await prisma.asaasWebhookEvent.updateMany({
+      where: { id: evento.id, processado: false },
+      data: { erro: 'Nenhum tenant vinculado a este customer/subscription Asaas. Aguardando vínculo para reprocessar.' },
     })
+    // Linha anterior à fila, reenviada agora pelo Asaas: como respondemos 2xx,
+    // ele não reenvia mais e a retentativa passa a ser nossa.
+    if (eventId) {
+      await prisma.asaasWebhookEvent.updateMany({
+        where: { id: evento.id, processado: false, reprocessamento_tentativas: 0, reprocessamento_proxima_em: null },
+        data: { reprocessamento_proxima_em: new Date() },
+      })
+    }
     return { ok: true, semTenantVinculado: true }
   }
 
@@ -1675,7 +1714,7 @@ export async function tratarWebhookAsaas(payloadBruto: unknown): Promise<Resulta
     const valorPlanoNovo = tenant.plano_pendente?.asaas_subscription_value
     if (!tenant.asaas_subscription_id || valorPlanoNovo == null) {
       const erro = `Sincronização da assinatura Asaas abortada para o tenant ${tenant.id}: asaas_subscription_id ou plano_pendente.asaas_subscription_value ausente.`
-      await prisma.asaasWebhookEvent.update({ where: { id: evento.id }, data: { erro } })
+      await registrarFalhaSincronizacao(evento, erro)
       throw new Error(erro)
     }
     try {
@@ -1686,16 +1725,110 @@ export async function tratarWebhookAsaas(payloadBruto: unknown): Promise<Resulta
     } catch (err) {
       const detalhe = err instanceof Error ? err.message : 'Erro desconhecido ao atualizar valor da assinatura no Asaas.'
       const erro = `Falha ao sincronizar assinatura Asaas antes de aplicar plano pendente do tenant ${tenant.id}: ${detalhe}`
-      await prisma.asaasWebhookEvent.update({ where: { id: evento.id }, data: { erro } })
+      await registrarFalhaSincronizacao(evento, erro)
       throw new Error(erro)
     }
   }
 
-  await prisma.tenant.update({ where: { id: tenant.id }, data: resultado.dados })
+  // licenca_fim/proxima_cobranca só avançam. A condição vai no próprio UPDATE
+  // (não no valor lido acima) pra um ciclo antigo concorrente, atrasado ou
+  // repetido nunca sobrescrever um mais novo.
+  const { licenca_fim, proxima_cobranca, ...dados } = resultado.dados
+  const fim = licenca_fim as Date | undefined
+  const cobranca = proxima_cobranca as Date | undefined
+  await prisma.$transaction([
+    prisma.tenant.update({ where: { id: tenant.id }, data: dados }),
+    ...(fim ? [prisma.tenant.updateMany({
+      where: { id: tenant.id, OR: [{ licenca_fim: null }, { licenca_fim: { lt: fim } }] },
+      data: { licenca_fim: fim },
+    })] : []),
+    ...(cobranca ? [prisma.tenant.updateMany({
+      where: { id: tenant.id, OR: [{ proxima_cobranca: null }, { proxima_cobranca: { lt: cobranca } }] },
+      data: { proxima_cobranca: cobranca },
+    })] : []),
+  ])
   await prisma.asaasWebhookEvent.update({
     where: { id: evento.id },
     data: { processado: true, processado_em: new Date(), erro: null },
   })
 
   return { ok: true }
+}
+
+export const LOTE_REPROCESSAMENTO_ASAAS = 20
+export const MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS = 12
+// Espera após a tentativa n: 1, 2, 4... minutos, com teto de 6 h (~26 h no total).
+const ESPERA_MAXIMA_MIN = 360
+
+// Retentativa dos eventos processado=false cujo vínculo já existe: chegaram
+// antes dele, ou falharam depois (o Asaas já recebeu 2xx no primeiro caso e
+// não reenvia). Passa pelo mesmo tratarWebhookAsaas, então repetir é seguro.
+// Evento com subscription só é elegível quando ELA está vinculada; sem vínculo
+// não consome tentativa, lote nem chamada ao Asaas.
+//
+// O estado fica nas colunas reprocessamento_* (sobrevive a restart); o payload
+// recebido não é tocado. Cada evento é reservado num único UPDATE, um por vez e
+// ANTES de tentar: réplicas não pegam o mesmo e uma queda consome só a tentativa
+// dele. Esgotado o limite, sai da fila e continua processado=false (reenvio pelo
+// Asaas ainda o processa). proxima_em NULL (legado) nunca é recuperado aqui.
+async function reservarEventoAsaas(momento: Date) {
+  // Colunas timestamp sem fuso guardam UTC: não depender do TimeZone da sessão.
+  const iso = momento.toISOString()
+  const [reservado] = await prisma.$queryRaw<{ id: string; tentativas: number }[]>`
+    WITH elegivel AS (
+      SELECT e.id FROM asaas_webhook_events e
+      WHERE e.processado = false
+        AND e.reprocessamento_proxima_em <= (${iso}::timestamptz AT TIME ZONE 'UTC')
+        AND e.reprocessamento_tentativas < ${MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS}::int
+        AND EXISTS (
+          SELECT 1 FROM tenants t
+          WHERE CASE WHEN e.subscription_id IS NULL
+            THEN t.asaas_customer_id = e.customer_id
+            ELSE t.asaas_subscription_id = e.subscription_id END
+        )
+      ORDER BY e.reprocessamento_proxima_em, e.criado_em
+      LIMIT 1
+      FOR UPDATE OF e SKIP LOCKED
+    )
+    UPDATE asaas_webhook_events e
+    SET reprocessamento_tentativas = e.reprocessamento_tentativas + 1,
+      reprocessamento_reservado_em = (${iso}::timestamptz AT TIME ZONE 'UTC'),
+      reprocessamento_proxima_em = CASE
+        WHEN e.reprocessamento_tentativas + 1 >= ${MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS}::int THEN NULL
+        ELSE (${iso}::timestamptz AT TIME ZONE 'UTC')
+          + make_interval(mins => LEAST(power(2, e.reprocessamento_tentativas), ${ESPERA_MAXIMA_MIN}::int)::int)
+      END,
+      -- Se o processo cair na última tentativa, o estado final já está visível.
+      erro = CASE
+        WHEN e.reprocessamento_tentativas + 1 >= ${MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS}::int
+          THEN 'Reprocessamento: última tentativa iniciada; evento preservado, requer conferência.'
+        ELSE e.erro
+      END
+    FROM elegivel
+    WHERE e.id = elegivel.id
+    RETURNING e.id, e.reprocessamento_tentativas AS tentativas`
+  return reservado
+}
+
+export async function reprocessarEventosAsaasPendentes(agora?: Date): Promise<void> {
+  for (let i = 0; i < LOTE_REPROCESSAMENTO_ASAAS; i++) {
+    const reservado = await reservarEventoAsaas(agora ?? new Date())
+    if (!reservado) return
+    const { id, tentativas } = reservado
+    try {
+      const linha = await prisma.asaasWebhookEvent.findUnique({ where: { id } })
+      if (!linha || linha.processado) continue
+      const resultado = await tratarWebhookAsaas(linha.payload)
+      if (resultado.semTenantVinculado) throw new Error('Vínculo inconsistente entre customer e subscription.')
+    } catch (err) {
+      const detalhe = err instanceof Error ? err.message : 'Erro desconhecido.'
+      const situacao = tentativas >= MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS
+        ? `Reprocessamento esgotado após ${tentativas} tentativas; evento preservado, requer ação manual.`
+        : `Reprocessamento: tentativa ${tentativas}/${MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS} falhou; nova tentativa será agendada com espera progressiva.`
+      console.error(`[asaas-reprocessamento] Evento ${id}: ${situacao} ${detalhe}`)
+      await prisma.asaasWebhookEvent
+        .updateMany({ where: { id, processado: false }, data: { erro: `${situacao} ${detalhe}` } })
+        .catch(() => console.error(`[asaas-reprocessamento] Evento ${id}: não foi possível registrar a falha.`))
+    }
+  }
 }
