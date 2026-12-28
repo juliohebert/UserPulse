@@ -11,7 +11,7 @@ import type { Request, Response } from 'express'
 
 const url = process.env.PGT02_DATABASE_URL ?? ''
 const alvo = url ? new URL(url) : null
-const habilitado = alvo?.hostname === '127.0.0.1' && alvo.pathname === '/userpulse_pgt02'
+const habilitado = alvo?.hostname === '127.0.0.1' && /^\/userpulse_pgt0(2|3b)$/.test(alvo.pathname)
 const opcoes = { skip: habilitado ? false : 'PGT02_DATABASE_URL local (userpulse_pgt02) ausente' }
 
 // Antes de qualquer import do Prisma: nunca herdar DATABASE_URL do ambiente.

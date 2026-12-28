@@ -27,7 +27,7 @@ export function carregadorAdminPilotoMcp(db: Pick<PrismaClient, 'adminUser'>) {
       ativo: true, role: true, tenant_id: true, senha_temporaria: true, senha_alterada_em: true,
       permissoes_personalizadas: true,
       permissoes: { select: { modulo: true, nivel: true } },
-      tenant: { select: { status: true, trial_fim: true, licenca_fim: true } },
+      tenant: { select: { status: true, trial_fim: true, licenca_fim: true, cancelamento_confirmado_em: true } },
     },
   })
 }

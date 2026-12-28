@@ -81,7 +81,21 @@ export type TenantComPlano = Tenant & { plano: Plano | null; plano_downgrade: Pl
 // passado (ou ACTIVE com `licenca_fim` no passado) nunca era bloqueado — só
 // era bloqueado depois de alguém trocar o status manualmente pra EXPIRED no
 // painel. Ver obterSituacaoComercialTenant.
-type TenantParaSituacao = Pick<Tenant, 'status' | 'trial_fim' | 'licenca_fim'>
+type TenantParaSituacao = Pick<Tenant, 'status' | 'trial_fim' | 'licenca_fim'> & {
+  cancelamento_confirmado_em?: Date | null
+}
+
+export const MENSAGEM_ASSINATURA_ENCERRADA = 'Sua assinatura foi cancelada e o período pago terminou. Fale com o suporte para voltar a usar o UserPulse.'
+
+// PGT-03B — cancelamento comprovado: o período pago vale até o fim do dia civil
+// (Brasília) exibido ao cliente.
+function venceuLicenca(tenant: TenantParaSituacao, agora: Date): boolean {
+  if (!tenant.licenca_fim) return false
+  const fim = tenant.cancelamento_confirmado_em
+    ? new Date(`${tenant.licenca_fim.toISOString().slice(0, 10)}T23:59:59.999-03:00`)
+    : tenant.licenca_fim
+  return fim.getTime() < agora.getTime()
+}
 
 // Mesmos 6 valores já usados por classificarSituacao em
 // web/src/pages/admin/Tenants.tsx (lá é só pra filtrar/exibir a lista de
@@ -116,7 +130,7 @@ export function obterSituacaoComercialTenant(
   const venceu = (data: Date | null) => data != null && data.getTime() < agora.getTime()
 
   if (tenant.status === 'TRIAL') return venceu(tenant.trial_fim) ? 'trial_vencido' : 'trial_ativo'
-  if (tenant.status === 'ACTIVE') return venceu(tenant.licenca_fim) ? 'licenca_vencida' : 'licenca_ativa'
+  if (tenant.status === 'ACTIVE') return venceuLicenca(tenant, agora) ? 'licenca_vencida' : 'licenca_ativa'
   // EXPIRED
   return tenant.licenca_fim ? 'licenca_vencida' : 'trial_vencido'
 }
@@ -143,6 +157,7 @@ export function motivoBloqueioEscrita(tenant: TenantParaSituacao, agora: Date = 
   const situacao = obterSituacaoComercialTenant(tenant, agora)
   if (situacao === 'trial_ativo' || situacao === 'licenca_ativa') return null
   if (situacao === 'licenca_vencida' && situacaoAdimplenciaTenant(tenant, agora) === 'tolerancia') return null
+  if (situacao === 'licenca_vencida' && tenant.cancelamento_confirmado_em) return MENSAGEM_ASSINATURA_ENCERRADA
   return MOTIVO_POR_SITUACAO[situacao]
 }
 
@@ -574,6 +589,8 @@ function limiteToleranciaInadimplencia(licencaFim: Date): Date {
 // da tolerância (regra explícita da tarefa: "vencida há <= 5 dias").
 export function situacaoAdimplenciaTenant(tenant: TenantParaSituacao, agora: Date = new Date()): SituacaoAdimplencia {
   if (obterSituacaoComercialTenant(tenant, agora) !== 'licenca_vencida') return 'em_dia'
+  // Saída voluntária não é inadimplência: não há tolerância além do período pago.
+  if (tenant.cancelamento_confirmado_em) return 'tolerancia_expirada'
   const limite = limiteToleranciaInadimplencia(tenant.licenca_fim!)
   return limite.getTime() >= agora.getTime() ? 'tolerancia' : 'tolerancia_expirada'
 }
@@ -586,6 +603,7 @@ export function situacaoAdimplenciaTenant(tenant: TenantParaSituacao, agora: Dat
 // instante.
 export function diasRestantesTolerancia(tenant: TenantParaSituacao, agora: Date = new Date()): number | null {
   if (obterSituacaoComercialTenant(tenant, agora) !== 'licenca_vencida') return null
+  if (tenant.cancelamento_confirmado_em) return 0
   const limite = limiteToleranciaInadimplencia(tenant.licenca_fim!)
   const ms = limite.getTime() - agora.getTime()
   if (ms <= 0) return 0
@@ -599,5 +617,6 @@ export function diasRestantesTolerancia(tenant: TenantParaSituacao, agora: Date 
 // (leitura incluída) só entra em jogo depois, e nunca antes.
 export function motivoBloqueioOperacionalInadimplencia(tenant: TenantParaSituacao, agora: Date = new Date()): string | null {
   if (situacaoAdimplenciaTenant(tenant, agora) !== 'tolerancia_expirada') return null
+  if (tenant.cancelamento_confirmado_em) return MENSAGEM_ASSINATURA_ENCERRADA
   return 'Sua assinatura está com pagamento pendente. Regularize para continuar usando o UserPulse.'
 }

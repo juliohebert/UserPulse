@@ -13,7 +13,7 @@ import { PrismaClient } from '@prisma/client'
 
 const url = process.env.PGT03_DATABASE_URL ?? 'postgresql://postgres:pgt03_ficticia@127.0.0.1:55903/userpulse_pgt03'
 const alvo = new URL(url)
-const local = alvo.hostname === '127.0.0.1' && alvo.pathname === '/userpulse_pgt03'
+const local = alvo.hostname === '127.0.0.1' && /^\/userpulse_pgt03b?$/.test(alvo.pathname)
 const bancoNoAr = () => new Promise<boolean>(resolve => {
   const s = net.connect(Number(alvo.port), alvo.hostname)
   s.once('connect', () => { s.destroy(); resolve(true) })
@@ -42,7 +42,9 @@ test('migration das operações de cobrança é só aditiva', { timeout: 300_000
   // Base: o mesmo schema com as migrations anteriores, sem a nova.
   const antes = fs.mkdtempSync(path.join(os.tmpdir(), 'pgt03-mig-'))
   fs.cpSync(path.join(servidor, 'prisma'), antes, { recursive: true })
-  fs.rmSync(path.join(antes, 'migrations', NOVA), { recursive: true })
+  for (const pasta of fs.readdirSync(path.join(antes, 'migrations'))) {
+    if (pasta >= NOVA && pasta !== 'migration_lock.toml') fs.rmSync(path.join(antes, 'migrations', pasta), { recursive: true })
+  }
 
   const db = new PrismaClient({ datasourceUrl: banco })
   try {
@@ -61,19 +63,30 @@ test('migration das operações de cobrança é só aditiva', { timeout: 300_000
     assert.equal(await migrations(), 86)
 
     const plano = await db.plano.create({ data: { nome: 'legado', slug: 'pgt03-mig', nivel: 9 } })
-    // A tabela tenants não muda nesta migration: o client atual serve à base 86.
+    // `select` mínimo: o client atual conhece colunas que a base 86 ainda não tem.
     await db.tenant.create({
       data: {
         nome: 'Legado', slug: 'pgt03-mig', status: 'ACTIVE', plano_id: plano.id, asaas_customer_id: 'cus_l',
         asaas_subscription_id: 'sub_l', plano_pendente_id: plano.id, plano_pendente_payment_id: 'pay_legado',
       },
+      select: { id: true },
     })
     await db.asaasWebhookEvent.create({ data: { asaas_event_id: 'pgt03_mig', evento: 'PAYMENT_CREATED', payload: {} } })
     const anterior = await retrato()
 
     prismaCli(['migrate', 'deploy'])
-    assert.equal(await migrations(), 87)
-    assert.deepEqual(await retrato(), anterior, 'nenhuma linha existente alterada')
+    assert.equal(await migrations(), 88)
+    // PGT-03B só acrescenta duas colunas nulas em tenants; o resto fica igual.
+    const depois = await retrato()
+    depois.tenants = depois.tenants.map(l => {
+      const { cancelamento_solicitado_em, cancelamento_confirmado_em, ...resto } = JSON.parse(l)
+      assert.equal(cancelamento_solicitado_em, null)
+      assert.equal(cancelamento_confirmado_em, null)
+      return JSON.stringify(resto)
+    })
+    assert.deepEqual(depois, anterior, 'nenhuma linha existente alterada')
+    const escopos = await db.$queryRaw<{ v: string }[]>`SELECT unnest(enum_range(NULL::"EscopoOperacaoCobranca"))::text AS v`
+    assert.deepEqual(escopos.map(e => e.v), ['ASSINATURA', 'UPGRADE', 'CANCELAMENTO'])
     assert.equal(await db.operacaoCobranca.count(), 0, 'sem backfill')
 
     const indices = await db.$queryRaw<{ indexname: string; indexdef: string }[]>`
@@ -96,7 +109,7 @@ test('migration das operações de cobrança é só aditiva', { timeout: 300_000
     ])
     t.diagnostic(`diff migrations→schema:\n${diferenca.trim()}`)
     t.diagnostic(`diff banco→schema:\n${banco87.trim()}`)
-    assert.doesNotMatch(diferenca + banco87, /operacoes_cobranca|OperacaoCobranca/)
+    assert.doesNotMatch(diferenca + banco87, /operacoes_cobranca|OperacaoCobranca|cancelamento_/)
   } finally {
     await db.$disconnect()
     for (const nome of ['userpulse_pgt03_mig', 'userpulse_pgt03_shadow']) {

@@ -49,6 +49,8 @@ function tenantPublico(t: Tenant & { plano: Plano | null }) {
     // quando o tenant não tem trial_fim definido, mesmo caso de
     // situacao_comercial acima.
     trial_dias_restantes: diasRestantesTrial(t.trial_fim),
+    // PGT-03B — só o booleano: o painel distingue saída voluntária de inadimplência.
+    assinatura_cancelada: Boolean(t.cancelamento_confirmado_em),
     // Fase 7 — dias restantes da tolerância de inadimplência (assinatura
     // paga vencida), calculados em runtime a partir de licenca_fim (nunca
     // persistido). null quando não está em 'licenca_vencida' — nunca expõe

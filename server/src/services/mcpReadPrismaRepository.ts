@@ -33,7 +33,7 @@ export class McpReadPrismaRepository implements McpReadRepository {
         tenant_id: true,
         permissoes_personalizadas: true,
         permissoes: { select: { modulo: true, nivel: true } },
-        tenant: { select: { status: true, trial_fim: true, licenca_fim: true } },
+        tenant: { select: { status: true, trial_fim: true, licenca_fim: true, cancelamento_confirmado_em: true } },
       },
     })
     if (!usuario) return null

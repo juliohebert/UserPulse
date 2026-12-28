@@ -204,6 +204,11 @@ model Tenant {
   asaas_subscription_id      String?
   asaas_status               String?
   asaas_ultima_sincronizacao DateTime?
+  // PGT-03B — cancelamento voluntário. `solicitado` é a INTENÇÃO do cliente (bloqueia troca/cobrança nova);
+  // `confirmado` é a PROVA no provedor (só então o acesso termina em licenca_fim, sem tolerância de inadimplência).
+  // Não muda `status`: CANCELED continua sendo decisão administrativa.
+  cancelamento_solicitado_em DateTime?
+  cancelamento_confirmado_em DateTime?
   // Dados de cobrança (Fase 2 da integração Asaas) — usados só ao criar/
   // atualizar o customer no Asaas (ver criarClienteAsaas/atualizarClienteAsaas
   // em asaasClient.ts) e exibidos só dentro de Gestão SaaS (SUPER_ADMIN),
@@ -256,6 +261,7 @@ model Tenant {
 enum EscopoOperacaoCobranca {
   ASSINATURA
   UPGRADE
+  CANCELAMENTO // PGT-03B
 }
 
 enum EstadoOperacaoCobranca {
@@ -279,6 +285,9 @@ model OperacaoCobranca {
   cliente_enviado  Boolean                @default(false)
   cobranca_enviada Boolean                @default(false)
   provedor_id      String? // id real da assinatura/cobrança, quando conhecido
+  // PGT-03B — débitos vistos ANTES da primeira escrita do cancelamento (id, status,
+  // vencimento, valor). Gravado uma vez; prova que o provedor os preservou.
+  debitos_anteriores Json?
   criado_em        DateTime               @default(now())
   atualizado_em    DateTime               @updatedAt
   verificado_em    DateTime?

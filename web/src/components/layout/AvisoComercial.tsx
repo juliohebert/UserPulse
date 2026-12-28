@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import type { AdminUser } from '../../types'
 import { podeEscreverConfiguracao } from '../../utils/permissions'
+import { formatDateCivil } from '../../utils/campanha'
 
 // A partir de quantos dias restantes o aviso de "vence em breve" aparece
 // pra licença paga (licenca_ativa) — nenhum vencimento além disso gera
@@ -96,6 +97,12 @@ function resolverAviso(tenant: AdminUser['tenant'], role: AdminUser['role'] | un
         cta: podeEscreverConfiguracao(role) ? { label: 'Escolher um plano', to: '/minha-assinatura' } : undefined,
       }
     case 'licenca_vencida': {
+      if (tenant.assinatura_cancelada) {
+        return {
+          texto: 'Sua assinatura foi cancelada e o período pago terminou. Fale com o suporte para voltar a usar o UserPulse.',
+          variante: 'danger', cta: CTA_SUPORTE,
+        }
+      }
       // Fase 7 — tolerância de inadimplência: dentro da janela (dias > 0),
       // acesso operacional continua normal (ver motivoBloqueioEscrita no
       // backend), só avisa. Depois de expirada (dias null ou 0), o
@@ -125,6 +132,13 @@ function resolverAviso(tenant: AdminUser['tenant'], role: AdminUser['role'] | un
       }
     }
     case 'licenca_ativa': {
+      // PGT-03B — a data de término fica visível em todo o painel.
+      if (tenant.assinatura_cancelada) {
+        return {
+          texto: `Assinatura cancelada. Seu acesso vai até ${formatDateCivil(tenant.licenca_fim?.slice(0, 10))}.`,
+          variante: 'warning',
+        }
+      }
       const dias = diasRestantes(tenant.licenca_fim)
       if (dias == null || dias > LIMIAR_DIAS_AVISO) return null
       return { texto: `Sua licença ${textoContagem(dias)}.`, variante: 'warning' }

@@ -8,7 +8,7 @@ import {
 // externo): stateless, idempotência real no unique (tenant_id, chave_dedup) via createMany skipDuplicates. Render free pode
 // dormir: cada tick olha só o estado atual (vencimento ≤72h) e no máx. 2 dias UTC fechados (detrator) — sem backfill.
 const INTERVALO_MS = 60 * 60 * 1000
-const TENANT_SELECT = { status: true, trial_fim: true, licenca_fim: true } as const
+const TENANT_SELECT = { status: true, trial_fim: true, licenca_fim: true, cancelamento_confirmado_em: true } as const
 const TENANT_STATUS_ELEGIVEIS = ['TRIAL', 'ACTIVE'] as const // refinado por tenantElegivel (mesma regra do guard de escrita)
 
 let executando = false

@@ -1715,7 +1715,7 @@ export function AdminTenantsIndex() {
                     <ul className="space-y-1 pt-2 border-t border-outline-variant/40 text-[12px] text-on-surface-variant">
                       {asaasVinculo.operacoes.filter(op => op.ativa).map(op => (
                         <li key={op.referencia}>
-                          Pedido {op.referencia} ({op.escopo === 'UPGRADE' ? 'upgrade' : 'assinatura'}) de {formatDateTime(op.iniciadaEm)}:{' '}
+                          Pedido {op.referencia} ({op.escopo === 'UPGRADE' ? 'upgrade' : op.escopo === 'CANCELAMENTO' ? 'cancelamento' : 'assinatura'}) de {formatDateTime(op.iniciadaEm)}:{' '}
                           {op.estado === 'processando' ? 'em processamento' : op.estado === 'conferencia' ? 'precisa de conferência no Asaas' : 'sem confirmação do Asaas'}
                           {op.verificadaEm && ` · verificado em ${formatDateTime(op.verificadaEm)}`}
                         </li>

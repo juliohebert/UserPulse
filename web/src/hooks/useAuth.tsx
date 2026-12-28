@@ -14,6 +14,9 @@ interface AuthContextValue {
   saiu: boolean
   login:(email: string, senha: string) => Promise<void>
   logout: () => Promise<void>
+  // Relê /auth/me depois de uma ação que muda a situação da conta (avisos do
+  // topo). Falha é silenciosa: não desloga (só um 401 faz isso).
+  atualizarUsuario: () => Promise<void>
   trocarSenha: (senha_atual: string, nova_senha: string, confirmar_senha: string) => Promise<void>
   // Fase 6B — cadastro público self-service. Mesmo formato de resposta de
   // login/me (usuarioPublico) e já autenticado (o backend seta o cookie de
@@ -126,6 +129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {}
   }
 
+  const atualizarUsuario = () => get<AdminUser>('/auth/me').then(setUser).catch(() => {})
+
   // Resposta tem o mesmo formato de login/me (usuarioPublico) — já vem com
   // precisa_trocar_senha=false, então setUser aqui já libera a navegação
   // normal sem precisar de um novo GET /auth/me.
@@ -145,7 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     post<{ mensagem: string }>('/auth/redefinir-senha', { token, nova_senha })
 
   return (
-    <AuthContext.Provider value={{ user, loading, saiu, login, logout, trocarSenha, cadastrar, esqueciSenha, redefinirSenha }}>
+    <AuthContext.Provider value={{ user, loading, saiu, login, logout, atualizarUsuario, trocarSenha, cadastrar, esqueciSenha, redefinirSenha }}>
       {children}
     </AuthContext.Provider>
   )

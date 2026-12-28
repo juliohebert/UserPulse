@@ -29,7 +29,9 @@ function chaveFechada(tenantId: string, userId: string): string {
 // o trial/licença já venceram de vez (fora da tolerância de inadimplência)
 // viram modal bloqueante. suspenso/cancelado seguem só com o banner, nunca
 // com esta modal (regra explícita da tarefa).
-function deveExibir(tenant: { situacao_comercial: string; tolerancia_dias_restantes: number | null }): boolean {
+function deveExibir(tenant: { situacao_comercial: string; tolerancia_dias_restantes: number | null; assinatura_cancelada?: boolean }): boolean {
+  // PGT-03B — cancelamento voluntário não convida a contratar (volta é pelo suporte).
+  if (tenant.assinatura_cancelada) return false
   if (tenant.situacao_comercial === 'trial_vencido') return true
   if (tenant.situacao_comercial === 'licenca_vencida') {
     const dias = tenant.tolerancia_dias_restantes

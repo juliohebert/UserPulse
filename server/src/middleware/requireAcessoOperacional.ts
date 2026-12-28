@@ -10,6 +10,8 @@ export const CODIGO_TRIAL_EXPIRADO = 'TRIAL_EXPIRADO'
 // inadimplência (TOLERANCIA_INADIMPLENCIA_DIAS, ver tenantGuards.ts) já
 // expirada.
 export const CODIGO_INADIMPLENCIA = 'INADIMPLENCIA'
+// PGT-03B — período pago encerrado depois de cancelamento voluntário.
+export const CODIGO_ASSINATURA_ENCERRADA = 'ASSINATURA_ENCERRADA'
 
 // Bloqueia USO OPERACIONAL inteiro (leitura incluída, não só escrita) dos
 // routers de campanhas/tours/jornadas/catálogo de telas/aparência do
@@ -39,7 +41,7 @@ export function requireAcessoOperacional(req: Request, res: Response, next: Next
   }
   const motivoInadimplencia = motivoBloqueioOperacionalInadimplencia(tenant)
   if (motivoInadimplencia) {
-    res.status(403).json({ erro: motivoInadimplencia, codigo: CODIGO_INADIMPLENCIA })
+    res.status(403).json({ erro: motivoInadimplencia, codigo: tenant.cancelamento_confirmado_em ? CODIGO_ASSINATURA_ENCERRADA : CODIGO_INADIMPLENCIA })
     return
   }
   next()

@@ -32,3 +32,25 @@ Enquanto houver um upgrade aguardando confirmação, o agendamento fica indispon
 ## Paguei e o plano ainda não mudou
 
 O plano só muda depois da confirmação do pagamento. Atualize a tela em alguns minutos; se continuar, fale com o suporte.
+
+## Como cancelo a assinatura?
+
+Abra **Minha Assinatura**, vá até **Cancelar assinatura**, confira a data mostrada e confirme.
+
+- A renovação para e as cobranças de renovação ainda não vencidas são canceladas.
+- Seu acesso continua até o fim do dia informado como término do período pago (horário de Brasília).
+- Débitos de períodos anteriores continuam devidos e podem ser pagos em **Cobranças em aberto**. Pagá-los não renova o acesso.
+- Um pagamento de renovação feito depois do cancelamento não estende o acesso automaticamente: fale com o suporte.
+- O reembolso não é automático: peça ao suporte.
+
+## O cancelamento ainda não foi confirmado
+
+O provedor de pagamento não confirmou o pedido. Toque em **Verificar novamente**. Isso não cria cobrança. Se persistir, fale com o suporte e informe o número do pedido mostrado na tela.
+
+## Não consigo cancelar pela tela
+
+A tela informa o motivo. Acontece, por exemplo, quando há cobrança em análise ou com situação indefinida, pagamento ainda em confirmação, mudança de plano pendente, período de teste ou conta suspensa. Fale com o suporte: enquanto o cancelamento não for confirmado, as cobranças podem continuar.
+
+## Posso voltar a assinar depois de cancelar?
+
+Não há nova assinatura pela tela depois do cancelamento. Fale com o suporte.
