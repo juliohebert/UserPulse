@@ -90,6 +90,30 @@ SELECT processado, count(*) FROM asaas_webhook_events GROUP BY 1;
 SELECT pg_size_pretty(pg_total_relation_size('asaas_webhook_events'));
 ```
 
+## Gate do deploy PGT-02/03 (`c8c9703` para `3295853`)
+
+Revisão estática de 28/12/2026; são três migrations (85 para 88), aditivas, sem backfill nem alteração de dados existentes.
+
+**Gate incompleto.** O mentor conferiu o log do Render da live `c8c9703` em 28/12/2026: 85 migrations e `All migrations successfully applied` (Neon, banco `neondb`). O banco live não foi consultado: a conferência de volume e locks abaixo aguarda aprovação do PO.
+
+- **Ordem:** migrations antes do código novo, obrigatoriamente: ele lê as colunas novas de `tenants`. O código `c8c9703` segue compatível com o schema novo (leitura estática).
+- **Locks:** sem `lock_timeout`. O `ALTER TABLE` de `tenants` é só de catálogo, mas, se esperar uma transação longa, enfileira as consultas seguintes à tabela. A criação da FK nova bloqueia brevemente escritas em `tenants`. Para `asaas_webhook_events`, ver o alerta da PGT-02.
+- **Rollback para `c8c9703`:** manter o schema. Esse código não referencia `operacoes_cobranca`, portanto linhas `CANCELAMENTO` **não** quebram suas consultas (a falha de enum vale para voltar à PGT-03A, `b5e69df`). O risco é de regra: ignora o cancelamento (o webhook de inativação suspende antes do fim do período pago; vencida a licença, volta a haver tolerância), perde a proteção contra cobrança duplicada e não reprocessa webhooks pendentes. Depois do primeiro pedido real, preferir correção para a frente.
+
+Conferência prévia no banco do ambiente, com autorização (somente leitura, só contagens e tamanho):
+
+```sql
+SELECT current_setting('server_version_num')::int AS pg,
+  (SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL) AS aplicadas,
+  (SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL) AS falhas,
+  (SELECT count(*) FROM asaas_webhook_events) AS eventos,
+  pg_total_relation_size('asaas_webhook_events') AS bytes,
+  (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+     AND xact_start < now() - interval '1 minute') AS transacoes_longas;
+```
+
+Esperado: `pg` >= 120000, `aplicadas` = 85, `falhas` = 0, `transacoes_longas` = 0. Divergência: parar e avaliar.
+
 ## Referências
 
 `server/prisma/schema.prisma`, `server/prisma/migrations/`, `server/prisma/seed.ts`, `seedAdmin.ts`, `seedPlanos.ts`, manifests npm e `docker-compose.yml`.
@@ -104,4 +128,4 @@ Prisma não oferece rollback automático de migration. Tabelas filhas sem `tenan
 
 ## Limitações / não confirmado
 
-Nenhum banco ou estado de migrations foi consultado. Inventário do repositório não representa produção.
+Nenhum banco foi consultado; o único estado operacional de migrations é o do log citado no [gate do deploy](#gate-do-deploy-pgt-0203-c8c9703-para-3295853). Inventário do repositório não representa produção.

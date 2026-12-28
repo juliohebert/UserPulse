@@ -39,6 +39,29 @@ Widget é IIFE copiado pelo Vite, não passa pelo tsc/bundler: build verde não 
 
 **Cancelamento de assinatura (PGT-03B):** `src/services/cancelamento.test.ts` (regras puras, no `npm test`); `src/services/billingCancelamento.e2e.test.ts` (dois processos do servidor real, Asaas simulado) e `src/services/cancelamento.migration.test.ts` (cria e apaga `userpulse_pgt03b_mig`/`_shadow`), ambos fora do `npm test`, só em 127.0.0.1 banco `userpulse_pgt03b` (porta 55904 ou `PGT03B_DATABASE_URL`); o E2E roda `prisma migrate deploy` e apaga dados `pgt03b`. Os IDs do Asaas simulado levam `pgt03b` porque o webhook acha o tenant por eles e outras suítes deixam dados no banco. Na entrega (28/12/2026): E2E + migration 43/43, `npm test` 2869/2869, web 522/522, build de server e web aprovados; tela conferida em Chrome headless a 375/768/1440 com Asaas simulado (teclado, confirmar/desistir, envio, incerto, débito, indefinido, inelegível). Prova final da mentoria sobre o código entregue: PGT-03A 18/18, PGT-02 22/22 e PGT-03B 43/43 em sequência, e Gestão SaaS conferida a 375/768/1440 sem exceções nem sobra horizontal. Nenhum Asaas real ou sandbox.
 
+### Homologação Asaas sandbox (PGT-04)
+
+Executada e confirmada pelo mentor em 28/12/2026, direto na API do **sandbox**, com dados fictícios; o executor só registrou. Não é teste automatizado nem prova do fluxo pelo UserPulse.
+
+| Cenário | Resultado informado |
+|---|---|
+| Assinatura para cliente sem CPF | Cliente aceito; assinatura recusada (400 `invalid_object`); zero assinaturas e cobranças; cliente removido |
+| Assinatura semanal boleto, R$ 10 (CPF sintético, sem contatos, notificações desligadas) | Criada, com 5 cobranças |
+| Cobranças por `externalReference` e por cliente | Incluem as 5; referência inexistente devolve 0 |
+| Assinatura e cliente por `externalReference` | 1 assinatura `ACTIVE`; 1 cliente |
+| Chave inválida | 401 `invalid_access_token_format` |
+| Dois `POST` inválidos | 400 `invalid_value`; IDs inalterados |
+| `PUT` de mesmo valor, `updatePendingPayments=true`, 2x | 5 cobranças preservadas |
+| Vencimento forçado no sandbox (28/12 para 25/12) | `OVERDUE`; outras 4 intactas |
+| `PUT status=INACTIVE` 2x | 5 intactas; dívida anterior preservada |
+| `DELETE` de uma cobrança futura | `GET` 200 `deleted: true`; fora da listagem; outras 4 intactas |
+| Pagamento simulado da vencida | `RECEIVED`, datas de pagamento e confirmação em 28/12; assinatura segue `INACTIVE`; outras 3 intactas |
+| Limpeza: `DELETE` da assinatura e do cliente | Assinatura com `includeDeleted=true`: 1, `INACTIVE`, `deleted: true`. Listagem por cliente: 1 `RECEIVED`; 3 `PENDING` e 1 já apagada ausentes. Cliente removido |
+
+O webhook do sandbox foi isolado (`enabled: false`, sem interrupção da fila), os logs do dia não mostraram cobrança ou assinatura, e a configuração foi restaurada e conferida por fingerprint.
+
+**Limites:** nenhum pagamento real; entrega de webhook não testada; sem observação após D+1 nem de ciclos futuros; só boleto semanal; sem timeout ou 5xx do provedor; produção Asaas fora do escopo.
+
 **Suporte (UX-SUP-01A):** `src/lib/suporte.test.ts` (no `npm test`, sem DB) e `src/controllers/suporte.pgitest.ts` (HTTP em loopback + PostgreSQL local já migrado, nome com `descartavel`, variável `SUPORTE_PG_URL`; apaga só linhas `sup-`). Na entrega, nenhum dos dois foi executado.
 
 **Suporte, telas (UX-SUP-01B):** `web/src/utils/suporte.test.ts` (puro; no diretório web, `../server/node_modules/.bin/tsx --test src/utils/suporte.test.ts`). Cobre envio idempotente, serialização/releitura (`criarSincronia`), preservação do carimbo ao paginar e a decisão de clique no menu; não cobre componentes. O checkpoint `6c4089e5` teve testes e build aprovados (3264, informado pelo mentor). Os ajustes da revisão UX-SUP-01B não tiveram testes, type-check, build nem navegador (320, 820 e 1366 px) executados na entrega do executor.
