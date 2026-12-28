@@ -1,5 +1,7 @@
 # Validação local — HELP-CLIENTE-01B
 
+**Pendência UX-CAD02:** `jornadas.md` foi atualizado para o editor reorganizado, ainda não publicado. `jornadas.html` foi regenerado na revisão do mentor (resultado OK informado por ele); a fonte não mudou depois disso. Conferir os rótulos no navegador antes de publicar.
+
 **Versão atual:** 1.2 · **Data:** 27/12/2026. Complemento de Tours/Jornadas após integração da P0; conteúdo para release futura. Os demais guias permanecem como na revisão editorial anterior.
 
 ## Atualização atual — P0 integrada em 5bc3a50

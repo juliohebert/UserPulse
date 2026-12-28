@@ -85,6 +85,20 @@ Só frontend; sem mudança de API, payload, backend ou widget.
 
 Prova: `web/src/pages/tours/tourForm.utils.test.ts` (helpers). Suíte, typecheck, build e navegador desta revisão: não executados na implementação.
 
+## Editor de Jornada: organização (UX-CAD02, não publicado)
+
+Só frontend, em `web/src/pages/jornadas/Form.tsx`; sem mudança de API, payload, backend, widget, validação, 409 ou proteção de saída.
+
+- **Três áreas, nesta ordem no DOM:** Estrutura da jornada, Painel de edição e Prévia no produto. Abaixo de `xl`, uma coluna; em `xl`, estrutura à esquerda, painel e prévia à direita; a partir de 1680px, três colunas (em 1536px, com o menu lateral de 296px, o painel ficaria com cerca de 416px). Sem `sticky`, altura fixa ou rolagem interna.
+- **Foco e rolagem:** “Voltar à estrutura” foca o título da estrutura. Ao mover, o foco acompanha o item (mesma seta; na ponta, a oposta); ao remover, vai ao item vizinho, nunca à lixeira, ou ao pacote / “Adicionar pacote” quando a lista esvazia. Botões e campos do editor têm `scroll-margin-top` para não pararem sob a Topbar.
+- **Ícones:** usam `ICONE_CONTIDO`; sem a fonte externa, a ligatura é recortada e não intercepta o botão vizinho. Ícones de componentes compartilhados não mudaram.
+- **Estrutura:** único lugar para adicionar, ordenar e remover pacotes e etapas (um botão por tipo em cada pacote). Selecionar ou adicionar leva o foco ao painel e rola até ele quando o topo está fora da área útil; ordenar e remover não movem o foco.
+- **Prévia:** só leitura e navegação; acompanha o pacote selecionado. O título se edita no painel. O cenário fictício e o abrir/fechar do painel simulado foram removidos.
+- **Causas corrigidas (leitura do código):** a prévia tinha altura presa e conteúdo com `min-h-0`, que encolhia e sobrepunha o texto informativo aos cartões; o painel `sticky top-5` passava sob a Topbar de 64px; após mover um pacote, a prévia podia continuar mostrando outro.
+- **Limite:** a prévia mostra itens inativos sinalizados (“Inativo”, “inativa”), embora o painel informe que eles ficam ocultos ao usuário. Ocultá-los é decisão do PO.
+
+Sem helper de regra novo, portanto sem unitário novo. Revisão do mentor sobre a primeira versão (informada por ele): 3.226 testes, `tsc`, build e geração dos guias OK; Chrome em 390px com fontes externas bloqueadas apontou ícone de seta interceptando o botão vizinho e a Topbar sobre controles após rolagem. Os ajustes posteriores (ícones, rolagem, foco, 1680px e rótulos de inativo) **ainda não foram validados**.
+
 ## Edição concorrente do Tour (CONS-02B)
 
 Vale para `PUT /api/tours/:id`. Sem migration; mesmo token (`atualizado_em`) e helper da Jornada.

@@ -12,14 +12,22 @@ Uma jornada reúne atividades em pacotes. Cada etapa pode abrir um tour, uma cam
 2. Preencha **Título** e **Descrição**.
 3. Escolha **Sistema**. Para uma jornada de um produto específico, selecione esse sistema; **Todos os sistemas** tem alcance mais amplo.
 4. Mantenha a jornada inativa enquanto prepara o conteúdo.
-5. Clique em **Adicionar pacote** e preencha **Título do pacote** e **Descrição**.
-6. Em **Adicionar etapa rápida**, escolha o tipo de atividade.
+5. Em **Estrutura da jornada**, clique em **Adicionar pacote** e preencha **Título do pacote** e **Descrição** no **Painel de edição**. O pacote já vem com uma etapa de link, que você pode ajustar ou remover.
+6. Dentro do pacote, em **Adicionar etapa**, escolha **Tour guiado**, **Campanha** ou **Link externo**.
 7. Preencha **Título da etapa** e selecione o **Tour guiado**, a **Campanha** ou a **URL**, conforme o tipo. Para links, use endereço HTTPS válido.
 8. Confira quais pacotes e etapas ficam ativos e quais são obrigatórios.
 9. Revise **Permitir refazer etapas**, **Liberar pacotes fora de ordem** e **Público e segmentação**.
 10. Com a jornada inativa, use **Salvar como rascunho**. Confira a sequência pelo teste descrito abaixo. Para disponibilizá-la depois da revisão, edite, confira a opção **Jornada ativa** e salve as alterações.
 
 Em uma jornada vinculada a um sistema, tours e campanhas das etapas precisam ser desse mesmo sistema. Confira também se os conteúdos referenciados estão prontos para uso.
+
+## Encontrar e organizar os itens no editor
+
+- **Estrutura da jornada** reúne as informações gerais, os pacotes e as etapas. Clique no item para editá-lo. Use as setas para mudar a ordem e a lixeira para remover.
+- **Painel de edição** mostra os campos do item escolhido. No computador, fica ao lado da estrutura; no celular e no tablet, logo abaixo. Para voltar, use **Voltar à estrutura** ou role a página.
+- **Prévia no produto** mostra o rascunho como a Central de ajuda, inclusive o que ainda não foi salvo. Ela só permite navegar entre pacotes e etapas, sem alterar nada. Itens inativos aparecem sinalizados para conferência.
+
+Mudanças na estrutura, inclusive remoções, só são gravadas quando você salva.
 
 ## Exemplo fictício
 
