@@ -451,6 +451,17 @@ export interface ConteudoAjuda {
   criado_em: string
   atualizado_em: string
   publicado_em: string | null
+  // UX-HELP-02: só a exibição na Central; não muda status nem `atualizado_em`.
+  oculto_na_central?: boolean
+}
+
+// UX-HELP-02 — item de "Exibição na Central" (GET /api/ajuda/sistemas/:id/visibilidade). `global` só em jornadas.
+export type TipoVisibilidadeCentral = 'JORNADA' | TipoConteudoAjuda
+export interface ItemVisibilidadeCentral {
+  id: string
+  titulo: string
+  exibir: boolean
+  global?: boolean
 }
 
 export interface AparenciaWidget {

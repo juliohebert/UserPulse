@@ -16,6 +16,7 @@ import { podeAtivarCentralAjuda, podeGerenciarModulo } from '../../utils/permiss
 import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { ConfigBotaoCentral } from './ConfigBotaoCentral'
+import { ExibicaoCentral } from './ExibicaoCentral'
 import { aplicarConfigCentral, aplicarOptIn, conferirConteudo,recusaAjuda, registroDoItem, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
 import type { CamposConteudo, Conferencia, RetornoOptIn } from '../../utils/centralAjuda'
 
@@ -472,6 +473,10 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
           <ConfigBotaoCentral key={sistema.id} sistema={sistema} bloqueado={salvando || sistemasPendentes} onEstado={setConfig}
             onSalvo={retorno => setSistemas(prev => aplicarConfigCentral(prev, retorno))}
             onRecarregado={atual => setSistemas(prev => prev.map(s => (s.id === atual.id ? atual : s)))} />
+        )}
+
+        {sistema && (
+          <ExibicaoCentral key={sistema.id} sistema={sistema} podeAlterar={podeAtivar} bloqueado={sistemasPendentes} versaoConteudos={recarga} />
         )}
 
         {!sistemaId && !carregandoSistemas && !erroSistemas && (

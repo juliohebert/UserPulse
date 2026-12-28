@@ -289,6 +289,7 @@ model Sistema {
   aparencias AparenciaWidget[]
   conteudosAjuda ConteudoAjuda[]
   jornadas       Jornada[]
+  centralJornadasOcultas CentralJornadaOculta[]
 
   // Alvo da FK composta de ConteudoAjuda (sistema_id, tenant_id): o banco garante que o conteúdo só aponta para sistema
   // do MESMO tenant (mesmo padrão de regua_regras_id_tenant_key).
@@ -313,6 +314,8 @@ model ConteudoAjuda {
   resumo        String
   categoria     String?
   url           String? // https obrigatório em DOCUMENTACAO, opcional em NOVIDADE
+  // UX-HELP-02: só tira da Central (não muda status nem acesso). Escrito sem tocar `atualizado_em` (token de edição).
+  oculto_na_central Boolean @default(false)
   status        String    @default("RASCUNHO") // RASCUNHO | PUBLICADO | ARQUIVADO
   criado_em     DateTime  @default(now())
   atualizado_em DateTime  @updatedAt
@@ -1323,11 +1326,29 @@ model Jornada {
   sistema Sistema?        @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id], onDelete: Restrict, onUpdate: Cascade)
   blocos  BlocoJornada[]
   eventos EventoJornada[]
+  centralOcultacoes CentralJornadaOculta[]
 
+  // Alvo da FK composta de CentralJornadaOculta (jornada_id, tenant_id).
+  @@unique([id, tenant_id], map: "jornadas_id_tenant_key")
   // slug deixou de ser globalmente único e virou único por tenant (mesmo
   // raciocínio de Campanha.slug acima).
   @@unique([tenant_id, slug])
   @@map("jornadas")
+}
+
+// UX-HELP-02: jornada escondida da Central de UM sistema (sem linha = visível). Não afeta execução, progresso nem legado.
+// As FKs compostas garantem, no banco, que sistema e jornada são do mesmo tenant.
+model CentralJornadaOculta {
+  tenant_id  String
+  sistema_id String
+  jornada_id String
+
+  sistema Sistema @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+  jornada Jornada @relation(fields: [jornada_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+
+  @@id([sistema_id, jornada_id])
+  @@index([jornada_id, tenant_id])
+  @@map("central_jornadas_ocultas")
 }
 
 // Nome visual na UI/widget: "Pacote". Agrupa etapas dentro de uma Jornada —

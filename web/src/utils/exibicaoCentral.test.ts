@@ -1,0 +1,11 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { aplicarConfirmados, type Confirmados } from './exibicaoCentral'
+
+test('resposta de lista atrasada não desfaz o que foi confirmado depois do pedido', () => {
+  const itens = [{ id: 'a', titulo: 'A', exibir: true }, { id: 'b', titulo: 'B', exibir: true }]
+  const confirmados: Confirmados = new Map([['a', { exibir: false, ordem: 2 }]])
+  assert.deepEqual(aplicarConfirmados(itens, confirmados, 1).map(i => i.exibir), [false, true])
+  // Pedido feito depois da confirmação: vale o servidor (outra pessoa pode ter mudado).
+  assert.deepEqual(aplicarConfirmados(itens, confirmados, 2).map(i => i.exibir), [true, true])
+})

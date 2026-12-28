@@ -70,11 +70,17 @@ export type ConsultaJornadas = Partial<Record<
 export async function listarJornadasComProgresso(tenantId: string, consulta: ConsultaJornadas) {
   const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema } = consulta
 
+  // UX-HELP-02: marca (nunca filtra) a jornada escondida da Central deste sistema. O legado, a retomada de tour e os
+  // eventos usam a lista completa; só a apresentação da Central no widget a omite.
+  const identificadorCentral = sistemaInformado(sistema)
   const jornadas = await prisma.jornada.findMany({
     // F04: sistema informado (ativo, mesmo tenant pela FK) + globais; omitido/desconhecido só devolve globais.
     where: { tenant_id: tenantId, ativo: true, ...filtroSistemaJornada(sistema) },
     orderBy: { criado_em: 'desc' },
     include: {
+      ...(identificadorCentral
+        ? { centralOcultacoes: { where: { sistema: { is: { ativo: true, identificador: identificadorCentral } } }, select: { sistema_id: true } } }
+        : {}),
       blocos: {
         orderBy: { ordem: 'asc' },
         include: {
@@ -107,7 +113,12 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
     dominio: dominio ? String(dominio) : undefined,
   }
 
-  const publicaveis = jornadas.map(j => ({
+  const marcadas = jornadas.map(j => {
+    const { centralOcultacoes, ...jornada } = j as typeof j & { centralOcultacoes?: unknown[] }
+    return centralOcultacoes?.length ? { ...jornada, oculta_na_central: true } : jornada
+  })
+
+  const publicaveis = marcadas.map(j => ({
     ...j,
     blocos: j.blocos.filter(b => b.ativo).map(b => ({
       ...b,
