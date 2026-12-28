@@ -188,6 +188,19 @@
       "rota_painel_confirmada": null,
       "caminho_estatico": "/guias/troubleshooting-faq.html",
       "url": null
+    },
+    {
+      "ordem": 14,
+      "tipo": "DOCUMENTACAO",
+      "titulo": "Contratar um plano e retomar o pagamento",
+      "resumo": "Saiba como voltar ao pagamento, o que fazer quando a solicitação precisa de confirmação e quando falar com o suporte.",
+      "categoria": "Assinatura e pagamento",
+      "slug": "contratacao-pagamento",
+      "arquivo": "contratacao-pagamento.md",
+      "publico": "Administração da conta",
+      "rota_painel_confirmada": "/minha-assinatura",
+      "caminho_estatico": "/guias/contratacao-pagamento.html",
+      "url": null
     }
   ]
 }

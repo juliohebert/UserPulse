@@ -6,23 +6,27 @@ import {
   contarUsoRecursosAtivos, avaliarEncaixeLimitesDowngrade, type RecursoIncompativelDowngrade,
 } from '../lib/tenantGuards'
 import {
-  criarClienteAsaas, criarAssinaturaAsaas, atualizarClienteAsaas, buscarCobrancaAsaas,
+  atualizarClienteAsaas, buscarCobrancaAsaas,
   listarCobrancasAsaas, atualizarBillingTypeCobrancaAsaas,
   calcularSituacaoAsaas, buscarEntradaSituacaoAsaas, validarPlanoParaAssinaturaSelfService,
   validarFormaPagamentoSelfService,
   validarCobrancaParaRegularizacao, montarCobrancasEmAberto, bloqueioOperacaoFinanceiraSelfService,
   validarUpgradePlano, motivoUpgradePendenteBloqueiaNovaTroca, motivoDowngradeEmAndamentoBloqueiaUpgrade, duracaoCicloDiasReal,
-  diasRestantesCicloAtual, calcularValorProporcionalUpgrade, criarCobrancaAvulsaAsaas,
+  diasRestantesCicloAtual, calcularValorProporcionalUpgrade,
   resolverVencimentoCicloAtual, cancelarCobrancaAsaas, motivoCancelamentoUpgradeBloqueado,
   erroAsaasStatus, type CobrancaAsaas, dataCivilBRT, resolverValorAssinaturaExibido,
   motivoDowngradePlano, motivoCobrancaAnteriorBloqueiaDowngrade,
-  identificarCobrancaProximoCiclo, type CobrancaProximoCicloResultado,
+  identificarCobrancaProximoCiclo, type CobrancaProximoCicloResultado, urlDePagamentoSegura,
   buscarAssinaturaAsaas, atualizarValorAssinaturaAsaas, decidirEstadoRemotoDowngrade,
   classificarClaimDowngrade, downgradeAgendamentoCompleto, downgradeDeveEfetivar,
   motivoRestauracaoDowngradeBloqueada, type ResolucaoCobrancaProximoCiclo,
   PREFIXO_DESCRICAO_UPGRADE,
 } from '../services/asaasClient'
 import { extrairDadosBilling, dadosCobrancaAsaas, type BillingBody } from './adminTenantsAsaas'
+import {
+  contratarAssinatura, contratarUpgrade, verificarPendencia, ErroContratacao,
+  operacaoAtiva, estadoVisivel, referenciaOperacao, travarTenant, MENSAGEM_UPGRADE_BLOQUEIA_DOWNGRADE,
+} from '../services/contratacao'
 
 // ─── Fase 5 — pagamento self-service pelo próprio cliente (ADMIN do tenant) ─
 // Tenant SEMPRE resolvido por req.adminUser.tenant_id/tenant (sessão) — este
@@ -103,6 +107,8 @@ export async function obterSituacao(req: Request, res: Response) {
       },
     })
 
+    const operacao = await operacaoAtiva(tenant.id)
+
     res.json({
       possuiAssinatura: Boolean(tenant.asaas_subscription_id),
       plano: tenant.plano ? {
@@ -156,6 +162,13 @@ export async function obterSituacao(req: Request, res: Response) {
       // o frontend inferir por outro campo; nunca expõe o payment id em si
       // (só usado internamente por cancelarUpgrade, ver billing.ts).
       upgradePendenteCancelavel: Boolean(tenantComPendente?.plano_pendente_id && tenantComPendente?.plano_pendente_payment_id),
+      // PGT-03A — nada do provedor: escopo, estado, referência de suporte e início.
+      operacao: operacao && {
+        escopo: operacao.escopo,
+        estado: estadoVisivel(operacao),
+        referencia: referenciaOperacao(operacao.id),
+        iniciadaEm: operacao.criado_em.toISOString(),
+      },
       situacaoComercial,
       situacaoAsaas: situacaoAsaas.decisao,
       motivoSituacaoAsaas: situacaoAsaas.motivo,
@@ -195,7 +208,8 @@ export async function atualizarDadosCobranca(req: Request, res: Response) {
         try {
           await atualizarClienteAsaas(tenantAtual.asaas_customer_id, cobranca)
         } catch (err) {
-          asaasSyncErro = err instanceof Error ? err.message : 'Erro ao sincronizar dados de cobrança com o Asaas.'
+          console.error('Erro ao sincronizar dados de cobrança self-service:', err)
+          asaasSyncErro = 'Os dados foram salvos, mas ainda não chegaram ao provedor de pagamento.'
         }
       }
     }
@@ -303,35 +317,17 @@ export async function criarAssinatura(req: Request, res: Response) {
     const motivoPlano = validarPlanoParaAssinaturaSelfService(planoEscolhido)
     if (motivoPlano) { res.status(400).json({ erro: motivoPlano }); return }
 
-    let customerId = tenant.asaas_customer_id
-    if (!customerId) {
-      const cobranca = dadosCobrancaAsaas(tenant)
-      if (!cobranca) {
-        res.status(400).json({ erro: 'Preencha os dados de cobrança (nome e CPF/CNPJ) antes de assinar.' })
-        return
-      }
-      const cliente = await criarClienteAsaas({ id: tenant.id }, cobranca)
-      customerId = cliente.id
-    }
-
     // Correção pós-homologação — dia civil em America/Sao_Paulo, nunca
     // toISOString().slice(0,10) (UTC): a partir das 21h no horário de
     // Brasília, UTC já virou o dia seguinte.
-    const hoje = dataCivilBRT()
-    const assinatura = await criarAssinaturaAsaas(customerId, planoEscolhido!, {
+    // PGT-03A — reivindicação, consulta antes de criar e registro em contratacao.ts.
+    const assinatura = await contratarAssinatura({
+      tenant,
+      plano: planoEscolhido!,
       billingType,
-      nextDueDate: hoje,
-    })
-
-    await prisma.tenant.update({
-      where: { id: tenant.id },
-      data: {
-        asaas_customer_id: customerId,
-        asaas_subscription_id: assinatura.id,
-        asaas_status: assinatura.status,
-        asaas_ultima_sincronizacao: new Date(),
-        plano_pendente_id: planoEscolhido!.id,
-      },
+      nextDueDate: dataCivilBRT(),
+      dadosCliente: dadosCobrancaAsaas(tenant),
+      aplicarPlano: true,
     })
 
     // Primeira cobrança pode não estar disponível na hora — uma única
@@ -346,7 +342,7 @@ export async function criarAssinatura(req: Request, res: Response) {
       const primeira = cobrancas.data[0]
       if (primeira) {
         cobrancaDisponivel = true
-        invoiceUrl = primeira.invoiceUrl || primeira.bankSlipUrl || null
+        invoiceUrl = urlDePagamentoSegura(primeira.invoiceUrl, primeira.bankSlipUrl)
       }
     } catch (err) {
       console.error('Assinatura self-service criada, mas falhou ao buscar a primeira cobrança:', err)
@@ -355,7 +351,29 @@ export async function criarAssinatura(req: Request, res: Response) {
     res.status(201).json({ cobrancaDisponivel, invoiceUrl })
   } catch (err) {
     console.error('Erro ao criar assinatura self-service:', err)
-    res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao criar assinatura no Asaas.' })
+    responderErroPagamento(res, err, 'Não foi possível concluir a contratação agora. Use "Verificar situação" antes de tentar de novo.')
+  }
+}
+
+// PGT-03A — o cliente nunca recebe o erro cru do provedor/banco.
+function responderErroPagamento(res: Response, err: unknown, mensagem: string): void {
+  if (err instanceof ErroContratacao) {
+    res.status(err.status).json({ erro: err.message, codigo: err.codigo })
+    return
+  }
+  res.status(502).json({ erro: mensagem })
+}
+
+// PGT-03A — retomar/reconciliar a contratação do próprio tenant. Não recebe
+// body: tudo vem da sessão. Nunca cria cliente, assinatura nem cobrança.
+export async function verificarContratacaoPendente(req: Request, res: Response) {
+  try {
+    const motivoBloqueio = bloqueioOperacaoFinanceiraSelfService(req.adminUser!.tenant.status)
+    if (motivoBloqueio) { res.status(403).json({ erro: motivoBloqueio }); return }
+    res.json(await verificarPendencia(req.adminUser!.tenant_id))
+  } catch (err) {
+    console.error('Erro ao verificar contratação pendente:', err)
+    responderErroPagamento(res, err, 'Não foi possível verificar o pagamento agora. Tente novamente em instantes.')
   }
 }
 
@@ -397,7 +415,7 @@ export async function pagarCobranca(req: Request, res: Response) {
     const motivo = validarCobrancaParaRegularizacao(cobranca, tenant.asaas_subscription_id)
     if (motivo) { res.status(400).json({ erro: motivo }); return }
 
-    let invoiceUrl = cobranca.invoiceUrl || cobranca.bankSlipUrl || null
+    let invoiceUrl = urlDePagamentoSegura(cobranca.invoiceUrl, cobranca.bankSlipUrl)
     if (cobranca.billingType !== billingType) {
       try {
         // value/dueDate vêm da própria cobranca buscada acima — nunca do
@@ -408,7 +426,7 @@ export async function pagarCobranca(req: Request, res: Response) {
           value: cobranca.value,
           dueDate: cobranca.dueDate,
         })
-        invoiceUrl = atualizada.invoiceUrl || atualizada.bankSlipUrl || invoiceUrl
+        invoiceUrl = urlDePagamentoSegura(atualizada.invoiceUrl, atualizada.bankSlipUrl) ?? invoiceUrl
       } catch (err) {
         // Segue com a invoiceUrl que já existia (ainda paga a cobrança no
         // meio de pagamento original) — não bloqueia a regularização só
@@ -420,7 +438,7 @@ export async function pagarCobranca(req: Request, res: Response) {
     res.json({ invoiceUrl })
   } catch (err) {
     console.error('Erro ao preparar pagamento de cobrança self-service:', err)
-    res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao preparar pagamento no Asaas.' })
+    responderErroPagamento(res, err, 'Não foi possível preparar o pagamento agora. Tente novamente em instantes.')
   }
 }
 
@@ -611,31 +629,21 @@ export async function solicitarUpgrade(req: Request, res: Response) {
     // Brasília, UTC já virou o dia seguinte, e uma cobrança criada às
     // 21h06 do dia 12 vencia incorretamente no dia 13.
     const hoje = dataCivilBRT()
-    const cobranca = await criarCobrancaAvulsaAsaas(tenant.asaas_customer_id!, {
+    // plano_pendente_id/plano_pendente_payment_id só são gravados com a cobrança
+    // existindo no Asaas. plano_pendente_payment_id (Fase 8A) é o que o webhook
+    // usa pra só aplicar este upgrade quando EXATAMENTE esta cobrança confirmar
+    // (ver pagamentoConfirmaPendencia). PGT-03A — ver services/contratacao.ts.
+    const cobranca = await contratarUpgrade(tenant.id, tenant.asaas_customer_id!, resultado.planoNovo.id, {
       value: resultado.valorProporcional,
       dueDate: hoje,
       description: `${PREFIXO_DESCRICAO_UPGRADE} ${tenant.plano!.nome} para ${resultado.planoNovo.nome} (proporcional do ciclo atual)`,
-      externalReference: resultado.planoNovo.id,
-    })
-
-    // plano_pendente_id/plano_pendente_payment_id gravados só DEPOIS que a
-    // cobrança foi criada com sucesso no Asaas — se a criação falhar (catch
-    // abaixo), nada muda no Tenant, nenhuma pendência órfã sem cobrança
-    // nenhuma pra confirmar. plano_pendente_payment_id (Fase 8A, correção
-    // pós-revisão) é o que o webhook usa pra só aplicar este upgrade quando
-    // EXATAMENTE esta cobrança confirmar — nunca uma renovação normal ou
-    // qualquer outro pagamento do tenant (ver pagamentoConfirmaPendencia em
-    // asaasClient.ts).
-    await prisma.tenant.update({
-      where: { id: tenant.id },
-      data: { plano_pendente_id: resultado.planoNovo.id, plano_pendente_payment_id: cobranca.id },
     })
 
     res.status(201).json({
       valorProporcional: resultado.valorProporcional,
       diasRestantesCiclo: resultado.diasRestantesCiclo,
       cicloDias: resultado.cicloDias,
-      invoiceUrl: cobranca.invoiceUrl || cobranca.bankSlipUrl || null,
+      invoiceUrl: urlDePagamentoSegura(cobranca.invoiceUrl, cobranca.bankSlipUrl),
       planoNovo: {
         id: resultado.planoNovo.id,
         nome: resultado.planoNovo.nome,
@@ -645,7 +653,7 @@ export async function solicitarUpgrade(req: Request, res: Response) {
     })
   } catch (err) {
     console.error('Erro ao solicitar upgrade de plano self-service:', err)
-    res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao solicitar upgrade no Asaas.' })
+    responderErroPagamento(res, err, 'Não foi possível solicitar o upgrade agora. Use "Verificar situação" antes de tentar de novo.')
   }
 }
 
@@ -692,7 +700,7 @@ export async function cancelarUpgrade(req: Request, res: Response) {
     } catch (err) {
       if (erroAsaasStatus(err) !== 404) {
         console.error('Erro ao consultar cobrança do upgrade pendente no Asaas:', err)
-        res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao consultar cobrança no Asaas.' })
+        res.status(502).json({ erro: 'Não foi possível consultar a cobrança agora. Nada foi cancelado; tente novamente em instantes.' })
         return
       }
     }
@@ -717,7 +725,7 @@ export async function cancelarUpgrade(req: Request, res: Response) {
       } catch (err) {
         if (erroAsaasStatus(err) !== 404) {
           console.error('Erro ao cancelar cobrança do upgrade pendente no Asaas:', err)
-          res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao cancelar cobrança no Asaas.' })
+          res.status(502).json({ erro: 'Não foi possível confirmar o cancelamento da cobrança. Tente novamente em instantes.' })
           return
         }
       }
@@ -879,6 +887,10 @@ export async function previewDowngrade(req: Request, res: Response) {
     const tenant = req.adminUser!.tenant
     const resultado = await validarECalcularPreviewDowngrade(tenant, req.query.plano_id)
     if (!resultado.ok) { res.status(resultado.status).json({ erro: resultado.erro }); return }
+    if ((await operacaoAtiva(tenant.id))?.escopo === 'UPGRADE') {
+      res.status(409).json({ erro: MENSAGEM_UPGRADE_BLOQUEIA_DOWNGRADE })
+      return
+    }
 
     const cobrancaProximoCiclo = resultado.cobrancaProximoCiclo.situacao === 'identificada'
       ? {
@@ -1022,10 +1034,18 @@ export async function solicitarDowngrade(req: Request, res: Response) {
       // Cria o claim SÓ se ainda null — nunca sobrescreve um já existente,
       // nem do mesmo plano (se já existe, outra requisição ganhou a
       // corrida, e são os snapshots DELA que valem).
-      const claim = await prisma.tenant.updateMany({
-        where: { id: tenant.id, plano_downgrade_id: null },
-        data: { plano_downgrade_id: planoId, downgrade_efetivar_em: efetivarEmCalculado, downgrade_valor_destino: valorDestinoCalculado },
+      // PGT-03A — trava o tenant: upgrade em andamento ou recém-registrado não
+      // pode conviver com o agendamento (um reprecificaria por cima do outro).
+      const claim = await prisma.$transaction(async tx => {
+        await travarTenant(tx, tenant.id)
+        const upgradeAberto = await tx.operacaoCobranca.count({ where: { tenant_id: tenant.id, escopo: 'UPGRADE', ativa: true } })
+        if (upgradeAberto) return null
+        return tx.tenant.updateMany({
+          where: { id: tenant.id, plano_downgrade_id: null, plano_pendente_id: null },
+          data: { plano_downgrade_id: planoId, downgrade_efetivar_em: efetivarEmCalculado, downgrade_valor_destino: valorDestinoCalculado },
+        })
       })
+      if (!claim) { res.status(409).json({ erro: MENSAGEM_UPGRADE_BLOQUEIA_DOWNGRADE }); return }
 
       if (claim.count === 1) {
         valorDestino = valorDestinoCalculado
@@ -1102,7 +1122,7 @@ export async function solicitarDowngrade(req: Request, res: Response) {
       await atualizarValorAssinaturaAsaas(tenant.asaas_subscription_id, valorDestino)
     } catch (err) {
       console.error('Erro ao reprecificar a assinatura no Asaas para o downgrade solicitado:', err)
-      res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao reprecificar a assinatura no Asaas.' })
+      res.status(502).json({ erro: 'Não foi possível confirmar a alteração da assinatura. Tente novamente em instantes.' })
       return
     }
 
@@ -1227,7 +1247,7 @@ export async function cancelarDowngrade(req: Request, res: Response) {
           await atualizarValorAssinaturaAsaas(tenant.asaas_subscription_id, valorOrigem)
         } catch (err) {
           console.error('Erro ao restaurar o valor da assinatura no Asaas ao cancelar downgrade (claim incompleto):', err)
-          res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao restaurar a assinatura no Asaas.' })
+          res.status(502).json({ erro: 'Não foi possível confirmar a restauração da assinatura. Tente novamente em instantes.' })
           return
         }
       }
@@ -1326,7 +1346,7 @@ export async function cancelarDowngrade(req: Request, res: Response) {
         await atualizarValorAssinaturaAsaas(tenant.asaas_subscription_id, valorOrigem)
       } catch (err) {
         console.error('Erro ao restaurar o valor da assinatura no Asaas ao cancelar downgrade:', err)
-        res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao restaurar a assinatura no Asaas.' })
+        res.status(502).json({ erro: 'Não foi possível confirmar a restauração da assinatura. Tente novamente em instantes.' })
         return
       }
     }

@@ -27,6 +27,10 @@ test('webhook → vínculo pela Gestão SaaS → scheduler real → histórico v
     if (destino.hostname === '127.0.0.1') return fetchReal(entrada, init)
     assert.equal(destino.hostname, 'api-sandbox.asaas.com')
     if (asaasForaDoAr) return new Response('{"errors":"simulado"}', { status: 500 })
+    // PGT-03A — antes de criar, a Gestão SaaS lista o que o cliente já tem.
+    if ((init?.method ?? 'GET') === 'GET' && destino.pathname === '/v3/subscriptions') {
+      return new Response(JSON.stringify({ data: [], hasMore: false }), { status: 200 })
+    }
     return new Response(JSON.stringify({ id: 'sub_e2e', status: 'ACTIVE', nextDueDate: '2030-02-10' }), { status: 200 })
   }) as typeof fetch
 

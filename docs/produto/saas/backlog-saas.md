@@ -33,6 +33,12 @@ Complexidade é estimativa relativa preliminar (XS/S/M/L), não sizing técnico 
 | SAAS-16 | P2 | Definir métrica/coorte de ativação e relatório SaaS com tempo entre cadastro, login, publicação, `visualizacao` e interação | `visualizacao`, feedback e confirmação existem; eventos de signup/login/integrador não compõem um funil consistente | Quantificar conversão/tempo e priorizar abandono real em vez de opinião | M/L; dicionário de eventos, dados históricos incompletos e decisão de janela/privacidade |
 | SAAS-17 | P3 / futuro | Planejar integração MCP oficial com Dots como iniciativa independente | Necessidade futura registrada no planejamento pelo PO; escopo técnico, casos de uso e contrato ainda não definidos nesta auditoria | Explorar integração/automação com Dots sem misturar seu discovery, riscos ou métricas ao onboarding | TBD; provável L+ após discovery separado sobre casos de uso, auth, permissões, isolamento tenant, leitura/escrita e operação |
 
+## Proposta registrada (PGT-03A): pedido de cobrança sem confirmação
+
+| ID | Prioridade sugerida | Proposta | Situação atual | Condição e dependências |
+|---|---|---|---|---|
+| SAAS-18 | P2, reavaliar junto com SAAS-01 | Ação SUPER_ADMIN auditada para encerrar pedido de contratação/upgrade sem confirmação | Não implementada; o cliente verifica a situação e é orientado ao suporte; a Gestão SaaS só lista o pedido | Consulta obrigatória ao Asaas no ato, motivo e autor registrados; **nunca liberar nova cobrança sem prova do provedor**. Evolução: primeiro roteiro de conferência para o suporte, depois a ação, após a PGT-04 confirmar o comportamento das listagens. PO decide |
+
 ## Regras
 
 - P0/P1 são recomendações técnicas, não prioridade comercial aprovada.

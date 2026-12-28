@@ -246,8 +246,49 @@ model Tenant {
   notificacoes      Notificacao[]
   trialEmailAlertas TrialEmailAlerta[]
   convites          ConviteUsuario[]
+  operacoesCobranca OperacaoCobranca[]
 
   @@map("tenants")
+}
+
+// PGT-03A — operação de contratação/upgrade perante o provedor, separada dos ids reais do Tenant.
+// Uma ativa por tenant+escopo: `ativa` é true ou NULL (NULLs não colidem no índice único; CHECK na migration).
+enum EscopoOperacaoCobranca {
+  ASSINATURA
+  UPGRADE
+}
+
+enum EstadoOperacaoCobranca {
+  PROCESSANDO
+  INCERTA
+  CONFERENCIA
+  CONCLUIDA
+  REJEITADA
+  LIBERADA
+}
+
+model OperacaoCobranca {
+  id               String                 @id @default(uuid()) // enviado ao provedor dentro do externalReference
+  tenant_id        String
+  escopo           EscopoOperacaoCobranca
+  estado           EstadoOperacaoCobranca @default(PROCESSANDO)
+  ativa            Boolean?               @default(true)
+  origem_saas      Boolean                @default(false) // Gestão SaaS: não grava plano pendente
+  plano_id         String // sem FK de propósito: histórico
+  // Marcados ANTES do envio: só o que nunca foi enviado pode ser liberado sem prova do provedor.
+  cliente_enviado  Boolean                @default(false)
+  cobranca_enviada Boolean                @default(false)
+  provedor_id      String? // id real da assinatura/cobrança, quando conhecido
+  criado_em        DateTime               @default(now())
+  atualizado_em    DateTime               @updatedAt
+  verificado_em    DateTime?
+  encerrado_em     DateTime?
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, escopo, ativa], map: "operacoes_cobranca_ativa_key")
+  @@index([tenant_id, criado_em])
+  @@map("operacoes_cobranca")
 }
 
 model Sistema {

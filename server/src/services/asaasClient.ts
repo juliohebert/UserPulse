@@ -42,6 +42,9 @@ async function asaasFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const { apiKey, baseUrl } = obterConfigAsaas()
   const resposta = await fetch(`${baseUrl}${path}`, {
     ...init,
+    // PGT-03A — sem teto, uma chamada presa segurava a requisição do cliente.
+    // Estouro numa ESCRITA é resultado incerto (ver services/contratacao.ts).
+    signal: AbortSignal.timeout(Number(process.env.ASAAS_TIMEOUT_MS) || 15_000),
     headers: {
       'Content-Type': 'application/json',
       access_token: apiKey,
@@ -200,6 +203,7 @@ export interface CobrancaAsaas {
   // equivalentes), então o tipo precisa refletir isso, não só prometer um
   // "string | null" que o runtime nem sempre cumpre.
   subscription?: string | null
+  deleted?: boolean
   dueDate: string
   paymentDate: string | null
   billingType?: string
@@ -211,6 +215,61 @@ export interface CobrancaAsaas {
 
 export async function buscarCobrancaAsaas(id: string): Promise<CobrancaAsaas> {
   return asaasFetch<CobrancaAsaas>(`/payments/${encodeURIComponent(id)}`)
+}
+
+// ─── PGT-03A — consultas de reconciliação (read-only) ──────────────────────
+// Sempre antes de criar: acham o que uma tentativa anterior (resposta perdida,
+// timeout, queda) já pode ter criado. Assinaturas/cobranças excluídas vêm com
+// `deleted` quando o Asaas as devolve; quem chama decide.
+async function listar<T>(caminho: string): Promise<T[]> {
+  return (await asaasFetch<{ data: T[] }>(caminho)).data
+}
+
+export async function listarClientesAsaasPorTenant(tenantId: string): Promise<ClienteAsaas[]> {
+  const clientes = await listar<ClienteAsaas>(`/customers?externalReference=${encodeURIComponent(tenantId)}&limit=100`)
+  // Não confiar só no filtro remoto: cliente de outro tenant nunca é adotado.
+  return clientes.filter(c => !c.deleted && c.externalReference === tenantId)
+}
+
+export async function listarAssinaturasDoClienteAsaas(customerId: string): Promise<AssinaturaAsaas[]> {
+  const itens = await listar<AssinaturaAsaas>(`/subscriptions?customer=${encodeURIComponent(customerId)}&limit=100`)
+  return itens.filter(a => a.customer === customerId)
+}
+
+export async function listarCobrancasDoClienteAsaas(customerId: string, referencia?: string): Promise<CobrancaAsaas[]> {
+  const filtro = referencia ? `&externalReference=${encodeURIComponent(referencia)}` : ''
+  const itens = await listar<CobrancaAsaas>(`/payments?customer=${encodeURIComponent(customerId)}${filtro}&limit=100`)
+  return itens.filter(c => c.customer === customerId)
+}
+
+/** Retrato completo do cliente para decidir liberação: lista truncada (null) não prova ausência. */
+export async function retratoFinanceiroDoCliente(
+  customerId: string,
+): Promise<{ assinaturas: AssinaturaAsaas[]; cobrancas: CobrancaAsaas[] } | null> {
+  const filtro = `customer=${encodeURIComponent(customerId)}&limit=100`
+  const [a, c] = await Promise.all([
+    asaasFetch<ListaAsaas<AssinaturaAsaas>>(`/subscriptions?${filtro}`),
+    asaasFetch<ListaAsaas<CobrancaAsaas>>(`/payments?${filtro}`),
+  ])
+  if (a.hasMore || c.hasMore) return null
+  return {
+    assinaturas: a.data.filter(x => x.customer === customerId),
+    cobrancas: c.data.filter(x => x.customer === customerId),
+  }
+}
+
+/** Primeira URL https de domínio do Asaas; qualquer outra coisa não vai ao cliente. */
+export function urlDePagamentoSegura(...candidatas: (string | null | undefined)[]): string | null {
+  for (const candidata of candidatas) {
+    if (!candidata) continue
+    try {
+      const url = new URL(candidata)
+      if (url.protocol === 'https:' && !url.username && (url.hostname === 'asaas.com' || url.hostname.endsWith('.asaas.com'))) {
+        return url.href
+      }
+    } catch { /* URL inválida */ }
+  }
+  return null
 }
 
 // ─── Upgrade de plano self-service (Fase 8A) ────────────────────────────────
@@ -1662,7 +1721,11 @@ export async function tratarWebhookAsaas(payloadBruto: unknown): Promise<Resulta
   // reprocessado por reprocessarEventosAsaasPendentes. O filtro processado=false
   // evita sobrescrever o resultado de um reprocessamento concorrente.
   const aguardandoAssinatura = acao.tipo === 'pagamento_confirmado' && Boolean(acao.subscriptionId) && !tenant?.asaas_subscription_id
-  if (!tenant || aguardandoAssinatura) {
+  // PGT-03A — diferença de upgrade paga antes de a cobrança ser registrada
+  // localmente (resposta perdida): concluir o evento aqui perderia o upgrade.
+  const aguardandoUpgrade = acao.tipo === 'pagamento_confirmado' && acao.cobrancaDeUpgrade === true && tenant != null
+    && await prisma.operacaoCobranca.count({ where: { tenant_id: tenant.id, escopo: 'UPGRADE', ativa: true } }) > 0
+  if (!tenant || aguardandoAssinatura || aguardandoUpgrade) {
     await prisma.asaasWebhookEvent.updateMany({
       where: { id: evento.id, processado: false },
       data: { erro: 'Nenhum tenant vinculado a este customer/subscription Asaas. Aguardando vínculo para reprocessar.' },
@@ -1819,7 +1882,7 @@ export async function reprocessarEventosAsaasPendentes(agora?: Date): Promise<vo
       const linha = await prisma.asaasWebhookEvent.findUnique({ where: { id } })
       if (!linha || linha.processado) continue
       const resultado = await tratarWebhookAsaas(linha.payload)
-      if (resultado.semTenantVinculado) throw new Error('Vínculo inconsistente entre customer e subscription.')
+      if (resultado.semTenantVinculado) throw new Error('Vínculo inconsistente ou cobrança de upgrade ainda não registrada.')
     } catch (err) {
       const detalhe = err instanceof Error ? err.message : 'Erro desconhecido.'
       const situacao = tentativas >= MAX_TENTATIVAS_REPROCESSAMENTO_ASAAS

@@ -6,11 +6,11 @@ Instruções editoriais locais. Este arquivo não é artigo de usuário e não �
 
 ## Fontes e saída
 
-- Texto: os 13 `.md` relacionados em `catalogo.json`, neste diretório.
+- Texto: os 14 `.md` relacionados em `catalogo.json`, neste diretório.
 - Títulos, resumos, categorias e ordem: `catalogo.json`. Título, categoria e versão dos Markdown são conferidos contra ele.
 - Aparência: `estilos.css`, com cores/fontes de sistema alinhadas a `web/tailwind.config.js` e `web/src/index.css`, sem importar esses arquivos em runtime.
 - Conversão e moldura HTML: `gerar_guias.py` (Python 3.9 ou superior, somente biblioteca padrão).
-- Saída versionada: `web/public/guias/index.html`, 13 artigos `<slug>.html` e `guias.css`.
+- Saída versionada: `web/public/guias/index.html`, 14 artigos `<slug>.html` e `guias.css`.
 
 Edite os Markdown e o CSS-fonte, não as cópias geradas. Alterar texto, sumário ou navegação manualmente no HTML cria divergência, detectada por `--check`.
 
@@ -23,7 +23,7 @@ python3 -B docs/ajuda-usuario/gerar_guias.py
 python3 -B docs/ajuda-usuario/gerar_guias.py --check
 ```
 
-O primeiro comando lê somente o catálogo, os artigos listados, o CSS-fonte e a pasta de saída; cria ou regrava apenas os 15 arquivos em `web/public/guias/`. Nenhum arquivo desconhecido é apagado. Um arquivo não gerado no destino faz a operação parar para revisão. O segundo comando **não escreve arquivos** e falha se faltar uma saída, se ela divergir da fonte ou se a validação falhar. `-B` evita criar cache Python.
+O primeiro comando lê somente o catálogo, os artigos listados, o CSS-fonte e a pasta de saída; cria ou regrava apenas os 16 arquivos em `web/public/guias/`. Nenhum arquivo desconhecido é apagado. Um arquivo não gerado no destino faz a operação parar para revisão. O segundo comando **não escreve arquivos** e falha se faltar uma saída, se ela divergir da fonte ou se a validação falhar. `-B` evita criar cache Python.
 
 Não instalam pacotes, abrem rede, executam subprocessos, acessam banco, carregam `.env`, iniciam aplicação ou alteram a configuração/build global. Não há dependências de npm. A geração fica fora do build existente. Futuras execuções devem respeitar as autorizações da missão em andamento.
 
