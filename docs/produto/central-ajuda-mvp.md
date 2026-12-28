@@ -123,6 +123,18 @@ Etapas 1 (posição e preferência) e 2 (filtro das abas) implementadas no códi
   - **Custo:** cada abertura faz três GETs em vez de um, mesmo sem o usuário visitar os catálogos. Sem endpoint novo; a filtragem não altera autorização de conteúdo.
 - **Prova prevista:** `controllers/centralConfig.test.ts`, `widgetCentralAjuda.test.ts`, `web/src/utils/centralAjuda.test.ts` e, com PostgreSQL descartável migrado, `controllers/sistemasEdicaoConcorrencia.pgitest.ts`. Manual: 320 px, 480 px, desktop, paisagem, safe area e RTL.
 
+## UX-HELP-01 — busca em Documentações e Novidades
+
+Implementado no código sobre a base `9cc7078`; sem commit, deploy nem prova em navegador ou PostgreSQL. Vale para a Central externa e a interna (mesmo widget e handler). Jornadas mantém a busca local de sempre.
+
+- **Servidor:** `busca` opcional em `GET /ajuda/conteudos`, aplicada antes da paginação sobre `titulo`, `resumo` e `categoria`, dentro do mesmo escopo (tenant, sistema, tipo, `PUBLICADO`) e dos mesmos gates. Sem diferenciar maiúsculas; **acentos contam**. `%`, `_` e `\` são literais. Máximo de 100 caracteres; valor longo, repetido ou com controle = 400 sem consulta. O cursor carrega um resumo (hash) da busca: usado com outra busca = 400. Sem busca, o formato antigo do cursor segue válido.
+- **Widget:** um campo por aba, com o visual da busca de Jornadas. Consulta 300 ms após a última tecla (Enter e limpar são imediatos; Escape limpa). Termo novo cancela na hora o pedido e descarta lista e cursor anteriores, voltando à página 1. Termo preservado ao alternar abas; descartado ao fechar, mudar de contexto ou reiniciar. Sem resultado: "Nenhum resultado encontrado."; sem conteúdo: "Nenhum conteúdo disponível no momento.". A digitação atualiza só os resultados, sem recriar o campo. Durante composição de texto (IME, tecla morta) nada é consultado e o debounce fica suspenso; o `compositionend` o retoma. A busca local de Jornadas não recebeu esse tratamento.
+- **Abas com conteúdo:** resultado vazio ou falha de busca não muda abas visíveis nem a seleção; só a recusa de acesso esconde.
+- **Modo interno:** usa a sessão e o prefixo internos; sem `busca` na allowlist o servidor ignoraria o termo.
+- **Custo e limites:** `ILIKE` sem índice textual, restrito pelo índice do catálogo (tenant+sistema+tipo+status); sem correspondência, percorre todo o catálogo daquele sistema e tipo. Sem migration, extensão ou dependência. Volume grande ou busca sem acentos exigiria `pg_trgm`/`unaccent` (decisão futura). O termo vai na query string e pode aparecer em logs de acesso.
+- **Publicação:** servidor e widget juntos; widget novo com servidor antigo mostraria a lista sem filtro.
+- **Prova prevista:** `lib/conteudoAjuda.test.ts`, `lib/onboardingInterno.test.ts`, `widgetCentralAjuda.test.ts`, `widgetModoInterno.test.ts` e, com PostgreSQL descartável, `lib/conteudoAjuda.pgitest.test.ts`. Manual: teclado com acentos, 320 px, tablet, desktop, Central interna e externa.
+
 ## Checklist
 
 - [x] HELP-02 URL HTTPS segura (backend + defesa no widget)

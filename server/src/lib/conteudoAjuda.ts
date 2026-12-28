@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import prisma from './prisma'
 import { codificarCursor, depoisDoCursor, PAGINA_MAX } from './cursorPagina'
 import { validarUrlExternaHttps } from './validacao'
@@ -72,17 +73,40 @@ export function projetarPublico(c: { id: string; tipo: string; titulo: string; r
 
 const SELECAO_PUBLICA = { id: true, tipo: true, titulo: true, resumo: true, categoria: true, url: true, publicado_em: true } as const
 
+export const BUSCA_MAX = 100
+
+/** Parâmetro `busca` do catálogo público: ausente/vazio = '' (sem filtro); repetido, longo ou com controle = null. */
+export function lerBusca(v: unknown): string | null {
+  if (v === undefined) return ''
+  if (typeof v !== 'string') return null
+  const t = v.trim()
+  return t.length > BUSCA_MAX || temControle(t, false) ? null : t
+}
+
+export const vinculoBusca = (busca: string): string | undefined =>
+  busca ? createHash('sha256').update(busca).digest('hex').slice(0, 16) : undefined
+
+/**
+ * Sem diferenciar maiúsculas (como a busca de Jornadas; acentos contam). `%`, `_` e `\` são literais: o Prisma não os
+ * escapa em `contains`. Fica em AND para não sobrescrever o OR do cursor.
+ */
+export function filtroBusca(busca: string) {
+  if (!busca) return {}
+  const contem = { contains: busca.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const }
+  return { AND: [{ OR: [{ titulo: contem }, { resumo: contem }, { categoria: contem }] }] }
+}
+
 /** Catálogo público: só PUBLICADO, escopo tenant+sistema+tipo, cursor (publicado_em,id) desc, página ≤ 50 (+1 sonda). */
-export async function listarCatalogoPublico(tenantId: string, sistemaId: string, tipo: TipoConteudo, cursor: { data: Date; id: string } | null) {
+export async function listarCatalogoPublico(tenantId: string, sistemaId: string, tipo: TipoConteudo, cursor: { data: Date; id: string } | null, busca = '') {
   const linhas = await prisma.conteudoAjuda.findMany({
-    where: { tenant_id: tenantId, sistema_id: sistemaId, tipo, status: 'PUBLICADO', publicado_em: { not: null }, ...depoisDoCursor('publicado_em', cursor) },
+    where: { tenant_id: tenantId, sistema_id: sistemaId, tipo, status: 'PUBLICADO', publicado_em: { not: null }, ...depoisDoCursor('publicado_em', cursor), ...filtroBusca(busca) },
     select: SELECAO_PUBLICA,
     orderBy: [{ publicado_em: 'desc' }, { id: 'desc' }],
     take: PAGINA_MAX + 1,
   })
   const pagina = linhas.slice(0, PAGINA_MAX)
   const ultimo = pagina[pagina.length - 1]
-  const proximo = linhas.length > PAGINA_MAX && ultimo?.publicado_em ? codificarCursor(ultimo.publicado_em, ultimo.id) : null
+  const proximo = linhas.length > PAGINA_MAX && ultimo?.publicado_em ? codificarCursor(ultimo.publicado_em, ultimo.id, vinculoBusca(busca)) : null
   return { itens: pagina.flatMap((c) => { const p = projetarPublico(c); return p ? [p] : [] }), proximo_cursor: proximo }
 }
 

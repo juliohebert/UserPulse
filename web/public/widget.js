@@ -551,6 +551,8 @@
   // HELP-05: abas do painel. cat[tipo] guarda SÓ a página atual (≤ 50 itens), o cursor da próxima e o índice (memória O(1),
   // sem pilha); zerado ao fechar/reiniciar/mudar de contexto.
   var CENTRAL_PAGINA_MAX = 50;
+  var CENTRAL_BUSCA_MAX = 100; // espelha BUSCA_MAX do servidor
+  var CENTRAL_BUSCA_DEBOUNCE_MS = 300;
   var centralAbas = { aba: 'jornadas', cat: { DOCUMENTACAO: centralCatalogoVazio(), NOVIDADE: centralCatalogoVazio() }, visivel: {} };
 
   function centralLimparTimerClique() {
@@ -1951,6 +1953,10 @@
       '.up-jorn-busca-input{width:100%;height:36px;padding:0 12px 0 32px;border:1px solid #e0e2ef;border-radius:10px;font-family:inherit;font-size:12.5px;color:#0b1c30;background:#f8f9ff;outline:none;transition:border-color .15s ease}',
       '.up-jorn-busca-input:focus{border-color:#0058be;background:#fff}',
       '.up-jorn-busca-input::placeholder{color:#8a90a3}',
+      '.up-central-resultados{display:flex;flex-direction:column;gap:14px}',
+      '.up-central-busca .up-jorn-busca-input{padding-right:40px}',
+      '.up-central-limpar{position:absolute;right:0;top:0;width:36px;height:36px;padding:0;border:0;border-radius:10px;background:transparent;color:#727785;font-size:18px;line-height:1;cursor:pointer}',
+      '.up-central-limpar[hidden]{display:none}',
       '.up-jorn-busca-resultados{display:flex;flex-direction:column;gap:8px}',
       '.up-jorn-busca-resultado{display:flex;flex-direction:column;gap:2px;padding:12px;border:1px solid #e0e2ef;border-radius:12px;background:#fff;cursor:pointer;text-align:left;width:100%;font-family:inherit;transition:border-color .15s ease,background .15s ease}',
       '.up-jorn-busca-resultado:hover{border-color:#0058be;background:#f6f9ff}',
@@ -13049,10 +13055,19 @@
   ];
 
   function centralCatalogoVazio() {
-    return { estado: 'idle', itens: [], indice: 0, alvo: { cursor: null, indice: 0 }, proximo: null };
+    // busca = texto do campo; consulta = termo (normalizado) da lista atual; timer = debounce pendente;
+    // adiada = debounce suspenso por uma composição de texto (IME) em andamento.
+    return { estado: 'idle', itens: [], indice: 0, alvo: { cursor: null, indice: 0 }, proximo: null, busca: '', consulta: '', timer: null, adiada: false };
+  }
+
+  function centralLimparTimerBusca(cat) {
+    if (!cat) return;
+    if (cat.timer !== null) { window.clearTimeout(cat.timer); cat.timer = null; }
+    cat.adiada = false;
   }
 
   function centralAbasLimpar() {
+    ['DOCUMENTACAO', 'NOVIDADE'].forEach(function (t) { centralLimparTimerBusca(centralAbas.cat[t]); });
     centralCarga = 'idle';
     centralAberturaRegistrada = false;
     centralAbas.aba = 'jornadas';
@@ -13082,6 +13097,8 @@
   function centralSecaoAtualizarVisivel(id) {
     var estado = centralSecaoEstado(id);
     var cat = centralAbas.cat[id];
+    // Resultado de busca não diz se a seção tem conteúdo: a visibilidade da aba fica como estava (só a recusa esconde).
+    if (cat && cat.consulta && estado !== 'negado') return;
     if (estado === 'erro') centralAbas.visivel[id] = true;
     else if (estado === 'negado') centralAbas.visivel[id] = false;
     else if (estado === 'ok') centralAbas.visivel[id] = cat ? Boolean(cat.itens.length || cat.proximo || cat.indice > 0) : jornadaState.jornadas.length > 0;
@@ -13166,11 +13183,12 @@
       (negado ? 'A Ajuda não está disponível no momento.' : 'Nenhum conteúdo disponível no momento.') + '</p></div>';
   }
 
-  function centralFetchCatalogo(tipo, cursor, signal) {
+  function centralFetchCatalogo(tipo, cursor, signal, busca) {
     var params = new URLSearchParams();
     params.set('sistema', state.config.sistema);
     params.set('tipo', tipo);
     if (cursor) params.set('cursor', cursor);
+    if (busca) params.set('busca', busca);
     appendPublicKey(params);
     var opcoes = { headers: { Accept: 'application/json' } };
     if (signal) opcoes.signal = signal;
@@ -13193,6 +13211,7 @@
     var geracao = presentationState.geracaoContexto;
     var config = state.config;
     var renderSeVisivel = filtrado ? centralFiltradoAtualizar : function () { if (centralAbas.aba === tipo) renderJornadaPainel(); };
+    centralLimparTimerBusca(cat);
     var pedido = centralNovoPedido(tipo, function () { cat.estado = 'erro'; renderSeVisivel(); });
     cat.estado = 'carregando';
     cat.alvo = { cursor: cursor, indice: indice };
@@ -13201,7 +13220,7 @@
         (filtrado ? sessao !== centralState.sessao : !jornadaState.aberto);
     };
     if (filtrado) centralFiltradoAtualizar(); else renderJornadaPainel();
-    centralFetchCatalogo(tipo, cursor, pedido.ctrl ? pedido.ctrl.signal : undefined).then(function (dados) {
+    centralFetchCatalogo(tipo, cursor, pedido.ctrl ? pedido.ctrl.signal : undefined, cat.consulta).then(function (dados) {
       if (obsoleto()) return;
       // Abas filtradas: corpo inválido é erro (com retry), nunca "vazio" que esconderia a aba.
       if (filtrado && !(dados && Array.isArray(dados.itens))) throw new Error('catálogo inválido');
@@ -13221,6 +13240,63 @@
     });
   }
 
+  function centralBuscaTermo(valor) {
+    return String(valor || '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, CENTRAL_BUSCA_MAX);
+  }
+
+  // Busca da aba de catálogo, filtrada no servidor. Termo novo descarta na hora pedido, lista e cursor do anterior e só
+  // consulta após a pausa de digitação; limpar ou Enter (`imediato`) consulta já.
+  function centralBuscar(valor, imediato) {
+    var tipo = centralAbas.aba;
+    var cat = centralAbas.cat[tipo];
+    if (!cat || !centralAbasAtivas() || !jornadaState.aberto) return;
+    cat.busca = valor;
+    var termo = centralBuscaTermo(valor);
+    var disparar = function () {
+      if (centralAbas.cat[tipo] === cat) centralCarregarCatalogo(tipo, null, 0);
+    };
+    if (termo !== cat.consulta) {
+      centralCancelarPedido(tipo);
+      centralLimparTimerBusca(cat);
+      cat.consulta = termo;
+      cat.estado = 'carregando';
+      cat.itens = [];
+      cat.indice = 0;
+      cat.proximo = null;
+      cat.alvo = { cursor: null, indice: 0 };
+      cat.timer = window.setTimeout(disparar, CENTRAL_BUSCA_DEBOUNCE_MS);
+      if (centralAbasFiltradas()) centralFiltradoAtualizar(); else renderJornadaPainel();
+    } else if (cat.adiada) { // composição terminou no mesmo termo: retoma o debounce suspenso
+      cat.adiada = false;
+      cat.timer = window.setTimeout(disparar, CENTRAL_BUSCA_DEBOUNCE_MS);
+    }
+    if (cat.timer !== null && (imediato || !termo)) { centralLimparTimerBusca(cat); disparar(); }
+  }
+
+  // Composição de texto (IME, tecla morta): só guarda o que está no campo e suspende o debounce; nada é consultado até
+  // o compositionend.
+  function centralBuscaCompondo(valor) {
+    var cat = centralAbas.cat[centralAbas.aba];
+    if (!cat) return;
+    cat.busca = valor;
+    if (cat.timer === null) return;
+    centralLimparTimerBusca(cat);
+    cat.adiada = true;
+  }
+
+  function centralPainelComposicaoFim(e) {
+    var campo = e.target.closest('[data-up-central-busca]');
+    if (campo) centralBuscar(campo.value, false);
+  }
+
+  function centralLimparBusca(root) {
+    var campo = root.querySelector('[data-up-central-busca]');
+    if (campo) { campo.value = ''; campo.focus(); }
+    var limpar = root.querySelector('[data-up-central-limpar]');
+    if (limpar) limpar.hidden = true;
+    centralBuscar('', true);
+  }
+
   function centralSelecionarAba(aba) {
     if (!centralAbasAtivas() || !jornadaState.aberto || aba === centralAbas.aba) return;
     if (aba !== 'jornadas' && !centralAbas.cat[aba]) return;
@@ -13230,7 +13306,10 @@
     if (filtrado && !centralAbas.visivel[aba]) return;
     if (!modoInterno && !filtrado) {
       centralInvalidarClique();
-      ['DOCUMENTACAO', 'NOVIDADE'].forEach(function (t) { if (centralAbas.cat[t].estado === 'carregando') centralAbas.cat[t].estado = 'idle'; });
+      ['DOCUMENTACAO', 'NOVIDADE'].forEach(function (t) {
+        centralLimparTimerBusca(centralAbas.cat[t]); // o termo fica; a volta à aba consulta
+        if (centralAbas.cat[t].estado === 'carregando') centralAbas.cat[t].estado = 'idle';
+      });
     }
     centralAbas.aba = aba;
     jornadaState.blocoAtivo = null;
@@ -13329,8 +13408,25 @@
     );
   }
 
+  function centralBuscaInputHtml(cat) {
+    var rotulo = centralAbas.aba === 'NOVIDADE' ? 'Buscar novidades' : 'Buscar documentações';
+    return (
+      '<div class="up-jorn-busca up-central-busca">' +
+        icon('search') +
+        '<input type="text" class="up-jorn-busca-input" data-up-central-busca enterkeyhint="search" autocomplete="off"' +
+          ' maxlength="' + CENTRAL_BUSCA_MAX + '" placeholder="' + rotulo + '" aria-label="' + rotulo + '" value="' + escapeHtml(cat.busca) + '" />' +
+        '<button type="button" class="up-central-limpar" data-up-central-limpar aria-label="Limpar busca"' + (cat.busca ? '' : ' hidden') + '>×</button>' +
+      '</div>'
+    );
+  }
+
   function centralCatalogoHtml() {
     var cat = centralAbas.cat[centralAbas.aba];
+    return '<div class="up-jorn-secao" role="tabpanel">' + centralBuscaInputHtml(cat) +
+      '<div class="up-central-resultados" data-up-central-resultados>' + centralResultadosHtml(cat) + '</div></div>';
+  }
+
+  function centralResultadosHtml(cat) {
     var corpo;
     if (cat.estado === 'carregando' || cat.estado === 'idle') {
       corpo = '<div class="up-jorn-vazio" role="status"><p class="up-jorn-vazio-texto">Carregando…</p></div>';
@@ -13338,7 +13434,8 @@
       corpo = '<div class="up-jorn-vazio" role="alert"><p class="up-jorn-vazio-texto">Não foi possível carregar agora.</p>' +
         '<button type="button" class="up-jorn-voltar" data-up-central-retry>Tentar novamente</button></div>';
     } else if (!cat.itens.length) {
-      corpo = '<div class="up-jorn-vazio"><p class="up-jorn-vazio-texto">Nenhum conteúdo disponível no momento.</p></div>';
+      corpo = '<div class="up-jorn-vazio" role="status"><p class="up-jorn-vazio-texto">' +
+        (cat.consulta && !cat.indice ? 'Nenhum resultado encontrado.' : 'Nenhum conteúdo disponível no momento.') + '</p></div>';
     }
     if (cat.estado === 'ok') {
       // Controles também em página vazia com próximo cursor (o servidor pode omitir item inválido da página).
@@ -13352,7 +13449,23 @@
             '</div>'
           : '');
     }
-    return '<div class="up-jorn-secao" role="tabpanel">' + corpo + '</div>';
+    return corpo;
+  }
+
+  // Mesma aba de catálogo já em tela: troca só os resultados (e o tablist). O campo de busca não é recriado enquanto se
+  // digita, o que preserva foco, cursor e a composição de acentos. false = re-renderizar o painel inteiro.
+  function centralAtualizarSoResultados(root, abasHtml) {
+    var cat = centralAbas.cat[centralAbas.aba];
+    if (!cat || root.upAba !== centralAbas.aba) return false;
+    var area = root.querySelector('[data-up-central-resultados]');
+    if (!area || !centralAtualizarSoAbas(root, abasHtml)) return false;
+    var html = centralResultadosHtml(cat);
+    // Resultados iguais aos já em tela: não recria (mantém o foco em link/página).
+    if (String(root.upCorpo).indexOf('data-up-central-resultados>' + html + '</div></div>') !== -1) return true;
+    var focoNaArea = Boolean(document.activeElement) && typeof area.contains === 'function' && area.contains(document.activeElement);
+    area.innerHTML = html;
+    if (focoNaArea) centralFocoNaAba(root, centralAbas.aba); // página/retry recriados: o foco não se perde
+    return true;
   }
 
   function centralCascaHtml() {
@@ -13398,6 +13511,11 @@
       existente.className = centralClassePainel();
       return;
     }
+    if (existente && abas && !casca && centralAbas.aba && centralAbas.aba !== 'jornadas' && centralAtualizarSoResultados(existente, abasHtml)) {
+      existente.upCorpo = corpoHtml;
+      existente.className = centralClassePainel();
+      return;
+    }
     var html =
       '<div class="up-jorn-painel">' +
         '<div class="up-jorn-header">' +
@@ -13415,6 +13533,8 @@
       document.body.appendChild(root);
       root.addEventListener('click', jornadaPainelClick);
       root.addEventListener('input', jornadaPainelInput);
+      root.addEventListener('keydown', centralPainelTecla);
+      root.addEventListener('compositionend', centralPainelComposicaoFim);
     }
     var abaComFoco = existente && document.activeElement && typeof document.activeElement.getAttribute === 'function'
       ? document.activeElement.getAttribute('data-up-central-aba') : null;
@@ -13455,7 +13575,24 @@
     }
   }
 
+  // Enter consulta sem esperar a pausa; Escape limpa.
+  function centralPainelTecla(e) {
+    var campo = e.target.closest('[data-up-central-busca]');
+    if (!campo || e.isComposing || (e.key !== 'Enter' && !(e.key === 'Escape' && campo.value))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Enter') centralBuscar(campo.value, true);
+    else centralLimparBusca(e.currentTarget);
+  }
+
   function jornadaPainelInput(e) {
+    var central = e.target.closest('[data-up-central-busca]');
+    if (central) {
+      var limpar = e.currentTarget && e.currentTarget.querySelector('[data-up-central-limpar]');
+      if (limpar) limpar.hidden = !central.value;
+      if (e.isComposing) centralBuscaCompondo(central.value); else centralBuscar(central.value, false);
+      return;
+    }
     var campo = e.target.closest('[data-up-jorn-busca]');
     if (!campo) return;
     jornadaState.busca = campo.value;
@@ -13536,6 +13673,7 @@
     var fechar = e.target.closest('[data-up-jorn-fechar]');
     if (fechar) { fecharJornadaPainel(); return; }
 
+    if (e.target.closest('[data-up-central-limpar]')) { centralLimparBusca(e.currentTarget); return; }
     var abaCentral = e.target.closest('[data-up-central-aba]');
     if (abaCentral) { centralSelecionarAba(abaCentral.getAttribute('data-up-central-aba')); return; }
     var pagCentral = e.target.closest('[data-up-central-pag]');

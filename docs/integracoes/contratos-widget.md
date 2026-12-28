@@ -29,7 +29,7 @@ Rotas públicas em `server/src/routes/widget.ts`:
 | GET | `/api/widget/jornadas` | Jornadas elegíveis |
 | POST | `/api/widget/autorizacao/{tour,tour/retomar,jornada}` | Resgate de prévia/gravador por autorização emitida no painel ([contrato](#autorização-de-prévia-e-gravador-sec-preview-01)) |
 | POST | `/api/widget/jornada/evento` | Progresso de jornada |
-| GET | `/api/widget/ajuda/conteudos` | Catálogo publicado lazy, por sistema/tipo/cursor; flag externa + opt-in do sistema ativo |
+| GET | `/api/widget/ajuda/conteudos` | Catálogo publicado lazy, por sistema/tipo/cursor e `busca` opcional (UX-HELP-01: até 100 caracteres, sem controle; título/resumo/categoria, sem diferenciar maiúsculas; cursor vinculado à busca, troca = 400); flag externa + opt-in do sistema ativo. No interno, `busca` está na allowlist de `aplicarContextoOnboarding` |
 | POST | `/api/widget/regua/proxima` | Reserva de entrega in-app elegível (não conta exibição) |
 | POST | `/api/widget/regua/exibida` | Ack da exibição real |
 | POST | `/api/widget/regua/resposta` | Resposta complementar separada do NPS |

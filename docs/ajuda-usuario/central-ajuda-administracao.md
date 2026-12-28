@@ -43,6 +43,12 @@ Use Novidades para comunicar mudanças; mantenha os manuais de uso em Documenta�
 
 Tipo e sistema não são alterados depois da criação. Se o destino estiver errado, revise com a equipe o cadastro correto e o arquivamento do anterior.
 
+## Como as pessoas buscam na Central
+
+Nas abas **Documentações** e **Novidades**, o campo de busca procura em todos os conteúdos publicados do sistema, inclusive os que estão em outras páginas. A busca considera o título, o resumo e a categoria; não considera o texto da página aberta pelo link.
+
+Maiúsculas e minúsculas não fazem diferença, mas os acentos sim. Use o botão **×** ou a tecla Esc para limpar e voltar à lista completa. Cada aba tem sua própria busca, que é descartada ao fechar a Central. Escreva títulos e resumos com as palavras que as pessoas costumam procurar.
+
 ## Disponibilidade e cuidados
 
 Conteúdo publicado deve ser adequado à consulta pública. Não inclua dados de clientes, senhas ou links de acesso pessoal. A Central não deve ser usada para guardar documentos privados.
