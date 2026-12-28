@@ -57,6 +57,17 @@ Provas: `server/src/lib/edicaoConcorrente.test.ts`, `web/src/utils/edicaoConcorr
 - Reprodução do problema reexecutada: status 409, com título, ativo, etapa e evento de A preservados.
 - Navegador real em 390, 820 e 1366 px, com dois admins, sem rolagem horizontal: novo save de A usa o token novo; B é bloqueado com o rascunho intacto; outra aba; cancelar; GET 500 com nova tentativa; novo save de B.
 
+## Editor de Tour: cadastro (UX-CAD-01)
+
+Só frontend e um texto do widget; sem mudança de API, schema ou regra de execução. Fonte: `web/src/pages/tours/{Form.tsx,tourForm.utils.ts}`.
+
+- Abre em **Geral**. Só no tour novo, as configurações vêm antes dos passos no DOM (visual, Tab e leitor de tela abaixo de `xl`). No `xl` o grid mantém passos à esquerda e configurações à direita, então ali o Tab começa pela coluna direita. A edição segue passos → configurações.
+- Listas de segmentação guardam o texto digitado e sobem a lista a cada mudança (mesmo parser de Campanhas, que descarta repetidos); normalizam no blur.
+- "Substituir passos" altera só a memória. O atalho "Atualizar Tour existente", que também gravava as demais edições sem revisão, foi removido; a gravação passa por revisão e confirmação. Widget em cache antigo pode ainda citar o atalho.
+- Gatilho **Elemento** preserva `seletor_tipo` e rotula o campo. Sem tipo e com valor, segue como `data_cy` (leitura do widget); gatilho novo nasce `css`. Não há seletor para trocar o tipo.
+
+Prova: `web/src/pages/tours/tourForm.utils.test.ts`.
+
 ## Edição concorrente do Tour (CONS-02B)
 
 Vale para `PUT /api/tours/:id`. Sem migration; mesmo token (`atualizado_em`) e helper da Jornada.
@@ -69,7 +80,7 @@ Vale para `PUT /api/tours/:id`. Sem migration; mesmo token (`atualizado_em`) e h
 - **Sem token** (consumidor legado): saves em sequência continuam como antes (o último vence). Só há 409 se outra escrita acontecer durante a própria requisição.
 - `DELETE` apaga o tour primeiro e os passos caem pelo cascade, na mesma ordem de locks do save. Exclusão repetida em corrida dá 404. Regras de permissão, confirmação de dependências e bloqueio por eventos não mudaram.
 
-**Editor:** envia o token da carga nos dois `PUT` (Confirmar salvamento e "Atualizar Tour existente" do gravador) e o troca só pela resposta de um save; o `POST` não leva token. No conflito, rascunho e JSON colado ficam, "Revisar e salvar", "Confirmar salvamento" e "Atualizar Tour existente" ficam bloqueados, e o aviso e a recarga (timeout de 15 s) são os da Jornada. Só a recarga bem-sucedida troca rascunho e token e limpa o JSON colado, com seus erros, avisos, sucessos e link de teste; cancelar ou falhar a leitura preserva tudo.
+**Editor:** envia o token da carga no `PUT` de Confirmar salvamento (único caminho de gravação do editor) e o troca só pela resposta de um save; o `POST` não leva token. No conflito, rascunho e JSON colado ficam, "Revisar e salvar" e "Confirmar salvamento" ficam bloqueados, e o aviso e a recarga (timeout de 15 s) são os da Jornada. Só a recarga bem-sucedida troca rascunho e token e limpa o JSON colado, com seus erros, avisos, sucessos e link de teste; cancelar ou falhar a leitura preserva tudo.
 
 **Listagem:** o toggle envia o token da linha exibida (decisão do mentor). No conflito, explica, relê a lista e não repete a ação; se a releitura falhar, o erro da lista oferece tentar de novo. Não renova o token de um editor já aberto: o save seguinte dele acusa conflito.
 
