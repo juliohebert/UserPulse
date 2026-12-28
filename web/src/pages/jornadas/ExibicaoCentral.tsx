@@ -178,7 +178,7 @@ export function ExibicaoCentral({ sistema, podeAlterar, bloqueado, versaoConteud
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       <label className="flex items-center gap-2 text-label-md text-on-surface">
-                        <input type="checkbox" checked={item.exibir} disabled={!editavel || bloqueado || !!fase} onChange={() => void alternar(item)} />
+                        <input type="checkbox" aria-label={`Exibir na Central: ${item.titulo}`} checked={item.exibir} disabled={!editavel || bloqueado || !!fase} onChange={() => void alternar(item)} />
                         {fase === 'salvando' ? 'Salvando…' : 'Exibir na Central'}
                       </label>
                       {(fase === 'incerto' || fase === 'conferindo') && (
