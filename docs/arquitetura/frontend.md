@@ -197,6 +197,15 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - `TelaCatalogoModal` é compartilhado com a criação rápida em Campanhas e Tours. Os controles de recuperação são props opcionais; Escape, contenção e retorno de foco são só da página do catálogo.
 - Limitações: criação sem idempotência nem unicidade pode duplicar (inclusive por outra aba ou criação rápida); escrita incerta pode ser aplicada depois da conferência. A criação rápida em Campanhas e Tours não tem este tratamento. A lista não é paginada.
 
+## Suporte do painel (UX-SUP-01B)
+
+- Rotas lazy: `/suporte`, `/suporte/novo` e `/suporte/:id` para qualquer autenticado (menu "Suporte"); `/admin/chamados` e `/admin/chamados/:id` sob `RequireSuperAdmin` (aba "Chamados" da Gestão SaaS). Sem módulo de permissão. O modal de contratação não aparece em `/suporte`. Nada no widget; o botão Ajuda não mudou. Contrato em [backend](backend.md#suporte-do-painel-ux-sup-01a).
+- Rascunho e chave de idempotência ficam só na memória da tela (sem storage). A chave é mantida após falha ou resultado incerto e só é trocada após sucesso ou descarte explícito (conflito de chave).
+- `PATCH` nunca é reenviado sozinho: depois de qualquer resultado o chamado é relido e os campos voltam ao valor do servidor; sem releitura, os controles ficam bloqueados. Resposta do atendente envia o `atualizado_em` lido.
+- Troca de usuário ou tenant remonta a tela; respostas atrasadas são ignoradas. Conteúdo é renderizado como texto.
+- Proteção de saída cobre Topbar, botões "Voltar"/"Cancelar" e fechar aba; links do menu lateral não são interceptados (mesmo limite dos editores).
+- Regras puras em `web/src/utils/suporte.ts`. No Vite, só `/api/suporte` e `/api/admin/suporte` usam `changeOrigin: false`; produção é same-origin.
+
 ## Referências
 
 `web/src/App.tsx`, `web/src/components/auth/`, `web/src/utils/permissions.ts`, `web/src/services/api.ts`, `web/src/types.ts`, `web/src/pages/`, `web/vite.config.ts`, `web/tailwind.config.js`, `web/src/index.css`.

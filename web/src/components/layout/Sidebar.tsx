@@ -195,6 +195,8 @@ export function Sidebar({ collapsed, onToggle, onSubmoduloChange, mobileOpen = f
     // personalizável.
     ...(podeEscreverConfiguracao(user?.role) && !user?.tenant.onboarding_interno ? [ITEM_MINHA_ASSINATURA] : []),
     ...(user?.role === 'ADMIN' ? [ITEM_USUARIOS] : []),
+    // Suporte: todo usuário autenticado, inclusive com trial vencido ou bloqueio comercial.
+    { icon: 'support_agent', label: 'Suporte', to: '/suporte' },
     ...(user?.role === 'SUPER_ADMIN' ? [{ icon: 'admin_panel_settings', label: 'Gestão SaaS', to: '/admin/tenants' }] : []),
   ]
 

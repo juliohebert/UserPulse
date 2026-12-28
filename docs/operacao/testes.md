@@ -35,6 +35,8 @@ Widget é IIFE copiado pelo Vite, não passa pelo tsc/bundler: build verde não 
 
 **Suporte (UX-SUP-01A):** `src/lib/suporte.test.ts` (no `npm test`, sem DB) e `src/controllers/suporte.pgitest.ts` (HTTP em loopback + PostgreSQL local já migrado, nome com `descartavel`, variável `SUPORTE_PG_URL`; apaga só linhas `sup-`). Na entrega, nenhum dos dois foi executado.
 
+**Suporte, telas (UX-SUP-01B):** `web/src/utils/suporte.test.ts` (puro; no diretório web, `../server/node_modules/.bin/tsx --test src/utils/suporte.test.ts`). Na entrega não foram executados esse teste, o type-check, o build nem a validação em navegador (320, 820 e 1366 px).
+
 ## Referências
 
 `server/package.json`, tsconfigs, `server/src/**/*.test.ts`, `web/src/**/*.test.ts`, `AGENTS.md`.

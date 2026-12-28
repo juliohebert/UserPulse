@@ -1443,3 +1443,40 @@ export interface DowngradeSolicitadoResposta {
 export interface TenantAdminDetail extends Omit<TenantAdminItem, '_count'> {
   admins: AdminDoTenant[]
 }
+
+// Suporte do painel (UX-SUP-01) — espelho das projeções de server/src/lib/suporte.ts.
+export type CategoriaChamado = 'ERRO' | 'DUVIDA' | 'SUGESTAO'
+export type StatusChamado = 'ABERTO' | 'EM_ATENDIMENTO' | 'AGUARDANDO_CLIENTE' | 'RESOLVIDO'
+export type PrioridadeChamado = 'BAIXA' | 'NORMAL' | 'ALTA'
+
+export interface Chamado {
+  id: string
+  protocolo: string
+  assunto: string
+  categoria: CategoriaChamado
+  status: StatusChamado
+  criado_em: string
+}
+
+// Só nas rotas /admin/suporte (SUPER_ADMIN).
+export interface ChamadoFila extends Chamado {
+  prioridade: PrioridadeChamado
+  atualizado_em: string
+  cliente: { id: string; codigo: number; nome: string }
+  autor: { id: string; nome: string; email: string; ativo: boolean }
+}
+
+export interface EventoChamado {
+  id: string
+  tipo: 'MENSAGEM' | 'STATUS' | 'PRIORIDADE'
+  lado: 'CLIENTE' | 'SAAS'
+  texto: string | null
+  de: string | null
+  para: string | null
+  criado_em: string
+  // Cliente recebe só o rótulo; o atendente recebe a identidade.
+  autor: string | { id: string; nome: string; email: string }
+}
+
+export interface PaginaChamados<T extends Chamado> { itens: T[]; proximo_cursor: string | null }
+export interface DetalheChamado<T extends Chamado> { chamado: T; eventos: EventoChamado[]; proximo_cursor: string | null }

@@ -1,5 +1,5 @@
 import { Navigate, Routes, Route } from 'react-router-dom'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { Layout } from './components/layout/Layout'
 import { RequireAuth } from './components/auth/RequireAuth'
 import { RequireSuperAdmin } from './components/auth/RequireSuperAdmin'
@@ -34,6 +34,16 @@ import { Usuarios } from './pages/Usuarios'
 import { AceitarConvitePage } from './pages/AceitarConvite'
 import { AdminTenantsIndex } from './pages/admin/Tenants'
 import { AdminPlanosIndex } from './pages/admin/Planos'
+
+const SuporteLista = lazy(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteLista })))
+const SuporteNovo = lazy(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteNovo })))
+const SuporteDetalhe = lazy(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteDetalhe })))
+const FilaLista = lazy(() => import('./pages/suporte/Fila').then(m => ({ default: m.FilaLista })))
+const FilaDetalhe = lazy(() => import('./pages/suporte/Fila').then(m => ({ default: m.FilaDetalhe })))
+
+const carregando = (tela: ReactNode) => (
+  <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>{tela}</Suspense>
+)
 
 const CampanhaFormIndex = lazy(() => import('./pages/campanhas/CampanhaForm').then(modulo => ({ default: modulo.CampanhaFormIndex })))
 
@@ -118,6 +128,10 @@ export default function App() {
                 de outra pessoa nem nada administrativo (ver MinhaConta.tsx,
                 reaproveita POST /auth/trocar-senha). */}
             <Route path="minha-conta" element={<MinhaContaPage />} />
+            {/* Suporte do painel: qualquer usuário autenticado, sem módulo nem bloqueio comercial. */}
+            <Route path="suporte" element={carregando(<SuporteLista />)} />
+            <Route path="suporte/novo" element={carregando(<SuporteNovo />)} />
+            <Route path="suporte/:id" element={carregando(<SuporteDetalhe />)} />
             {/* Conexões MCP do PRÓPRIO usuário — de propósito fora do guard de CONFIGURACOES: quem foi rebaixado
                 precisa continuar conseguindo revogar. A API decide o que cada um vê (ver routes/mcpConexoes.ts). */}
             <Route path="configuracoes/integracao/mcp" element={<ConexoesMcpLazy />} />
@@ -217,6 +231,8 @@ export default function App() {
             <Route element={<RequireSuperAdmin />}>
               <Route path="admin/tenants" element={<AdminTenantsIndex />} />
               <Route path="admin/planos" element={<AdminPlanosIndex />} />
+              <Route path="admin/chamados" element={carregando(<FilaLista />)} />
+              <Route path="admin/chamados/:id" element={carregando(<FilaDetalhe />)} />
             </Route>
           </Route>
         </Route>

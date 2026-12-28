@@ -82,7 +82,7 @@ Fontes: `server/src/routes/billing.ts`, `controllers/billing.ts`, `adminTenantsA
 
 ## Suporte do painel (UX-SUP-01A)
 
-Implementado só no backend; sem tela, sem verificação de publicação. Fontes: `routes/suporte.ts`, `controllers/suporte.ts`, `lib/suporte.ts`, `middleware/suporteGuards.ts`.
+Backend e [telas do painel](frontend.md#suporte-do-painel-ux-sup-01b) implementados; sem verificação de publicação. Fontes: `routes/suporte.ts`, `controllers/suporte.ts`, `lib/suporte.ts`, `middleware/suporteGuards.ts`.
 
 | Rota | Quem | Corpo / query |
 |---|---|---|
@@ -102,7 +102,7 @@ Implementado só no backend; sem tela, sem verificação de publicação. Fontes
 - **Status:** `ABERTO` na criação; resposta do cliente em `AGUARDANDO_CLIENTE` ou `RESOLVIDO` volta a `EM_ATENDIMENTO`. Resposta do atendente não muda o status.
 - **Concorrência e reenvio:** `FOR UPDATE` no chamado; CAS do atendente por `atualizado_em` monotônico. A chave é única por titular (abertura) ou por chamado e autor (mensagem); o reenvio idêntico devolve o registro, mesmo com carimbo antigo. `PATCH` não tem chave: resposta perdida gera `409` e o atendente recarrega.
 - **Limites por usuário, em memória e por processo:** 10 aberturas/h; 30 respostas/10 min; 120 escritas de atendente/10 min. Só escrita nova conta.
-- **Fora do recorte:** anexos, e-mail, notificações e retenção/exclusão. Em desenvolvimento, o proxy em texto do Vite troca o `Host` e a checagem de origem recusa escritas; ajustar na etapa de frontend (`changeOrigin: false`).
+- **Fora do recorte:** anexos, e-mail, notificações e retenção/exclusão. Em desenvolvimento, o proxy do Vite preserva o `Host` nas rotas de suporte (`changeOrigin: false`) para a checagem de origem.
 
 ## Referências
 

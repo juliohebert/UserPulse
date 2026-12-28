@@ -47,7 +47,9 @@ export function ModalContratacaoBloqueio() {
   const navigate = useNavigate()
   const [fechada, setFechada] = useState(false)
 
+  // /suporte fica livre: quem está bloqueado precisa conseguir pedir ajuda.
   const bloqueadaPorRota = location.pathname.startsWith('/admin') || location.pathname === '/minha-assinatura'
+    || location.pathname === '/suporte' || location.pathname.startsWith('/suporte/')
   const deveMostrar = Boolean(user) && !bloqueadaPorRota && deveExibir(user!.tenant)
 
   const chave = user ? chaveFechada(user.tenant.id, user.id) : null
