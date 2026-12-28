@@ -27,6 +27,8 @@ router.get('/situacao', requireEscritaConfiguracao, billing.obterSituacao)
 router.get('/planos-disponiveis', requireEscritaConfiguracao, billing.listarPlanosDisponiveis)
 router.put('/dados-cobranca', requireEscritaConfiguracao, billing.atualizarDadosCobranca)
 router.post('/assinatura', requireEscritaConfiguracao, billing.criarAssinatura)
+// PGT-03A — retomar o mesmo pagamento / reconciliar resultado incerto. Nunca cria cobrança.
+router.post('/pendencia/verificar', requireEscritaConfiguracao, billing.verificarContratacaoPendente)
 // Fase 8A — upgrade self-service pra plano superior (tenant já pago). Mesmo
 // guard das demais rotas financeiras deste router (ADMIN-only). preview
 // nunca tem efeito colateral (não chama o Asaas, não escreve no banco) —

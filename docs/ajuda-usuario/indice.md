@@ -27,6 +27,9 @@ Este índice é uma ficha editorial para quem fará a revisão e o cadastro. **C
 | 11 | [Entender usuários e permissões](permissoes.md) | Acessos | Administração e colaboradores |
 | 12 | [Configurar a régua pós-feedback e conhecer seus limites](regua-pos-feedback.md) | Feedback e indicadores | Quem gerencia a régua |
 | 13 | [Resolver dúvidas e problemas frequentes](troubleshooting-faq.md) | Dúvidas frequentes | Todos os usuários do painel |
+| 14 | [Contratar um plano e retomar o pagamento](contratacao-pagamento.md) | Assinatura e pagamento | Administração da conta |
+
+**Guia 14 (PGT-03A, 28/12/2026):** descreve comportamento ainda não publicado e não integra a revisão `ffe4a26` dos 13 anteriores. Cadastrar ou disponibilizar somente depois que a versão correspondente do sistema estiver no ar. As contagens de “13” no restante desta ficha referem-se à edição 1.2.
 
 As categorias são sugestões editoriais para o campo de texto existente; não são módulos novos. Todos os exemplos dos artigos são fictícios.
 

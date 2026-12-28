@@ -1188,6 +1188,16 @@ export interface AsaasVinculoTenant extends DadosCobrancaTenant {
   asaas_subscription_id: string | null
   asaas_status: string | null
   asaas_ultima_sincronizacao: string | null
+  // PGT-03A — últimos pedidos de contratação/upgrade (só no GET .../asaas).
+  operacoes?: {
+    referencia: string
+    escopo: 'ASSINATURA' | 'UPGRADE'
+    estado: 'processando' | 'incerta' | 'conferencia' | 'concluida' | 'rejeitada' | 'liberada'
+    ativa: boolean
+    iniciadaEm: string
+    verificadaEm: string | null
+    encerradaEm: string | null
+  }[]
 }
 
 // Resposta de PUT .../asaas/billing — mesmos campos de AsaasVinculoTenant
@@ -1290,6 +1300,14 @@ export interface SituacaoBillingResposta {
   // teste-gratis) — nunca troca antes da confirmação (ver plano_pendente_id
   // em server/prisma/schema.prisma).
   planoPendente: { nome: string; valor: string | number | null; ciclo: string | null } | null
+  // PGT-03A — operação financeira sem registro local confirmado. Enquanto
+  // presente, a tela não oferece nova contratação/upgrade/downgrade.
+  operacao: {
+    escopo: 'ASSINATURA' | 'UPGRADE'
+    estado: 'processando' | 'incerta' | 'conferencia'
+    referencia: string
+    iniciadaEm: string
+  } | null
   // Fase 8B — downgrade agendado, só presente quando o backend confirma
   // AGENDAMENTO COMPLETO (nunca um claim técnico incompleto em andamento,
   // ver downgradeAgendamentoCompleto/obterSituacao em controllers/billing.ts).
@@ -1314,6 +1332,13 @@ export interface SituacaoBillingResposta {
   // Ordenadas por vencimento (mais próxima primeiro) — nunca presume qual é
   // "a cobrança do mês atual" quando há mais de uma PENDING.
   cobrancasEmAberto: CobrancaEmAbertoResumo[]
+}
+
+// PGT-03A — POST /billing/pendencia/verificar: retoma o mesmo pagamento.
+export interface PendenciaBillingResposta {
+  situacao: 'nenhuma' | 'processando' | 'incerta' | 'liberada' | 'aguardando_pagamento' | 'pago_em_confirmacao' | 'conferencia'
+  invoiceUrl: string | null
+  mensagem: string
 }
 
 // Fase 6B — GET /billing/planos-disponiveis. Só planos comerciais

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
-import { get, put, post, del } from '../services/api'
+import { Link, useLocation } from 'react-router-dom'
+import { get, put, post, del, HttpError } from '../services/api'
 import type {
   SituacaoBillingResposta, SituacaoAsaasDecisao, SituacaoComercialTenant,
   AssinaturaSelfServiceResposta, PagarCobrancaResposta, PlanoContratavel,
   UpgradePreviewResposta, UpgradeSolicitadoResposta, CobrancaEmAbertoResumo,
-  DowngradePreviewResposta, DowngradeSolicitadoResposta,
+  DowngradePreviewResposta, DowngradeSolicitadoResposta, PendenciaBillingResposta,
 } from '../types'
 import { LoadingSpinner, ErrorState } from '../components/ui/EmptyState'
 import { Button } from '../components/ui/Button'
@@ -74,6 +74,16 @@ const FORMA_PAGAMENTO_LABEL: Record<'CREDIT_CARD' | 'PIX' | 'BOLETO' | 'UNDEFINE
 function formaPagamentoValidaOuPadrao(billingType: CobrancaEmAbertoResumo['billingType']): 'CREDIT_CARD' | 'PIX' | 'BOLETO' {
   return billingType === 'CREDIT_CARD' || billingType === 'PIX' || billingType === 'BOLETO' ? billingType : 'CREDIT_CARD'
 }
+
+// PGT-03A — sem resposta do servidor (rede caiu) o pedido pode ter sido
+// registrado: nunca orientar a simplesmente repetir.
+function mensagemErroPagamento(e: unknown): string {
+  return e instanceof HttpError && e.daApi
+    ? e.message
+    : 'Não recebemos a resposta. Sua solicitação pode ter sido registrada: confira a situação nesta tela antes de tentar de novo.'
+}
+
+const linkPagamento = 'inline-flex min-h-10 items-center gap-1 text-primary font-bold underline'
 
 interface BillingForm {
   billing_nome_responsavel: string
@@ -236,22 +246,51 @@ export function MinhaAssinatura() {
   const [downgradeCancelando, setDowngradeCancelando] = useState(false)
   const [downgradeCancelarErro, setDowngradeCancelarErro] = useState<string | null>(null)
 
-  const carregar = () => {
-    setLoading(true)
-    setErro(null)
-    get<SituacaoBillingResposta>('/billing/situacao')
+  // PGT-03A — retomada/reconciliação da contratação pendente.
+  const [pendencia, setPendencia] = useState<PendenciaBillingResposta | null>(null)
+  const [verificando, setVerificando] = useState(false)
+  const [linkCobranca, setLinkCobranca] = useState<{ id: string; url: string } | null>(null)
+
+  // silencioso = atualiza sem trocar a tela por spinner (erro mantém o que há).
+  const carregar = (silencioso = false) => {
+    if (!silencioso) { setLoading(true); setErro(null) }
+    return get<SituacaoBillingResposta>('/billing/situacao')
       .then(setSituacao)
-      .catch(e => setErro(e instanceof Error ? e.message : 'Erro ao carregar situação de billing.'))
+      .catch(e => { if (!silencioso) setErro(e instanceof Error ? e.message : 'Erro ao carregar situação de billing.') })
       .finally(() => setLoading(false))
   }
 
   useEffect(() => { carregar() }, [])
 
+  // Voltando da aba do pagamento, reflete o que o webhook já confirmou.
+  const temPendencia = Boolean(situacao?.planoPendente || situacao?.operacao)
+  useEffect(() => {
+    if (!temPendencia) return
+    const aoVoltar = () => { if (document.visibilityState === 'visible') carregar(true) }
+    document.addEventListener('visibilitychange', aoVoltar)
+    return () => document.removeEventListener('visibilitychange', aoVoltar)
+  }, [temPendencia])
+
+  // Nunca cria cobrança: o backend devolve o link da que já existe.
+  const verificarPendencia = async () => {
+    setVerificando(true)
+    try {
+      setPendencia(await post<PendenciaBillingResposta>('/billing/pendencia/verificar', {}))
+      setAssinaturaErro(null)
+      setUpgradeErro(null)
+      await carregar(true)
+    } catch (e) {
+      setPendencia({ situacao: 'incerta', invoiceUrl: null, mensagem: mensagemErroPagamento(e) })
+    } finally {
+      setVerificando(false)
+    }
+  }
+
   // Planos só são buscados quando de fato precisam aparecer (ver condição
   // de renderização abaixo) — evita a chamada em quem já é assinante e não
   // pode ver upgrade (ex.: suspenso/cancelado/em trial).
   const precisaEscolherPlano = Boolean(
-    situacao && !situacao.planoPendente && !situacao.possuiAssinatura &&
+    situacao && !situacao.planoPendente && !situacao.operacao && !situacao.possuiAssinatura &&
     situacao.situacaoComercial !== 'suspenso' && situacao.situacaoComercial !== 'cancelado'
   )
   // Fase 8A — mesma lista de planos (GET /billing/planos-disponiveis) serve
@@ -272,7 +311,7 @@ export function MinhaAssinatura() {
   // INDETERMINADO — Asaas fora do ar, por exemplo — também não libera).
   const upgradeBloqueadoPorSituacaoLocal = Boolean(
     situacao && (
-      !situacao.possuiAssinatura || Boolean(situacao.planoPendente) ||
+      !situacao.possuiAssinatura || Boolean(situacao.planoPendente) || Boolean(situacao.operacao) ||
       situacao.situacaoComercial === 'suspenso' || situacao.situacaoComercial === 'cancelado' ||
       situacao.situacaoComercial === 'trial_ativo' || situacao.situacaoComercial === 'trial_vencido' ||
       situacao.situacaoComercial === 'licenca_vencida'
@@ -348,15 +387,19 @@ export function MinhaAssinatura() {
     setAssinando(true)
     setAssinaturaErro(null)
     setAssinaturaResultado(null)
+    setPendencia(null)
+    setUpgradeErro(null)
     try {
       const resultado = await post<AssinaturaSelfServiceResposta>('/billing/assinatura', {
         plano_id: planoSelecionadoId,
         forma_pagamento: formaPagamento,
       })
       setAssinaturaResultado(resultado)
+      setPendencia(null)
       carregar()
     } catch (e) {
-      setAssinaturaErro(e instanceof Error ? e.message : 'Erro ao criar assinatura.')
+      setAssinaturaErro(mensagemErroPagamento(e))
+      await carregar(true)
     } finally {
       setAssinando(false)
     }
@@ -374,9 +417,11 @@ export function MinhaAssinatura() {
         forma_pagamento: formaPagamento,
       })
       if (resultado.invoiceUrl) window.open(resultado.invoiceUrl, '_blank', 'noopener,noreferrer')
+      // Navegador (comum no celular) pode bloquear a nova aba: o link fica na linha.
+      setLinkCobranca(resultado.invoiceUrl ? { id: cobrancaId, url: resultado.invoiceUrl } : null)
       setTrocandoFormaId(null)
     } catch (e) {
-      setPagarErro(e instanceof Error ? e.message : 'Erro ao preparar pagamento.')
+      setPagarErro(mensagemErroPagamento(e))
     } finally {
       setPagandoId(null)
     }
@@ -412,13 +457,17 @@ export function MinhaAssinatura() {
     if (!upgradePlanoId) return
     setUpgradeConfirmando(true)
     setUpgradeErro(null)
+    setAssinaturaErro(null)
+    setPendencia(null)
     try {
       const resultado = await post<UpgradeSolicitadoResposta>('/billing/upgrade', { plano_id: upgradePlanoId })
       if (resultado.invoiceUrl) window.open(resultado.invoiceUrl, '_blank', 'noopener,noreferrer')
+      setPendencia({ situacao: 'aguardando_pagamento', invoiceUrl: resultado.invoiceUrl, mensagem: 'Cobrança do upgrade gerada.' })
       cancelarUpgrade()
       carregar()
     } catch (e) {
-      setUpgradeErro(e instanceof Error ? e.message : 'Erro ao solicitar upgrade.')
+      setUpgradeErro(mensagemErroPagamento(e))
+      await carregar(true)
     } finally {
       setUpgradeConfirmando(false)
     }
@@ -437,6 +486,7 @@ export function MinhaAssinatura() {
     setUpgradePendenteCancelarErro(null)
     try {
       await del('/billing/upgrade')
+      setPendencia(null)
       carregar()
     } catch (e) {
       setUpgradePendenteCancelarErro(e instanceof Error ? e.message : 'Erro ao cancelar upgrade pendente.')
@@ -522,8 +572,13 @@ export function MinhaAssinatura() {
           </div>
 
           <div className="p-5 space-y-4">
-        {loading && <LoadingSpinner />}
-        {!loading && erro && <ErrorState message={erro} onRetry={carregar} />}
+        {loading && (
+          <div role="status">
+            <LoadingSpinner />
+            <p className="-mt-12 pb-6 text-center text-body-md text-on-surface-variant">Carregando sua assinatura…</p>
+          </div>
+        )}
+        {!loading && erro && <ErrorState message={erro} onRetry={() => carregar()} />}
 
         {!loading && !erro && situacao && (() => {
           // SUSPENDED/CANCELED (correção de segurança pós-revisão): backend
@@ -562,7 +617,7 @@ export function MinhaAssinatura() {
                     <h3 className="text-title-md font-bold text-on-surface">{SITUACAO_COMERCIAL_LABEL[situacao.situacaoComercial]}</h3>
                   </div>
                   <button
-                    onClick={carregar}
+                    onClick={() => carregar()}
                     className="flex items-center gap-1 text-[12px] font-bold text-primary hover:bg-primary/10 rounded-lg px-2 py-1 transition-colors"
                   >
                     <span className="material-symbols-outlined text-[14px]">refresh</span>
@@ -883,16 +938,24 @@ export function MinhaAssinatura() {
                         </>
                       )}. Assim que o pagamento for confirmado, o plano é aplicado automaticamente.
                     </p>
-                    {assinaturaResultado?.invoiceUrl && (
-                      <a
-                        href={assinaturaResultado.invoiceUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 mt-3 text-primary font-bold underline"
-                      >
-                        Abrir página de pagamento
-                      </a>
-                    )}
+                    <div role="status" aria-live="polite">
+                      {pendencia && <p className="text-body-md text-on-surface mt-2">{pendencia.mensagem}</p>}
+                    </div>
+                    <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                      {(pendencia?.invoiceUrl ?? assinaturaResultado?.invoiceUrl) && (
+                        <a
+                          href={(pendencia?.invoiceUrl ?? assinaturaResultado?.invoiceUrl)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={linkPagamento}
+                        >
+                          Abrir página de pagamento
+                        </a>
+                      )}
+                      <Button size="sm" fullWidthMobile onClick={verificarPendencia} disabled={verificando}>
+                        {verificando ? 'Verificando…' : 'Continuar pagamento'}
+                      </Button>
+                    </div>
                     {upgradePendenteCancelarErro && (
                       <div className="mt-3 p-3 bg-error-container text-on-error-container rounded-xl text-body-md">
                         {upgradePendenteCancelarErro}
@@ -915,7 +978,51 @@ export function MinhaAssinatura() {
               </div>
             )}
 
-            {!bloqueadoPorStatus && !situacao.possuiAssinatura && !situacao.planoPendente && (
+            {/* PGT-03A — pedido sem confirmação: só verificar, nunca repetir. */}
+            {!bloqueadoPorStatus && situacao.operacao && (
+              <div className={card}>
+                <div className="flex items-start gap-2.5">
+                  <span className="material-symbols-outlined text-primary shrink-0">sync_problem</span>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="text-title-md font-bold text-on-surface mb-1">
+                      {situacao.operacao.estado === 'processando' ? 'Processando sua solicitação'
+                        : situacao.operacao.estado === 'conferencia' ? 'Sua solicitação precisa de conferência'
+                        : 'Precisamos confirmar sua solicitação'}
+                    </h3>
+                    <p className="text-body-md text-on-surface-variant">
+                      Não é preciso pedir de novo: novas solicitações de cobrança ficam pausadas para não cobrar duas vezes. O restante do painel continua funcionando.
+                    </p>
+                    <p className="text-[12px] text-on-surface-variant mt-1.5 break-words">
+                      Pedido {situacao.operacao.referencia}, iniciado em {new Date(situacao.operacao.iniciadaEm).toLocaleString('pt-BR')}.
+                    </p>
+                    <div role="status" aria-live="polite">
+                      {(pendencia?.mensagem ?? assinaturaErro ?? upgradeErro) && (
+                        <p className="text-body-md text-on-surface mt-2">{pendencia?.mensagem ?? assinaturaErro ?? upgradeErro}</p>
+                      )}
+                    </div>
+                    <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                      <Button size="sm" fullWidthMobile onClick={verificarPendencia} disabled={verificando}>
+                        {verificando ? 'Verificando…' : 'Verificar situação'}
+                      </Button>
+                      {/* Só orienta: nada de chamado automático. */}
+                      <Link to="/suporte" className="text-label-md font-bold text-primary hover:underline text-center">
+                        Falar com o suporte
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Resultado de verificação que liberou/encerrou a pendência. */}
+            {!bloqueadoPorStatus && !situacao.operacao && !situacao.planoPendente && pendencia
+              && (pendencia.situacao === 'liberada' || pendencia.situacao === 'conferencia') && (
+              <div role="status" className="px-4 py-3 rounded-xl bg-primary/5 border border-primary/20 text-body-md text-primary">
+                {pendencia.mensagem}
+              </div>
+            )}
+
+            {!bloqueadoPorStatus && !situacao.possuiAssinatura && !situacao.planoPendente && !situacao.operacao && (
               <>
                 {/* 2. Planos disponíveis */}
                 <div>
@@ -1153,6 +1260,11 @@ export function MinhaAssinatura() {
                             <span className="material-symbols-outlined text-[14px]">payments</span>
                             Forma desta cobrança: {FORMA_PAGAMENTO_LABEL[c.billingType ?? 'UNDEFINED']}
                           </p>
+                          {linkCobranca?.id === c.id && (
+                            <a href={linkCobranca.url} target="_blank" rel="noopener noreferrer" className={`${linkPagamento} text-body-sm`}>
+                              Não abriu? Abrir página de pagamento
+                            </a>
+                          )}
                         </div>
                         {trocandoFormaId !== c.id && (
                           <div className="flex items-center gap-3 flex-wrap shrink-0">

@@ -2,10 +2,13 @@ import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import {
-  criarClienteAsaas, criarAssinaturaAsaas, atualizarClienteAsaas, buscarAssinaturaAsaas, listarCobrancasAsaas,
+  criarClienteAsaas, listarClientesAsaasPorTenant, atualizarClienteAsaas, buscarAssinaturaAsaas, listarCobrancasAsaas,
   calcularSituacaoAsaas, buscarEntradaSituacaoAsaas, dataCivilBRT,
   type DadosCobrancaAsaas, type CobrancaAsaas, type SituacaoAsaasResultado,
 } from '../services/asaasClient'
+import {
+  contratarAssinatura, verificarPendencia, operacaoAtiva, estadoVisivel, referenciaOperacao, ErroContratacao,
+} from '../services/contratacao'
 
 // Vínculo de um Tenant com o Asaas, disparado manualmente pelo SUPER_ADMIN
 // (ver seção "Cobrança Asaas" em Tenants.tsx) — fundação/sandbox, nenhuma
@@ -40,7 +43,25 @@ export async function obterVinculo(req: Request, res: Response) {
     const id = req.params.id as string
     const tenant = await prisma.tenant.findUnique({ where: { id }, select: SELECAO_VINCULO_ASAAS })
     if (!tenant) { res.status(404).json({ erro: 'Tenant não encontrado.' }); return }
-    res.json(tenant)
+    // PGT-03A — visibilidade para o suporte: o mínimo para localizar o pedido
+    // (sem URL, valor ou dado de outro tenant). Só leitura.
+    const operacoes = await prisma.operacaoCobranca.findMany({
+      where: { tenant_id: id },
+      orderBy: { criado_em: 'desc' },
+      take: 5,
+    })
+    res.json({
+      ...tenant,
+      operacoes: operacoes.map(op => ({
+        referencia: referenciaOperacao(op.id),
+        escopo: op.escopo,
+        estado: op.ativa ? estadoVisivel(op) : op.estado.toLowerCase(),
+        ativa: Boolean(op.ativa),
+        iniciadaEm: op.criado_em,
+        verificadaEm: op.verificado_em,
+        encerradaEm: op.encerrado_em,
+      })),
+    })
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar vínculo Asaas.' })
@@ -175,7 +196,8 @@ export async function criarCliente(req: Request, res: Response) {
       return
     }
 
-    const cliente = await criarClienteAsaas({ id: tenant.id }, cobranca)
+    // PGT-03A — uma tentativa anterior sem resposta pode já ter criado o cliente.
+    const cliente = (await listarClientesAsaasPorTenant(tenant.id))[0] ?? await criarClienteAsaas({ id: tenant.id }, cobranca)
 
     const atualizado = await prisma.tenant.update({
       where: { id },
@@ -219,26 +241,31 @@ export async function criarAssinatura(req: Request, res: Response) {
       return
     }
 
+    // PGT-03A — tentativa anterior sem confirmação: este clique só verifica (a
+    // Gestão SaaS não tem outra tela pra isso); só segue se ficou liberada.
+    const aberta = await operacaoAtiva(id)
+    if (aberta?.escopo === 'ASSINATURA' && estadoVisivel(aberta) !== 'processando') {
+      const verificacao = await verificarPendencia(id)
+      if (verificacao.situacao !== 'liberada') { res.status(409).json({ erro: verificacao.mensagem }); return }
+    }
+
     // Correção pós-homologação — dia civil em America/Sao_Paulo, nunca
     // toISOString().slice(0,10) (UTC): a partir das 21h no horário de
     // Brasília, UTC já virou o dia seguinte.
     const hoje = dataCivilBRT()
-    const assinatura = await criarAssinaturaAsaas(tenant.asaas_customer_id, tenant.plano, {
+    // PGT-03A — mesma reivindicação do self-service (não altera plano).
+    const assinatura = await contratarAssinatura({
+      tenant,
+      plano: tenant.plano,
       billingType: resolverBillingTypeGestaoSaas(billing_type),
       nextDueDate: hoje,
+      dadosCliente: null,
+      aplicarPlano: false,
     })
-
-    const atualizado = await prisma.tenant.update({
-      where: { id },
-      data: {
-        asaas_subscription_id: assinatura.id,
-        asaas_status: assinatura.status,
-        asaas_ultima_sincronizacao: new Date(),
-      },
-    })
-    res.status(201).json({ asaas_subscription_id: atualizado.asaas_subscription_id, asaas_status: atualizado.asaas_status })
+    res.status(201).json({ asaas_subscription_id: assinatura.id, asaas_status: assinatura.status })
   } catch (err) {
     console.error('Erro ao criar assinatura Asaas:', err)
+    if (err instanceof ErroContratacao) { res.status(err.status).json({ erro: err.message, codigo: err.codigo }); return }
     res.status(502).json({ erro: err instanceof Error ? err.message : 'Erro ao criar assinatura no Asaas.' })
   }
 }

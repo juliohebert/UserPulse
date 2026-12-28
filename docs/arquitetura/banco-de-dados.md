@@ -52,6 +52,25 @@ Raiz `db:migrate` delega a `server db:migrate:deploy` (`prisma migrate deploy`);
 
 Migration aditiva `20261229120000_add_chamados_suporte` (escrita à mão; não aplicada nem comparada com o schema por ferramenta): `chamados_suporte` e `chamado_suporte_eventos` (mensagens e mudanças de status/prioridade). FK composta `(autor_id, tenant_id)` para `admin_users` e `(chamado_id, tenant_id)` para o chamado; o autor do evento tem FK simples porque o atendente é de outro tenant. Todas `RESTRICT`: não há exclusão de chamado, usuário ou tenant pelo app. Listagens usam `(criado_em, id)` com prefixos de titular, status ou prioridade.
 
+## Operações de cobrança (PGT-03A)
+
+Migration aditiva `20261231120000_add_operacoes_cobranca`: tabela `operacoes_cobranca` e dois enums; nenhuma tabela existente muda e não há backfill. Separa o estado do pedido dos IDs reais (`plano_pendente_payment_id` segue guardando só id de cobrança do Asaas).
+
+- `escopo`: `ASSINATURA` (self-service e Gestão SaaS, `origem_saas`) ou `UPGRADE`. `estado`: `PROCESSANDO`, `INCERTA`, `CONFERENCIA` (ativos ou encerrados), `CONCLUIDA`, `REJEITADA`, `LIBERADA`.
+- `ativa` é `true` ou `NULL` (CHECK). O índice único `(tenant_id, escopo, ativa)` garante uma operação ativa por tenant e escopo entre processos; o histórico fica com `NULL`.
+- Guarda só IDs (`id`, `plano_id` sem FK, `provedor_id`), marcos de envio e horários; sem dado de cobrança ou URL. FK do tenant com `ON DELETE CASCADE`.
+- **Legado:** pendências anteriores não têm linha. Continuam pelos campos do tenant; uma nova contratação só adota item único e compatível já existente no Asaas, senão encerra em `CONFERENCIA` sem enviar nada.
+- **Deploy:** aplicar antes do código novo (situação, contratação, upgrade, downgrade e webhook consultam a tabela). O código anterior ignora a tabela, mas perde a proteção. Testada em 28/12/2026 só em PostgreSQL 16 descartável (86→87, diff vazio); não aplicada em ambiente algum.
+
+Para suporte (somente leitura):
+
+```sql
+SELECT id, tenant_id, escopo, estado, provedor_id, criado_em, verificado_em
+FROM operacoes_cobranca WHERE ativa ORDER BY criado_em;
+```
+
+Não há encerramento manual no produto. Escrever nesta tabela em produção exige autorização e conferência prévia no painel do Asaas (o `externalReference` do item contém `op:<id>`).
+
 ## Retentativa de webhooks Asaas (PGT-02)
 
 Migration aditiva `20261230120000_add_asaas_webhook_reprocessamento`: em `asaas_webhook_events`, `reprocessamento_tentativas` (default 0), `reprocessamento_reservado_em` e `reprocessamento_proxima_em` (nulos), sem backfill. `proxima_em` sem default no banco é deliberado: linhas anteriores ficam fora da fila. Índice parcial `asaas_webhook_events_reprocessamento_idx` em `(proxima_em, criado_em)` para `processado=false` e `proxima_em` preenchido; existe só no SQL: o `schema.prisma` não o expressa, e o `migrate diff` do Prisma 6.19.3 não o acusou como diferença. Portanto o diff sem drift também não comprova o índice (conferido em `pg_indexes`); revisar após atualizar o Prisma. Aplicar antes do código novo; o código anterior funciona com as colunas presentes. Testada em 28/12/2026 só em PostgreSQL 16 descartável; não aplicada em ambiente algum.
