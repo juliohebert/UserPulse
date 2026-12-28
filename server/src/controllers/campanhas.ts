@@ -7,7 +7,7 @@ import { normalizarDominio } from '../lib/dominio'
 import { validarRichText } from '../lib/richText'
 import { normalizarRegra, normalizarRegrasExibicao, regraBase } from '../lib/regrasExibicao'
 import { validarObservacaoCategorias } from '../lib/observacaoCategorias'
-import { validarBooleanosEstritos } from '../lib/validacao'
+import { erroUrlCampanha, validarBooleanosEstritos } from '../lib/validacao'
 import {
   normalizarDataCy, dataCyValido, validarDestaques, validarOwnershipDestaques, sincronizarDestaques, paraCriacaoDestaqueItem, paraAtualizacaoDestaqueItem,
   validarModoNavegacao, validarConteudos, validarOwnershipConteudos, sincronizarConteudos, paraCriacaoConteudoItem, paraAtualizacaoConteudoItem,
@@ -360,6 +360,10 @@ export async function criar(req: Request, res: Response) {
       }
     }
 
+    // SEC-CTA-01 — campos legados (os itens já foram checados em validarDestaques/validarConteudos).
+    const erroUrl = erroUrlCampanha(req.body.url_botao, 'cta') ?? erroUrlCampanha(req.body.video_url, 'video')
+    if (erroUrl) return res.status(400).json({ erro: erroUrl })
+
     const {
       nome_interno, titulo, subtitulo, descricao, descricao_rich, tipo, sistema, tela,
       imagem_url, video_url, icone_url, texto_botao, url_botao,
@@ -656,6 +660,10 @@ export async function atualizar(req: Request, res: Response) {
       // anterior para que a nova descrição não fique escondida no renderer.
       req.body.descricao_rich = null
     }
+
+    // SEC-CTA-01 — só o que veio no corpo: PUT parcial (ex.: publicar) não revalida o que já está salvo.
+    const erroUrl = erroUrlCampanha(req.body.url_botao, 'cta') ?? erroUrlCampanha(req.body.video_url, 'video')
+    if (erroUrl) return res.status(400).json({ erro: erroUrl })
 
     // A API ainda aceita edição pelos campos legados. Quando há conteúdos,
     // mantém o primeiro item como a mesma fonte espelhada pela Campanha.
@@ -1158,6 +1166,9 @@ export async function duplicar(req: Request, res: Response) {
     if (r.resultado === 'nao_encontrada') return res.status(404).json({ erro: 'Campanha não encontrada.' })
     if (r.resultado === 'limite_atingido') return res.status(403).json({ erro: r.motivo })
     if (r.resultado === 'chave_em_conflito') return responderChaveReutilizada(res)
+    if (r.resultado === 'url_invalida') {
+      return res.status(400).json({ erro: 'Não foi possível duplicar: a campanha original tem link de botão ou de vídeo inválido. Corrija e salve a original antes de duplicar.' })
+    }
 
     res.status(201).json(r.copia)
   } catch (err) {

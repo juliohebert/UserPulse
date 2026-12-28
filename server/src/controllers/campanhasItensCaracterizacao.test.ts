@@ -260,6 +260,28 @@ describe('validação e ownership de itens de campanha: status, corpo, nested wr
       assert.equal(h, GOLDEN[nome])
     })
   }
+  test('SEC-CTA-01: criar e atualizar recusam URL inválida (legado, conteúdo e destaque) sem escrever', async () => {
+    const ruim = 'javascript:marcador'
+    const casos: Array<[(q: any, r: any) => Promise<unknown>, readonly [any, Record<string, Override>]]> = [
+      [criar, [A(B({ ...BODY_CRIAR, url_botao: ruim })), baseAdm(null)]],
+      [criar, [A(B({ ...BODY_CRIAR, video_url: ruim })), baseAdm(null)]],
+      [criar, [crCont([CONT({ url_botao: ruim })]), baseAdm(null)]],
+      [criar, [crDest([DEST({ url_botao: ruim })]), baseAdm(null)]],
+      [atualizar, [A({ params: P(), body: { url_botao: 5 } }), baseAdm(CAMP())]],
+      [atualizar, [A({ params: P(), body: { video_url: ruim } }), baseAdm(CAMP())]],
+      [atualizar, upCont([CONT({ id: 'k1', video_url: ruim })])],
+      [atualizar, upDest([DEST({ id: 'd1', url_botao: ruim })])],
+    ]
+    for (const [fn, [req, ov]] of casos) {
+      chamadas = []
+      instalar(ov)
+      const r = res()
+      await fn({ params: {}, query: {}, ...req }, r)
+      assert.equal(r.code, 400)
+      assert.match(r.body.erro, /Link (do botão|de vídeo) inválido/)
+      assert.equal(chamadas.some(c => ESCRITAS.has(c.metodo)), false)
+    }
+  })
   test('funções puras de destaques, conteúdos e data-cy: matrizes entrada → saída (inclui mutação de itens)', () => {
     const clone = <T,>(v: T): T => structuredClone(v)
     const D = (extra: Record<string, unknown> = {}) => ({ data_cy: 'btn-a', titulo: 'T', ...extra })

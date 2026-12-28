@@ -1489,6 +1489,29 @@ describe('registrarEvento (destaque_elemento) — visualizacao/interacao_badge/c
     assert.equal(novas[0].body.destaque_item_id, 'item-track-cta');
   });
 
+  test('SEC-CTA-01: clique com URL inválida não abre, não conta clique_cta nem marca como visto', () => {
+    presentes.add('filtro-url-bloqueada');
+    const campanha: Campanha = {
+      id: 'destaque-url-bloqueada', modo_exibicao: 'destaque_elemento', mostrar_uma_vez: true, permitir_fechar_modal: true,
+      destaques: [{ id: 'item-url-bloqueada', data_cy: 'filtro-url-bloqueada', titulo: 'T', texto_botao: 'Ver', url_botao: 'https://x.com' }],
+    };
+    const config: ConfigWidget = { sistema: 'sis', tela: 'tela-url-bloqueada' };
+    destaqueElementoMontarTodos(campanha, config);
+    const listener = destaqueElementoGetTestClickListener(0);
+    const antes = chamadasRastreamento.length;
+    let abriu = false;
+    const openOriginal = sandboxCompartilhado.window.open;
+    sandboxCompartilhado.window.open = () => { abriu = true; };
+    try {
+      listener!({ target: elementoClique('data-up-destaque-cta', { 'data-up-url': 'javascript:marcador' }) });
+    } finally {
+      sandboxCompartilhado.window.open = openOriginal;
+    }
+    assert.equal(abriu, false);
+    assert.equal(chamadasRastreamento.length, antes);
+    assert.equal(wasShown(campanha, config, 'item-url-bloqueada'), false);
+  });
+
   test('fechou (dispensou) -> dispensa com o destaque_item_id certo, e markShown continua funcionando junto', () => {
     presentes.add('filtro-track-close');
     const campanha: Campanha = {

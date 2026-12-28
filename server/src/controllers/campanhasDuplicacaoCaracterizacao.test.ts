@@ -116,6 +116,23 @@ describe('duplicar: status, corpo e operações Prisma idênticos', () => {
     assert.equal(h, GOLDEN)
   })
 
+  test('SEC-CTA-01: original com URL inválida (legado, destaque ou conteúdo) não é copiado', async () => {
+    const ruins = [
+      { ...CHEIA, url_botao: 'javascript:marcador' },
+      { ...CHEIA, video_url: 'mailto:a@exemplo.com' },
+      { ...CHEIA, destaques: [{ ...CHEIA.destaques[0], url_botao: 'javascript:marcador' }] },
+      { ...CHEIA, conteudos: [{ ...CHEIA.conteudos[0], video_url: 'javascript:marcador' }] },
+    ]
+    for (const original of ruins) {
+      const r = await executar({ nome: 'url inválida', original })
+      assert.equal(r.code, 400)
+      assert.match(r.body.erro, /^Não foi possível duplicar/)
+      assert.doesNotMatch(r.body.erro, /marcador|exemplo/)
+      assert.equal(r.chamadas.some(c => c[0] === 'create'), false)
+      assert.deepEqual(r.chamadas[r.chamadas.length - 1], ['$tx', 'rollback'])
+    }
+  })
+
   test('todo campo do modelo é copiado, reiniciado ou deliberadamente deixado de fora', async () => {
     const r = await executar({ nome: 'x' })
     const data = (r.chamadas.find(x => x[0] === 'create')![1] as any).data

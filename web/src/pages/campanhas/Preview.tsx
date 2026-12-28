@@ -14,7 +14,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { DestaqueElementoSimulacao, SeletorDestaqueSimulacao } from '../../components/campanhas/DestaqueElementoSimulacao'
-import { resolverConteudosPreview, corSistemaValida, corSistemaTranslucida, normalizarImagemUrl } from './campanhaForm.utils'
+import { resolverConteudosPreview, corSistemaValida, corSistemaTranslucida, normalizarImagemUrl, urlCampanhaSegura } from './campanhaForm.utils'
 import { ResumoConfiguracao } from './ResumoConfiguracao'
 import { RichTextRenderer } from '../../components/richText/RichTextRenderer'
 import { mensagemLeituraApi } from '../../utils/erroApi'
@@ -363,7 +363,7 @@ export function CampanhaPreview() {
                   titulo={destaqueSelecionado?.titulo ?? campanha.titulo}
                   descricao={destaqueSelecionado?.descricao ?? campanha.descricao}
                   ctaTexto={destaqueSelecionado?.texto_botao ?? campanha.texto_botao}
-                  ctaUrl={destaqueSelecionado?.url_botao ?? campanha.url_botao}
+                  ctaUrl={[destaqueSelecionado?.url_botao ?? campanha.url_botao].find(url => urlCampanhaSegura(url, 'cta')) ?? null}
                   permitirDispensar={campanha.permitir_fechar_modal !== false}
                   onFechar={() => setOpen(false)}
                 />
@@ -452,7 +452,7 @@ export function CampanhaPreview() {
                       )}
 
                       {/* Mídia */}
-                      {item.video_url ? (
+                      {urlCampanhaSegura(item.video_url, 'video') ? (
                         <div className="aspect-video overflow-hidden rounded-xl bg-surface-container">
                           <iframe src={item.video_url} title="Vídeo da campanha" className="h-full w-full border-0" />
                         </div>
@@ -463,7 +463,7 @@ export function CampanhaPreview() {
                       {item.descricao && <RichTextRenderer documento={item.descricao_rich} fallback={item.descricao} className="text-body-md text-on-surface-variant leading-relaxed" />}
 
                       {/* CTA */}
-                      {item.texto_botao && item.url_botao && (
+                      {item.texto_botao && urlCampanhaSegura(item.url_botao, 'cta') && (
                         <a
                           href={item.url_botao}
                           target="_blank"

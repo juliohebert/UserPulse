@@ -5,6 +5,7 @@ import { normalizarRegrasExibicao } from './regrasExibicao'
 import { STATUS_INICIAL_CAMPANHA, sincronizarAtivoComStatus } from './campanhaStatus'
 import { vigenciaCopiaCampanha } from './campanhaVigencia'
 import { cadastrarCampanhaNoLimite } from './campanhaCadastro'
+import { erroUrlCampanha } from './validacao'
 import type { ChaveCriacao } from './campanhaChaveCriacao'
 
 // Duplicação de campanha (REF-010, ARQ-002/M7). HTTP, autorização e o bloqueio de escrita do tenant ficam
@@ -120,6 +121,7 @@ export type ResultadoDuplicacao =
   | { resultado: 'nao_encontrada' }
   | { resultado: 'limite_atingido'; motivo: string }
   | { resultado: 'chave_em_conflito' }
+  | { resultado: 'url_invalida' }
   | { resultado: 'duplicada'; copia: unknown }
 
 // Formato da resposta, igual na cópia nova e na repetição com a mesma chave.
@@ -129,6 +131,16 @@ const INCLUDE_COPIA = {
   conteudos: { orderBy: { ordem: 'asc' } },
   regras: { orderBy: { ordem: 'asc' } },
 } satisfies Prisma.CampanhaInclude
+
+class ErroUrlInvalidaNaOrigem extends Error {}
+
+// SEC-CTA-01 — nunca grava um registro novo com URL inválida herdada (checa só o que seria copiado).
+function exigirUrlsValidas(original: CampanhaComItens): void {
+  const copiados: Array<{ url_botao?: string | null; video_url?: string | null }> = [original, ...original.destaques, ...original.conteudos]
+  if (copiados.some(c => erroUrlCampanha(c.url_botao, 'cta') || erroUrlCampanha(c.video_url, 'video'))) {
+    throw new ErroUrlInvalidaNaOrigem()
+  }
+}
 
 // BUG-001/BUG-002 — limite, slug e insert rodam em cadastrarCampanhaNoLimite (lock por tenant compartilhado com criar).
 export async function duplicarCampanha(id: string, tenantId: string, tenant: TenantComPlano, pedido?: ChaveCriacao): Promise<ResultadoDuplicacao> {
@@ -148,13 +160,22 @@ export async function duplicarCampanha(id: string, tenantId: string, tenant: Ten
   const nomeInternoCopia = `Cópia de ${original.nome_interno}`
   // A cópia nasce em RASCUNHO para não publicar automaticamente e não herda
   // feedbacks, eventos, confirmações nem etapas de jornada da campanha original.
-  const r = await cadastrarCampanhaNoLimite(tenantId, tenant, nomeInternoCopia, (tx, slug) => tx.campanha.create({
-    data: montarDadosCopia(original, tenantId, nomeInternoCopia, slug),
-    include: INCLUDE_COPIA,
-  }), pedido && {
-    ...pedido,
-    buscar: (tx, campanhaId) => tx.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, include: INCLUDE_COPIA }),
-  })
-  if (r.resultado !== 'cadastrada') return r
-  return { resultado: 'duplicada', copia: r.campanha }
+  try {
+    const r = await cadastrarCampanhaNoLimite(tenantId, tenant, nomeInternoCopia, (tx, slug) => {
+      // Só no insert: replay, conflito de chave e limite são resolvidos antes, mesmo se a origem ficou inválida.
+      exigirUrlsValidas(original)
+      return tx.campanha.create({
+        data: montarDadosCopia(original, tenantId, nomeInternoCopia, slug),
+        include: INCLUDE_COPIA,
+      })
+    }, pedido && {
+      ...pedido,
+      buscar: (tx, campanhaId) => tx.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, include: INCLUDE_COPIA }),
+    })
+    if (r.resultado !== 'cadastrada') return r
+    return { resultado: 'duplicada', copia: r.campanha }
+  } catch (err) {
+    if (err instanceof ErroUrlInvalidaNaOrigem) return { resultado: 'url_invalida' }
+    throw err
+  }
 }

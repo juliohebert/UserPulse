@@ -298,10 +298,49 @@ export const formInicial: FormState = {
   regras_extra: [],
 }
 
+// SEC-CTA-01 — mesma regra de urlCampanhaSegura (server/src/lib/validacao.ts) e de widget.js.
+export type TipoUrlCampanha = 'cta' | 'video'
+
+export function urlCampanhaSegura(valor: string | null | undefined, tipo: TipoUrlCampanha): boolean {
+  if (typeof valor !== 'string' || /[\u0000-\u001f\u007f-\u009f\\]/.test(valor)) return false
+  const v = valor.trim()
+  if (!v) return false
+  try {
+    const u = new URL(v, 'https://base.invalid')
+    if (u.protocol === 'http:' || u.protocol === 'https:') return !u.username && !u.password
+    return tipo === 'cta' && (u.protocol === 'mailto:' || u.protocol === 'tel:')
+  } catch { return false }
+}
+
+// Preenchido e não permitido (vazio não é inválido; só controles também contam como preenchido).
+export function urlCampanhaInvalida(valor: string | null | undefined, tipo: TipoUrlCampanha): boolean {
+  if (!valor || (!valor.trim() && !/[\u0000-\u001f\u007f-\u009f]/.test(valor))) return false
+  return !urlCampanhaSegura(valor, tipo)
+}
+
+// Checado no valor digitado, antes de montarPayloadCampanha normalizar. `indice` = conteúdo a focar.
+export function validarUrlsForm(
+  form: Pick<FormState, 'modo_exibicao' | 'conteudos' | 'destaques'>,
+): { indice: number | null; mensagem: string } | null {
+  const cta = 'link do botão inválido. Use http(s)://, mailto:, tel: ou um caminho relativo, sem usuário e senha.'
+  if (form.modo_exibicao === FORMATO_DESTAQUE_ELEMENTO) {
+    const i = form.destaques.findIndex(item => item.cta_habilitado && urlCampanhaInvalida(item.url_botao, 'cta'))
+    return i < 0 ? null : { indice: null, mensagem: `Destaque ${i + 1}: ${cta}` }
+  }
+  for (const [indice, item] of form.conteudos.entries()) {
+    const onde = `Conteúdo ${indice + 1}: `
+    if (urlCampanhaInvalida(item.video_url, 'video')) {
+      return { indice, mensagem: `${onde}link de vídeo inválido. Use http(s):// ou um caminho relativo.` }
+    }
+    if (item.cta_habilitado && urlCampanhaInvalida(item.url_botao, 'cta')) return { indice, mensagem: `${onde}${cta}` }
+  }
+  return null
+}
+
 // Botão adicionado sem destino, checado antes do envio. No modal o backend recusa
 // texto sem link (validarConteudos) e, sem os dois, o botão sumiria sem aviso.
 // Destaque em elemento fica de fora: o backend aceita botão sem link e o widget só
-// não o desenha. O formato do link também não é checado no servidor.
+// não o desenha. O formato do link é checado à parte (validarUrlsForm).
 export function validarCtaForm(
   form: Pick<FormState, 'modo_exibicao' | 'conteudos'>,
 ): { indice: number; mensagem: string } | null {
@@ -885,9 +924,17 @@ export function montarPayloadCampanha(form: FormState): Record<string, unknown> 
   // feedback_habilitado, nunca a uma versão artificialmente zerada dele, o
   // que também elimina qualquer risco de cascata do bug acima.
   const exigeSaidaObrigatoria = !form.permitir_fechar_modal && !exigeConfirmacao && !form.feedback_habilitado
-  const embedUrl = converterVideoEmbed(form.video_url)
+  // SEC-CTA-01 — url_botao/video_url do topo são o espelho legado, sem campo na tela. Se o salvo for
+  // inválido, segue o primeiro conteúdo (já validado); no destaque o vídeo não é enviado (fica como está)
+  // e o link é recalculado pelo servidor a partir do primeiro destaque.
+  const destaque = form.modo_exibicao === FORMATO_DESTAQUE_ELEMENTO
+  const videoLegadoInvalido = urlCampanhaInvalida(form.video_url, 'video')
+  const linkLegado = urlCampanhaInvalida(form.url_botao, 'cta')
+    ? (destaque || !conteudos[0]?.cta_habilitado ? '' : conteudos[0].url_botao)
+    : form.url_botao
+  const embedUrl = converterVideoEmbed(videoLegadoInvalido ? (conteudos[0]?.video_url ?? '') : form.video_url)
 
-  return {
+  const payload: Record<string, unknown> = {
     ...camposComuns,
     nome_interno: (form.nome_interno ?? '').trim(),
     permitir_fechar_modal: exigeSaidaObrigatoria ? true : form.permitir_fechar_modal,
@@ -912,7 +959,7 @@ export function montarPayloadCampanha(form: FormState): Record<string, unknown> 
     icone_url: normalizarImagemUrl(form.icone_url) || null,
     video_url: embedUrl || null,
     texto_botao: form.cta_habilitado ? (form.texto_botao.trim() || null) : null,
-    url_botao: form.cta_habilitado ? (normalizarUrl(form.url_botao) || null) : null,
+    url_botao: form.cta_habilitado ? (normalizarUrl(linkLegado) || null) : null,
     evento: form.evento || null,
     tela: form.modo_identificacao === 'sistema_tela' ? (form.tela || 'Geral') : '',
     data_cy: form.data_cy || null,
@@ -974,6 +1021,8 @@ export function montarPayloadCampanha(form: FormState): Record<string, unknown> 
       })),
     }),
   }
+  if (destaque && videoLegadoInvalido) delete payload.video_url
+  return payload
 }
 
 // ─── Etapa 8 — resolução de conteúdos pros previews (React) ────────────────

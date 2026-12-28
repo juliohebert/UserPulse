@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { checarLimiteJornadasAtivas, deveChecarLimiteCadastro, motivoBloqueioAtivacao, motivoBloqueioEscrita, motivoRecursoNaoPermitido, planoEfetivoParaLimite, type TenantComPlano } from '../lib/tenantGuards'
 import { normalizarDominio } from '../lib/dominio'
-import { validarBooleanosEstritos, validarUrlExternaHttps } from '../lib/validacao'
+import { temCtaDeJornada, validarBooleanosEstritos, validarUrlExternaHttps } from '../lib/validacao'
 import { buscarResultadosJornada } from '../lib/jornadaResultados'
 import { adquirirLockTenant, OPCOES_TRANSACAO } from '../lib/campanhaCadastro'
 import { blocosParaValidacao, dadosJornadaCopia, tituloCopiaJornada } from '../lib/jornadaDuplicacao'
@@ -61,11 +61,7 @@ export function campanhaExecutavelEmJornada(campanha: {
   conteudos: Array<{ url_botao: string | null }>
   destaques: Array<{ url_botao: string | null }>
 }): boolean {
-  return campanha.feedback_habilitado || campanha.exige_confirmacao_leitura || Boolean(
-    campanha.url_botao?.trim()
-    || campanha.conteudos.some(item => item.url_botao?.trim())
-    || campanha.destaques.some(item => item.url_botao?.trim())
-  )
+  return campanha.feedback_habilitado || campanha.exige_confirmacao_leitura || temCtaDeJornada(campanha)
 }
 
 // Exportada pra ser testada diretamente em jornadas.test.ts — mesma

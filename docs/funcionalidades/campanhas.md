@@ -22,10 +22,31 @@ Criação, edição, duplicação, reordenação, encerramento, inativação, si
 
 - Campanha nova nasce sem botão (`formInicial`, campo legado e primeiro conteúdo). Antes, nascia ligado com "Saiba mais" e sem link, e o backend recusava o cadastro simples.
 - Na edição, o botão segue o salvo: existe quando há texto ou link (`hidratarFormState`). A duplicação é feita no servidor e não mudou.
-- Backend, modal (`validarConteudos`): texto sem link é recusado; link sem texto recebe "Saiba mais"; o formato do link não é validado.
+- Backend, modal (`validarConteudos`): texto sem link é recusado; link sem texto recebe "Saiba mais"; o formato segue [URLs de botão e vídeo](#urls-de-botão-e-vídeo-sec-cta-01).
 - Backend, destaque em elemento (`validarDestaques`): botão sem link é aceito e o widget não o desenha.
 - Web (`validarCtaForm`): no modal, botão adicionado sem link não é enviado, mesmo sem texto, e o campo do conteúdo com problema recebe o foco. Destaque só exibe a orientação no campo.
-- Link fora de `http(s)` mostra aviso no campo e é salvo como digitado (comportamento anterior). Endurecer exige decisão do PO e validação no backend.
+- Caminho relativo mostra aviso no campo e é salvo; esquema não permitido impede salvar.
+
+## URLs de botão e vídeo (SEC-CTA-01)
+
+Regra única, espelhada em `urlCampanhaSegura` (`server/src/lib/validacao.ts`, `web/public/widget.js`, `campanhaForm.utils.ts`): mantenha as três iguais.
+
+| Campo | Aceito |
+|---|---|
+| `url_botao` (campanha, conteúdo, destaque) | `http`, `https`, `mailto`, `tel`, relativo e `//host` |
+| `video_url` (campanha, conteúdo) | `http`, `https`, relativo e `//host` |
+
+- Recusados: outros esquemas, controles C0/C1, barra invertida, usuário/senha em `http(s)` e valor que não seja texto. `localhost:3000/x` é lido como esquema. Não há limite de tamanho; ausente, `null` ou só espaços continua vazio.
+- Criar e atualizar: 400 sem escrita, apenas para o que veio no corpo. Publicar pela listagem não revalida o salvo.
+- Duplicar: 400 se a original tiver URL inválida no que seria copiado (destaques inativos não entram). A checagem é feita no insert, sob o lock: repetição com a mesma chave, conflito de chave e limite respondem antes, mesmo que a original tenha ficado inválida; a recusa não grava nem consome a chave.
+
+**Registros antigos:** nada é apagado nem migrado.
+
+- A API pública entrega `null` no lugar da URL inválida; o widget também checa antes de desenhar e de abrir. Sem botão, não há `clique_cta`.
+- Painel (lista rápida, prévia, editor) não cria `href` nem `iframe` com ela.
+- Editar exige corrigir o campo. O espelho legado do topo, sem campo na tela, passa a seguir o primeiro conteúdo quando é inválido. Em destaque em elemento, um `video_url` legado inválido (não usado nesse formato) permanece salvo ao editar; o editor avisa e oferece removê-lo, com efeito só ao salvar.
+- Limitação: em destaque em elemento, `conteudos` ocultos que sobraram de uma troca de formato e tenham URL inválida não têm campo na tela e mantêm a duplicação recusada.
+- Jornadas: a Jornada abre a campanha como modal, então, havendo `conteudos`, só o CTA deles conta (`temCtaDeJornada`); sem eles valem o legado e, como antes, os destaques. CTA inválido não conta como ação de conclusão. Etapa que só dependia dele sai da jornada pública (mesmo filtro de execução já existente), o que muda o total exibido; etapa, eventos e progresso não são apagados. Salvar ou ativar a jornada informa que a campanha não possui ação de conclusão.
 
 ## Criar e duplicar sem repetir (CONS-04A)
 

@@ -4,6 +4,7 @@ import { resolverTenantPublico } from '../../lib/tenantGuards'
 import { filtroRegrasCandidatas } from '../../lib/regrasExibicao'
 import { listaContemInsensitive, passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
+import { neutralizarUrlsCampanha } from '../../lib/validacao'
 import { isAlwaysShowUser } from '../../lib/usuarioValidacao'
 import { algumaRegraAberta } from '../../lib/reexibicao'
 import { verificarHistoricoPorRegra } from '../../lib/reexibicaoHistorico'
@@ -238,7 +239,7 @@ export async function buscarCampanha(req: Request, res: Response) {
       itensRespondidos = await buscarDestaquesRespondidos(campanha.destaques.map(d => d.id), String(usuario_id))
     }
 
-    res.json(ocultarTenantId(
+    res.json(ocultarTenantId(neutralizarUrlsCampanha(
       alwaysShow
         ? { ...campanha, always_show_user: true }
         : {
@@ -246,7 +247,7 @@ export async function buscarCampanha(req: Request, res: Response) {
             ...(regrasBloqueadas.length ? { regras_bloqueadas: regrasBloqueadas } : {}),
             ...(itensRespondidos.length ? { destaques_respondidos: itensRespondidos } : {}),
           }
-    ))
+    )))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar campanha.' })
@@ -307,7 +308,7 @@ export async function buscarCandidatas(req: Request, res: Response) {
     const alwaysShow = usuario_id ? isAlwaysShowUser(String(usuario_id)) : false
 
     if (!usuario_id || segmentadas.length === 0) {
-      return res.json(ocultarTenantId(segmentadas))
+      return res.json(ocultarTenantId(segmentadas.map(neutralizarUrlsCampanha)))
     }
 
     const uidStr = String(usuario_id)
@@ -323,7 +324,7 @@ export async function buscarCandidatas(req: Request, res: Response) {
     }
 
     if (alwaysShow) {
-      return res.json(ocultarTenantId(semConclusao.map(c => ({ ...c, always_show_user: true }))))
+      return res.json(ocultarTenantId(semConclusao.map(c => neutralizarUrlsCampanha({ ...c, always_show_user: true }))))
     }
 
     // Step 2: política de reexibição, avaliada POR REGRA de exibição.
@@ -343,7 +344,7 @@ export async function buscarCandidatas(req: Request, res: Response) {
       })
     }
 
-    res.json(ocultarTenantId(elegiveis))
+    res.json(ocultarTenantId(elegiveis.map(neutralizarUrlsCampanha)))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar campanhas candidatas.' })

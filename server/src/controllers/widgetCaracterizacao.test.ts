@@ -303,6 +303,22 @@ describe('endpoints públicos do widget: status, corpo e consultas Prisma idênt
     assert.equal((por('always-show ignora histórico').body as any).always_show_user, true)
     for (const x of r) assert.ok(x.code !== 500 || x.cenario.includes('erro interno'), x.cenario)
   })
+  test('SEC-CTA-01: DTO público anula URL inválida (campanha e itens) nas duas rotas', async () => {
+    const legado = CAMP({ url_botao: 'javascript:marcador', video_url: 'javascript:marcador', conteudos: [{ id: 'k1', url_botao: 'https://exemplo.com', video_url: 'javascript:marcador' }], destaques: [{ ...DEST('d1'), url_botao: 'javascript:marcador' }] })
+    const rotas: Array<[(q: any, r: any) => Promise<unknown>, Record<string, unknown>]> = [
+      [buscarCampanha, queryBase],
+      [buscarCandidatas, { public_key: 'pk', sistema: 'erp', tela: 'home' }],
+    ]
+    for (const [fn, query] of rotas) {
+      instalar(base(legado))
+      const r = res()
+      await fn({ params: {}, body: {}, query }, r)
+      assert.equal(r.code, 200)
+      const corpo = JSON.stringify(r.body)
+      assert.doesNotMatch(corpo, /marcador/)
+      assert.match(corpo, /https:\/\/exemplo\.com/)
+    }
+  })
   test('nenhum cenário cai em 500 por fixture inválida (só os "erro interno" intencionais)', async () => {
     for (const nome of Object.keys(cenarios)) for (const x of await executar(nome)) {
       assert.ok(x.code !== 500 || x.cenario.includes('erro interno'), `${nome}: "${x.cenario}" → ${x.code} ${JSON.stringify(x.body)}`)

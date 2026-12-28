@@ -349,6 +349,15 @@ describe('conteudoRenderScroll (widget.js)', () => {
     assert.doesNotMatch(semNenhum, /up-action/)
   })
 
+  test('SEC-CTA-01: URL inválida não vira botão nem iframe (cai para a imagem, se houver)', () => {
+    const html = conteudoRenderScroll([{ titulo: 'T', descricao: 'D', texto_botao: 'Ir', url_botao: 'javascript:marcador', video_url: 'javascript:marcador', imagem_url: 'https://x.com/a.png' }])
+    assert.doesNotMatch(html, /up-action|data-up-cta|<iframe|javascript:/)
+    assert.match(html, /<img src="https:\/\/x\.com\/a\.png"/)
+    for (const url of ['mailto:a@x.com', 'tel:123', '/agenda', '//x.com/a']) {
+      assert.match(conteudoRenderScroll([{ titulo: 'T', descricao: 'D', texto_botao: 'Ir', url_botao: url }]), /data-up-cta="true"/, url)
+    }
+  })
+
   test('nenhum controle de slides aparece em SCROLL, mesmo com vários itens (SLIDES ainda não implementado)', () => {
     const campanha: Campanha = {
       conteudos: [

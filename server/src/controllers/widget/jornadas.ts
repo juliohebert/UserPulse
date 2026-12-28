@@ -2,7 +2,7 @@ import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import prisma from '../../lib/prisma'
 import { resolverTenantPublico } from '../../lib/tenantGuards'
-import { validarUrlExternaHttps } from '../../lib/validacao'
+import { neutralizarUrlsCampanha, temCtaDeJornada, validarUrlExternaHttps } from '../../lib/validacao'
 import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
 import {
@@ -25,11 +25,7 @@ function campanhaPublicaExecutavel(campanha: {
   conteudos: Array<{ url_botao: string | null }>
   destaques: Array<{ url_botao: string | null }>
 }): boolean {
-  return campanha.feedback_habilitado || campanha.exige_confirmacao_leitura || Boolean(
-    campanha.url_botao?.trim()
-    || campanha.conteudos.some(item => item.url_botao?.trim())
-    || campanha.destaques.some(item => item.url_botao?.trim())
-  )
+  return campanha.feedback_habilitado || campanha.exige_confirmacao_leitura || temCtaDeJornada(campanha)
 }
 
 // ─── Jornadas (Onboarding Guiado) ───────────────────────────────────────────
@@ -128,7 +124,8 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
         if (e.tipo === 'tour') return Boolean(e.tour && referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && e.tour.passos.length > 0 && e.tour.passos.every(p => p.seletor.trim()))
         if (e.tipo === 'campanha') return Boolean(e.campanha && referenciaCompativelComSistema(sistemaJornada, e.campanha.sistema) && campanhaPublicaExecutavel(e.campanha))
         return e.tipo === 'link' && Boolean(e.url?.trim())
-      }),
+        // SEC-CTA-01: depois da elegibilidade, a campanha sai sem URL inválida (vale para os dois retornos abaixo).
+      }).map(e => (e.campanha ? { ...e, campanha: neutralizarUrlsCampanha(e.campanha) } : e)),
     })).filter(b => b.etapas.length > 0),
   })).filter(j => j.blocos.length > 0)
   const elegiveis = publicaveis.filter(j => passaSegmentacao(j, ctx))

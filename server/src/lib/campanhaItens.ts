@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { validarRichText } from './richText'
+import { erroUrlCampanha } from './validacao'
 
 // Validação, ownership e sincronização dos itens de Campanha (destaques e conteúdos) — regras
 // puras, sem banco; o controller continua responsável por buscar os ids existentes (sempre
@@ -70,6 +71,8 @@ export function validarDestaques(destaques: unknown): { erro: string | null; lis
     if (typeof item.titulo !== 'string' || !item.titulo.trim()) {
       return { erro: `Destaque ${i + 1}: título é obrigatório.`, lista: [] }
     }
+    const erroUrl = erroUrlCampanha(item.url_botao, 'cta')
+    if (erroUrl) return { erro: `Destaque ${i + 1}: ${erroUrl}`, lista: [] }
   }
   return { erro: null, lista: destaques as DestaqueItemInput[] }
 }
@@ -231,6 +234,8 @@ export function validarConteudos(conteudos: unknown): { erro: string | null; lis
     if (temImagem && temVideo) {
       return { erro: `Conteúdo ${i + 1}: informe imagem ou vídeo, nunca os dois.`, lista: [] }
     }
+    const erroUrl = erroUrlCampanha(item.url_botao, 'cta') ?? erroUrlCampanha(item.video_url, 'video')
+    if (erroUrl) return { erro: `Conteúdo ${i + 1}: ${erroUrl}`, lista: [] }
     // url_botao sozinha é um CTA válido (texto_botao normalizado para "Saiba
     // mais" logo abaixo) — só texto_botao sem url_botao continua inválido,
     // pois um botão sem destino não faz sentido.

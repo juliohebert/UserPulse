@@ -2271,6 +2271,19 @@
     }];
   }
 
+  // SEC-CTA-01 — defesa antes de desenhar e abrir URLs de campanha. Mesma regra de urlCampanhaSegura
+  // (server/src/lib/validacao.ts): `tipo` 'cta' aceita http(s)/mailto/tel/relativo; 'video', só http(s)/relativo.
+  function urlCampanhaSegura(valor, tipo) {
+    if (typeof valor !== 'string' || /[\u0000-\u001f\u007f-\u009f\\]/.test(valor)) return false;
+    var v = valor.trim();
+    if (!v) return false;
+    try {
+      var u = new URL(v, 'https://base.invalid');
+      if (u.protocol === 'http:' || u.protocol === 'https:') return !u.username && !u.password;
+      return tipo === 'cta' && (u.protocol === 'mailto:' || u.protocol === 'tel:');
+    } catch (_e) { return false; }
+  }
+
   // Corpo de UM item de conteúdo (mídia/título/descrição/CTA) — reaproveitado
   // por conteudoRenderScroll (todos os itens) e conteudoRenderSlides (só o
   // item atual). `mostrarTitulo` é decidido pelo caller: só true quando a
@@ -2280,7 +2293,7 @@
   // duplicar visualmente o mesmo título.
   function conteudoRenderItemHtml(item, mostrarTitulo, indiceOriginal) {
     var itemMedia = '';
-    if (item.video_url) {
+    if (urlCampanhaSegura(item.video_url, 'video')) {
       itemMedia = '<div class="up-media" data-up-media="true"><iframe src="' + escapeHtml(item.video_url) + '" title="Video da campanha" tabindex="-1" loading="lazy" allowfullscreen></iframe></div>';
     } else if (item.imagem_url) {
       itemMedia = '<div class="up-media"><img src="' + escapeHtml(item.imagem_url) + '" alt=""></div>';
@@ -2298,7 +2311,7 @@
     // registrado, só sem conteudo_item_id. Mecanismo independente de
     // destaque_item_id (destaque_elemento nunca renderiza por aqui).
     var conteudoIdAttr = item.id ? ' data-up-conteudo-id="' + escapeHtml(String(item.id)) + '"' : '';
-    var itemAction = (item.texto_botao && item.url_botao)
+    var itemAction = (item.texto_botao && urlCampanhaSegura(item.url_botao, 'cta'))
       ? '<button type="button" class="up-action" data-up-cta="true" data-up-url="' + escapeHtml(item.url_botao) + '"' + conteudoIdAttr + '>' + escapeHtml(item.texto_botao) + '</button>'
       : '';
     return itemTitulo + itemMedia + itemDescricao + itemAction;
@@ -3474,7 +3487,7 @@
   // instância renderiza o SEU próprio item, independente dos outros.
   function destaqueElementoConteudo(item, aberto, utilidade) {
     var badgeTexto = (item.texto_badge && String(item.texto_badge).trim()) || 'Novo';
-    var temCta = Boolean(item.texto_botao && item.url_botao);
+    var temCta = Boolean(item.texto_botao && urlCampanhaSegura(item.url_botao, 'cta'));
     var partes = [
       '<span class="up-destaque-badge" data-up-destaque-toggle="true" role="button" tabindex="0" aria-expanded="' + (aberto ? 'true' : 'false') + '" aria-label="' + escapeHtml(badgeTexto) + '">',
       escapeHtml(badgeTexto),
@@ -3610,10 +3623,12 @@
         return;
       }
       if (ctaEl) {
+        var url = ctaEl.getAttribute('data-up-url');
+        // URL bloqueada: nem abre, nem conta clique, nem marca como visto.
+        if (!urlCampanhaSegura(url, 'cta')) return;
         markShown(campanha, config, item.id);
         registrarEvento('clique_cta', campanha, config, item.id);
-        var url = ctaEl.getAttribute('data-up-url');
-        if (url) window.open(url, '_blank', 'noopener');
+        window.open(url, '_blank', 'noopener');
         return;
       }
       if (toggleEl) {
@@ -4175,7 +4190,8 @@
         event.stopPropagation();
         var ctaUrl = ctaButton.getAttribute('data-up-url');
         var ctaEmPreview = runtimeEmPreview();
-        if (ctaUrl && !ctaEmPreview) window.open(ctaUrl, '_blank', 'noopener');
+        if (!urlCampanhaSegura(ctaUrl, 'cta')) return;
+        if (!ctaEmPreview) window.open(ctaUrl, '_blank', 'noopener');
         // Etapa 2 de analytics por conteúdo — atribui o clique ao
         // CampanhaConteudoItem que renderizou este CTA (ver conteudoIdAttr em
         // conteudoRenderItemHtml). Ausente no fallback legado (id:null) — aí
@@ -14364,6 +14380,7 @@
     // server/src/widgetCampanhaConteudos.test.ts.
     conteudoResolverItens: conteudoResolverItens,
     conteudoResolverModoNavegacao: conteudoResolverModoNavegacao,
+    urlCampanhaSegura: urlCampanhaSegura,
     conteudoRenderScroll: conteudoRenderScroll,
     conteudoRenderSlides: conteudoRenderSlides,
     conteudoResolverDirecaoSwipe: conteudoResolverDirecaoSwipe,
