@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
-import { get } from '../../services/api'
-import type { TourExportEnvelope, TourGuiado } from '../../types'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { get, post } from '../../services/api'
+import type { AutorizacaoPreviaResposta, Sistema, TourExportEnvelope, TourGuiado } from '../../types'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
-import { comandoIniciarTour, comandoTestarSeletor, downloadJson, testEmbedUrl } from '../../utils/tour'
+import { comandoIniciarTour, comandoTestarSeletor, downloadJson } from '../../utils/tour'
 import { useAuth } from '../../hooks/useAuth'
+import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { mensagemLeituraApi } from '../../utils/erroApi'
+import {
+  avisoPreviaAberta, origensPermitidas, passosParaAutorizacao, prepararAberturaTour, sistemaDoTour, urlCadastrada,
+} from '../../utils/autorizacaoPrevia'
+import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
+import { ICONE_CONTIDO } from '../../components/ui/iconeContido'
 
 const card = 'w-full bg-surface rounded-3xl border border-outline-variant overflow-hidden mb-5'
-const codeChip = 'bg-surface-container px-1 py-0.5 rounded text-[12px] font-mono'
+const codeChip = 'bg-surface-container px-1 py-0.5 rounded text-[12px] font-mono break-all'
 
 export function TourPreview() {
   const { id } = useParams<{ id: string }>()
@@ -45,7 +51,9 @@ export function TourPreview() {
     )
   }
 
-  const embedUrl = testEmbedUrl(tour, user?.tenant.public_key ?? '')
+  // Espelho de UX: a autoridade é o backend (TOURS/GERENCIAR em POST /tours/autorizacao).
+  const podeGerenciar = podeGerenciarModulo(user, 'TOURS')
+  const editar = () => navigate(`/tours/${tour.id}/editar`, retornoLista)
   const comando = comandoIniciarTour(tour)
 
   const copiarComando = () => {
@@ -70,10 +78,12 @@ export function TourPreview() {
   return (
     <section className="w-full px-4 lg:px-margin-desktop py-5 max-w-[1400px]">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
-        <div>
-          <h2 className="text-title-lg font-bold text-on-surface">{tour.titulo}</h2>
+        <div className="min-w-0">
+          <h2 className="text-title-lg font-bold text-on-surface break-words">{tour.titulo}</h2>
           <p className="text-body-md text-on-surface-variant mt-0.5">
-            O teste acontece no ambiente embed (host real ou test-embed.html) — nenhum evento é registrado a partir desta página.
+            {podeGerenciar
+              ? 'Resumo e teste da última versão salva do tour.'
+              : 'Resumo do tour. Testar e editar exigem permissão para Gerenciar Tours.'}
           </p>
         </div>
         <div className="flex gap-2 shrink-0">
@@ -83,19 +93,18 @@ export function TourPreview() {
             disabled={exportando}
             variant="ghost"
             iconLeft={(
-              <span className={`material-symbols-outlined text-[18px] ${exportando ? 'animate-spin' : ''}`}>
+              <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px] ${exportando ? 'animate-spin' : ''}`}>
                 {exportando ? 'progress_activity' : 'download'}
               </span>
             )}
           >
             Exportar JSON
           </Button>
-          <Button
-            type="button"
-            onClick={() => navigate(`/tours/${tour.id}/editar`, retornoLista)}
-          >
-            Editar
-          </Button>
+          {podeGerenciar && (
+            <Button type="button" onClick={editar}>
+              Editar
+            </Button>
+          )}
         </div>
       </div>
 
@@ -106,93 +115,178 @@ export function TourPreview() {
         </div>
       )}
 
-      {!tour.ativo && (
-        <div className="mb-5 p-3 bg-[#fff8e1] border border-[#ffe082] text-[#e65100] rounded-xl text-body-md flex items-center gap-2">
-          <span className="material-symbols-outlined text-[18px]">info</span>
-          Ative a exibição autônoma para testar este tour pela integração. Ele já pode ser testado normalmente como etapa de uma jornada.
-        </div>
-      )}
+      {podeGerenciar && <TestarNoSistemaCard key={tour.id} tour={tour} onEditar={editar} />}
 
-      {/* Slug + comando de teste */}
       <div className={card}>
-        <div className="px-5 py-4 border-b border-outline-variant/30">
-          <h3 className="text-title-lg font-bold text-on-surface">Slug do tour</h3>
-          <p className="text-label-md text-outline mt-0.5">
-            Identificador usado para iniciar o tour manualmente pela integração, quando a exibição autônoma está ativa. Também é usado internamente quando este tour é uma etapa de jornada.
-          </p>
-        </div>
         <div className="px-5 py-4">
-          <code className="inline-block px-3 py-2 bg-surface-container rounded-lg text-body-md font-mono text-on-surface">{tour.slug}</code>
+          <h3 className="text-title-lg font-bold text-on-surface">Slug do tour</h3>
+          <p className="text-label-md text-outline mt-0.5 mb-3">
+            Identificador do tour na integração. Também é usado internamente quando o tour é uma etapa de jornada.
+          </p>
+          <code className="inline-block max-w-full break-all px-3 py-2 bg-surface-container rounded-lg text-body-md font-mono text-on-surface">{tour.slug}</code>
         </div>
 
         {tour.ativo && (
-          <>
-            <div className="flex items-center justify-between px-5 py-4 border-t border-outline-variant/30">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-on-surface-variant">terminal</span>
-                <h3 className="text-title-lg font-bold text-on-surface">Comando de teste</h3>
-              </div>
-              <button
-                onClick={copiarComando}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-label-md font-bold transition-all ${
-                  copiadoComando ? 'bg-tertiary/10 text-tertiary' : 'border border-outline-variant text-on-surface-variant hover:bg-surface-container-high'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[18px]">{copiadoComando ? 'check' : 'content_copy'}</span>
-                {copiadoComando ? 'Copiado!' : 'Copiar comando'}
-              </button>
+          <details className="border-t border-outline-variant/30">
+            <summary className="cursor-pointer px-5 py-4 text-body-md font-bold text-on-surface">
+              Avançado: iniciar pela integração (uso real)
+            </summary>
+            <div className="mx-5 mb-4 flex items-start gap-2 rounded-xl border border-[#ffe082] bg-[#fff8e1] p-3 text-body-md text-[#e65100]">
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">warning</span>
+              <p>
+                <strong>Isto não é um teste.</strong> O comando inicia o tour de verdade: registra eventos e cliques nos
+                resultados, e os passos podem agir na aplicação. Funciona mesmo se o tour já foi concluído ou pulado.
+              </p>
             </div>
             <div className="bg-inverse-surface p-5 overflow-x-auto">
               <pre className="text-inverse-on-surface font-mono text-[13px] leading-relaxed whitespace-pre">{comando}</pre>
             </div>
-            <p className="px-5 py-3 text-label-md text-outline border-t border-outline-variant/30">
-              Cole no console do navegador (com o widget já carregado) ou chame a partir de um botão do sistema hospedeiro.
-              Funciona mesmo se o tour já tiver sido concluído ou pulado pelo usuário.
-            </p>
-          </>
+            <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-label-md text-outline">
+                Para a equipe técnica: chame a partir do sistema integrado, com o widget já carregado.
+              </p>
+              <Button type="button" variant="ghost" onClick={copiarComando}>
+                {copiadoComando ? 'Copiado!' : 'Copiar comando'}
+              </Button>
+            </div>
+          </details>
         )}
       </div>
 
       {/* Validação dos passos */}
       <ValidacaoPassosCard tour={tour} />
-
-      {/* Como testar */}
-      <div className={card}>
-        <div className="px-5 py-4 border-b border-outline-variant/30 flex items-center gap-3">
-          <span className="material-symbols-outlined text-on-surface-variant">checklist</span>
-          <h3 className="text-title-lg font-bold text-on-surface">Como testar</h3>
-        </div>
-        <ol className="px-5 py-4 space-y-2.5 text-body-md text-on-surface-variant list-decimal list-inside">
-          <li>Rode <code className={codeChip}>npm run dev</code> na raiz do projeto (API em :3333 e painel em :5173).</li>
-          <li>
-            Clique em "Abrir test-embed" abaixo; o link já inclui o widget local, o tour e a chave pública do seu tenant.
-          </li>
-          {tour.ativo ? (
-            <>
-              <li>Rode o comando de teste acima no console do navegador para iniciar o tour manualmente.</li>
-              <li>
-                Se o modo de identificação do tour (Tela informada pelo sistema, data-cy ou URL contém) corresponder à página, ele também pode autoabrir ao carregar.
-              </li>
-            </>
-          ) : (
-            <li>Com a exibição autônoma inativa, o tour não autoabre por tela nem pode ser disparado manualmente pelo host. Ative-a acima para testar por aqui.</li>
-          )}
-          <li>Para validar como etapa de jornada, use a jornada que contém este tour. Funciona independentemente da exibição autônoma.</li>
-        </ol>
-        <div className="px-5 py-4 border-t border-outline-variant/30">
-          <a
-            href={embedUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-primary text-on-primary rounded-xl text-label-md font-bold shadow-md hover:opacity-90 transition-all"
-          >
-            <span className="material-symbols-outlined text-[18px]">open_in_new</span>
-            Abrir test-embed
-          </a>
-          <p className="text-label-sm text-outline mt-2 break-all">{embedUrl}</p>
-        </div>
-      </div>
     </section>
+  )
+}
+
+// Mesmo fluxo protegido do editor: autorização emitida a cada clique, sem ativar o tour nem registrar uso.
+function TestarNoSistemaCard({ tour, onEditar }: { tour: TourGuiado; onEditar: () => void }) {
+  const { user } = useAuth()
+  const [sistemas, setSistemas] = useState<Sistema[] | null>(null)
+  const [erroSistemas, setErroSistemas] = useState(false)
+  const [tentativa, setTentativa] = useState(0)
+  const [url, setUrl] = useState('')
+  const [erro, setErro] = useState<string | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const { abrir, abrindo } = useAutorizacaoPrevia()
+
+  useEffect(() => {
+    let ativo = true
+    setErroSistemas(false)
+    get<Sistema[]>('/sistemas?ativo=true')
+      .then(lista => {
+        if (!ativo) return
+        setSistemas(lista)
+        const doTour = sistemaDoTour(lista, tour.sistema)
+        if (doTour) setUrl(atual => atual || urlCadastrada(doTour))
+      })
+      .catch(() => { if (ativo) setErroSistemas(true) })
+    return () => { ativo = false }
+  }, [tour.sistema, tentativa])
+
+  const sistema = sistemaDoTour(sistemas ?? [], tour.sistema)
+  const origens = sistema ? origensPermitidas(sistema) : []
+  const passos = passosParaAutorizacao(tour.passos ?? [])
+  const semSeletor = passos.filter(p => !p.seletor.trim()).length
+
+  const testar = async () => {
+    setErro(null)
+    setAviso(null)
+    const preparo = prepararAberturaTour(
+      { modo: 'previa', titulo: tour.titulo, descricao: tour.descricao ?? '', prioridade: tour.prioridade, passos },
+      url,
+      sistema,
+      corpo => post<AutorizacaoPreviaResposta>('/tours/autorizacao', corpo),
+    )
+    if ('erro' in preparo) { setErro(preparo.erro); return }
+    const resultado = await abrir(preparo)
+    if (resultado.status === 'erro') setErro(resultado.mensagem)
+    if (resultado.status === 'aberto') setAviso(avisoPreviaAberta(resultado.expira_em))
+  }
+
+  const problema = 'rounded-xl bg-error-container p-3 text-body-md text-on-error-container'
+  const atalho = 'font-bold underline'
+  const cadastroSistemas = podeVisualizarModulo(user, 'CONFIGURACOES')
+    ? <Link to="/configuracoes/sistemas" className={atalho}>Abrir Sistemas</Link>
+    : 'Peça a conferência à administração.'
+
+  return (
+    <div className={card}>
+      <div className="px-5 py-4 border-b border-outline-variant/30">
+        <h3 className="text-title-lg font-bold text-on-surface">Testar no sistema real</h3>
+        <p className="text-body-md text-on-surface-variant mt-1">
+          <strong>Modo teste:</strong> abre o tour na sua aplicação, em nova aba. Não exige ativação, não salva nada e não
+          registra eventos, cliques ou conclusões. Os controles do tour não clicam nem enviam nada na aplicação.
+        </p>
+      </div>
+
+      <form onSubmit={e => { e.preventDefault(); void testar() }} className="space-y-4 px-5 py-4 max-w-2xl" aria-busy={abrindo}>
+        {passos.length === 0 && (
+          <p className={problema}>
+            Este tour não tem passos com título para testar.{' '}
+            <button type="button" onClick={onEditar} className={atalho}>Editar passos</button>
+          </p>
+        )}
+        {semSeletor > 0 && (
+          <p className="text-body-md text-[#e65100]">
+            Passos sem seletor: {semSeletor}. Eles não têm um elemento da tela para destacar.
+          </p>
+        )}
+
+        {erroSistemas ? (
+          <p role="alert" className={problema}>
+            Não foi possível carregar os sistemas.{' '}
+            <button type="button" onClick={() => setTentativa(n => n + 1)} className={atalho}>Tentar novamente</button>
+          </p>
+        ) : sistemas === null ? (
+          <p role="status" className="text-body-md text-on-surface-variant">Carregando o sistema do tour…</p>
+        ) : !sistema ? (
+          <p className={problema}>
+            Nenhum sistema ativo tem o identificador <code className={codeChip}>{tour.sistema}</code> deste tour.{' '}
+            {cadastroSistemas}
+          </p>
+        ) : (
+          <>
+            <p className="text-body-md text-on-surface-variant">
+              Sistema: <strong className="text-on-surface">{sistema.nome}</strong>{' '}
+              (<code className={codeChip}>{sistema.identificador}</code>)
+            </p>
+            {origens.length === 0 ? (
+              <p className={problema}>Este sistema não tem URL base nem domínios válidos cadastrados. {cadastroSistemas}</p>
+            ) : (
+              <div>
+                <label htmlFor="testar-tour-url" className="mb-1.5 block text-label-md text-on-surface-variant">URL de destino</label>
+                <input
+                  id="testar-tour-url"
+                  inputMode="url"
+                  value={url}
+                  onChange={e => { setUrl(e.target.value); setErro(null); setAviso(null) }}
+                  disabled={abrindo}
+                  placeholder={`${origens[0]}/…`}
+                  aria-describedby="testar-tour-url-ajuda"
+                  className="h-11 w-full rounded-lg border border-[#ced0d4] bg-white px-3 font-mono text-[13px] text-on-surface outline-none focus:border-2 focus:border-primary"
+                />
+                <p id="testar-tour-url-ajuda" className="mt-1 break-words text-[12px] text-on-surface-variant">
+                  Informe a página onde o fluxo começa. Endereços permitidos: {origens.join(', ')}.
+                  {tour.modo_identificacao === 'url_contem' && tour.url_contem ? ` Caminho configurado no tour: ${tour.url_contem}.` : ''}
+                  {' '}A página precisa ter o widget, informando a public_key e o identificador deste sistema no init().
+                </p>
+              </div>
+            )}
+          </>
+        )}
+
+        {erro && <p role="alert" className={problema}>{erro}</p>}
+        {aviso && <p role="status" className="rounded-xl bg-tertiary/10 p-3 text-body-md text-tertiary">{aviso}</p>}
+
+        <Button type="submit" disabled={abrindo || !sistema || origens.length === 0 || passos.length === 0}>
+          {abrindo ? 'Autorizando…' : erro ? 'Tentar novamente' : 'Testar no sistema real'}
+        </Button>
+        <p className="text-label-md text-outline">
+          Para conferir o tour como etapa de uma jornada, use o teste da própria jornada.
+        </p>
+      </form>
+    </div>
   )
 }
 
@@ -271,11 +365,11 @@ function ValidacaoPassosCard({ tour }: { tour: TourGuiado }) {
                         type="button"
                         disabled={!preenchido}
                         onClick={() => copiarComandoPasso(i, p.seletor_tipo, p.seletor)}
-                        title="Copiar comando de teste"
+                        title="Copiar comando que só localiza e destaca o elemento"
                         className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-outline-variant text-[12px] font-bold text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-40"
                       >
-                        <span className="material-symbols-outlined text-[14px]">{copiadoIndex === i ? 'check' : 'content_copy'}</span>
-                        {copiadoIndex === i ? 'Copiado!' : 'Copiar comando'}
+                        <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[14px]`}>{copiadoIndex === i ? 'check' : 'content_copy'}</span>
+                        {copiadoIndex === i ? 'Copiado!' : 'Copiar diagnóstico'}
                       </button>
                     </td>
                   </tr>

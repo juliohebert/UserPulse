@@ -117,7 +117,42 @@ export function montarPedidoTour(dados: DadosPedidoTour): { corpo: (origin: stri
   }
 }
 
-/** Sistema ativo + URL cadastrada + rascunho: o que Form e Gravador precisam antes de abrir a aba. */
+/** Passos salvos ou do formulário no formato aceito pela autorização; passo sem título não vai. */
+export function passosParaAutorizacao(lista: PassoRascunho[]): PassoRascunho[] {
+  return lista
+    .filter(p => p.titulo.trim())
+    .map(p => ({
+      titulo: p.titulo,
+      descricao: p.descricao || null,
+      seletor_tipo: p.seletor_tipo,
+      seletor: p.seletor,
+      tooltip_posicao: p.tooltip_posicao,
+      acao_ao_avancar: p.acao_ao_avancar || 'apenas_avancar',
+      modo_avanco_interacao: p.modo_avanco_interacao || 'manual',
+      seletor_confirmacao: p.seletor_confirmacao || null,
+      secao: p.secao || null,
+    }))
+}
+
+/** Sistema ativo cujo identificador é o do Tour (único por tenant). */
+export function sistemaDoTour<T extends Pick<Sistema, 'identificador' | 'ativo'>>(sistemas: T[], identificador: string): T | undefined {
+  return sistemas.find(s => s.ativo && s.identificador === identificador.trim())
+}
+
+/** URL base cadastrada, só quando ela própria é um destino válido; senão vazio. */
+export function urlCadastrada(sistema: Pick<Sistema, 'url_base' | 'dominios'>): string {
+  const base = sistema.url_base?.trim() ?? ''
+  return 'erro' in validarDestino(base, sistema) ? '' : base
+}
+
+/** Origens que `validarDestino` aceita, para orientar a edição da URL. */
+export function origensPermitidas(sistema: Pick<Sistema, 'url_base' | 'dominios'>): string[] {
+  const base = urlCadastrada(sistema)
+  const dominios = (sistema.dominios ?? []).map(d => `https://${d.trim().toLowerCase()}`)
+  return [...new Set([...(base ? [new URL(base).origin] : []), ...dominios])]
+}
+
+/** Sistema ativo + URL cadastrada + rascunho: o que Form, Gravador e Prévia precisam antes de abrir a aba. */
 export function prepararAberturaTour(
   dados: Omit<DadosPedidoTour, 'sistemaId'>,
   urlTexto: string,

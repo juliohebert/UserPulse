@@ -1,22 +1,6 @@
 import type { TourGuiado } from '../types'
-import { montarTestEmbedUrl, resolverOrigemTestador } from './tourTestador'
-
-// Usa o domínio configurado para o widget; sem configuração, aponta para a API
-// em :3333 no Vite dev e para a própria origem no build de produção.
-const WIDGET_ORIGIN = resolverOrigemTestador({
-  widgetUrl: import.meta.env.VITE_USERPULSE_WIDGET_URL,
-  appOrigin: window.location.origin,
-  dev: import.meta.env.DEV,
-})
-
 export function comandoIniciarTour(tour: Pick<TourGuiado, 'slug'>): string {
   return `window.UserPulse.iniciarTour("${tour.slug}");`
-}
-
-// URL do test-embed.html servido pelo mesmo Express que expõe /widget-loader.js,
-// com widget local, tour auto-iniciado e tenant resolvido pela public_key.
-export function testEmbedUrl(tour: Pick<TourGuiado, 'slug'>, publicKey: string): string {
-  return montarTestEmbedUrl(WIDGET_ORIGIN, tour.slug, publicKey)
 }
 
 // Comando de diagnóstico para colar no console do navegador — na página real

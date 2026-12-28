@@ -9,6 +9,9 @@ import { Pagination } from '../../components/ui/Pagination'
 import { Select } from '../../components/ui/Select'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { mensagemLeituraApi } from '../../utils/erroApi'
+import { useAuth } from '../../hooks/useAuth'
+import { podeGerenciarModulo } from '../../utils/permissions'
+import { ICONE_CONTIDO } from '../../components/ui/iconeContido'
 
 const PER_PAGE = 10
 const NI = 'Não informado'
@@ -95,6 +98,8 @@ export function TourDashboard() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const retornoLista = useRetornoLista()
+  const { user } = useAuth()
+  const podeGerenciar = podeGerenciarModulo(user, 'TOURS')
   const [data, setData] = useState<TourDashboardData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -213,16 +218,18 @@ export function TourDashboard() {
             onClick={() => navigate(`/tours/${tour.id}/preview`, retornoLista)}
             className="flex items-center gap-1.5 px-4 py-2 border border-primary text-primary rounded-xl text-label-md font-bold hover:bg-primary-fixed transition-all"
           >
-            <span className="material-symbols-outlined text-[18px]">play_circle</span>
-            Testar tour
+            <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>{podeGerenciar ? 'play_circle' : 'visibility'}</span>
+            {podeGerenciar ? 'Testar tour' : 'Ver resumo'}
           </button>
-          <button
-            onClick={() => navigate(`/tours/${tour.id}/editar`, retornoLista)}
-            className="flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary rounded-xl text-label-md font-bold shadow-md hover:opacity-90 transition-all"
-          >
-            <span className="material-symbols-outlined text-[18px]">edit</span>
-            Editar
-          </button>
+          {podeGerenciar && (
+            <button
+              onClick={() => navigate(`/tours/${tour.id}/editar`, retornoLista)}
+              className="flex items-center gap-1.5 px-4 py-2 bg-primary text-on-primary rounded-xl text-label-md font-bold shadow-md hover:opacity-90 transition-all"
+            >
+              <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>edit</span>
+              Editar
+            </button>
+          )}
         </div>
       </div>
 
@@ -754,6 +761,7 @@ function FunilPassoRow({ item, tourId, onFiltrarPorPasso }: {
 }) {
   const navigate = useNavigate()
   const retornoLista = useRetornoLista()
+  const { user } = useAuth()
   const queda = nivelQueda(item.taxa_queda)
   return (
     <tr className="hover:bg-surface-container-low/50 transition-colors">
@@ -796,21 +804,25 @@ function FunilPassoRow({ item, tourId, onFiltrarPorPasso }: {
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap align-middle">
         <div className="flex items-center justify-end gap-1">
-          <button
-            type="button"
-            onClick={() => navigate(`/tours/${tourId}/editar?passo=${item.passo_ordem}`, retornoLista)}
-            title="Editar passo"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-          >
-            <span className="material-symbols-outlined text-[16px]">edit</span>
-          </button>
+          {podeGerenciarModulo(user, 'TOURS') && (
+            <button
+              type="button"
+              onClick={() => navigate(`/tours/${tourId}/editar?passo=${item.passo_ordem}`, retornoLista)}
+              title="Editar passo"
+              aria-label="Editar passo"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+            >
+              <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>edit</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onFiltrarPorPasso(item.passo_ordem)}
             title="Ver eventos deste passo"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+            aria-label="Ver eventos deste passo"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
           >
-            <span className="material-symbols-outlined text-[16px]">list_alt</span>
+            <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>list_alt</span>
           </button>
         </div>
       </td>

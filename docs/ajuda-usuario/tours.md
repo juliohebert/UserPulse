@@ -82,7 +82,18 @@ JSON é o formato do arquivo que leva os passos de volta ao painel. Você pode u
 
 Se começou pela tela de gravação do Dashboard, volte a **Tours Guiados → Importar JSON**, quando disponível para seu acesso, e siga o formulário de importação. Para atualizar um tour que já existe, prefira voltar ao editor daquele tour em vez de criar outro.
 
-## Testar os passos sem salvar nem realizar ações
+## Testar um tour salvo no sistema real
+
+Não é preciso ativar o tour. Quem tem apenas permissão de visualizar vê o resumo, sem a opção de testar.
+
+1. Salve o tour. O teste usa a última versão salva.
+2. Na listagem, no editor ou nos resultados do tour, clique em **Testar tour**.
+3. Em **Testar no sistema real**, confira o sistema e a **URL de destino**. Quando a URL base do sistema é válida, ela já vem preenchida; ajuste para a página onde o fluxo começa, dentro dos endereços permitidos que a tela mostra.
+4. Clique em **Testar no sistema real**. Aguarde a autorização e a nova aba.
+
+É o modo teste: o tour abre na sua aplicação, sem registrar eventos, cliques ou conclusões. Se a tela avisar que falta sistema, endereço ou passo, corrija o cadastro indicado e volte a testar.
+
+## Testar passos colados antes de salvar
 
 1. No editor, abra **Gravar fluxo** ou **Editar fluxo** para mostrar a área com **URL inicial** e **Colar passos gravados**.
 2. Confira o sistema ativo, o endereço e o JSON colado no campo.

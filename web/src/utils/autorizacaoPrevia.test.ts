@@ -4,7 +4,7 @@ import { HttpError } from '../services/api'
 import type { AutorizacaoPreviaResposta } from '../types'
 import {
   criarAbridorAutorizado, ERRO_POPUP, mensagemErroAutorizacao, montarPedidoTour, montarUrlAutorizada, prepararAberturaTour,
-  validarDestino, type AbaDestino, type PassoRascunho,
+  validarDestino, origensPermitidas, passosParaAutorizacao, sistemaDoTour, urlCadastrada, type AbaDestino, type PassoRascunho,
 } from './autorizacaoPrevia'
 
 const P = 'userpulse_autorizacao_tour'
@@ -77,6 +77,43 @@ describe('pedido de Tour', () => {
     assert.ok('erro' in prepararAberturaTour(dados, destino.url, undefined, enviar))
     assert.ok('erro' in prepararAberturaTour(dados, 'https://fora.test', sistema, enviar))
     assert.ok('emitir' in prepararAberturaTour(dados, destino.url, sistema, enviar))
+  })
+})
+
+describe('teste de Tour salvo (prévia)', () => {
+  const s = { ...sistema, identificador: 'erp', ativo: true }
+
+  test('usa só o sistema ativo com o mesmo identificador do Tour', () => {
+    assert.equal(sistemaDoTour([s], ' erp ')?.id, 's1')
+    assert.equal(sistemaDoTour([{ ...s, ativo: false }], 'erp'), undefined)
+    assert.equal(sistemaDoTour([s], 'ERP'), undefined)
+  })
+
+  test('pré-preenche a URL base somente quando é destino válido', () => {
+    assert.equal(urlCadastrada(sistema), 'https://app.cliente.test/base')
+    for (const url_base of [null, 'texto', 'http://app.cliente.test']) {
+      assert.equal(urlCadastrada({ url_base, dominios: [] }), '', String(url_base))
+    }
+  })
+
+  test('orienta apenas as origens que a validação aceita', () => {
+    assert.deepEqual(origensPermitidas(sistema), ['https://app.cliente.test', 'https://outro.cliente.test'])
+    assert.deepEqual(origensPermitidas({ url_base: 'http://app.cliente.test', dominios: [] }), [])
+    for (const origem of origensPermitidas(sistema)) assert.ok('url' in validarDestino(origem, sistema))
+  })
+
+  test('envia os passos salvos como prévia, sem identificadores e só com a origem', async () => {
+    const salvo = { ...passo, id: 'p1', tour_id: 't1', ordem: 0, descricao: '', acao_ao_avancar: '', secao: '' }
+    const semTitulo = { ...salvo, titulo: '  ' }
+    const passos = passosParaAutorizacao([salvo, semTitulo])
+    assert.deepEqual(passos, [passo])
+    let corpo: Record<string, unknown> = {}
+    const preparo = prepararAberturaTour({ ...dados, passos }, destino.url, s, async c => { corpo = c; return resposta() })
+    assert.ok('emitir' in preparo)
+    await preparo.emitir(preparo.destino.origin)
+    assert.equal(corpo.modo, 'previa')
+    assert.equal(corpo.url, destino.origin)
+    assert.equal(corpo.sistema_id, 's1')
   })
 })
 

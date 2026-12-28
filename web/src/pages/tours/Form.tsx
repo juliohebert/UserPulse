@@ -12,7 +12,7 @@ import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { SeletorTelaCatalogo } from '../../components/catalogo/SeletorTelaCatalogo'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { comandoTestarSeletor } from '../../utils/tour'
-import { avisoGravadorAberto, avisoPreviaAberta, PASSOS_MAX, prepararAberturaTour } from '../../utils/autorizacaoPrevia'
+import { avisoGravadorAberto, avisoPreviaAberta, PASSOS_MAX, passosParaAutorizacao, prepararAberturaTour } from '../../utils/autorizacaoPrevia'
 import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
@@ -1208,20 +1208,7 @@ function TourEditor() {
 
   // Mesmo formato usado no rascunho autorizado (gravador e teste) e no botão
   // "Copiar passos atuais (JSON)" abaixo — um só lugar pra não desalinhar.
-  const passosParaGravadorPayload = (lista: PassoState[] = passos) =>
-    lista
-      .filter(p => p.titulo.trim())
-      .map(p => ({
-        titulo: p.titulo,
-        descricao: p.descricao || null,
-        seletor_tipo: p.seletor_tipo,
-        seletor: p.seletor,
-        tooltip_posicao: p.tooltip_posicao,
-        acao_ao_avancar: p.acao_ao_avancar,
-        modo_avanco_interacao: p.modo_avanco_interacao,
-        seletor_confirmacao: p.seletor_confirmacao || null,
-        secao: p.secao || null,
-      }))
+  const passosParaGravadorPayload = (lista: PassoState[] = passos) => passosParaAutorizacao(lista)
 
   // Cada clique emite uma autorização nova (rascunho no corpo do POST) para o
   // sistema ativo do tour. Retorna null quando o clique foi ignorado/descartado.

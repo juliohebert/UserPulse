@@ -40,7 +40,7 @@ Flags/opt-ins e estados de indisponibilidade: [inventário](../funcionalidades/i
 
 ## Autorização de prévia e gravador (SEC-PREVIEW-01)
 
-Backend (01A), widget (01B) e painel (01C) implementados; **não publicado**. Publicar os três juntos. As rotas antigas `GET /api/widget/jornadas/preview` e `POST /api/jornadas/:id/preview-token` foram removidas e respondem 404. Links gerados antes deixam de funcionar; um widget antigo em cache não entende os links novos.
+Backend (01A), widget (01B) e painel (01C) implementados e publicados juntos (#347): Render, release `d800a70`, 27/12/2026 (confirmação informada pelo mentor). O teste na página de prévia (UX-CAD01-P1B, `Preview.tsx`) ainda **não foi publicado**. As rotas antigas `GET /api/widget/jornadas/preview` e `POST /api/jornadas/:id/preview-token` foram removidas e respondem 404. Links gerados antes deixam de funcionar; um widget antigo em cache não entende os links novos.
 
 Emissão e resgate recusam usuário com senha temporária.
 
@@ -93,7 +93,7 @@ Recusa única: 404 `{ codigo: "AUTORIZACAO_INVALIDA" }`. Toda resposta usa `no-s
 - Cada clique emite uma autorização nova. A aba `about:blank` abre no próprio clique, só navega após resposta válida (origem igual à pedida e não expirada) e fecha em qualquer falha; popup bloqueado não emite. Clique repetido é ignorado; saída da tela, logout ou troca de conta descartam a resposta atrasada.
 - O corpo leva só a **origem** da URL digitada; caminho, query e rota hash ficam no navegador e voltam no destino. Token nunca vai para estado, storage, log ou tela.
 - Tour usa o sistema ativo selecionado; Jornada vinculada usa o próprio sistema e Jornada global exige escolha explícita. `segmentar_dominios` continua restringindo a URL do teste.
-- Pontos: `web/src/utils/autorizacaoPrevia.ts`, `hooks/useAutorizacaoPrevia.ts`, `pages/tours/{Form,Gravador}.tsx`, `pages/jornadas/TestarJornadaModal.tsx`.
+- Pontos: `web/src/utils/autorizacaoPrevia.ts`, `hooks/useAutorizacaoPrevia.ts`, `pages/tours/{Form,Gravador,Preview}.tsx`, `pages/jornadas/TestarJornadaModal.tsx`.
 
 ### UX e erros
 
