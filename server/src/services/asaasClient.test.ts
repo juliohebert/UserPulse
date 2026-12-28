@@ -174,6 +174,25 @@ describe('calcularAtualizacaoTenant', () => {
     assert.equal(resultado.dados !== null && 'asaas_status' in resultado.dados, false)
   })
 
+  test('cobrança avulsa de upgrade não altera a licença; avulsa manual mantém o comportamento atual', () => {
+    const tenant = { asaas_status: 'ACTIVE', licenca_inicio: null, status: 'ACTIVE' as const }
+    const calcular = (description: string, pendente: string | null) => {
+      const acao = mapearEventoAsaas({
+        event: 'PAYMENT_RECEIVED',
+        payment: { id: 'pay_1', customer: 'cus_1', dueDate: '2026-08-08', description },
+      })
+      assert.equal(acao.tipo, 'pagamento_confirmado')
+      return calcularAtualizacaoTenant(
+        acao as Extract<typeof acao, { tipo: 'pagamento_confirmado' }>,
+        { ...tenant, plano_pendente_payment_id: pendente }, 'MONTHLY', agora,
+      ).dados!
+    }
+
+    assert.equal('licenca_fim' in calcular('Upgrade de plano: A para B', null), false)
+    assert.equal('proxima_cobranca' in calcular('texto editado', 'pay_1'), false)
+    assert.equal('licenca_fim' in calcular('Cobrança manual', null), true)
+  })
+
   test('PAYMENT_OVERDUE não escreve mais asaas_status nem mexe em status/licença', () => {
     const acao = {
       tipo: 'pagamento_vencido' as const,

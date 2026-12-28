@@ -20,6 +20,7 @@ import {
   buscarAssinaturaAsaas, atualizarValorAssinaturaAsaas, decidirEstadoRemotoDowngrade,
   classificarClaimDowngrade, downgradeAgendamentoCompleto, downgradeDeveEfetivar,
   motivoRestauracaoDowngradeBloqueada, type ResolucaoCobrancaProximoCiclo,
+  PREFIXO_DESCRICAO_UPGRADE,
 } from '../services/asaasClient'
 import { extrairDadosBilling, dadosCobrancaAsaas, type BillingBody } from './adminTenantsAsaas'
 
@@ -613,7 +614,7 @@ export async function solicitarUpgrade(req: Request, res: Response) {
     const cobranca = await criarCobrancaAvulsaAsaas(tenant.asaas_customer_id!, {
       value: resultado.valorProporcional,
       dueDate: hoje,
-      description: `Upgrade de plano: ${tenant.plano!.nome} para ${resultado.planoNovo.nome} (proporcional do ciclo atual)`,
+      description: `${PREFIXO_DESCRICAO_UPGRADE} ${tenant.plano!.nome} para ${resultado.planoNovo.nome} (proporcional do ciclo atual)`,
       externalReference: resultado.planoNovo.id,
     })
 

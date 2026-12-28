@@ -1458,6 +1458,13 @@ model AsaasWebhookEvent {
   criado_em       DateTime  @default(now())
   processado_em   DateTime?
 
+  // Retentativa (ver reprocessarEventosAsaasPendentes). proxima_em NULL = fora
+  // da fila automática: legado, sem id, ou tentativas esgotadas. Índice parcial
+  // só na migration 20261230120000.
+  reprocessamento_tentativas   Int       @default(0)
+  reprocessamento_reservado_em DateTime?
+  reprocessamento_proxima_em   DateTime?
+
   @@map("asaas_webhook_events")
 }
 

@@ -52,6 +52,17 @@ Raiz `db:migrate` delega a `server db:migrate:deploy` (`prisma migrate deploy`);
 
 Migration aditiva `20261229120000_add_chamados_suporte` (escrita à mão; não aplicada nem comparada com o schema por ferramenta): `chamados_suporte` e `chamado_suporte_eventos` (mensagens e mudanças de status/prioridade). FK composta `(autor_id, tenant_id)` para `admin_users` e `(chamado_id, tenant_id)` para o chamado; o autor do evento tem FK simples porque o atendente é de outro tenant. Todas `RESTRICT`: não há exclusão de chamado, usuário ou tenant pelo app. Listagens usam `(criado_em, id)` com prefixos de titular, status ou prioridade.
 
+## Retentativa de webhooks Asaas (PGT-02)
+
+Migration aditiva `20261230120000_add_asaas_webhook_reprocessamento`: em `asaas_webhook_events`, `reprocessamento_tentativas` (default 0), `reprocessamento_reservado_em` e `reprocessamento_proxima_em` (nulos), sem backfill. `proxima_em` sem default no banco é deliberado: linhas anteriores ficam fora da fila. Índice parcial `asaas_webhook_events_reprocessamento_idx` em `(proxima_em, criado_em)` para `processado=false` e `proxima_em` preenchido; existe só no SQL: o `schema.prisma` não o expressa, e o `migrate diff` do Prisma 6.19.3 não o acusou como diferença. Portanto o diff sem drift também não comprova o índice (conferido em `pg_indexes`); revisar após atualizar o Prisma. Aplicar antes do código novo; o código anterior funciona com as colunas presentes. Testada em 28/12/2026 só em PostgreSQL 16 descartável; não aplicada em ambiente algum.
+
+**Alerta para o deploy:** o índice é criado sem `CONCURRENTLY`, na mesma migration do `ALTER TABLE`; presumir `asaas_webhook_events` bloqueada para leitura e escrita até terminar (webhooks ficam esperando). A duração não foi medida. Antes, com autorização, conferir volume, tamanho e legados pendentes, e escolher a janela:
+
+```sql
+SELECT processado, count(*) FROM asaas_webhook_events GROUP BY 1;
+SELECT pg_size_pretty(pg_total_relation_size('asaas_webhook_events'));
+```
+
 ## Referências
 
 `server/prisma/schema.prisma`, `server/prisma/migrations/`, `server/prisma/seed.ts`, `seedAdmin.ts`, `seedPlanos.ts`, manifests npm e `docker-compose.yml`.
