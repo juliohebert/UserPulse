@@ -12,6 +12,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { memoriaListas } from '../../utils/memoriaListas'
 import { podeGerenciarModulo, podeExcluirOuImportarModulo } from '../../utils/permissions'
+import { ICONE_CONTIDO } from '../../components/ui/iconeContido'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
@@ -933,31 +934,31 @@ function TourActions({
   podeExcluir: boolean
   size?: 'md' | 'lg'
 }) {
-  const btnPad = size === 'lg' ? 'h-11 w-11' : 'h-10 w-10'
+  const btnPad = size === 'lg' ? 'h-11 w-11 shrink-0' : 'h-10 w-10 shrink-0'
   const btnCls = `${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high transition-colors`
   return (
     <>
-      <Tooltip label="Preview">
-        <button onClick={() => abrir(`/tours/${tour.id}/preview`)} aria-label={`Abrir preview de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
-          <span className="material-symbols-outlined text-[18px]">visibility</span>
+      <Tooltip label={podeEscrever ? 'Testar tour' : 'Ver resumo'}>
+        <button onClick={() => abrir(`/tours/${tour.id}/preview`)} aria-label={`${podeEscrever ? 'Testar tour' : 'Ver resumo de'} ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
+          <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>{podeEscrever ? 'play_circle' : 'visibility'}</span>
         </button>
       </Tooltip>
       <Tooltip label="Ver dashboard">
         <button onClick={() => abrir(`/tours/${tour.id}/dashboard`)} aria-label={`Abrir dashboard de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
-          <span className="material-symbols-outlined text-[18px]">query_stats</span>
+          <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>query_stats</span>
         </button>
       </Tooltip>
       {podeEscrever && (
         <Tooltip label="Editar">
           <button onClick={() => abrir(`/tours/${tour.id}/editar`)} aria-label={`Editar ${tour.titulo}`} className={btnCls}>
-            <span className="material-symbols-outlined text-[18px]">edit</span>
+            <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>edit</span>
           </button>
         </Tooltip>
       )}
       {podeEscrever && (
         <Tooltip label="Duplicar">
           <button onClick={() => onDuplicar(tour)} disabled={duplicandoId === tour.id} aria-label={`Duplicar ${tour.titulo}`} className={`${btnCls} disabled:opacity-40`}>
-            <span className={`material-symbols-outlined text-[18px] ${duplicandoId === tour.id ? 'animate-spin' : ''}`}>
+            <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px] ${duplicandoId === tour.id ? 'animate-spin' : ''}`}>
               {duplicandoId === tour.id ? 'progress_activity' : 'content_copy'}
             </span>
           </button>
@@ -965,7 +966,7 @@ function TourActions({
       )}
       <Tooltip label="Exportar JSON">
         <button onClick={() => onExportar(tour)} disabled={exportandoId === tour.id} aria-label={`Exportar JSON de ${tour.titulo}`} className={`${btnCls} disabled:opacity-40`}>
-          <span className={`material-symbols-outlined text-[18px] ${exportandoId === tour.id ? 'animate-spin' : ''}`}>
+          <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px] ${exportandoId === tour.id ? 'animate-spin' : ''}`}>
             {exportandoId === tour.id ? 'progress_activity' : 'download'}
           </span>
         </button>
@@ -978,7 +979,7 @@ function TourActions({
             aria-label={`Remover ${tour.titulo}`}
             className={`${btnPad} inline-flex items-center justify-center rounded-full text-error hover:bg-error-container transition-colors disabled:opacity-40`}
           >
-            <span className={`material-symbols-outlined text-[18px] ${removendoId === tour.id || consultandoImpactoId === tour.id ? 'animate-spin' : ''}`}>
+            <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px] ${removendoId === tour.id || consultandoImpactoId === tour.id ? 'animate-spin' : ''}`}>
               {removendoId === tour.id || consultandoImpactoId === tour.id ? 'progress_activity' : 'delete'}
             </span>
           </button>

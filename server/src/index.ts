@@ -128,8 +128,8 @@ app.get('/widget.js', (_req, res) => {
   res.sendFile(path.join(WEB_DIST, 'widget.js'))
 })
 
-// Conveniência de dev — serve o test-embed.html da raiz do repo para os botões
-// "Abrir test-embed" do admin (preview de campanhas/tours). Ferramenta local
+// Conveniência de dev — serve o test-embed.html da raiz do repo (o painel não
+// aponta para ele). Ferramenta local
 // de validação do widget/gravador: NUNCA deve ficar acessível em produção,
 // então essa rota só responde fora de NODE_ENV=production — em produção
 // sempre retorna 404, mesmo que o arquivo exista no filesystem do deploy.

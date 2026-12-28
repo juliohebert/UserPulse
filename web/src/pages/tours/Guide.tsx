@@ -113,9 +113,8 @@ const GRAVADOR_BOAS_PRATICAS = [
 ]
 
 const COMO_TESTAR = [
-  { icon: 'play_circle', titulo: 'Botão "Testar tour"', desc: 'Disponível na listagem, no formulário e na tela de preview — abre o tour em modo teste, sem depender do sistema hospedeiro.' },
-  { icon: 'science', titulo: 'test-embed.html', desc: 'Página de simulação do widget para desenvolvimento local. Aponte para o servidor local com ?local=1 na URL.' },
-  { icon: 'terminal', titulo: 'Comando manual', desc: 'Chame window.UserPulse.iniciarTour("slug") no console do navegador. Exige a exibição autônoma ativa; funciona mesmo com o tour já concluído ou pulado pelo usuário.' },
+  { icon: 'play_circle', titulo: 'Testar no sistema real', desc: 'Para quem gerencia Tours. Abra "Testar tour", confira a URL e clique em "Testar no sistema real": o tour salvo abre na sua aplicação (que precisa ter o widget) em modo teste, sem ativar o tour e sem registrar eventos ou cliques.' },
+  { icon: 'terminal', titulo: 'Avançado: comando da integração (uso real)', desc: 'window.UserPulse.iniciarTour("slug") não é um teste: inicia o tour de verdade e registra resultados. Disponível apenas com a exibição autônoma ativa.' },
   { icon: 'route', titulo: 'Preview pela jornada', desc: 'Para validar a experiência final como etapa de jornada, adicione o tour a uma jornada e use o preview real da criação de jornada. Funciona com exibição autônoma ativa ou inativa.' },
 ]
 

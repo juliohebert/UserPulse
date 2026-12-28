@@ -36,7 +36,8 @@
 <li><a href="#gravar-ou-completar-um-fluxo-no-sistema">Gravar ou completar um fluxo no sistema</a></li>
 <li><a href="#retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</a></li>
 <li><a href="#revisar-gerar-o-json-e-salvar-no-painel">Revisar, gerar o JSON e salvar no painel</a></li>
-<li><a href="#testar-os-passos-sem-salvar-nem-realizar-acoes">Testar os passos sem salvar nem realizar ações</a></li>
+<li><a href="#testar-um-tour-salvo-no-sistema-real">Testar um tour salvo no sistema real</a></li>
+<li><a href="#testar-passos-colados-antes-de-salvar">Testar passos colados antes de salvar</a></li>
 <li><a href="#se-a-gravacao-ou-o-teste-nao-abrir">Se a gravação ou o teste não abrir</a></li>
 <li><a href="#manter-o-tour-atualizado">Manter o tour atualizado</a></li></ul></nav>
         </details>
@@ -99,7 +100,16 @@
 </ol>
 <p><strong>Substituir passos</strong> troca apenas a lista que está na tela. Nada é salvo até você revisar e confirmar. Se sair antes, o painel avisa sobre as alterações não salvas.</p>
 <p>Se começou pela tela de gravação do Dashboard, volte a <strong>Tours Guiados → Importar JSON</strong>, quando disponível para seu acesso, e siga o formulário de importação. Para atualizar um tour que já existe, prefira voltar ao editor daquele tour em vez de criar outro.</p>
-<h2 id="testar-os-passos-sem-salvar-nem-realizar-acoes">Testar os passos sem salvar nem realizar ações</h2>
+<h2 id="testar-um-tour-salvo-no-sistema-real">Testar um tour salvo no sistema real</h2>
+<p>Não é preciso ativar o tour. Quem tem apenas permissão de visualizar vê o resumo, sem a opção de testar.</p>
+<ol>
+<li>Salve o tour. O teste usa a última versão salva.</li>
+<li>Na listagem, no editor ou nos resultados do tour, clique em <strong>Testar tour</strong>.</li>
+<li>Em <strong>Testar no sistema real</strong>, confira o sistema e a <strong>URL de destino</strong>. Quando a URL base do sistema é válida, ela já vem preenchida; ajuste para a página onde o fluxo começa, dentro dos endereços permitidos que a tela mostra.</li>
+<li>Clique em <strong>Testar no sistema real</strong>. Aguarde a autorização e a nova aba.</li>
+</ol>
+<p>É o modo teste: o tour abre na sua aplicação, sem registrar eventos, cliques ou conclusões. Se a tela avisar que falta sistema, endereço ou passo, corrija o cadastro indicado e volte a testar.</p>
+<h2 id="testar-passos-colados-antes-de-salvar">Testar passos colados antes de salvar</h2>
 <ol>
 <li>No editor, abra <strong>Gravar fluxo</strong> ou <strong>Editar fluxo</strong> para mostrar a área com <strong>URL inicial</strong> e <strong>Colar passos gravados</strong>.</li>
 <li>Confira o sistema ativo, o endereço e o JSON colado no campo.</li>
