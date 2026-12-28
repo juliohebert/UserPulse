@@ -33,6 +33,8 @@ Server usa `node:test`, `node:assert/strict`, `tsx --test`, sem Jest/Vitest/Moch
 
 Widget é IIFE copiado pelo Vite, não passa pelo tsc/bundler: build verde não valida sua sintaxe. Build web/total gera artefatos (ver [ambiente](ambiente-local.md)). `--noEmit` não equivale a build; inspecionar tsconfig/ferramenta e autorização antes de executar ou permitir download por `npx`.
 
+**Suporte (UX-SUP-01A):** `src/lib/suporte.test.ts` (no `npm test`, sem DB) e `src/controllers/suporte.pgitest.ts` (HTTP em loopback + PostgreSQL local já migrado, nome com `descartavel`, variável `SUPORTE_PG_URL`; apaga só linhas `sup-`). Na entrega, nenhum dos dois foi executado.
+
 ## Referências
 
 `server/package.json`, tsconfigs, `server/src/**/*.test.ts`, `web/src/**/*.test.ts`, `AGENTS.md`.

@@ -35,6 +35,7 @@ import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
 import { iniciarSchedulerNotificacoes } from './services/notificacoesProdutorScheduler'
 import { montarMcpRemoto } from './mcpRemotoMontagem'
 import { criarRouterMcpConexoes } from './routes/mcpConexoes'
+import { montarParserSuporte, montarSuporte } from './routes/suporte'
 
 dotenv.config()
 
@@ -105,9 +106,12 @@ const conexoesMcp = montarMcpRemoto(app)
 
 // SEC-PREVIEW-01A — corpo com credencial nunca é logado; montar antes do parser global.
 montarParserAutorizacao(app, corsWidget, corsAdmin)
+montarParserSuporte(app) // UX-SUP-01A — mesmo motivo: antes do parser global
 
 app.use(express.json())
 app.use(cookieParser())
+// UX-SUP-01A — suporte do painel: sem CORS e, de propósito, sem requireAcessoOperacional (ver routes/suporte.ts).
+montarSuporte(app)
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() })

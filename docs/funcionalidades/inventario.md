@@ -19,6 +19,7 @@ Resumo funcional atualizado na DOC-02, base `a983280` confirmada pelo mentor. Im
 | Onboarding interno | Ajuda do painel sob clique, tenant dedicado e contexto autenticado derivado no servidor | `server/src/routes/onboardingWidget.ts`, `middleware/onboardingContexto.ts`; `web/src/services/onboardingRuntime.ts` |
 | Régua pós-feedback | Configuração, enqueue transacional, claim/ack/resposta in-app e resultados; canais externos indisponíveis | `server/src/controllers/reguaFeedback.ts`, `controllers/widget/regua.ts`; [guia](../produto/regua-pos-feedback.md) |
 | Notificações | Caixa, contagem, preferências, leitura individual/em massa, sino e produtores internos | `server/src/routes/notificacoes.ts`, `lib/notificacoes.ts`, `services/notificacoesProdutorScheduler.ts`; `web/src/components/layout/NotificacoesMenu.tsx` |
+| Suporte do painel (só backend) | Chamados do próprio usuário e fila SUPER_ADMIN; tela ainda não implementada | `server/src/routes/suporte.ts`, `controllers/suporte.ts`, `lib/suporte.ts`; [contrato](../arquitetura/backend.md#suporte-do-painel-ux-sup-01a) |
 | MCP | Ferramentas de leitura, persistência de vínculo/revogação e OAuth próprio local; não montado no app | [README do módulo](../../server/src/mcp/README.md), [decisões](../integracoes/mcp/decisoes-oauth.md) |
 
 ## Regras relevantes

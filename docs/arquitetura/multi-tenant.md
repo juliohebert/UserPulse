@@ -78,6 +78,8 @@ Nenhuma etapa altera flags ou integrações.
 
 Billing, cadastro e automação de licença: [backend](backend.md#billing-e-licenciamento-asaas). Planos oficiais/interno: [banco](banco-de-dados.md#planos-oficiais-interno-e-personalizados).
 
+**Exceção do suporte (UX-SUP-01A):** `/api/suporte` não aplica `requireAcessoOperacional` e filtra por tenant **e usuário** da sessão; só `/api/admin/suporte` (`requireSuperAdmin`) cruza tenants. Ver [contrato](backend.md#suporte-do-painel-ux-sup-01a).
+
 ## Aparência por tenant e sistema
 
 `AparenciaWidget` declara `@@unique([tenant_id, sistema])` e `@@unique([tenant_id, sistema_id])`, **não** unicidade global por sistema. Admin e público escopam ao tenant. Default com `sistema_id:null` usa `findFirst`; unicidade composta nullable não garante uma única linha default. A migration `20260811123000_aparencia_widget_default_tenant` cria índice único parcial por `tenant_id` onde `sistema_id IS NULL`, garantindo no máximo um default por tenant no banco, embora ainda seja possível corrida no primeiro save com falha por unicidade, não duplicação de defaults. Conferir `controllers/aparenciaWidget.ts`, `lib/aparenciaResolucao.ts`, `controllers/widget.ts` (`buscarAparencia`) e schema pelos símbolos, não por linhas antigas.

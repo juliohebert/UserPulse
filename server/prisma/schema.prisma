@@ -449,6 +449,8 @@ model AdminUser {
   mcpVinculosAprovados McpVinculoIdentidade[] @relation("McpVinculoAprovador")
   mcpRevogacoes       McpRevogacao[]
   mcpEstadosVinculo   McpEstadoVinculo[]
+  chamadosSuporte     ChamadoSuporte[]
+  chamadoEventos      ChamadoSuporteEvento[]
 
   @@unique([id, tenant_id], map: "admin_users_id_tenant_key")
   @@index([tenant_id])
@@ -1502,4 +1504,88 @@ model TrialEmailAlerta {
   // não só a checagem em memória antes do insert/update.
   @@unique([tenant_id, marco, destinatario_email])
   @@map("trial_email_alertas")
+}
+
+enum CategoriaChamado {
+  ERRO
+  DUVIDA
+  SUGESTAO
+}
+
+enum StatusChamado {
+  ABERTO
+  EM_ATENDIMENTO
+  AGUARDANDO_CLIENTE
+  RESOLVIDO
+}
+
+enum PrioridadeChamado {
+  BAIXA
+  NORMAL
+  ALTA
+}
+
+enum LadoChamado {
+  CLIENTE
+  SAAS
+}
+
+enum TipoEventoChamado {
+  MENSAGEM
+  STATUS
+  PRIORIDADE
+}
+
+// UX-SUP-01A — suporte do PRÓPRIO painel (nunca widget/onboarding). O titular é (autor_id, tenant_id), sempre da sessão;
+// a FK composta impede chamado com autor de outro tenant. Sem exclusão: usuário é desativado, nunca apagado (Restrict).
+// atualizado_em é gravado explicitamente e só avança (CAS do atendente) — por isso não usa @updatedAt.
+model ChamadoSuporte {
+  id            String            @id @default(uuid())
+  protocolo     String            @unique // opaco e aleatório: não revela volume
+  tenant_id     String
+  autor_id      String
+  assunto       String
+  categoria     CategoriaChamado
+  status        StatusChamado     @default(ABERTO)
+  prioridade    PrioridadeChamado @default(NORMAL) // exclusiva do SaaS
+  chave         String
+  hash_pedido   String
+  criado_em     DateTime          @default(now())
+  atualizado_em DateTime          @default(now())
+
+  autor   AdminUser              @relation(fields: [autor_id, tenant_id], references: [id, tenant_id], onDelete: Restrict)
+  eventos ChamadoSuporteEvento[]
+
+  @@unique([tenant_id, autor_id, chave])
+  @@unique([id, tenant_id], map: "chamados_suporte_id_tenant_key")
+  @@index([tenant_id, autor_id, criado_em, id])
+  @@index([criado_em, id])
+  @@index([status, criado_em, id])
+  @@index([prioridade, criado_em, id])
+  @@map("chamados_suporte")
+}
+
+// Histórico único do chamado: mensagens (a descrição é a primeira) e mudanças de status/prioridade. autor_id tem FK simples
+// porque o atendente SaaS é de outro tenant; tenant_id é sempre o do chamado (FK composta).
+model ChamadoSuporteEvento {
+  id          String            @id @default(uuid())
+  chamado_id  String
+  tenant_id   String
+  autor_id    String
+  lado        LadoChamado
+  tipo        TipoEventoChamado
+  texto       String? // só MENSAGEM
+  de          String? // só STATUS/PRIORIDADE
+  para        String?
+  chave       String? // só mensagens enviadas depois da abertura
+  hash_pedido String?
+  criado_em   DateTime          @default(now())
+
+  chamado ChamadoSuporte @relation(fields: [chamado_id, tenant_id], references: [id, tenant_id], onDelete: Restrict)
+  autor   AdminUser      @relation(fields: [autor_id], references: [id], onDelete: Restrict)
+
+  @@unique([chamado_id, autor_id, chave])
+  @@index([chamado_id, criado_em, id])
+  @@index([autor_id])
+  @@map("chamado_suporte_eventos")
 }

@@ -80,6 +80,30 @@ Os quatro e-mails (recuperação de senha, convite, boas-vindas e alertas de tri
 
 Fontes: `server/src/routes/billing.ts`, `controllers/billing.ts`, `adminTenantsAsaas.ts`, `services/asaasClient.ts`, `downgradeScheduler.ts`, `middleware/requireAsaasWebhookToken.ts`. Ambiente Asaas e entrega real de e-mail não foram homologados nesta revisão.
 
+## Suporte do painel (UX-SUP-01A)
+
+Implementado só no backend; sem tela, sem verificação de publicação. Fontes: `routes/suporte.ts`, `controllers/suporte.ts`, `lib/suporte.ts`, `middleware/suporteGuards.ts`.
+
+| Rota | Quem | Corpo / query |
+|---|---|---|
+| `GET /api/suporte` | titular | `limite`, `cursor` |
+| `POST /api/suporte` | titular | `assunto` (≤120, uma linha), `categoria` (`ERRO`, `DUVIDA`, `SUGESTAO`), `descricao` (≤5000), `chave_criacao` (UUID) |
+| `GET /api/suporte/:id` | titular | histórico paginado (`limite`, `cursor`) |
+| `POST /api/suporte/:id/mensagens` | titular | `texto` (≤5000), `chave_criacao` |
+| `GET /api/admin/suporte` | SUPER_ADMIN | `status`, `prioridade`, `limite`, `cursor` |
+| `GET /api/admin/suporte/:id` | SUPER_ADMIN | histórico paginado |
+| `POST /api/admin/suporte/:id/mensagens` | SUPER_ADMIN | `texto`, `chave_criacao`, `atualizado_em` |
+| `PATCH /api/admin/suporte/:id` | SUPER_ADMIN | `status` e/ou `prioridade`, `atualizado_em` |
+
+- **Respostas:** listas `{ itens, proximo_cursor }`; detalhe `{ chamado, eventos, proximo_cursor }`, mais recentes primeiro; envio `{ chamado, mensagem }` (`201` novo, `200` reenvio); abertura e `PATCH` devolvem `{ chamado }`. Cliente: `id, protocolo, assunto, categoria, status, criado_em`. SaaS acrescenta `prioridade, atualizado_em, cliente, autor`.
+- **Erros:** `400` validação/cursor; `401` sessão ou autor desativado; `403` `SENHA_TEMPORARIA`, origem ou papel; `404` inexistente ou alheio; `409` `CHAVE_CRIACAO_REUTILIZADA` ou `EDICAO_CONCORRENTE`; `413` corpo acima de 64 KB; `429` com `Retry-After`.
+- **Guards:** sessão, senha atualizada e `Origin` do próprio host nas escritas; sem CORS e sem `requireAcessoOperacional` (trial vencido, inadimplente, suspenso e cancelado continuam com suporte; nenhum outro recurso é liberado). Nunca montar no widget ou no onboarding.
+- **Privacidade:** o cliente não recebe prioridade, eventos `PRIORIDADE`, `atualizado_em` nem identidade do atendente (`Equipe UserPulse`). Conteúdo é texto puro e não vai para log.
+- **Status:** `ABERTO` na criação; resposta do cliente em `AGUARDANDO_CLIENTE` ou `RESOLVIDO` volta a `EM_ATENDIMENTO`. Resposta do atendente não muda o status.
+- **Concorrência e reenvio:** `FOR UPDATE` no chamado; CAS do atendente por `atualizado_em` monotônico. A chave é única por titular (abertura) ou por chamado e autor (mensagem); o reenvio idêntico devolve o registro, mesmo com carimbo antigo. `PATCH` não tem chave: resposta perdida gera `409` e o atendente recarrega.
+- **Limites por usuário, em memória e por processo:** 10 aberturas/h; 30 respostas/10 min; 120 escritas de atendente/10 min. Só escrita nova conta.
+- **Fora do recorte:** anexos, e-mail, notificações e retenção/exclusão. Em desenvolvimento, o proxy em texto do Vite troca o `Host` e a checagem de origem recusa escritas; ajustar na etapa de frontend (`changeOrigin: false`).
+
 ## Referências
 
 `server/src/index.ts`, diretórios `routes/`, `controllers/`, `middleware/`, `server/src/lib/tenantGuards.ts`, `server/src/services/asaasClient.ts`.

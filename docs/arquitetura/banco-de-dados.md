@@ -48,6 +48,10 @@ Raiz `db:migrate` delega a `server db:migrate:deploy` (`prisma migrate deploy`);
 - Rollback: voltar o código e manter a tabela, que o código antigo ignora. Remover a tabela exige decisão própria e faz perder a proteção dos reenvios pendentes.
 - Rollout misto: instância antiga ignora a chave; um reenvio atendido por ela, ou um primeiro envio que ela processou, pode duplicar.
 
+## Chamados de suporte (UX-SUP-01A)
+
+Migration aditiva `20261229120000_add_chamados_suporte` (escrita à mão; não aplicada nem comparada com o schema por ferramenta): `chamados_suporte` e `chamado_suporte_eventos` (mensagens e mudanças de status/prioridade). FK composta `(autor_id, tenant_id)` para `admin_users` e `(chamado_id, tenant_id)` para o chamado; o autor do evento tem FK simples porque o atendente é de outro tenant. Todas `RESTRICT`: não há exclusão de chamado, usuário ou tenant pelo app. Listagens usam `(criado_em, id)` com prefixos de titular, status ou prioridade.
+
 ## Referências
 
 `server/prisma/schema.prisma`, `server/prisma/migrations/`, `server/prisma/seed.ts`, `seedAdmin.ts`, `seedPlanos.ts`, manifests npm e `docker-compose.yml`.
