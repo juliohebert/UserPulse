@@ -271,7 +271,9 @@ export const formInicial: FormState = {
   reexibir_apos_dias: '',
   encerrar_apos_evento: false,
   evento_conclusao: '',
-  cta_habilitado: true,
+  // Campanha nova nasce sem botão: ele só existe quando o usuário adiciona.
+  // O texto fica pronto pra quando isso acontecer (desligado, vai como null).
+  cta_habilitado: false,
   segmentar_cliente_ids: [],
   segmentar_unidade_ids: [],
   segmentar_perfis: [],
@@ -289,11 +291,25 @@ export const formInicial: FormState = {
     descricao_rich: null,
     imagem_url: '',
     video_url: '',
-    cta_habilitado: true,
+    cta_habilitado: false,
     texto_botao: 'Saiba mais',
     url_botao: '',
   }],
   regras_extra: [],
+}
+
+// Botão adicionado sem destino, checado antes do envio. No modal o backend recusa
+// texto sem link (validarConteudos) e, sem os dois, o botão sumiria sem aviso.
+// Destaque em elemento fica de fora: o backend aceita botão sem link e o widget só
+// não o desenha. O formato do link também não é checado no servidor.
+export function validarCtaForm(
+  form: Pick<FormState, 'modo_exibicao' | 'conteudos'>,
+): { indice: number; mensagem: string } | null {
+  if (form.modo_exibicao === FORMATO_DESTAQUE_ELEMENTO) return null
+  const indice = form.conteudos.findIndex(item => item.cta_habilitado && !item.url_botao.trim())
+  if (indice < 0) return null
+  const onde = form.conteudos.length > 1 ? `Conteúdo ${indice + 1}: ` : ''
+  return { indice, mensagem: `${onde}informe o link de destino do botão ou remova o botão.` }
 }
 
 // Alterações não salvas: compara o form com a base carregada/salva. Sem base

@@ -57,6 +57,7 @@ import {
   ajusteFrequenciaPorAcaoFinal,
   montarPayloadEdicao,
   validarVigenciaForm,
+  validarCtaForm,
   reconciliarVigencia,
   resolverConteudosPreview,
   corSistemaValida,
@@ -219,7 +220,17 @@ function PillDropdown({ label, value, options, onChange, placeholder = 'Selecion
   )
 }
 
-function CampoDock({ label, hint, tooltip, value, onChange, placeholder, type = 'text', error }: {
+const ID_LINK_CTA = 'campanha-cta-url'
+
+// Link vazio só vira erro depois da tentativa de salvar (`cobrado`). Formato fora
+// de http(s) continua só avisando: o servidor grava o link como foi digitado.
+function erroLinkCta(url: string, cobrado: boolean): string | undefined {
+  if (!url.trim()) return cobrado ? 'Informe o link de destino ou remova o botão.' : undefined
+  return urlHttpValida(url) ? undefined : 'Use o endereço completo, com http:// ou https://. Do jeito que está, o link pode não abrir.'
+}
+
+function CampoDock({ id, label, hint, tooltip, value, onChange, placeholder, type = 'text', error }: {
+  id?: string
   label: string
   hint?: string
   tooltip?: string
@@ -243,6 +254,7 @@ function CampoDock({ label, hint, tooltip, value, onChange, placeholder, type = 
         )}
       </span>
       <input
+        id={id}
         type={type}
         value={value}
         onChange={e => onChange(e.target.value)}
@@ -1020,11 +1032,12 @@ function DockLateral({
                           <div className="grid gap-3 sm:grid-cols-2">
                             <CampoDock label="Texto do botão" value={item.texto_botao} onChange={valor => atualizarDestaque(indice, 'texto_botao', valor)} placeholder="Saiba mais" />
                             <CampoDock
-                              label="Link do botão"
+                              label="Destino do botão (URL)"
                               value={item.url_botao}
                               onChange={valor => atualizarDestaque(indice, 'url_botao', valor)}
                               placeholder="https://"
-                              error={!urlHttpValida(item.url_botao) ? 'Informe uma URL válida iniciando com http:// ou https://.' : undefined}
+                              hint="Sem link, o botão não aparece para o usuário."
+                              error={erroLinkCta(item.url_botao, false)}
                             />
                           </div>
                         )}
@@ -1516,7 +1529,7 @@ function DockLateral({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2">
           <Button type="button" variant="ghost" fullWidthMobile onClick={onPreview} disabled={salvando} iconLeft={<span className="material-symbols-outlined text-[18px]">visibility</span>}>Simular</Button>
           <Button type="button" variant="ghost" fullWidthMobile onClick={onLimpar} disabled={salvando || !podeDescartar} iconLeft={<span className="material-symbols-outlined text-[18px]">restart_alt</span>}>{editando ? 'Descartar alterações' : 'Limpar'}</Button>
-          <Button type="submit" variant="gradient" size="md" fullWidthMobile disabled={salvando || bloqueado} className="sm:col-span-2shadow-[0_10px_24px_rgba(0,100,224,0.22)]">{salvando ? 'Salvando...' : (editando ? 'Salvar alterações' : 'Criar campanha')}</Button>
+          <Button type="submit" variant="gradient" size="md" fullWidthMobile disabled={salvando || bloqueado} className="sm:col-span-2 shadow-[0_10px_24px_rgba(0,100,224,0.22)]">{salvando ? 'Salvando...' : (editando ? 'Salvar alterações' : 'Criar campanha')}</Button>
         </div>
       </div>
     </aside>
@@ -1596,8 +1609,9 @@ function DestaqueElementoCard({ form, sistemas, sistemaPadraoIdentificador, apar
 
 function CardEditavel({
   form, sistemas, sistemaPadraoIdentificador, aparencia, mostrarMidia, mediaPosition, arrastandoMidia, setCampo, onDragStartMedia, onMostrarMidia, onRemoverMidia, onMoverMidia, onFecharPreview, onGerenciarSistemas, modo = 'construtor',
-  conteudoAtivo, onSelecionarConteudo, onAtualizarConteudo, onAtualizarDescricaoConteudo, onAplicarLinkMidiaConteudo,
+  conteudoAtivo, onSelecionarConteudo, onAtualizarConteudo, onAtualizarDescricaoConteudo, onAplicarLinkMidiaConteudo, ctaCobrado = false,
 }: {
+  ctaCobrado?: boolean
   form: FormState
   sistemas: string[]
   sistemaPadraoIdentificador?: string
@@ -1657,7 +1671,6 @@ function CardEditavel({
   const [observacaoFeedbackPreview, setObservacaoFeedbackPreview] = useState('')
   const [confirmadoConstrutor, setConfirmadoConstrutor] = useState(false)
   const [mensagemSimulacao, setMensagemSimulacao] = useState<{ tipo: 'aviso' | 'erro' | 'sucesso'; texto: string } | null>(null)
-  const [editandoLinkCta, setEditandoLinkCta] = useState(false)
 
   useEffect(() => {
     if (editandoMidia) return
@@ -1668,10 +1681,9 @@ function CardEditavel({
   // seleção pelo dock) sempre sai do modo de edição de mídia/link do item
   // anterior — o próximo useEffect acima já resincroniza linkMidiaInline pro
   // novo item ativo. Mesmo raciocínio de "estado único parametrizado pelo
-  // ativo": nunca duplica editandoMidia/editandoLinkCta por item.
+  // ativo": nunca duplica editandoMidia por item.
   useEffect(() => {
     setEditandoMidia(false)
-    setEditandoLinkCta(false)
   }, [indiceAtivo])
 
   function aplicarLinkMidia(valor: string) {
@@ -1980,7 +1992,7 @@ function CardEditavel({
               value={itemAtivo.texto_botao}
               onChange={e => onAtualizarConteudo(indiceAtivo, 'texto_botao', e.target.value)}
               onBlur={() => { if (!itemAtivo.texto_botao.trim()) onAtualizarConteudo(indiceAtivo, 'texto_botao', 'Saiba mais') }}
-              aria-label="Texto do CTA"
+              aria-label="Texto do botão"
               placeholder={textoCta}
               className="w-full border-0 bg-transparent p-0 text-center text-label-md font-bold text-inherit outline-none placeholder:text-current placeholder:opacity-80 focus:ring-0"
             />
@@ -1999,28 +2011,6 @@ function CardEditavel({
             Adicionar botão de ação
           </button>
         ) : null}
-        {!preview && ctaHabilitado && (
-          <button
-            type="button"
-            onClick={() => setEditandoLinkCta(prev => !prev)}
-            aria-label="Editar link do CTA"
-            title="Editar link do CTA"
-            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border transition ${itemAtivo.url_botao.trim() ? 'border-primary bg-primary text-on-primary' : 'border-outline-variant bg-surface-container-lowest text-outline hover:border-primary hover:text-primary'}`}
-          >
-            <span className="material-symbols-outlined text-[20px]">link</span>
-          </button>
-        )}
-        {!preview && (
-          <button
-            type="button"
-            onClick={alternarCta}
-            aria-label={ctaHabilitado ? 'Desabilitar CTA' : 'Habilitar CTA'}
-            title={ctaHabilitado ? 'Desabilitar CTA' : 'Habilitar CTA'}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest text-outline transition hover:border-primary hover:text-primary"
-          >
-            <span className="material-symbols-outlined text-[20px]">{ctaHabilitado ? 'visibility_off' : 'add_link'}</span>
-          </button>
-        )}
       </div>
       {!preview && !form.permitir_fechar_modal && !form.exige_confirmacao_leitura && (
         <div className="flex items-start gap-2 rounded-xl border border-outline-variant/60 bg-surface-container-low px-3 py-2 text-on-surface-variant">
@@ -2028,16 +2018,23 @@ function CardEditavel({
           <p className="m-0 text-[12px] font-semibold leading-4">O usuário não verá botão de fechar nesta simulação.</p>
         </div>
       )}
-      {!preview && ctaHabilitado && (editandoLinkCta ? (
-        <input
-          value={itemAtivo.url_botao}
-          onChange={e => onAtualizarConteudo(indiceAtivo, 'url_botao', e.target.value)}
-          autoFocus
-          aria-label="Link do CTA"
-          placeholder="https://..."
-          className="h-11 w-full rounded-lg border border-[#ced0d4] bg-white px-3 text-[14px] text-[#1c1e21] outline-none transition focus:border-[#0064e0] focus:ring-1 focus:ring-[#0064e0]"
-        />
-      ) : null)}
+      {!preview && ctaHabilitado && (
+        <div className="space-y-2">
+          <CampoDock
+            id={ID_LINK_CTA}
+            label="Destino do botão (URL)"
+            value={itemAtivo.url_botao}
+            onChange={valor => onAtualizarConteudo(indiceAtivo, 'url_botao', valor)}
+            placeholder="https://"
+            hint="Obrigatório. Para mudar o texto do botão, edite-o direto no botão acima."
+            error={erroLinkCta(itemAtivo.url_botao, ctaCobrado)}
+          />
+          <button type="button" onClick={alternarCta} className="inline-flex min-h-11 items-center gap-1 text-[12px] font-semibold text-outline transition hover:text-primary">
+            <span className="material-symbols-outlined text-[16px]">close</span>
+            Remover botão
+          </button>
+        </div>
+      )}
     </div>
   )
 
@@ -2543,6 +2540,13 @@ function CampanhaEditor() {
   const [statusCatalogo, setStatusCatalogo] = useState<StatusCatalogoTelas>('carregando')
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
+  // Só depois de tentar salvar o link vazio vira erro no campo.
+  const [ctaCobrado, setCtaCobrado] = useState(false)
+  // Em tela estreita o botão de salvar fica longe do aviso: leva o usuário até ele.
+  const erroRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (erro) erroRef.current?.scrollIntoView({ block: 'center' })
+  }, [erro])
   const [arrastandoMidia, setArrastandoMidia] = useState(false)
   const [mostrarMidia, setMostrarMidia] = useState(true)
   const [mediaPosition, setMediaPosition] = useState<PosicaoMidia>('topo')
@@ -2664,11 +2668,12 @@ function CampanhaEditor() {
           <div className="grid gap-3 sm:grid-cols-2">
             <CampoDock label="Texto do botão" value={item.texto_botao} onChange={valor => atualizarConteudo(indice, 'texto_botao', valor)} placeholder="Saiba mais" />
             <CampoDock
-              label="Link do botão"
+              label="Destino do botão (URL)"
               value={item.url_botao}
               onChange={valor => atualizarConteudo(indice, 'url_botao', valor)}
               placeholder="https://"
-              error={!urlHttpValida(item.url_botao) ? 'Informe uma URL válida iniciando com http:// ou https://.' : undefined}
+              hint="Página que abre ao clicar. Obrigatório quando há botão."
+              error={erroLinkCta(item.url_botao, ctaCobrado)}
             />
           </div>
         )}
@@ -2826,6 +2831,7 @@ function CampanhaEditor() {
     setSaidaPendente(null)
     setConflito(null)
     setVersao(undefined)
+    setCtaCobrado(false)
     mostrarReordenacao(null)
     if (!id) {
       const sistemaPadrao = sistemasConfig.find(sistema => sistema.padrao && sistema.ativo) ?? sistemasConfig[0]
@@ -2886,6 +2892,7 @@ function CampanhaEditor() {
       hidratarCampanha(atual)
       setConflito(null)
       setErro(null)
+      setCtaCobrado(false)
       publicacao.limparAviso()
       acaoStatus.limparAviso()
       setMostrarMidia(true)
@@ -2976,6 +2983,7 @@ function CampanhaEditor() {
     if (!formBase) return
     setForm(formBase)
     setErro(null)
+    setCtaCobrado(false)
     setMostrarMidia(true)
     setMediaPosition('topo')
     setConteudoAtivo(null)
@@ -3026,6 +3034,15 @@ function CampanhaEditor() {
     if (erroVigencia) {
       setErro(erroVigencia)
       setSecaoDock('agendamento')
+      return
+    }
+    const erroCta = validarCtaForm(form)
+    if (erroCta) {
+      setErro(erroCta.mensagem)
+      setCtaCobrado(true)
+      setConteudoAtivo(erroCta.indice)
+      // Depois do render: o card passa a mostrar o conteúdo com o problema.
+      requestAnimationFrame(() => document.getElementById(ID_LINK_CTA)?.focus())
       return
     }
     if (!base) {
@@ -3345,7 +3362,7 @@ function CampanhaEditor() {
       {/* `inert` com resultado incerto: o rascunho fica visível, mas não muda nem é reenviado. */}
       <form key={versaoRestauracao} ref={el => { el?.toggleAttribute('inert', cadastroTravado) }} onSubmit={salvar} className={`grid items-start gap-8 xl:grid-cols-[minmax(0,580px)_minmax(460px,520px)] xl:justify-center ${cadastroTravado ? 'opacity-60' : ''}`}>
         <div className="mx-auto w-full max-w-[580px] min-w-0">
-          {erro && !cadastroTravado && <div className="mb-5 rounded-lg border border-[#f0284a] bg-white px-4 py-3 text-[14px] font-semibold text-[#e41e3f]">{erro}</div>}
+          {erro && !cadastroTravado && <div ref={erroRef} role="alert" className="mb-5 rounded-lg border border-[#f0284a] bg-white px-4 py-3 text-[14px] font-semibold text-[#e41e3f]">{erro}</div>}
 
           <div className="flex justify-center" onDragEnd={() => setArrastandoMidia(false)}>
             {form.modo_exibicao === FORMATO_DESTAQUE_ELEMENTO ? (
@@ -3366,6 +3383,7 @@ function CampanhaEditor() {
                 onMoverMidia={moverMidia}
                 onGerenciarSistemas={podeGerenciarConfiguracoes ? () => sairDoEditor('/configuracoes/sistemas') : undefined}
                 conteudoAtivo={conteudoAtivo}
+                ctaCobrado={ctaCobrado}
                 onSelecionarConteudo={setConteudoAtivo}
                 onAtualizarConteudo={atualizarConteudo}
                 onAtualizarDescricaoConteudo={atualizarDescricaoConteudo}
