@@ -193,7 +193,7 @@
       "ordem": 14,
       "tipo": "DOCUMENTACAO",
       "titulo": "Contratar um plano e retomar o pagamento",
-      "resumo": "Saiba como voltar ao pagamento, o que fazer quando a solicitação precisa de confirmação e quando falar com o suporte.",
+      "resumo": "Saiba como voltar ao pagamento, o que fazer quando a solicitação precisa de confirmação e como cancelar a assinatura.",
       "categoria": "Assinatura e pagamento",
       "slug": "contratacao-pagamento",
       "arquivo": "contratacao-pagamento.md",

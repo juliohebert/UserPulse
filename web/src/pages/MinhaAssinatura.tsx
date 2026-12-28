@@ -9,6 +9,7 @@ import type {
 } from '../types'
 import { LoadingSpinner, ErrorState } from '../components/ui/EmptyState'
 import { Button } from '../components/ui/Button'
+import { CancelamentoAssinatura } from '../components/billing/CancelamentoAssinatura'
 import { formatDateCivil, formatarValorReais } from '../utils/campanha'
 import {
   formatarCpfCnpj, formatarTelefone, normalizarCpfCnpj, normalizarTelefone, normalizarEmail,
@@ -166,7 +167,7 @@ function TrialCard({ ativo, trialFim, plano }: {
 }
 
 export function MinhaAssinatura() {
-  const { user } = useAuth()
+  const { user, atualizarUsuario } = useAuth()
   const location = useLocation()
   const [situacao, setSituacao] = useState<SituacaoBillingResposta | null>(null)
   const [loading, setLoading] = useState(true)
@@ -311,7 +312,7 @@ export function MinhaAssinatura() {
   // INDETERMINADO — Asaas fora do ar, por exemplo — também não libera).
   const upgradeBloqueadoPorSituacaoLocal = Boolean(
     situacao && (
-      !situacao.possuiAssinatura || Boolean(situacao.planoPendente) || Boolean(situacao.operacao) ||
+      !situacao.possuiAssinatura || Boolean(situacao.planoPendente) || Boolean(situacao.operacao) || Boolean(situacao.cancelamento) ||
       situacao.situacaoComercial === 'suspenso' || situacao.situacaoComercial === 'cancelado' ||
       situacao.situacaoComercial === 'trial_ativo' || situacao.situacaoComercial === 'trial_vencido' ||
       situacao.situacaoComercial === 'licenca_vencida'
@@ -591,7 +592,8 @@ export function MinhaAssinatura() {
           // lógica aqui).
           const bloqueadoPorStatus = situacao.situacaoComercial === 'suspenso' || situacao.situacaoComercial === 'cancelado'
           const estaEmTrial = situacao.situacaoComercial === 'trial_ativo' || situacao.situacaoComercial === 'trial_vencido'
-          const textoTopo = textoSituacao(situacao.situacaoComercial)
+          // Cancelado: o card de cancelamento explica; não convida a escolher plano.
+          const textoTopo = situacao.cancelamento ? '' : textoSituacao(situacao.situacaoComercial)
 
           return (
           <>
@@ -641,9 +643,13 @@ export function MinhaAssinatura() {
                       </span>
                     </div>
                     <div>
-                      <span className="block text-[11px] font-bold uppercase tracking-wide text-on-surface-variant">Situação do pagamento</span>
-                      <span className={`inline-block mt-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${SITUACAO_ASAAS_LABEL[situacao.situacaoAsaas].className}`}>
-                        {SITUACAO_ASAAS_LABEL[situacao.situacaoAsaas].label}
+                      <span className="block text-[11px] font-bold uppercase tracking-wide text-on-surface-variant">
+                        {situacao.cancelamento?.situacao === 'confirmado' ? 'Renovação' : 'Situação do pagamento'}
+                      </span>
+                      <span className={`inline-block mt-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${
+                        situacao.cancelamento?.situacao === 'confirmado' ? 'bg-outline-variant/30 text-on-surface-variant' : SITUACAO_ASAAS_LABEL[situacao.situacaoAsaas].className
+                      }`}>
+                        {situacao.cancelamento?.situacao === 'confirmado' ? 'Encerrada' : SITUACAO_ASAAS_LABEL[situacao.situacaoAsaas].label}
                       </span>
                     </div>
                     {situacao.proximaCobranca && (
@@ -1232,9 +1238,15 @@ export function MinhaAssinatura() {
                   <h3 className="text-title-md font-bold text-on-surface">Cobranças em aberto</h3>
                 </div>
                 <p className="text-[12px] text-on-surface-variant mb-3">
-                  Cobranças pendentes podem ser pagas antes do vencimento — não é preciso esperar vencer pra
-                  trocar a forma de pagamento. Se você paga via Pix ou boleto, é esperado regularizar aqui a
-                  cada novo ciclo; no cartão, a cobrança seguinte é renovada automaticamente.
+                  {situacao.cancelamento ? (
+                    'Débitos de períodos anteriores continuam devidos e podem ser pagos aqui.'
+                  ) : (
+                    <>
+                      Cobranças pendentes podem ser pagas antes do vencimento — não é preciso esperar vencer pra
+                      trocar a forma de pagamento. Se você paga via Pix ou boleto, é esperado regularizar aqui a
+                      cada novo ciclo; no cartão, a cobrança seguinte é renovada automaticamente.
+                    </>
+                  )}
                 </p>
                 {pagarErro && <div className="mb-3 p-3 bg-error-container text-on-error-container rounded-xl text-body-md">{pagarErro}</div>}
                 <div className="divide-y divide-outline-variant">
@@ -1330,6 +1342,16 @@ export function MinhaAssinatura() {
                 (diagnóstico técnico do backend) deixou de ser exibido nesta
                 revisão — nunca fazia sentido pro cliente final, ver card de
                 situação acima. */}
+
+            {/* PGT-03B — no fim da página: ação rara, sem competir com pagar. */}
+            {!bloqueadoPorStatus && (situacao.cancelamento || situacao.possuiAssinatura) && (
+              <CancelamentoAssinatura
+                cancelamento={situacao.cancelamento}
+                indisponivel={situacao.cancelamentoIndisponivel}
+                acessoAte={situacao.acessoAte}
+                atualizar={() => Promise.all([carregar(true), atualizarUsuario()])}
+              />
+            )}
           </>
           )
         })()}

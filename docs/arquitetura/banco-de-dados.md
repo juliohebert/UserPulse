@@ -71,6 +71,14 @@ FROM operacoes_cobranca WHERE ativa ORDER BY criado_em;
 
 Não há encerramento manual no produto. Escrever nesta tabela em produção exige autorização e conferência prévia no painel do Asaas (o `externalReference` do item contém `op:<id>`).
 
+## Cancelamento voluntário (PGT-03B)
+
+Migration aditiva `20270101120000_add_cancelamento_assinatura`: valor `CANCELAMENTO` em `EscopoOperacaoCobranca`; em `tenants`, `cancelamento_solicitado_em` e `cancelamento_confirmado_em`; em `operacoes_cobranca`, `debitos_anteriores` JSONB (todos nulos, sem backfill). Regras em [backend](backend.md#billing-e-licenciamento-asaas).
+
+- **Deploy:** aplicar antes do código novo.
+- **Rollback:** o código anterior ignora as colunas, mas o Prisma dele não conhece `CANCELAMENTO`; consultas que leiam uma linha com esse escopo tendem a falhar. Depois do primeiro pedido real, voltar versão exige conferir essas linhas. Também volta a suspender no webhook de inativação.
+- Testada só em PostgreSQL 16 descartável (`cancelamento.migration.test.ts`, dados anteriores preservados, diff vazio); não aplicada em ambiente algum.
+
 ## Retentativa de webhooks Asaas (PGT-02)
 
 Migration aditiva `20261230120000_add_asaas_webhook_reprocessamento`: em `asaas_webhook_events`, `reprocessamento_tentativas` (default 0), `reprocessamento_reservado_em` e `reprocessamento_proxima_em` (nulos), sem backfill. `proxima_em` sem default no banco é deliberado: linhas anteriores ficam fora da fila. Índice parcial `asaas_webhook_events_reprocessamento_idx` em `(proxima_em, criado_em)` para `processado=false` e `proxima_em` preenchido; existe só no SQL: o `schema.prisma` não o expressa, e o `migrate diff` do Prisma 6.19.3 não o acusou como diferença. Portanto o diff sem drift também não comprova o índice (conferido em `pg_indexes`); revisar após atualizar o Prisma. Aplicar antes do código novo; o código anterior funciona com as colunas presentes. Testada em 28/12/2026 só em PostgreSQL 16 descartável; não aplicada em ambiente algum.

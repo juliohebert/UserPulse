@@ -36,6 +36,9 @@ router.post('/pendencia/verificar', requireEscritaConfiguracao, billing.verifica
 // confirmar, sem o frontend calcular nada sozinho.
 router.get('/upgrade/preview', requireEscritaConfiguracao, billing.previewUpgrade)
 router.post('/upgrade', requireEscritaConfiguracao, billing.solicitarUpgrade)
+// PGT-03B — encerrar a renovação (pede confirmação) e reconciliar resultado incerto.
+router.post('/cancelamento', requireEscritaConfiguracao, billing.cancelarAssinatura)
+router.post('/cancelamento/verificar', requireEscritaConfiguracao, billing.verificarCancelamentoAssinatura)
 // Correção pós-homologação — único jeito de sair de um upgrade pendente
 // nunca pago (antes só existia saída por webhook PAYMENT_CONFIRMED). Mesmo
 // guard ADMIN-only das demais rotas financeiras deste router.

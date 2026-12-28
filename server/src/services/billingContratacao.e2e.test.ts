@@ -14,7 +14,7 @@ import type { AddressInfo } from 'node:net'
 
 const url = process.env.PGT03_DATABASE_URL ?? 'postgresql://postgres:pgt03_ficticia@127.0.0.1:55903/userpulse_pgt03'
 const alvo = new URL(url)
-const local = alvo.hostname === '127.0.0.1' && alvo.pathname === '/userpulse_pgt03'
+const local = alvo.hostname === '127.0.0.1' && /^\/userpulse_pgt03b?$/.test(alvo.pathname)
 const bancoNoAr = () => new Promise<boolean>(resolve => {
   const s = net.connect(Number(alvo.port), alvo.hostname)
   s.once('connect', () => { s.destroy(); resolve(true) })

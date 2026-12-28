@@ -1232,6 +1232,29 @@ export async function resolverVencimentoCicloAtual(
 // aqui. reativarAssinaturaAsaas/decidirReativacaoAssinatura foram
 // removidas junto (sem uso).
 
+// PGT-03B — encerra a renovação sem remover a assinatura. O fluxo que chama só
+// o faz sem débito anterior em aberto e comprova o resultado relendo o provedor.
+export async function inativarAssinaturaAsaas(id: string): Promise<AssinaturaAsaas> {
+  return asaasFetch<AssinaturaAsaas>(`/subscriptions/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ status: 'INACTIVE' }),
+  })
+}
+
+/** Todas as cobranças da assinatura; null = lista truncada, que não prova ausência. */
+export async function listarTodasCobrancasDaAssinaturaAsaas(subscriptionId: string): Promise<CobrancaAsaas[] | null> {
+  const todas: CobrancaAsaas[] = []
+  for (let pagina = 0; pagina < 10; pagina++) {
+    const r = await asaasFetch<ListaAsaas<CobrancaAsaas>>(
+      `/payments?subscription=${encodeURIComponent(subscriptionId)}&limit=100&offset=${pagina * 100}`,
+    )
+    todas.push(...r.data)
+    if (!r.hasMore) return todas
+  }
+  return null
+}
+
+// Sem chamador: remover a assinatura pode apagar cobranças já vencidas (PGT-03B não usa).
 export async function cancelarAssinaturaAsaas(id: string): Promise<{ deleted: boolean; id: string }> {
   return asaasFetch(`/subscriptions/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
@@ -1253,6 +1276,7 @@ export type AcaoWebhookAsaas =
       dataVencimento: Date | null
       // Só presente (true) na cobrança avulsa criada por solicitarUpgrade.
       cobrancaDeUpgrade?: true
+      dataPagamentoCliente?: Date
     }
   | {
       tipo: 'pagamento_vencido'
@@ -1311,10 +1335,14 @@ export function mapearEventoAsaas(payloadBruto: unknown): AcaoWebhookAsaas {
         null
       const dataPagamento = dataPagamentoBruta ? new Date(dataPagamentoBruta) : new Date()
       const dataVencimento = typeof p.dueDate === 'string' ? new Date(p.dueDate) : null
+      // PGT-03B — quando o CLIENTE pagou (paymentDate pode ser o repasse).
+      const dataPagamentoCliente = typeof p.clientPaymentDate === 'string' && p.clientPaymentDate
+        ? new Date(p.clientPaymentDate) : null
       const cobrancaDeUpgrade = !subscriptionId && typeof p.description === 'string' && p.description.startsWith(PREFIXO_DESCRICAO_UPGRADE)
       return {
         tipo: 'pagamento_confirmado', paymentId, customerId, subscriptionId, asaasStatus, dataPagamento, dataVencimento,
         ...(cobrancaDeUpgrade ? { cobrancaDeUpgrade: true as const } : {}),
+        ...(dataPagamentoCliente ? { dataPagamentoCliente } : {}),
       }
     }
     return { tipo: 'pagamento_vencido', paymentId, customerId, subscriptionId, asaasStatus }
@@ -1429,7 +1457,12 @@ export interface AtualizacaoTenantAsaas {
   // (ver tratarWebhookAsaas), pra ficar rastreável no histórico de eventos
   // do painel mesmo sem efeito nenhum no Tenant.
   ignorado?: string
+  // PGT-03B — dados aplicados, mas o suporte precisa olhar; gravado no evento.
+  alerta?: string
 }
+
+export const ALERTA_PAGAMENTO_APOS_CANCELAMENTO =
+  'Pagamento após o cancelamento: licença não estendida. Encaminhar ao suporte (reembolso não é automático).'
 
 // Domínio real de Subscription.status no Asaas — os únicos 3 valores em que
 // dá pra confiar como "isto é status de ASSINATURA" (mesmo domínio que
@@ -1499,10 +1532,19 @@ export function calcularAtualizacaoTenant(
     // pendente sem asaas_subscription_value configurado não deveria
     // acontecer em uso normal, mas nunca lança por causa disso).
     plano_pendente?: { asaas_subscription_value: Prisma.Decimal | number | string | null } | null
+    // PGT-03B — intenção de cancelamento voluntário registrada.
+    cancelamento_solicitado_em?: Date | null
+    asaas_subscription_id?: string | null
+    // PGT-03B — ids dos débitos em aberto quando o cancelamento foi pedido.
+    debitos_do_cancelamento?: string[]
   },
   cicloPlano: string | null,
   agora: Date = new Date()
 ): AtualizacaoTenantAsaas {
+  // PGT-03B — vale só para a própria assinatura que o cliente pediu para cancelar.
+  const cancelamentoVoluntario = Boolean(tenantAtual.cancelamento_solicitado_em)
+    && acao.subscriptionId != null && acao.subscriptionId === tenantAtual.asaas_subscription_id
+
   if (acao.tipo === 'assinatura_cancelada') {
     // CANCELED é estado administrativo definitivo — automação nunca o
     // rebaixa pra SUSPENDED. Sem isso, um SUBSCRIPTION_DELETED/INACTIVATED
@@ -1518,6 +1560,10 @@ export function calcularAtualizacaoTenant(
         dados: null,
         ignorado: 'Evento de cancelamento de assinatura ignorado: tenant já está CANCELED — automação nunca altera um cancelamento definitivo.',
       }
+    }
+    // PGT-03B — eco do cancelamento pedido pelo cliente: o período pago continua.
+    if (cancelamentoVoluntario) {
+      return { dados: { asaas_status: 'INACTIVE', asaas_ultima_sincronizacao: agora } }
     }
     // SUSPENDED (não CANCELED) de propósito, pra todo estado que não seja
     // CANCELED: automação nunca marca CANCELED (estado definitivo,
@@ -1558,6 +1604,33 @@ export function calcularAtualizacaoTenant(
       dados: null,
       ignorado: 'Pagamento confirmado ignorado: tenant está CANCELED — automação nunca reativa um cancelamento; requer ação manual do SUPER_ADMIN.',
     }
+  }
+
+  // PGT-03B — com cancelamento pedido, nenhum pagamento religa renovação nem
+  // troca plano. Só estende a licença o período comprovadamente adquirido:
+  // cobrança da assinatura, paga pelo cliente em dia anterior ao pedido e que
+  // não era débito em aberto naquele momento. Vale também para avulsas (sem
+  // assinatura), que nunca estendem aqui.
+  const pedido = tenantAtual.cancelamento_solicitado_em
+  if (pedido && (cancelamentoVoluntario || acao.subscriptionId == null)) {
+    const diaDoPedido = dataCivilBRT(pedido)
+    const civil = (d: Date) => d.toISOString().slice(0, 10)
+    // Sem data no payload, dataPagamento é "agora": nunca anterior ao pedido.
+    const pagoAntes = civil(acao.dataPagamentoCliente ?? acao.dataPagamento) < diaDoPedido
+    const eraDebito = tenantAtual.debitos_do_cancelamento?.includes(acao.paymentId ?? '') ?? false
+    const adquirido = cancelamentoVoluntario && pagoAntes && !eraDebito
+    const registro = { asaas_ultima_sincronizacao: agora, ultimo_pagamento_em: acao.dataPagamento }
+    if (adquirido) {
+      return {
+        dados: {
+          ...registro, status: 'ACTIVE',
+          licenca_fim: calcularProximoVencimento(acao.dataVencimento ?? acao.dataPagamento, cicloPlano),
+        },
+      }
+    }
+    // Quitar um débito anterior é esperado; o resto vai para o suporte.
+    const debitoAnterior = !pagoAntes && acao.dataVencimento != null && civil(acao.dataVencimento) < diaDoPedido
+    return { dados: registro, ...(debitoAnterior ? {} : { alerta: ALERTA_PAGAMENTO_APOS_CANCELAMENTO }) }
   }
 
   // Só chega aqui pra TRIAL/ACTIVE/EXPIRED — comportamento normal
@@ -1746,7 +1819,15 @@ export async function tratarWebhookAsaas(payloadBruto: unknown): Promise<Resulta
   // pendente, cai no ciclo do plano atual (renovação normal), mesmo
   // comportamento de antes da Fase 6B.
   const cicloPlano = tenant.plano_pendente?.asaas_billing_cycle ?? tenant.plano?.asaas_billing_cycle ?? null
-  const resultado = calcularAtualizacaoTenant(acao, tenant, cicloPlano)
+  // PGT-03B — o retrato do último pedido diz o que já era débito.
+  const pedidoCancelamento = acao.tipo === 'pagamento_confirmado' && tenant.cancelamento_solicitado_em
+    ? await prisma.operacaoCobranca.findFirst({
+      where: { tenant_id: tenant.id, escopo: 'CANCELAMENTO' }, orderBy: { criado_em: 'desc' },
+      select: { debitos_anteriores: true },
+    })
+    : null
+  const debitos = (pedidoCancelamento?.debitos_anteriores ?? []) as { id: string }[]
+  const resultado = calcularAtualizacaoTenant(acao, { ...tenant, debitos_do_cancelamento: debitos.map(d => d.id) }, cicloPlano)
 
   if (resultado.dados === null) {
     await prisma.asaasWebhookEvent.update({
@@ -1812,7 +1893,7 @@ export async function tratarWebhookAsaas(payloadBruto: unknown): Promise<Resulta
   ])
   await prisma.asaasWebhookEvent.update({
     where: { id: evento.id },
-    data: { processado: true, processado_em: new Date(), erro: null },
+    data: { processado: true, processado_em: new Date(), erro: resultado.alerta ?? null },
   })
 
   return { ok: true }

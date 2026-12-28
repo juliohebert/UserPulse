@@ -26,7 +26,12 @@ import { extrairDadosBilling, dadosCobrancaAsaas, type BillingBody } from './adm
 import {
   contratarAssinatura, contratarUpgrade, verificarPendencia, ErroContratacao,
   operacaoAtiva, estadoVisivel, referenciaOperacao, travarTenant, MENSAGEM_UPGRADE_BLOQUEIA_DOWNGRADE,
+  MENSAGEM_ASSINATURA_EM_CANCELAMENTO,
 } from '../services/contratacao'
+import {
+  solicitarCancelamento, verificarCancelamento, situacaoCancelamento, motivoCancelamentoIndisponivel,
+  cobrancaDeCicloNaoAdquirido, diaPago,
+} from '../services/cancelamento'
 
 // ─── Fase 5 — pagamento self-service pelo próprio cliente (ADMIN do tenant) ─
 // Tenant SEMPRE resolvido por req.adminUser.tenant_id/tenant (sessão) — este
@@ -88,8 +93,12 @@ export async function obterSituacao(req: Request, res: Response) {
     // ANTES dela vencer (o cliente não precisa ficar inadimplente pra
     // trocar). Lógica extraída pra montarCobrancasEmAberto (asaasClient.ts)
     // — testável direto, filtra/ordena/formata sem I/O.
+    // PGT-03B — não oferece o que pagarCobranca recusa (ciclo não adquirido).
     const cobrancasEmAberto = entrada.tipo === 'dados'
-      ? montarCobrancasEmAberto(entrada.cobrancas, tenant.asaas_subscription_id!)
+      ? montarCobrancasEmAberto(
+        entrada.cobrancas.filter(c => !cobrancaDeCicloNaoAdquirido(c, tenant.cancelamento_solicitado_em)),
+        tenant.asaas_subscription_id!,
+      )
       : []
 
     // Fase 6B — plano_pendente não faz parte de req.adminUser.tenant (ver
@@ -108,6 +117,7 @@ export async function obterSituacao(req: Request, res: Response) {
     })
 
     const operacao = await operacaoAtiva(tenant.id)
+    const cancelamento = await situacaoCancelamento(tenant)
 
     res.json({
       possuiAssinatura: Boolean(tenant.asaas_subscription_id),
@@ -172,7 +182,16 @@ export async function obterSituacao(req: Request, res: Response) {
       situacaoComercial,
       situacaoAsaas: situacaoAsaas.decisao,
       motivoSituacaoAsaas: situacaoAsaas.motivo,
-      proximaCobranca,
+      // PGT-03B — com cancelamento confirmado não há próxima renovação.
+      proximaCobranca: cancelamento?.situacao === 'confirmado' ? null : proximaCobranca,
+      cancelamento,
+      // null = o botão de cancelar pode ser oferecido; texto = por que não pode.
+      cancelamentoIndisponivel: cancelamento || !tenant.asaas_subscription_id
+        ? null
+        : motivoCancelamentoIndisponivel(
+          { ...tenant, plano_pendente_id: tenantComPendente?.plano_pendente_id ?? null }, Boolean(operacao),
+        ),
+      acessoAte: diaPago(tenant.licenca_fim),
       formaPagamentoAssinatura,
       cobrancasEmAberto,
     })
@@ -414,6 +433,11 @@ export async function pagarCobranca(req: Request, res: Response) {
     const cobranca = await buscarCobrancaAsaas(cobrancaId)
     const motivo = validarCobrancaParaRegularizacao(cobranca, tenant.asaas_subscription_id)
     if (motivo) { res.status(400).json({ erro: motivo }); return }
+    // PGT-03B — débito anterior continua pagável; ciclo não adquirido, não.
+    if (cobrancaDeCicloNaoAdquirido(cobranca, tenant.cancelamento_solicitado_em)) {
+      res.status(409).json({ erro: MENSAGEM_ASSINATURA_EM_CANCELAMENTO })
+      return
+    }
 
     let invoiceUrl = urlDePagamentoSegura(cobranca.invoiceUrl, cobranca.bankSlipUrl)
     if (cobranca.billingType !== billingType) {
@@ -477,6 +501,7 @@ type ValidacaoUpgrade =
 // upgrade enquanto existe QUALQUER downgrade em andamento (claim
 // incompleto ou completo) na mesma assinatura.
 export type TenantParaUpgrade = Pick<Tenant, 'status' | 'trial_fim' | 'licenca_fim' | 'asaas_subscription_id' | 'plano_pendente_id' | 'plano_downgrade_id'> & {
+  cancelamento_solicitado_em?: Date | null
   plano: Pick<Plano, 'id' | 'nome' | 'ativo' | 'interno' | 'eh_plano_trial' | 'asaas_subscription_value' | 'asaas_billing_cycle' | 'nivel'> | null
 }
 
@@ -490,6 +515,7 @@ export type TenantParaUpgrade = Pick<Tenant, 'status' | 'trial_fim' | 'licenca_f
 export async function validarECalcularUpgrade(tenant: TenantParaUpgrade, planoIdBruto: unknown): Promise<ValidacaoUpgrade> {
   const motivoBloqueio = bloqueioOperacaoFinanceiraSelfService(tenant.status)
   if (motivoBloqueio) return { ok: false, status: 403, erro: motivoBloqueio }
+  if (tenant.cancelamento_solicitado_em) return { ok: false, status: 409, erro: MENSAGEM_ASSINATURA_EM_CANCELAMENTO }
 
   // Fase 8A (correção pós-revisão) — nunca permite upgrade fora de "em dia"
   // (situacaoAdimplenciaTenant, Fase 7): cobre tanto tolerância (ainda
@@ -771,6 +797,7 @@ export async function cancelarUpgrade(req: Request, res: Response) {
 // atual do catálogo (bug corrigido: catálogo pode mudar entre a primeira
 // tentativa e o retry).
 export type TenantParaDowngrade = Pick<Tenant, 'id' | 'status' | 'trial_fim' | 'licenca_fim' | 'asaas_subscription_id' | 'plano_pendente_id' | 'plano_downgrade_id' | 'downgrade_efetivar_em' | 'downgrade_valor_origem' | 'downgrade_valor_destino' | 'valor_assinatura_atual'> & {
+  cancelamento_solicitado_em?: Date | null
   plano: Pick<Plano, 'id' | 'nome' | 'ativo' | 'interno' | 'eh_plano_trial' | 'asaas_subscription_value' | 'asaas_billing_cycle' | 'nivel'> | null
 }
 
@@ -800,6 +827,7 @@ export async function validarECalcularPreviewDowngrade(
 ): Promise<ValidacaoPreviewDowngrade> {
   const motivoBloqueio = bloqueioOperacaoFinanceiraSelfService(tenant.status)
   if (motivoBloqueio) return { ok: false, status: 403, erro: motivoBloqueio }
+  if (tenant.cancelamento_solicitado_em) return { ok: false, status: 409, erro: MENSAGEM_ASSINATURA_EM_CANCELAMENTO }
 
   if (situacaoAdimplenciaTenant(tenant) !== 'em_dia') {
     return { ok: false, status: 403, erro: 'Regularize os pagamentos em aberto antes de solicitar um downgrade de plano.' }
@@ -1041,7 +1069,7 @@ export async function solicitarDowngrade(req: Request, res: Response) {
         const upgradeAberto = await tx.operacaoCobranca.count({ where: { tenant_id: tenant.id, escopo: 'UPGRADE', ativa: true } })
         if (upgradeAberto) return null
         return tx.tenant.updateMany({
-          where: { id: tenant.id, plano_downgrade_id: null, plano_pendente_id: null },
+          where: { id: tenant.id, plano_downgrade_id: null, plano_pendente_id: null, cancelamento_solicitado_em: null },
           data: { plano_downgrade_id: planoId, downgrade_efetivar_em: efetivarEmCalculado, downgrade_valor_destino: valorDestinoCalculado },
         })
       })
@@ -1376,5 +1404,33 @@ export async function cancelarDowngrade(req: Request, res: Response) {
   } catch (err) {
     console.error('Erro ao cancelar downgrade de plano agendado:', err)
     res.status(500).json({ erro: 'Erro ao cancelar downgrade agendado.' })
+  }
+}
+
+// ─── PGT-03B — cancelamento voluntário (regras em services/cancelamento.ts) ──
+// Tenant só da sessão; o corpo leva apenas a confirmação explícita.
+export async function cancelarAssinatura(req: Request, res: Response) {
+  try {
+    const motivoBloqueio = bloqueioOperacaoFinanceiraSelfService(req.adminUser!.tenant.status)
+    if (motivoBloqueio) { res.status(403).json({ erro: motivoBloqueio }); return }
+    if ((req.body as { confirmar?: unknown } | undefined)?.confirmar !== true) {
+      res.status(400).json({ erro: 'Confirme o cancelamento da assinatura.' })
+      return
+    }
+    res.json(await solicitarCancelamento(req.adminUser!.tenant_id))
+  } catch (err) {
+    console.error('Erro ao cancelar assinatura:', err)
+    responderErroPagamento(res, err, 'Não foi possível confirmar o cancelamento agora. Atualize a tela para ver a situação.')
+  }
+}
+
+export async function verificarCancelamentoAssinatura(req: Request, res: Response) {
+  try {
+    const motivoBloqueio = bloqueioOperacaoFinanceiraSelfService(req.adminUser!.tenant.status)
+    if (motivoBloqueio) { res.status(403).json({ erro: motivoBloqueio }); return }
+    res.json(await verificarCancelamento(req.adminUser!.tenant_id))
+  } catch (err) {
+    console.error('Erro ao verificar cancelamento:', err)
+    responderErroPagamento(res, err, 'Não foi possível verificar o cancelamento agora. Tente novamente em instantes.')
   }
 }

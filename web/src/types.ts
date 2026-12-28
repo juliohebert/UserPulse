@@ -922,6 +922,8 @@ export interface TenantResumo {
   trial_fim: string | null
   licenca_fim: string | null
   situacao_comercial: SituacaoComercialTenant
+  // PGT-03B — cancelamento voluntário comprovado (não é inadimplência).
+  assinatura_cancelada?: boolean
   // Fase 6C — dias restantes de trial, já calculado pelo backend a partir
   // de trial_fim (ver server/src/lib/tenantGuards.ts, diasRestantesTrial) —
   // nunca recalcular esta conta no frontend. null quando trial_fim é null.
@@ -1191,7 +1193,7 @@ export interface AsaasVinculoTenant extends DadosCobrancaTenant {
   // PGT-03A — últimos pedidos de contratação/upgrade (só no GET .../asaas).
   operacoes?: {
     referencia: string
-    escopo: 'ASSINATURA' | 'UPGRADE'
+    escopo: 'ASSINATURA' | 'UPGRADE' | 'CANCELAMENTO'
     estado: 'processando' | 'incerta' | 'conferencia' | 'concluida' | 'rejeitada' | 'liberada'
     ativa: boolean
     iniciadaEm: string
@@ -1308,6 +1310,12 @@ export interface SituacaoBillingResposta {
     referencia: string
     iniciadaEm: string
   } | null
+  // PGT-03B — cancelamento pedido (null = nunca pediu). Só 'confirmado' é prova.
+  cancelamento: CancelamentoResposta | null
+  // Motivo pelo qual não dá para cancelar pela tela; null = pode oferecer o botão.
+  cancelamentoIndisponivel: string | null
+  /** Fim do período pago, AAAA-MM-DD. */
+  acessoAte: string | null
   // Fase 8B — downgrade agendado, só presente quando o backend confirma
   // AGENDAMENTO COMPLETO (nunca um claim técnico incompleto em andamento,
   // ver downgradeAgendamentoCompleto/obterSituacao em controllers/billing.ts).
@@ -1332,6 +1340,15 @@ export interface SituacaoBillingResposta {
   // Ordenadas por vencimento (mais próxima primeiro) — nunca presume qual é
   // "a cobrança do mês atual" quando há mais de uma PENDING.
   cobrancasEmAberto: CobrancaEmAbertoResumo[]
+}
+
+// PGT-03B — POST /billing/cancelamento e /billing/cancelamento/verificar.
+export interface CancelamentoResposta {
+  situacao: 'nenhum' | 'processando' | 'incerta' | 'conferencia' | 'confirmado'
+  mensagem: string
+  referencia: string | null
+  solicitadoEm: string | null
+  acessoAte: string | null
 }
 
 // PGT-03A — POST /billing/pendencia/verificar: retoma o mesmo pagamento.

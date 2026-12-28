@@ -32,8 +32,11 @@ export function estadoVisivel(op: Pick<OperacaoCobranca, 'estado' | 'criado_em'>
 /** Referência curta para a pessoa citar ao suporte. */
 export const referenciaOperacao = (id: string) => id.slice(0, 8).toUpperCase()
 
+/** Contratação/upgrade em aberto. O cancelamento (PGT-03B) tem fluxo próprio em cancelamento.ts. */
 export function operacaoAtiva(tenantId: string): Promise<OperacaoCobranca | null> {
-  return prisma.operacaoCobranca.findFirst({ where: { tenant_id: tenantId, ativa: true }, orderBy: { criado_em: 'desc' } })
+  return prisma.operacaoCobranca.findFirst({
+    where: { tenant_id: tenantId, ativa: true, escopo: { in: ['ASSINATURA', 'UPGRADE'] } }, orderBy: { criado_em: 'desc' },
+  })
 }
 
 /** Erro com texto seguro para o cliente. */
@@ -44,6 +47,7 @@ export class ErroContratacao extends Error {
 }
 
 export const MENSAGEM_EM_ANDAMENTO = 'Já existe uma solicitação de pagamento em andamento. Use "Verificar situação" antes de tentar de novo.'
+export const MENSAGEM_ASSINATURA_EM_CANCELAMENTO = 'Há um cancelamento desta assinatura registrado. Para voltar a contratar ou trocar de plano, fale com o suporte.'
 export const MENSAGEM_UPGRADE_BLOQUEIA_DOWNGRADE = 'Há um upgrade aguardando confirmação, e agendar um downgrade agora poderia conflitar com ele. Em Minha Assinatura, use "Verificar situação" (ou fale com o suporte) antes de agendar.'
 const MENSAGEM_INCERTA = 'Não recebemos a confirmação do provedor de pagamento. Para não gerar cobrança em duplicidade, não repita o pedido: use "Verificar situação".'
 const MENSAGEM_AINDA_INCERTA = 'Ainda não foi possível confirmar no provedor se a cobrança foi criada. Nada novo será gerado. Verifique mais tarde ou fale com o suporte informando a referência.'
@@ -86,6 +90,9 @@ async function reservar(
   try {
     return await prisma.$transaction(async tx => {
       await travarTenant(tx, tenantId)
+      if (await tx.tenant.count({ where: { id: tenantId, cancelamento_solicitado_em: { not: null } } })) {
+        throw new ErroContratacao(409, MENSAGEM_ASSINATURA_EM_CANCELAMENTO, 'ASSINATURA_EM_CANCELAMENTO')
+      }
       const livre = await tx.tenant.count({
         where: {
           id: tenantId,
