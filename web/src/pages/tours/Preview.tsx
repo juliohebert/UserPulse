@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { comandoIniciarTour, comandoTestarSeletor, downloadJson } from '../../utils/tour'
 import { useAuth } from '../../hooks/useAuth'
 import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
+import { inicioPorIntegracao } from './tourForm.utils'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { mensagemLeituraApi } from '../../utils/erroApi'
 import {
@@ -55,6 +56,7 @@ export function TourPreview() {
   const podeGerenciar = podeGerenciarModulo(user, 'TOURS')
   const editar = () => navigate(`/tours/${tour.id}/editar`, retornoLista)
   const comando = comandoIniciarTour(tour)
+  const integracao = inicioPorIntegracao({ ativo: tour.ativo, permite_autonomo: tour.permite_autonomo ?? tour.ativo, gatilhos: tour.gatilhos ?? [] })
 
   const copiarComando = () => {
     navigator.clipboard.writeText(comando).catch(() => {})
@@ -126,7 +128,14 @@ export function TourPreview() {
           <code className="inline-block max-w-full break-all px-3 py-2 bg-surface-container rounded-lg text-body-md font-mono text-on-surface">{tour.slug}</code>
         </div>
 
-        {tour.ativo && (
+        {integracao === 'sem_manual' && (
+          <p className="border-t border-outline-variant/30 px-5 py-4 text-body-md text-on-surface-variant">
+            Este tour não pode ser iniciado por comando da integração: falta o gatilho “Manual (integração)”.
+            {podeGerenciar ? ' Adicione-o em Editar → Exibição e distribuição e salve.' : ' Peça a alteração a quem gerencia Tours.'}
+          </p>
+        )}
+
+        {integracao === 'disponivel' && (
           <details className="border-t border-outline-variant/30">
             <summary className="cursor-pointer px-5 py-4 text-body-md font-bold text-on-surface">
               Avançado: iniciar pela integração (uso real)

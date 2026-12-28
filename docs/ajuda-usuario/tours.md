@@ -31,7 +31,7 @@ O painel pede uma autorização ao abrir cada nova aba. Aguarde **Autorizando…
 5. Preencha **Título do passo**, **Descrição**, **Tipo de seletor** e **Seletor**. O seletor é a identificação do ponto da tela que será destacado; confirme esse valor com a equipe técnica.
 6. Confira **Posição do tooltip** — a posição da caixa de orientação — e **Como avançar este passo?**. A opção **Avançar pelo botão Próximo** permite uma sequência conduzida pela pessoa.
 7. Organize a ordem dos passos.
-8. Em **Exibição e distribuição**, confira se o tour será usado sozinho, dentro de uma jornada ou das duas formas. Revise frequência e gatilhos quando houver uso autônomo. No gatilho **Elemento**, o nome do campo informa o tipo de identificação esperado.
+8. Em **Exibição e distribuição**, escolha primeiro onde o tour será usado e, se for fora de uma jornada, defina a ativação e os gatilhos. Veja a seção seguinte.
 9. Revise **Segmentação**, se precisar limitar o público. Separe os valores por vírgula; cada valor pode ter mais de uma palavra.
 10. Clique em **Revisar e criar**, confira o resumo e conclua em **Criar tour**.
 
@@ -39,9 +39,30 @@ Ao editar, as ações correspondentes são **Revisar e salvar** e **Confirmar sa
 
 ## Uso autônomo e uso em jornada
 
-**Exibição autônoma** controla a apresentação do tour por conta própria. O uso em uma jornada tem configuração própria. Um tour sem exibição autônoma pode ser preparado para uma etapa de jornada; confira **Como este tour pode ser usado**.
+Em **Onde este tour será usado?**, marque **Dentro de uma Jornada**, **Autônomo, fora de Jornada** ou as duas opções. Uma jornada não exige que o tour esteja ativado nem que tenha gatilho.
 
-Um tour exclusivo de jornada não exige o destino de execução independente. Nesse caso, confira o sistema e os elementos dos passos que serão usados nas etapas da jornada.
+No uso autônomo, **Exibição autônoma** mostra se ele está **Ativa** ou **Inativa**. Inativa, o tour não abre sozinho nem pelo comando da integração. O texto logo abaixo resume a situação atual.
+
+**Destino e gatilho são coisas diferentes.** O **destino**, na seção **Geral**, registra o sistema e a tela onde o tour começa. O **gatilho** é o que abre o tour. Basta um dos gatilhos cadastrados ser atendido. O destino só decide a abertura em tours antigos salvos sem nenhum gatilho.
+
+| Gatilho | Quando o tour abre |
+|---|---|
+| Entrada na tela | O sistema informa exatamente o nome de tela cadastrado. |
+| Endereço (URL) | O endereço da página contém o texto cadastrado. |
+| Elemento na tela | O elemento está na página quando o UserPulse verifica. |
+| Botão de ajuda | A pessoa aciona a ajuda, em integrações sem a Central de Ajuda nova. |
+| Evento do sistema | O sistema envia o evento cadastrado. |
+| Manual (integração) | A equipe técnica inicia por comando. Sozinho, não abre o tour. |
+
+Quando o destino já está preenchido, a tela pode sugerir o gatilho equivalente. Ele só é incluído se você clicar, e os gatilhos existentes continuam. Confira o texto sugerido: no endereço, o gatilho procura o trecho em qualquer parte.
+
+Gatilho incompleto impede salvar, mesmo com o tour inativo ou com o uso autônomo desmarcado. A tela indica o campo a corrigir. Se ela pedir o tipo de identificação de um elemento, confirme o valor correto com a equipe técnica. Se não precisar do gatilho, remova-o.
+
+Se você trocar o **Sistema**, nada é apagado: destino, gatilhos e domínios anteriores continuam preenchidos e aparece um aviso. Ajuste o que for preciso e clique em **Manter como está**, ou volte ao sistema anterior. **Limpar tela de início** apaga somente o destino; o aviso continua enquanto houver gatilhos ou domínios a conferir.
+
+O comando para iniciar o tour pela integração aparece na tela **Testar tour**, em **Avançado**, somente com a exibição autônoma ativa e o gatilho **Manual (integração)** salvo.
+
+Um tour exclusivo de jornada não exige destino. Nesse caso, confira o sistema e os elementos dos passos que serão usados nas etapas da jornada.
 
 Não ative apresentação automática apenas para tornar um tour utilizável em uma jornada. Primeiro defina a forma de uso desejada.
 

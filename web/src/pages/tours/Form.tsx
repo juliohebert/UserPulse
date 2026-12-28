@@ -17,7 +17,11 @@ import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
-import { assinaturaTour, payloadTour, sincronizarTextoLista, tipoSeletorGatilho } from './tourForm.utils'
+import {
+  assinaturaTour, descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido,
+  payloadTour, pendenciaAposDestino, pendenciaAposTrocaDeSistema, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho,
+  tipoSeletorInvalido, type PendenciaSistema,
+} from './tourForm.utils'
 import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { limiteTrial, LIMITE_TRIAL_NAO_ATINGIDO, type LimiteTrialInfo } from '../../utils/limiteTrial'
@@ -122,6 +126,34 @@ const emOrdemDeLeitura = (isEdit: boolean, colunas: JSX.Element[]) => isEdit ? c
 
 const ROTULOS_SELETOR_GATILHO = { css: 'Seletor CSS', data_cy: 'Valor do data-cy', id: 'ID do elemento' }
 
+// Texto de ajuda conforme tourResolverGatilho/buscarTour; atualizar junto com o widget.
+const GATILHOS: Record<GatilhoTour['tipo'], { label: string; ajuda: string }> = {
+  entrada_tela: { label: 'Entrada na tela', ajuda: 'Abre sozinho quando o sistema informa ao widget exatamente este nome de tela.' },
+  url: { label: 'Endereço (URL)', ajuda: 'Abre sozinho quando o endereço da página contém este texto.' },
+  elemento: { label: 'Elemento na tela', ajuda: 'Abre sozinho se o elemento estiver na página quando o widget verificar.' },
+  botao_ajuda: { label: 'Botão de ajuda', ajuda: 'Abre quando o usuário aciona a ajuda, em integrações sem a Central de Ajuda nova.' },
+  manual: { label: 'Manual (integração)', ajuda: 'Permite iniciar por comando da equipe técnica. Sozinho, não abre o tour.' },
+  evento: { label: 'Evento do sistema', ajuda: 'Abre quando o sistema envia este evento com track().' },
+}
+
+const OPCOES_GATILHO = Object.entries(GATILHOS).map(([value, { label }]) => ({ value, label }))
+
+const CAMPO_GATILHO = {
+  entrada_tela: { chave: 'tela', rotulo: 'Nome da tela' },
+  url: { chave: 'url_contem', rotulo: 'Trecho do endereço' },
+  elemento: { chave: 'seletor', rotulo: 'Identificação do elemento' },
+  evento: { chave: 'evento', rotulo: 'Nome do evento' },
+} as const
+
+const OPCOES_TIPO_SELETOR_GATILHO = Object.entries(ROTULOS_SELETOR_GATILHO).map(([value, label]) => ({ value, label }))
+
+// Dado salvo fora do contrato não pode derrubar o editor: precisa ser corrigível.
+const rotuloGatilho = (tipo: GatilhoTour['tipo']) => GATILHOS[tipo]?.label ?? 'tipo desconhecido'
+
+function nomeGatilhoSugerido(g: GatilhoTour): string {
+  return `${GATILHOS[g.tipo].label} “${g.tela ?? g.url_contem ?? g.seletor}”`
+}
+
 const ACOES_AO_AVANCAR = [
   { value: 'apenas_avancar', label: 'Apenas avançar' },
   { value: 'clicar_elemento', label: 'Clicar no elemento destacado e avançar' },
@@ -206,7 +238,7 @@ type SecaoConfiguracaoTour = 'geral' | 'exibicao' | 'segmentacao'
 
 const SECOES_CONFIGURACAO: Array<{ id: SecaoConfiguracaoTour; label: string; description: string; icon: string }> = [
   { id: 'geral', label: 'Geral', description: 'Contexto e destino do tour', icon: 'info' },
-  { id: 'exibicao', label: 'Exibição e distribuição', description: 'Origens, frequência e gatilhos', icon: 'tune' },
+  { id: 'exibicao', label: 'Exibição e distribuição', description: 'Onde usar, ativação e gatilhos', icon: 'tune' },
   { id: 'segmentacao', label: 'Segmentação', description: 'Contextos elegíveis', icon: 'target' },
 ]
 
@@ -308,7 +340,7 @@ function destinoConfigurado(form: FormState): boolean {
   return Boolean(form.tela.trim())
 }
 
-function montarChecklist(form: FormState, passos: PassoState[]): ChecklistItem[] {
+function montarChecklist(form: FormState, passos: PassoState[], origemDestino: string | null): ChecklistItem[] {
   const total = passos.length
   const semTitulo = passos.filter(p => !p.titulo.trim()).length
   const comSeletor = passos.filter(p => p.seletor.trim()).length
@@ -328,7 +360,7 @@ function montarChecklist(form: FormState, passos: PassoState[]): ChecklistItem[]
     {
       label: 'Destino configurado',
       status: destinoConfigurado(form) ? 'ok' : 'critico',
-      detalhe: destinoConfigurado(form) ? (!form.permite_autonomo ? 'Tour exclusivo de Jornada: o destino autônomo será configurado quando a execução independente for habilitada.' : undefined) : 'Informe o sistema e a tela, data-cy ou URL, conforme o modo escolhido.',
+      detalhe: destinoConfigurado(form) ? (!form.permite_autonomo ? 'Tour só de Jornada: não precisa de tela de início.' : undefined) : 'Informe o sistema e a tela, data-cy ou URL, conforme o modo escolhido.',
     },
     {
       label: `${total} passo${total === 1 ? '' : 's'} cadastrado${total === 1 ? '' : 's'}`,
@@ -336,9 +368,9 @@ function montarChecklist(form: FormState, passos: PassoState[]): ChecklistItem[]
       detalhe: total > 0 ? undefined : 'Adicione pelo menos um passo para o tour funcionar.',
     },
     {
-      label: 'Origem de execução configurada',
+      label: 'Onde o tour será usado',
       status: form.permite_autonomo || form.permite_jornada ? 'ok' : 'critico',
-      detalhe: form.permite_autonomo || form.permite_jornada ? undefined : 'Habilite execução independente ou uso como etapa de Jornada.',
+      detalhe: form.permite_autonomo || form.permite_jornada ? undefined : 'Escolha Jornada, autônomo ou ambos.',
     },
     {
       label: semTitulo === 0 ? 'Todos os passos têm título' : `${semTitulo} passo${semTitulo === 1 ? '' : 's'} sem título`,
@@ -358,31 +390,41 @@ function montarChecklist(form: FormState, passos: PassoState[]): ChecklistItem[]
       detalhe: semSeletor > 0 ? 'Necessário para o widget localizar o elemento na tela do usuário.' : undefined,
     },
     {
-      label: `Exibição autônoma: ${form.ativo ? 'Ativa' : 'Inativa'}`,
+      label: `Exibição autônoma: ${form.ativo ? 'ativa' : 'inativa'}`,
       status: form.ativo ? 'ok' : 'neutro',
+      detalhe: descreverUsoIndependente(form),
     },
     {
-      label: 'Gatilhos autônomos',
+      label: 'Gatilhos',
       status: form.ativo && form.permite_autonomo ? (form.gatilhos.length > 0 ? 'ok' : 'critico') : 'neutro',
-      detalhe: form.ativo && form.permite_autonomo && form.gatilhos.length === 0 ? 'Uma exibição autônoma ativa precisa de pelo menos um gatilho.' : undefined,
+      detalhe: form.ativo && form.permite_autonomo && form.gatilhos.length === 0 ? 'Um tour ativado precisa de pelo menos um gatilho.' : undefined,
     },
+    ...errosGatilhos(form.gatilhos).map((erro): ChecklistItem => ({
+      label: `Gatilho ${erro.indice + 1} (${rotuloGatilho(form.gatilhos[erro.indice].tipo)}) incompleto`,
+      status: 'critico',
+      detalhe: erro.mensagem,
+    })),
     {
       label: 'Frequência de exibição',
-      status: form.permite_autonomo && form.frequencia === 'intervalo_dias' && (!form.frequencia_intervalo_dias || Number(form.frequencia_intervalo_dias) <= 0) ? 'critico' : 'ok',
-      detalhe: form.permite_autonomo && form.frequencia === 'intervalo_dias' && (!form.frequencia_intervalo_dias || Number(form.frequencia_intervalo_dias) <= 0) ? 'Informe um intervalo inteiro positivo em dias.' : undefined,
+      status: intervaloInvalido(form.frequencia, form.frequencia_intervalo_dias) ? 'critico' : 'ok',
+      detalhe: intervaloInvalido(form.frequencia, form.frequencia_intervalo_dias) ? 'Informe um intervalo inteiro positivo em dias.' : undefined,
     },
   ]
 
+  if (origemDestino) {
+    items.push({
+      label: 'Confira destino, gatilhos e domínios após trocar o sistema',
+      status: 'aviso',
+      detalhe: `Há itens preenchidos para o sistema “${origemDestino}”.`,
+    })
+  }
+
   if (form.ativo && algumIncompleto) {
     items.push({
-      label: 'Exibição autônoma ativa com passo incompleto',
+      label: 'Tour ativado com passo incompleto',
       status: 'critico',
-      detalhe: 'Existe passo sem título ou sem seletor. Complete os passos pendentes ou desative a exibição autônoma. O tour continua podendo ser usado em uma jornada enquanto isso.',
+      detalhe: 'Existe passo sem título ou sem seletor. Complete os passos pendentes ou desative a exibição autônoma.',
     })
-  } else if (!form.ativo) {
-    items.push({ label: 'Exibição autônoma inativa. O tour pode ser usado em uma jornada normalmente', status: 'neutro' })
-  } else {
-    items.push({ label: 'Exibição autônoma ativa e pronta', status: 'ok' })
   }
 
   if (algumComCss) {
@@ -403,8 +445,7 @@ const CHECKLIST_STATUS: Record<ChecklistStatus, { icon: string; className: strin
   neutro: { icon: 'info', className: 'text-outline' },
 }
 
-function ChecklistCard({ form, passos }: { form: FormState; passos: PassoState[] }) {
-  const items = montarChecklist(form, passos)
+function ChecklistCard({ items }: { items: ChecklistItem[] }) {
   const temCritico = items.some(i => i.status === 'critico')
   const temAviso = items.some(i => i.status === 'aviso')
 
@@ -454,6 +495,7 @@ function InformacoesTour({ form, passos, segmentado }: { form: FormState; passos
     : form.modo_identificacao === 'data_cy'
       ? `data-cy: ${form.data_cy || 'não informado'}`
       : `URL: ${form.url_contem || 'não informada'}`
+  const gatilhos = form.permite_autonomo ? form.gatilhos.map(g => rotuloGatilho(g.tipo)).join(', ') : ''
   const distribuicao = form.permite_autonomo && form.permite_jornada
     ? 'Autônomo e Jornada'
     : form.permite_autonomo
@@ -466,7 +508,7 @@ function InformacoesTour({ form, passos, segmentado }: { form: FormState; passos
     <div className="grid grid-cols-1 gap-3 rounded-2xl border border-outline-variant bg-surface-container-low/40 p-4 sm:grid-cols-2">
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Tour</p><p className="mt-1 text-body-md font-bold text-on-surface">{form.titulo || 'Sem título'}</p><p className="text-[12px] text-on-surface-variant">{form.descricao || 'Sem descrição'}</p></div>
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Destino</p><p className="mt-1 text-body-md font-bold text-on-surface">{form.sistema || 'Sistema não informado'}</p><p className="text-[12px] text-on-surface-variant">{destino}</p></div>
-      <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Distribuição</p><p className="mt-1 text-body-md font-bold text-on-surface">{distribuicao}</p><p className="text-[12px] text-on-surface-variant">Exibição autônoma {form.ativo ? 'ativa' : 'inativa'} · {segmentado ? 'segmentado' : 'todos os contextos'}</p></div>
+      <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Distribuição</p><p className="mt-1 text-body-md font-bold text-on-surface">{distribuicao}</p><p className="text-[12px] text-on-surface-variant">Exibição autônoma {form.ativo ? 'ativa' : 'inativa'} ·{segmentado ? 'segmentado' : 'todos os contextos'}</p>{form.permite_autonomo && <p className="text-[12px] text-on-surface-variant">Gatilhos: {gatilhos || 'nenhum'}</p>}</div>
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Passos</p><p className="mt-1 text-body-md font-bold text-on-surface">{passos.length} passo{passos.length === 1 ? '' : 's'}</p><p className="text-[12px] text-on-surface-variant">{passos.filter(p => p.seletor.trim()).length} com seletor configurado</p></div>
     </div>
   )
@@ -675,7 +717,9 @@ function PassosEditor({
               <p className="mt-1 text-[11px] leading-relaxed text-on-surface-variant">{passo.seletor_tipo === 'data_cy' ? 'Somente o valor do data-cy.' : passo.seletor_tipo === 'id' ? 'Somente o valor do id.' : passo.seletor_tipo === 'area' ? 'Seletor CSS do container que representa o grupo.' : 'Seletor CSS completo.'}</p>
               <div className="mt-1 flex flex-wrap gap-1">
                 <button type="button" onClick={() => onCopiarSeletor(indice)} disabled={!passo.seletor.trim()} className="min-h-10 rounded-lg px-2 text-[11px] font-bold text-on-surface-variant hover:bg-surface-container-high disabled:opacity-30"><span className="material-symbols-outlined mr-1 text-[13px]">{copiadoPasso?.index === indice && copiadoPasso.tipo === 'seletor' ? 'check' : 'content_copy'}</span>{copiadoPasso?.index === indice && copiadoPasso.tipo === 'seletor' ? 'Copiado!' : 'Copiar seletor'}</button>
-                <button type="button" onClick={() => onCopiarComando(indice)} disabled={!passo.seletor.trim()} title="Copia um comando para diagnosticar o seletor na tela real." className="min-h-10 rounded-lg px-2 text-[11px] font-bold text-on-surface-variant hover:bg-surface-container-high disabled:opacity-30"><span className="material-symbols-outlined mr-1 text-[13px]">{copiadoPasso?.index === indice && copiadoPasso.tipo === 'comando' ? 'check' : 'terminal'}</span>{copiadoPasso?.index === indice && copiadoPasso.tipo === 'comando' ? 'Copiado!' : 'Testar seletor'}</button>
+                <Tooltip label="Copia um comando para colar no console da página real. Não testa nada aqui.">
+                  <button type="button" onClick={() => onCopiarComando(indice)} disabled={!passo.seletor.trim()} aria-label="Copiar diagnóstico do seletor para o console da página real" className="min-h-10 rounded-lg px-2 text-[11px] font-bold text-on-surface-variant hover:bg-surface-container-high disabled:opacity-30"><span aria-hidden="true" className="material-symbols-outlined mr-1 text-[13px]">{copiadoPasso?.index === indice && copiadoPasso.tipo === 'comando' ? 'check' : 'terminal'}</span>{copiadoPasso?.index === indice && copiadoPasso.tipo === 'comando' ? 'Copiado!' : 'Copiar diagnóstico'}</button>
+                </Tooltip>
               </div>
             </div>
           </div>
@@ -760,6 +804,22 @@ function TourEditor() {
   const [passoSelecionado, setPassoSelecionado] = useState(0)
   // Abre em "Geral": nome e destino são o começo do cadastro.
   const [secaoConfiguracao, setSecaoConfiguracao] = useState<SecaoConfiguracaoTour>('geral')
+  // Destino, gatilhos e domínios ainda não conferidos após uma troca de sistema.
+  const [pendenciaSistema, setPendenciaSistema] = useState<PendenciaSistema | null>(null)
+  // Com o autônomo desmarcado, o campo corrigido não pode sumir no meio da digitação.
+  const [manterCorrecao, setManterCorrecao] = useState(false)
+  const temCampoInvalido = errosGatilhos(form.gatilhos).length > 0 || intervaloInvalido(form.frequencia, form.frequencia_intervalo_dias)
+  useEffect(() => {
+    if (temCampoInvalido && !manterCorrecao) setManterCorrecao(true)
+  }, [temCampoInvalido, manterCorrecao])
+  const sistemaAoFocar = useRef('')
+  // Campo a focar depois que a seção com o erro for renderizada.
+  const [campoComErro, setCampoComErro] = useState<string | null>(null)
+  useEffect(() => {
+    if (!campoComErro) return
+    document.getElementById(campoComErro)?.focus()
+    setCampoComErro(null)
+  }, [campoComErro])
 
   // ─── Veio do Dashboard (Funil por passo → "Editar passo", ?passo=N) ────
   // Só rola/destaca a lista de passos uma vez, na carga inicial — nunca de
@@ -913,6 +973,8 @@ function TourEditor() {
     setForm(formLido)
     setPassos(caiuEmPassoVazio ? [{ ...PASSO_VAZIO }] : passosTransformados)
     setPassoSelecionado(0)
+    setPendenciaSistema(null)
+    setManterCorrecao(false)
     const regrasRecebidas = t.segmentacao_regras ?? []
     setRegrasSegmentacao(regrasRecebidas)
     setModoSegmentacao(resolverModoSegmentacaoTour(regrasRecebidas))
@@ -1049,14 +1111,19 @@ function TourEditor() {
   const selecionarTelaCatalogo = (telaId: string) => {
     const tela = catalogoTelas.find(item => item.id === telaId)
     if (!tela) return
-    setForm(prev => ({
-      ...prev,
-      sistema: tela.sistema,
-      modo_identificacao: tela.modo_identificacao,
-      tela: tela.tela ?? '',
-      url_contem: tela.url_contem ?? '',
-      data_cy: tela.data_cy ?? '',
-    }))
+    aplicarTelaDoCatalogo(tela)
+  }
+
+  // A tela escolhida é um destino conferido; gatilhos e domínios antigos continuam pendentes.
+  const aplicarTelaDoCatalogo = (tela: TelaCatalogo) => {
+    const destino = { tela: tela.tela ?? '', data_cy: tela.data_cy ?? '', url_contem: tela.url_contem ?? '' }
+    const semDestino = { ...form, tela: '', data_cy: '', url_contem: '' }
+    const dominios = valoresSegmentacao(regrasSegmentacao, 'dominio')
+    setPendenciaSistema(pendencia => {
+      const base = pendenciaAposTrocaDeSistema(pendencia, form.sistema, tela.sistema, semDestino, dominios)
+      return base && pendenciaAposDestino({ ...base, destino: semDestino }, semDestino, dominios)
+    })
+    setForm(prev => ({ ...prev, sistema: tela.sistema, modo_identificacao: tela.modo_identificacao, ...destino }))
   }
 
   const abrirModalNovaTela = (busca?: string) => {
@@ -1076,14 +1143,7 @@ function TourEditor() {
 
   const usarTelaCriada = (tela: TelaCatalogo) => {
     setCatalogoTelas(prev => [tela, ...prev.filter(item => item.id !== tela.id)])
-    setForm(prev => ({
-      ...prev,
-      sistema: tela.sistema,
-      modo_identificacao: tela.modo_identificacao,
-      tela: tela.tela ?? '',
-      url_contem: tela.url_contem ?? '',
-      data_cy: tela.data_cy ?? '',
-    }))
+    aplicarTelaDoCatalogo(tela)
     setModalNovaTelaAberto(false)
   }
 
@@ -1114,6 +1174,23 @@ function TourEditor() {
       setSalvandoNovaTela(false)
     }
   }
+
+  // Trocar o sistema nunca apaga nada: a pessoa escolhe no aviso.
+  const conferirTrocaDeSistema = (anterior: string, novo: string) =>
+    setPendenciaSistema(pendencia => pendenciaAposTrocaDeSistema(pendencia, anterior, novo, form, valoresSegmentacao(regrasSegmentacao, 'dominio')))
+
+  const alterarSistema = (novo: string) => {
+    conferirTrocaDeSistema(form.sistema, novo)
+    set('sistema', novo)
+  }
+
+  const mudarDestino = (mudanca: Partial<Pick<FormState, 'tela' | 'data_cy' | 'url_contem'>>) => {
+    setPendenciaSistema(pendencia => pendenciaAposDestino(pendencia, { ...form, ...mudanca }, valoresSegmentacao(regrasSegmentacao, 'dominio')))
+    setForm(prev => ({ ...prev, ...mudanca }))
+  }
+
+  const alterarGatilho = (index: number, mudanca: Partial<GatilhoTour>) =>
+    setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => (i === index ? { ...item, ...mudanca } : item)) }))
 
   // ─── Segmentação por contexto ──────────────────────────────────────────
   const segmentado = regrasSegmentacao.length > 0
@@ -1438,7 +1515,26 @@ function TourEditor() {
     }
     if (form.ativo && !form.permite_autonomo) {
       setSecaoConfiguracao('exibicao')
-      setError('A exibição autônoma só pode ficar ativa quando a execução independente está habilitada.')
+      setError('A exibição autônoma só pode ficar ativa quando o uso autônomo está marcado.')
+      return
+    }
+    const erroGatilho = errosGatilhos(form.gatilhos)[0]
+    if (erroGatilho) {
+      setSecaoConfiguracao('exibicao')
+      setCampoComErro(`tour-gatilho-${erroGatilho.indice}`)
+      setError(`Gatilho ${erroGatilho.indice + 1}: ${erroGatilho.mensagem}`)
+      return
+    }
+    if (intervaloInvalido(form.frequencia, form.frequencia_intervalo_dias)) {
+      setSecaoConfiguracao('exibicao')
+      setCampoComErro('tour-intervalo')
+      setError('Informe um intervalo inteiro positivo em dias.')
+      return
+    }
+    if (form.ativo && form.gatilhos.length === 0) {
+      setSecaoConfiguracao('exibicao')
+      setCampoComErro('tour-adicionar-gatilho')
+      setError('Adicione ao menos um gatilho ou desative a exibição autônoma.')
       return
     }
     // Seletor só é exigido para ativar a exibição autônoma — com ela
@@ -1503,7 +1599,12 @@ function TourEditor() {
     )
   }
 
-  const itensRevisao = montarChecklist(form, passos)
+  const itensRevisao = montarChecklist(form, passos, pendenciaSistema?.origem ?? null)
+  const errosDeGatilho = errosGatilhos(form.gatilhos)
+  const intervaloComErro = intervaloInvalido(form.frequencia, form.frequencia_intervalo_dias)
+  // Sem sugestão a partir de destino herdado e ainda não conferido.
+  const gatilhoSugerido = destinoHerdado(pendenciaSistema, form) ? null : sugerirGatilho(form)
+  const integracao = inicioPorIntegracao(form)
   const temPendenciaCritica = itensRevisao.some(item => item.status === 'critico')
   const temAvisoRevisao = itensRevisao.some(item => item.status === 'aviso')
   const classeBotaoRevisao = temPendenciaCritica
@@ -1615,7 +1716,7 @@ function TourEditor() {
             </div>
             <div className="space-y-4">
               <InformacoesTour form={form} passos={passos} segmentado={segmentado} />
-              <ChecklistCard form={form} passos={passos} />
+              <ChecklistCard items={itensRevisao} />
             </div>
             <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-primary/20 pt-4">
               <Button type="button" variant="ghost" onClick={() => setRevisaoAberta(false)}>Continuar editando</Button>
@@ -1923,6 +2024,20 @@ function TourEditor() {
                 </nav>
               </div>
             <div className="min-w-0 space-y-4">
+            {pendenciaSistema && (
+              <div role="status" className="rounded-2xl border border-[#ffe082] bg-[#fff8e1] p-4 text-body-sm text-[#e65100]">
+                <p className="font-bold">O sistema mudou. Confira destino, gatilhos e domínios.</p>
+                <p className="mt-1">
+                  Há itens preenchidos para o sistema “{pendenciaSistema.origem}”. Nada foi apagado. Ajuste o que for
+                  preciso e confirme em “Manter como está”.
+                  {destinoHerdado(pendenciaSistema, form) && ' A sugestão de gatilho fica oculta até você confirmar ou atualizar o destino.'}
+                </p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setPendenciaSistema(null)} className="min-h-11 rounded-lg border border-[#ffe082] bg-surface-bright px-3 font-bold">Manter como está</button>
+                  {(form.tela || form.data_cy || form.url_contem) && <button type="button" onClick={() => mudarDestino({ tela: '', data_cy: '', url_contem: '' })} className="min-h-11 rounded-lg border border-[#ffe082] bg-surface-bright px-3 font-bold">Limpar tela de início</button>}
+                </div>
+              </div>
+            )}
             {secaoConfiguracao === 'geral' && <div className={`${card} min-w-0`}>
             <CardHeader
               icon="info"
@@ -1955,7 +2070,7 @@ function TourEditor() {
               iconBg="bg-secondary-fixed"
               iconColor="text-secondary"
               title="Destino do tour"
-              description="Escolha o sistema e como identificar a tela de início."
+              description="Registra o sistema e a tela de início. A abertura automática é definida pelos gatilhos, em Exibição e distribuição."
             />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-4xl">
                <div className="md:col-span-2">
@@ -1971,13 +2086,16 @@ function TourEditor() {
                          ? [[form.sistema.trim(), `${form.sistema.trim()} (atual)`] as const]
                          : []),
                      ]).entries()).map(([value, label]) => ({ value, label }))}
-                     onChange={value => set('sistema', value)}
+                     onChange={alterarSistema}
                      placeholder="Selecione um sistema"
                    />
                  ) : (
                    <input
                      value={form.sistema}
                      onChange={e => set('sistema', e.target.value)}
+                     // Texto livre: compara só ao sair, não a cada tecla.
+                     onFocus={() => { sistemaAoFocar.current = form.sistema }}
+                     onBlur={() => conferirTrocaDeSistema(sistemaAoFocar.current, form.sistema)}
                      placeholder="Ex: portal, crm, mobile"
                      className={field}
                    />
@@ -2048,7 +2166,7 @@ function TourEditor() {
                   </label>
                   <input
                     value={form.data_cy}
-                    onChange={e => set('data_cy', e.target.value)}
+                    onChange={e => mudarDestino({ data_cy: e.target.value })}
                     placeholder="Ex: agenda-page"
                     className={field}
                   />
@@ -2062,7 +2180,7 @@ function TourEditor() {
                   </label>
                   <input
                     value={form.url_contem}
-                    onChange={e => set('url_contem', e.target.value)}
+                    onChange={e => mudarDestino({ url_contem: e.target.value })}
                     placeholder="/app/atendimento/agendamentos"
                     className={field}
                   />
@@ -2080,90 +2198,120 @@ function TourEditor() {
                  iconBg="bg-tertiary-fixed"
                  iconColor="text-tertiary"
                  title="Exibição e distribuição"
-                 description="Defina quando o tour aparece e como ele pode ser usado."
+                 description="Primeiro escolha onde usar o tour; depois, quando ele abre."
                />
 
-               <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)]">
-                 <div>
-                   <label className="mb-1.5 block text-label-md text-on-surface-variant">Prioridade</label>
-                   <input
-                     type="number"
-                     min={0}
-                     step={1}
-                     value={form.prioridade}
-                     onChange={e => set('prioridade', e.target.value)}
-                     className={field}
-                   />
-                   <p className="mt-1.5 text-[12px] leading-relaxed text-on-surface-variant">Tours com maior prioridade aparecem primeiro quando mais de um está elegível.</p>
-                 </div>
-
-                 <div>
-                   <label className="mb-1.5 block text-label-md text-on-surface-variant">Exibição autônoma</label>
-                   <label className="relative inline-flex cursor-pointer items-center">
-                     <input
-                       type="checkbox"
-                       checked={form.ativo}
-                       disabled={!form.permite_autonomo}
-                       onChange={e => set('ativo', e.target.checked)}
-                       className="sr-only peer"
-                     />
-                     <div className="relative h-6 w-11 rounded-full bg-outline-variant after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-disabled:opacity-50" />
-                     <span className="ml-3 text-body-md text-on-surface">{form.ativo ? 'Ativa' : 'Inativa'}</span>
-                   </label>
-                   <p className="mt-1.5 text-[12px] leading-relaxed text-on-surface-variant">
-                     {!form.permite_autonomo ? 'Ative a execução independente abaixo para liberar esta opção.' : 'Pode ser exibido automaticamente ou iniciado pela integração.'}
-                   </p>
-                 </div>
-               </div>
-
-               <div className="mt-5 border-t border-outline-variant/50 pt-5">
-                 <div className="mb-3">
-                   <h3 className="text-label-md font-bold text-on-surface">Como este tour pode ser usado</h3>
-                   <p className="mt-1 text-[12px] leading-relaxed text-on-surface-variant">Escolha uma ou ambas as formas de distribuição.</p>
-                 </div>
-
-                 <div className="grid gap-2 md:grid-cols-2">
-                   <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${form.permite_autonomo ? 'border-primary bg-primary/5' : 'border-outline-variant bg-surface-bright hover:border-primary/50'}`}>
-                     <input type="checkbox" checked={form.permite_autonomo} onChange={e => setForm(prev => ({ ...prev, permite_autonomo: e.target.checked, ativo: e.target.checked ? prev.ativo : false }))} className="mt-0.5 h-5 w-5 shrink-0 accent-primary" />
-                     <span>
-                       <span className="block text-body-md font-semibold text-on-surface">Execução independente</span>
-                       <span className="mt-0.5 block text-[12px] leading-relaxed text-on-surface-variant">Pode aparecer por gatilhos ou ser iniciado pela integração.</span>
-                     </span>
-                   </label>
+               <fieldset>
+                 <legend className="text-label-md font-bold text-on-surface">1. Onde este tour será usado?</legend>
+                 <p className="mt-1 text-[12px] leading-relaxed text-on-surface-variant">Marque uma opção ou as duas.</p>
+                 <div className="mt-2 grid gap-2">
                    <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${form.permite_jornada ? 'border-primary bg-primary/5' : 'border-outline-variant bg-surface-bright hover:border-primary/50'}`}>
                      <input type="checkbox" checked={form.permite_jornada} onChange={e => alterarPermissaoJornada(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-primary" />
                      <span>
-                       <span className="block text-body-md font-semibold text-on-surface">Etapa de Jornada</span>
-                       <span className="mt-0.5 block text-[12px] leading-relaxed text-on-surface-variant">Pode ser reutilizado dentro de uma Jornada.</span>
+                       <span className="block text-body-md font-semibold text-on-surface">Dentro de uma Jornada</span>
+                       <span className="mt-0.5 block text-[12px] leading-relaxed text-on-surface-variant">Como etapa. Não precisa ativar nem de gatilho.</span>
+                     </span>
+                   </label>
+                   <label className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${form.permite_autonomo ? 'border-primary bg-primary/5' : 'border-outline-variant bg-surface-bright hover:border-primary/50'}`}>
+                     <input type="checkbox" checked={form.permite_autonomo} onChange={e => setForm(prev => ({ ...prev, permite_autonomo: e.target.checked, ativo: e.target.checked ? prev.ativo : false }))} className="mt-0.5 h-5 w-5 shrink-0 accent-primary" />
+                     <span>
+                       <span className="block text-body-md font-semibold text-on-surface">Autônomo, fora de Jornada</span>
+                       <span className="mt-0.5 block text-[12px] leading-relaxed text-on-surface-variant">Abre por um gatilho ou é iniciado pela integração.</span>
                      </span>
                    </label>
                  </div>
+               </fieldset>
 
-                 {form.permite_autonomo && <div className="mt-3 space-y-3 rounded-xl bg-surface-container-low p-3">
-                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                     <label className="text-label-md text-on-surface-variant">Frequência
-                       <select value={form.frequencia} onChange={e => set('frequencia', e.target.value)} className={`${field} mt-1`}>
-                         <option value="sempre">Sempre</option><option value="uma_vez_por_usuario">Uma vez por usuário</option><option value="uma_vez_por_sessao">Uma vez por sessão</option><option value="ate_concluir">Até concluir</option><option value="intervalo_dias">Intervalo em dias</option>
-                       </select>
+               <div className="mt-5 border-t border-outline-variant/50 pt-5">
+                 {form.permite_autonomo && (
+                   <div className="mb-2">
+                     <h3 className="mb-1 text-label-md font-bold text-on-surface">2. Exibição autônoma</h3>
+                     <label className="relative inline-flex min-h-11 cursor-pointer items-center">
+                       <input type="checkbox" checked={form.ativo} onChange={e => set('ativo', e.target.checked)} aria-describedby="tour-estado-uso" className="peer sr-only" />
+                       <span aria-hidden="true" className="relative h-6 w-11 rounded-full bg-outline-variant after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-focus-visible:ring-2 peer-focus-visible:ring-primary peer-focus-visible:ring-offset-2" />
+                       <span className="ml-3 text-body-md text-on-surface">{form.ativo ? 'Ativa' : 'Inativa'}</span>
                      </label>
-                     {form.frequencia === 'intervalo_dias' && <label className="text-label-md text-on-surface-variant">Intervalo em dias
-                       <input type="number" min={1} step={1} value={form.frequencia_intervalo_dias} onChange={e => set('frequencia_intervalo_dias', e.target.value)} className={`${field} mt-1`} />
-                     </label>}
                    </div>
-                   <div className="space-y-2">
-                     <div className="flex items-center justify-between gap-3"><p className="text-label-md font-bold text-on-surface">Gatilhos autônomos</p><button type="button" onClick={() => setForm(prev => ({ ...prev, gatilhos: [...prev.gatilhos, { tipo: 'manual' }] }))} className="min-h-11 px-2 text-label-md font-bold text-primary">+ Adicionar</button></div>
-                     {form.gatilhos.length === 0 && <p className="text-[12px] text-error">Adicione ao menos um gatilho para publicar a execução autônoma.</p>}
-                     {form.gatilhos.map((gatilho, index) => <div key={index} className="grid grid-cols-1 gap-2 rounded-xl border border-outline-variant bg-surface-bright p-2 md:grid-cols-[180px_1fr_auto]">
-                       <Select size="sm" value={gatilho.tipo} options={[{ value: 'entrada_tela', label: 'Entrada na tela' }, { value: 'url', label: 'URL' }, { value: 'elemento', label: 'Elemento' }, { value: 'botao_ajuda', label: 'Botão de ajuda' }, { value: 'manual', label: 'Manual' }, { value: 'evento', label: 'Evento' }]} onChange={valor => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { tipo: valor as GatilhoTour['tipo'] } : item) }))} />
-                       {(gatilho.tipo === 'entrada_tela') && <input value={gatilho.tela ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, tela: e.target.value } : item) }))} placeholder="Nome da tela" className={field} />}
-                       {(gatilho.tipo === 'url') && <input value={gatilho.url_contem ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, url_contem: e.target.value } : item) }))} placeholder="Parte da URL" className={field} />}
-                       {(gatilho.tipo === 'elemento') && <label className="block min-w-0 text-[11px] font-bold text-on-surface-variant">{ROTULOS_SELETOR_GATILHO[tipoSeletorGatilho(gatilho)]}<input value={gatilho.seletor ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, seletor_tipo: tipoSeletorGatilho(item), seletor: e.target.value } : item) }))} className={`${field} mt-1 font-normal`} /></label>}
-                       {(gatilho.tipo === 'evento') && <input value={gatilho.evento ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, evento: e.target.value } : item) }))} placeholder="Nome do evento track()" className={field} />}
-                       <button type="button" onClick={() => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.filter((_, i) => i !== index) }))} className="min-h-11 px-2 text-left text-label-md font-bold text-error md:text-center">Remover</button>
-                     </div>)}
-                   </div>
-                 </div>}
+                 )}
+                 <p id="tour-estado-uso" role="status" className="rounded-xl bg-surface-container-low p-3 text-[12px] leading-relaxed text-on-surface">{descreverUsoIndependente(form)}</p>
                </div>
+
+               {(form.permite_autonomo || errosDeGatilho.length > 0 || manterCorrecao) && (
+                 <div className="mt-5 space-y-2 border-t border-outline-variant/50 pt-5">
+                   {!form.permite_autonomo && <p className="text-[12px] text-on-surface-variant">Com o uso autônomo desmarcado, estes campos não abrem o tour, mas precisam estar válidos para salvar.</p>}
+                   <div className="flex items-center justify-between gap-3">
+                     <h3 className="text-label-md font-bold text-on-surface">3. Gatilhos: quando o tour abre</h3>
+                     <button id="tour-adicionar-gatilho" type="button" onClick={() => setForm(prev => ({ ...prev, gatilhos: [...prev.gatilhos, { tipo: 'manual' }] }))} className="min-h-11 shrink-0 px-2 text-label-md font-bold text-primary">+ Adicionar</button>
+                   </div>
+                   <p className="text-[12px] leading-relaxed text-on-surface-variant">
+                     O destino, na seção Geral, registra onde o tour começa. Quem abre o tour são os gatilhos abaixo; basta um deles ser atendido.
+                   </p>
+                   {gatilhoSugerido && (
+                     <div className="rounded-xl border border-dashed border-primary/50 p-3">
+                       <p className="text-[12px] text-on-surface-variant">Sugestão a partir do destino. Nada muda até você clicar.</p>
+                       <button type="button" onClick={() => setForm(prev => ({ ...prev, gatilhos: [...prev.gatilhos, gatilhoSugerido] }))} className="min-h-11 break-all text-left text-label-md font-bold text-primary">
+                         Adicionar gatilho {nomeGatilhoSugerido(gatilhoSugerido)}
+                       </button>
+                     </div>
+                   )}
+                   {form.gatilhos.length === 0 && <p className={`text-[12px] ${form.ativo ? 'text-error' : 'text-on-surface-variant'}`}>Nenhum gatilho. É obrigatório apenas para ativar.</p>}
+                   {form.gatilhos.map((gatilho, index) => {
+                     const campo = gatilho.tipo === 'botao_ajuda' || gatilho.tipo === 'manual' ? null : CAMPO_GATILHO[gatilho.tipo]
+                     const erro = errosDeGatilho.find(item => item.indice === index)
+                     const escolherTipoSeletor = tipoSeletorInvalido(gatilho)
+                     // Alvo do foco ao revisar: o controle que resolve o erro.
+                     const idFoco = `tour-gatilho-${index}`
+                     return (
+                       <div key={index} className={`space-y-2 rounded-xl border bg-surface-bright p-2 ${erro ? 'border-error' : 'border-outline-variant'}`}>
+                         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                           <Select size="sm" id={GATILHOS[gatilho.tipo] ? undefined : idFoco} ariaLabel={`Tipo do gatilho ${index + 1}`} value={gatilho.tipo} options={OPCOES_GATILHO} onChange={valor => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { tipo: valor as GatilhoTour['tipo'] } : item) }))} />
+                           <button type="button" aria-label={`Remover gatilho ${index + 1}`} onClick={() => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.filter((_, i) => i !== index) }))} className="min-h-11 px-2 text-label-md font-bold text-error">Remover</button>
+                         </div>
+                         {escolherTipoSeletor && (
+                           <Select size="sm" id={idFoco} ariaLabel={`Tipo de identificação do gatilho ${index + 1}`} placeholder="Escolha o tipo de identificação" value={gatilho.seletor_tipo ?? ''} options={OPCOES_TIPO_SELETOR_GATILHO} onChange={valor => alterarGatilho(index, { seletor_tipo: valor as GatilhoTour['seletor_tipo'] })} />
+                         )}
+                         {campo && (
+                           <label className="block min-w-0 text-[11px] font-bold text-on-surface-variant">
+                             {gatilho.tipo === 'elemento' ? ROTULOS_SELETOR_GATILHO[tipoSeletorGatilho(gatilho)] ?? campo.rotulo : campo.rotulo}
+                             <input
+                               id={escolherTipoSeletor ? undefined : idFoco}
+                               value={gatilho[campo.chave] ?? ''}
+                               onChange={e => alterarGatilho(index, gatilho.tipo === 'elemento'
+                                 // Tipo recusado só muda pela escolha explícita acima.
+                                 ? { ...(!escolherTipoSeletor && { seletor_tipo: tipoSeletorGatilho(gatilho) }), seletor: e.target.value }
+                                 : { [campo.chave]: e.target.value })}
+                               aria-invalid={Boolean(erro)}
+                               aria-describedby={erro ? `tour-gatilho-${index}-erro` : undefined}
+                               className={`${field} mt-1 font-normal`}
+                             />
+                           </label>
+                         )}
+                         {erro && <p id={`tour-gatilho-${index}-erro`} className="text-[12px] text-error">{erro.mensagem}</p>}
+                         <p className="text-[11px] leading-relaxed text-on-surface-variant">{GATILHOS[gatilho.tipo]?.ajuda}</p>
+                       </div>
+                     )
+                   })}
+                   {integracao === 'disponivel' && <p className="text-[12px] text-on-surface-variant">Comando para a equipe técnica: salve e abra “Testar tour” → “Avançado”.</p>}
+                   {integracao === 'sem_manual' && <p className="text-[12px] text-on-surface-variant">Para iniciar por comando da integração, adicione o gatilho “Manual (integração)”.</p>}
+                 </div>
+               )}
+
+               {(form.permite_autonomo || intervaloComErro || manterCorrecao) && (
+                 <div className="mt-5 grid grid-cols-1 gap-3 border-t border-outline-variant/50 pt-5 sm:grid-cols-2 xl:grid-cols-1">
+                   <label className="text-label-md text-on-surface-variant">Frequência
+                     <select value={form.frequencia} onChange={e => set('frequencia', e.target.value)} className={`${field} mt-1`}>
+                       <option value="sempre">Sempre</option><option value="uma_vez_por_usuario">Uma vez por usuário</option><option value="uma_vez_por_sessao">Uma vez por sessão</option><option value="ate_concluir">Até concluir</option><option value="intervalo_dias">Intervalo em dias</option>
+                     </select>
+                   </label>
+                   {form.frequencia === 'intervalo_dias' && <label className="text-label-md text-on-surface-variant">Intervalo em dias
+                     <input id="tour-intervalo" type="number" min={1} step={1} value={form.frequencia_intervalo_dias} onChange={e => set('frequencia_intervalo_dias', e.target.value)} aria-invalid={intervaloComErro} className={`${field} mt-1`} />
+                   </label>}
+                   <label className="text-label-md text-on-surface-variant">Prioridade
+                     <input type="number" min={0} step={1} value={form.prioridade} onChange={e => set('prioridade', e.target.value)} className={`${field} mt-1`} />
+                     <span className="mt-1 block text-[12px]">Entre tours que podem abrir juntos, o de maior número vem primeiro.</span>
+                   </label>
+                 </div>
+               )}
              </div>
            )}
 
@@ -2232,11 +2380,15 @@ function TourEditor() {
                   </div>
                 )}
 
-                <CampoDominiosRegra
-                  catalogo={sistemasConfig.find(s => s.identificador === sistemaSelecionado)?.dominios ?? []}
-                  value={valoresSegmentacao(regrasSegmentacao, 'dominio')}
-                  onChange={valores => atualizarCampoSegmentacao('dominio', valores)}
-                />
+                <fieldset>
+                  <legend className="mb-1 text-label-md font-bold text-on-surface-variant">Limitar por domínio (opcional)</legend>
+                  <p className="mb-2 text-[11px] text-on-surface-variant">Endereços do sistema em que o tour pode aparecer. Sem marcação, não limita por domínio.</p>
+                  <CampoDominiosRegra
+                    catalogo={sistemasConfig.find(s => s.identificador === sistemaSelecionado)?.dominios ?? []}
+                    value={valoresSegmentacao(regrasSegmentacao, 'dominio')}
+                    onChange={valores => atualizarCampoSegmentacao('dominio', valores)}
+                  />
+                </fieldset>
 
                 {regrasSegmentacaoAvancadas.length > 0 && (
                   <p className="flex items-start gap-1.5 rounded-lg border border-amber-100 bg-amber-50 px-3 py-2 text-[11px] text-amber-700">

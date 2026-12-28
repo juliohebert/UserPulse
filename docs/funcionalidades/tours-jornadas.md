@@ -69,6 +69,22 @@ Só frontend e um texto do widget; sem mudança de API, schema ou regra de execu
 
 Prova: `web/src/pages/tours/tourForm.utils.test.ts`.
 
+### Distribuição e revisão (UX-CAD01-P2, não publicado)
+
+Só frontend; sem mudança de API, payload, backend ou widget.
+
+- **Exibição e distribuição:** 1) Jornada e/ou autônomo; 2) exibição autônoma e texto de estado; 3) gatilhos; frequência e prioridade. Gatilhos e frequência também aparecem com o autônomo desmarcado se estiverem inválidos, porque o backend os valida em todo salvamento.
+- **Destino x gatilho (código atual):** com gatilhos salvos, o widget ignora o destino; ele só vale como fallback quando `gatilhos` está vazio. `iniciarTour(slug)` exige `ativo`, `permite_autonomo` e gatilho `manual`, sem considerar destino ou sistema.
+- **Sugestão de gatilho:** mesma correspondência de `gatilhosLegados`, só por clique, sem duplicar nem alterar os existentes. O gatilho `url` compara trecho do endereço completo; o fallback legado compara caminho.
+- **Validação na tela** (`tourForm.utils.ts`): gatilho incompleto (espelho de `validarGatilhosTour`), intervalo não inteiro positivo e exibição ativa sem gatilho bloqueiam a revisão e focam o campo. Todas já eram recusadas pelo backend.
+- **Troca de sistema:** nada é apagado. Destino, gatilho com valor (inclui evento) ou domínio selecionado abrem aviso e item de atenção na revisão (não bloqueia). Editar, escolher ou limpar o destino só o encerra se não restar gatilho com valor nem domínio; fora disso, termina com "Manter como está" ou ao voltar ao sistema de origem (se um destino foi preenchido no intervalo, ele passa a pedir conferência). Enquanto o destino for o herdado, não há sugestão de gatilho. Vive só na sessão do editor.
+- **Correção de campos:** tipo de identificação recusado pelo backend (desconhecido, ou ausente com valor) abre escolha explícita, sem trocar o dado sozinho. Com o autônomo desmarcado, os campos que estiveram inválidos seguem visíveis até recarregar o editor.
+- **Comando na Prévia:** aparece só quando `iniciarTour` funcionaria; ativo e autônomo sem `manual` mostra a instrução.
+
+**Pendências para o PO (mantidas como estavam):** a tela exige destino para rascunho autônomo inativo, embora o backend só exija com o tour ativo; a troca de sistema não limpa nem invalida destino, gatilhos ou domínios.
+
+Prova: `web/src/pages/tours/tourForm.utils.test.ts` (helpers). Suíte, typecheck, build e navegador desta revisão: não executados na implementação.
+
 ## Edição concorrente do Tour (CONS-02B)
 
 Vale para `PUT /api/tours/:id`. Sem migration; mesmo token (`atualizado_em`) e helper da Jornada.
