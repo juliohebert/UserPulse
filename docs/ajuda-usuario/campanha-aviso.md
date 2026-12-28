@@ -11,7 +11,7 @@ Uma campanha de aviso apresenta uma informação dentro do sistema. Use uma mens
 1. Abra **Campanhas** e clique em **Nova Campanha**.
 2. Preencha **Nome da campanha**. Esse nome é usado pela equipe para localizar o cadastro.
 3. No card de conteúdo, confira **Sistema do design** e escolha o sistema correto.
-4. Preencha o título que a pessoa verá e escreva a explicação no conteúdo do card.
+4. Preencha o título que a pessoa verá e escreva a explicação no conteúdo do card. A campanha nova começa sem botão. Para incluir um, clique em **Adicionar botão de ação**, ajuste o texto no próprio botão e informe o **Destino do botão (URL)** com o endereço completo, começando por `https://`. Para desistir, use **Remover botão**.
 5. Na etapa **Exibição**, escolha **Modal automática** para este exemplo. É o card que abre sobre a tela. Confira também **Com que frequência esta campanha deve aparecer?**.
 6. Em **Destino**, escolha quando a campanha deve aparecer. As opções incluem **Ao abrir uma tela**, **Em um caminho de URL**, **Ao encontrar um elemento** e **Depois de uma ação**. Para começar, use uma tela já cadastrada e confirmada pela equipe.
 7. Em **Agendamento e vigência**, confira início e término. Se escolher uma data, preencha também a hora.

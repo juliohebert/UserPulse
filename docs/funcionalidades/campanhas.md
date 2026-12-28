@@ -18,6 +18,15 @@ Criação, edição, duplicação, reordenação, encerramento, inativação, si
 - Leitura/CSV/simulação exigem CAMPANHAS/VISUALIZAR; escrita exige `requireEscritaConteudo('CAMPANHAS')`, sensível à personalização por módulo. A simulação usa POST, mas não escreve. Reordenação recebe o grupo concorrente inteiro, não todos os IDs do tenant.
 - Tenant vem da sessão no admin; limites/status e bloqueio operacional são camadas adicionais (incluindo leitura quando aplicável), não substituídas por esconder botões.
 
+## Botão de ação no cadastro (UX-CAD03)
+
+- Campanha nova nasce sem botão (`formInicial`, campo legado e primeiro conteúdo). Antes, nascia ligado com "Saiba mais" e sem link, e o backend recusava o cadastro simples.
+- Na edição, o botão segue o salvo: existe quando há texto ou link (`hidratarFormState`). A duplicação é feita no servidor e não mudou.
+- Backend, modal (`validarConteudos`): texto sem link é recusado; link sem texto recebe "Saiba mais"; o formato do link não é validado.
+- Backend, destaque em elemento (`validarDestaques`): botão sem link é aceito e o widget não o desenha.
+- Web (`validarCtaForm`): no modal, botão adicionado sem link não é enviado, mesmo sem texto, e o campo do conteúdo com problema recebe o foco. Destaque só exibe a orientação no campo.
+- Link fora de `http(s)` mostra aviso no campo e é salvo como digitado (comportamento anterior). Endurecer exige decisão do PO e validação no backend.
+
 ## Criar e duplicar sem repetir (CONS-04A)
 
 `POST /api/campanhas` e `POST /api/campanhas/:id/duplicar` aceitam `chave_criacao` (UUID, opcional) no corpo. A web envia sempre; clientes sem a chave continuam podendo repetir.

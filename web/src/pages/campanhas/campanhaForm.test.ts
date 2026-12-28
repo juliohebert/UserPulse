@@ -32,6 +32,7 @@ import {
   aplicarFimPersistido,
   reconciliarVigencia,
   validarVigenciaForm,
+  validarCtaForm,
   type FormState,
 } from './campanhaForm.utils'
 
@@ -1262,6 +1263,50 @@ describe('icone_url — hidratar / payload / round-trip', () => {
   test('round-trip: campanha antiga (sem icone_url) -> payload icone_url null, sem mudança visual', () => {
     const p = montarPayloadCampanha(hidratarFormState(campanhaAntiga()))
     assert.equal(p.icone_url, null)
+  })
+})
+
+describe('botão de ação no cadastro (UX-CAD03)', () => {
+  const comBotao = (url_botao: string, texto_botao = 'Saiba mais'): FormState => ({
+    ...formInicial,
+    conteudos: [{ ...formInicial.conteudos[0], cta_habilitado: true, texto_botao, url_botao }],
+  })
+
+  test('campanha nova não envia botão e passa sem link', () => {
+    const payload = montarPayloadCampanha(formInicial)
+    assert.equal(payload.texto_botao, null)
+    assert.equal(payload.url_botao, null)
+    const [conteudo] = payload.conteudos as Array<Record<string, unknown>>
+    assert.equal(conteudo.texto_botao, null)
+    assert.equal(conteudo.url_botao, null)
+    assert.equal(validarCtaForm(formInicial), null)
+  })
+
+  test('botão adicionado exige destino, com ou sem texto', () => {
+    assert.equal(validarCtaForm(comBotao(''))?.indice, 0)
+    assert.equal(validarCtaForm(comBotao('   ', ''))?.indice, 0)
+    assert.equal(validarCtaForm(comBotao('https://exemplo.com/novidade')), null)
+  })
+
+  test('aponta o conteúdo com o problema', () => {
+    const form = comBotao('https://exemplo.com')
+    const erro = validarCtaForm({ ...form, conteudos: [...form.conteudos, ...comBotao('').conteudos] })
+    assert.equal(erro?.indice, 1)
+    assert.match(erro?.mensagem ?? '', /^Conteúdo 2:/)
+  })
+
+  test('legado mantido: formato do link e destaque sem link não bloqueiam', () => {
+    assert.equal(validarCtaForm(comBotao('/agenda')), null)
+    assert.equal(validarCtaForm({ ...comBotao(''), modo_exibicao: FORMATO_DESTAQUE_ELEMENTO }), null)
+  })
+
+  test('campanha existente mantém o botão salvo ao editar', () => {
+    const form = hidratarFormState(campanhaAntiga({ texto_botao: 'Ver', url_botao: 'https://exemplo.com' }))
+    assert.equal(validarCtaForm(form), null)
+    const [conteudo] = montarPayloadCampanha(form).conteudos as Array<Record<string, unknown>>
+    assert.equal(conteudo.texto_botao, 'Ver')
+    assert.equal(conteudo.url_botao, 'https://exemplo.com/')
+    assert.equal(validarCtaForm(hidratarFormState(campanhaAntiga({ texto_botao: null, url_botao: null }))), null)
   })
 })
 
