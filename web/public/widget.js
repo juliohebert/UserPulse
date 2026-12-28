@@ -11864,7 +11864,7 @@
         ? 'Este JSON serve para ATUALIZAR o Tour existente no UserPulse — ele não cria um Tour novo.'
         : 'Revise os passos, copie ou baixe o JSON e importe pela tela de Tours Guiados (Importar JSON).',
       instrucaoAtualizarHtml: paraTourExistente
-        ? '<p class="up-rec-modal-sub">Depois de copiar, volte para a aba do UserPulse, cole em "Colar passos gravados" e clique em "Atualizar Tour existente".</p>'
+        ? '<p class="up-rec-modal-sub">Depois de copiar, volte para a aba do UserPulse, cole em "Colar passos gravados", clique em "Substituir passos" e depois em "Revisar e salvar".</p>'
         : '',
       textoBotaoCopiar: paraTourExistente ? 'Copiar JSON para atualizar Tour existente' : 'Copiar JSON',
       classeBotaoCopiar: paraTourExistente ? 'up-rec-btn up-rec-btn-primary' : 'up-rec-btn up-rec-btn-secondary',

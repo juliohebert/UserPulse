@@ -17,7 +17,8 @@ import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
-import { assinaturaTour, payloadTour } from './tourForm.utils'
+import { assinaturaTour, payloadTour, sincronizarTextoLista, tipoSeletorGatilho } from './tourForm.utils'
+import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { limiteTrial, LIMITE_TRIAL_NAO_ATINGIDO, type LimiteTrialInfo } from '../../utils/limiteTrial'
 
@@ -115,6 +116,11 @@ function normalizarSeletorInput(tipo: string, valor: string): string {
   }
   return valor
 }
+
+// Edição: passos primeiro. Tour novo: configurações primeiro.
+const emOrdemDeLeitura = (isEdit: boolean, colunas: JSX.Element[]) => isEdit ? colunas : [...colunas].reverse()
+
+const ROTULOS_SELETOR_GATILHO = { css: 'Seletor CSS', data_cy: 'Valor do data-cy', id: 'ID do elemento' }
 
 const ACOES_AO_AVANCAR = [
   { value: 'apenas_avancar', label: 'Apenas avançar' },
@@ -251,12 +257,27 @@ function CampoListaSegmentacao({ label, value, onChange, hint = 'Separe múltipl
   onChange: (value: string[]) => void
   hint?: string
 }) {
+  // O input guarda o texto cru (derivá-lo da lista apagaria vírgula e espaço a
+  // cada tecla). A lista sobe a cada mudança, então salvar com o campo focado
+  // não perde nada; o texto só é normalizado no blur.
+  const [texto, setTexto] = useState(() => formatarListaSegmentacao(value))
+  const externo = formatarListaSegmentacao(value)
+  useEffect(() => {
+    setTexto(atual => sincronizarTextoLista(atual, value))
+    // `value` é um array novo a cada render; `externo` representa o conteúdo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externo])
+
   return (
     <label className="block">
       <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">{label}</span>
       <input
-        value={value.join(', ')}
-        onChange={event => onChange(event.target.value.split(',').map(item => item.trim()).filter(Boolean))}
+        value={texto}
+        onChange={event => {
+          setTexto(event.target.value)
+          onChange(parseListaSegmentacao(event.target.value))
+        }}
+        onBlur={() => setTexto(formatarListaSegmentacao(parseListaSegmentacao(texto)))}
         placeholder="Digite valores separados por vírgula"
         className={field}
       />
@@ -737,9 +758,8 @@ function TourEditor() {
   const [success, setSuccess] = useState(false)
   const [copiadoPasso, setCopiadoPasso] = useState<{ index: number; tipo: 'seletor' | 'comando' } | null>(null)
   const [passoSelecionado, setPassoSelecionado] = useState(0)
-  // Assim como no construtor de Campanhas, a criação já começa nas opções de
-  // distribuição. O nome fica fixo no topo do dock e não depende da aba ativa.
-  const [secaoConfiguracao, setSecaoConfiguracao] = useState<SecaoConfiguracaoTour>('exibicao')
+  // Abre em "Geral": nome e destino são o começo do cadastro.
+  const [secaoConfiguracao, setSecaoConfiguracao] = useState<SecaoConfiguracaoTour>('geral')
 
   // ─── Veio do Dashboard (Funil por passo → "Editar passo", ?passo=N) ────
   // Só rola/destaca a lista de passos uma vez, na carga inicial — nunca de
@@ -760,14 +780,8 @@ function TourEditor() {
   const [erroColar, setErroColar] = useState<string | null>(null)
   const [avisoColar, setAvisoColar] = useState<string | null>(null)
   const [substituidoOk, setSubstituidoOk] = useState(false)
-  // "Atualizar Tour existente" (atualizarTourComPassosColados) — estado
-  // separado de erroColar/substituidoOk (que são só do "Substituir passos"
-  // local) porque esta ação chama o backend de verdade.
-  const [atualizandoTour, setAtualizandoTour] = useState(false)
-  const [erroAtualizarTour, setErroAtualizarTour] = useState<string | null>(null)
-  const [tourAtualizadoOk, setTourAtualizadoOk] = useState(false)
   // "Testar estes passos" (testarPassosColados) — preview sem persistência,
-  // não mexe em erroColar/erroAtualizarTour (ações independentes).
+  // não mexe em erroColar (ações independentes).
   const [erroTestarPassos, setErroTestarPassos] = useState<string | null>(null)
   const [avisoTeste, setAvisoTeste] = useState<string | null>(null)
   const [copiadoPassosGravador, setCopiadoPassosGravador] = useState(false)
@@ -953,7 +967,7 @@ function TourEditor() {
 
   const pronto = !isEdit || idCarregado === id
   const sujo = pronto && assinaturaSalva !== null && assinaturaSalva !== assinaturaTour(form, passos, regrasSegmentacao)
-  const ocupado = submitting || atualizandoTour || salvandoNovaTela || recarregando
+  const ocupado = submitting || salvandoNovaTela || recarregando
   const pedirSaida = useProtecaoSaida(sujo, ocupado)
   const irPara = (destino: string) => pedirSaida(() => navigate(destino, retornoLista))
 
@@ -962,9 +976,7 @@ function TourEditor() {
     setConflito(mensagem)
     setRevisaoAberta(false)
     setSuccess(false)
-    setTourAtualizadoOk(false)
     setError(null)
-    setErroAtualizarTour(null)
   }
 
   // Descartar após conflito: o rascunho só é trocado se a leitura der certo (a falha sobe para o diálogo).
@@ -984,8 +996,6 @@ function TourEditor() {
       setErroColar(null)
       setAvisoColar(null)
       setSubstituidoOk(false)
-      setErroAtualizarTour(null)
-      setTourAtualizadoOk(false)
       setErroTestarPassos(null)
       setAvisoTeste(null)
       setVersaoRecarregada(true)
@@ -1307,62 +1317,6 @@ function TourEditor() {
     window.setTimeout(() => setSubstituidoOk(false), 3000)
   }
 
-  // "Atualizar Tour existente" — MVP pra fechar o ciclo do gravador sem
-  // depender de "Substituir passos" (que só mexe no estado local) + "Salvar"
-  // (lá em cima) como dois passos manuais separados. Faz as duas coisas de
-  // uma vez a partir do MESMO JSON colado: valida (extrairPassosDoJson, igual
-  // a substituirPassosDoJson acima), pede confirmação simples (window.confirm
-  // — o usuário já viu o JSON no textarea antes disso, então a confirmação é
-  // só a última checagem, não a única exposição ao conteúdo) e envia direto
-  // pro PUT autenticado que o admin já usa (mesmo endpoint/token de sempre —
-  // nada de nova rota nem de o gravador falar com o backend). título,
-  // sistema, tela, prioridade e segmentação vêm do estado atual do
-  // formulário (montarPayloadTour) — só a lista de passos é trocada. Se o PUT
-  // falhar, não mexe em `passos` nem em `jsonColadoTexto`: nada capturado é
-  // perdido, o usuário pode tentar de novo.
-  //
-  // Deliberadamente NÃO usa postMessage/window.opener a partir do gravador:
-  // ver comentário em "Copiar e abrir importação" no widget.js — mensagens
-  // cross-origin vindas da página do sistema cliente exigiriam confiar que
-  // aquela página não está comprometida, e essa confiança não existe hoje em
-  // nenhum outro ponto do fluxo. O JSON sempre passa primeiro pela área de
-  // transferência e pelo textarea, sob o controle da própria aba do admin.
-  const atualizarTourComPassosColados = async () => {
-    if (!pronto || conflito || emAcaoRef.current) return
-    setErroAtualizarTour(null)
-    setTourAtualizadoOk(false)
-    setVersaoRecarregada(false)
-    const resultado = extrairPassosDoJson(jsonColadoTexto)
-    if ('erro' in resultado) {
-      setErroAtualizarTour(resultado.erro)
-      return
-    }
-    const confirmado = window.confirm(
-      `Atualizar este tour com os ${resultado.passos.length} passo(s) colados? ` +
-      'Isso substitui a lista de passos atual. Título, sistema, prioridade e demais configurações continuam como estão.'
-    )
-    if (!confirmado) return
-    emAcaoRef.current = true
-    setAtualizandoTour(true)
-    try {
-      const salvo = await put<TourGuiado>(`/tours/${id}`, { ...montarPayloadTour(resultado.passos), atualizado_em: tokenEdicao ?? undefined })
-      if (!montadoRef.current) return
-      setTokenEdicao(salvo.atualizado_em)
-      setAssinaturaSalva(assinaturaTour(form, resultado.passos, regrasSegmentacao))
-      setPassos(resultado.passos)
-      setJsonColadoTexto('')
-      setTourAtualizadoOk(true)
-      window.setTimeout(() => setTourAtualizadoOk(false), 4000)
-    } catch (e) {
-      if (!montadoRef.current) return
-      if (ehEdicaoConcorrente(e)) registrarConflito(e.message)
-      else setErroAtualizarTour(e instanceof Error ? e.message : 'Não foi possível atualizar o tour. Tente novamente.')
-    } finally {
-      emAcaoRef.current = false
-      setAtualizandoTour(false)
-    }
-  }
-
   // "Testar estes passos" — prévia do JSON colado, sem salvar nada e sem
   // eventos, cliques ou captura no widget. Não chama setPassos: o estado do
   // formulário nunca muda só por testar.
@@ -1402,13 +1356,8 @@ function TourEditor() {
     }, 2000)
   }
 
-  // Mesmo payload usado pelo "Salvar" normal (handleSubmit) e pela ação
-  // rápida "Atualizar Tour existente" (atualizarTourComPassosColados, na
-  // painel de gravação/edição no sistema) — só os passos mudam entre os dois;
-  // título, sistema, tela, prioridade, ativo (exibição autônoma) e
-  // segmentação sempre vêm do estado atual do formulário
-  // (form/regrasSegmentacao), nunca do gravador. `...form` já inclui
-  // `ativo` com o valor real escolhido no formulário — nunca hardcoded.
+  // Payload do salvamento: tudo vem do estado do formulário, nunca direto do
+  // gravador. `...form` já inclui `ativo` com o valor real escolhido.
   const montarPayloadTour = (passosParaEnviar: PassoState[]) => ({
     ...payloadTour(form, passosParaEnviar, regrasSegmentacao),
     ...(confirmarImpactoJornada && { confirmar_impacto: true }),
@@ -1739,7 +1688,11 @@ function TourEditor() {
         {!revisaoAberta && (
         <form id="tour-form" onSubmit={handleSubmit} aria-busy={ocupado} className="mx-auto grid min-w-0 max-w-[1600px] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,520px)]">
           <fieldset disabled={ocupado} className="contents">
-          <div className="min-w-0 space-y-4 xl:col-start-1">
+          {/* No tour novo, configurações vêm primeiro no DOM: abaixo de xl, a ordem
+              visual, o Tab e o leitor de tela começam por nome e destino. No xl, as
+              colunas são fixadas pelo grid. As keys evitam remontar ao inverter. */}
+          {emOrdemDeLeitura(isEdit, [
+          <div key="passos" className="min-w-0 space-y-4 xl:col-start-1 xl:row-start-1">
              {/* Ferramenta auxiliar aberta explicitamente pela barra do topo. */}
               {fluxoSistemaAberto && (
               <div id="tour-gravador-integrado" className={`${card} min-w-0 scroll-mt-4`}>
@@ -1784,7 +1737,8 @@ function TourEditor() {
                       <span>
                         Os {passos.length} passo{passos.length === 1 ? '' : 's'} deste tour são enviados ao gravador para
                         editar, remover ou completar. Ao finalizar, copie o JSON gerado, cole abaixo e clique em
-                        &quot;Substituir passos&quot; para trazê-los de volta ao formulário.
+                        &quot;Substituir passos&quot; para trazê-los de volta ao formulário. Nada é salvo até você usar
+                        &quot;Revisar e salvar&quot; e confirmar.
                       </span>
                     ) : (
                       <span>
@@ -1873,7 +1827,7 @@ function TourEditor() {
                       {substituidoOk && (
                         <span className="flex items-center gap-1 text-label-sm font-semibold text-tertiary">
                           <span className="material-symbols-outlined text-[15px]">check_circle</span>
-                          Passos substituídos abaixo.
+                          Passos substituídos abaixo, ainda não salvos.
                         </span>
                       )}
                     </div>
@@ -1889,18 +1843,6 @@ function TourEditor() {
                       <div className="mt-2 flex items-center gap-2 rounded-xl bg-error-container p-3 text-body-sm text-on-error-container">
                         <span className="material-symbols-outlined text-[16px]">error</span>
                         {erroColar}
-                      </div>
-                    )}
-                    {erroAtualizarTour && (
-                      <div className="mt-2 flex items-center gap-2 rounded-xl bg-error-container p-3 text-body-sm text-on-error-container">
-                        <span className="material-symbols-outlined text-[16px]">error</span>
-                        {erroAtualizarTour}
-                      </div>
-                    )}
-                    {tourAtualizadoOk && (
-                      <div className="mt-2 flex items-center gap-2 rounded-xl bg-tertiary/10 p-3 text-body-sm text-tertiary">
-                        <span className="material-symbols-outlined text-[16px]">check_circle</span>
-                        Tour atualizado com sucesso.
                       </div>
                     )}
                     {erroTestarPassos && (
@@ -1926,18 +1868,6 @@ function TourEditor() {
                         <span className="material-symbols-outlined text-[18px]">play_circle</span>
                         Testar estes passos
                       </button>
-                      {isEdit && (
-                        <button
-                          type="button"
-                          onClick={atualizarTourComPassosColados}
-                          disabled={!jsonColadoTexto.trim() || atualizandoTour || Boolean(conflito)}
-                          title="Salva os passos colados direto neste tour, sem precisar clicar em Salvar lá em cima. Título, sistema, prioridade e demais configurações não mudam."
-                          className="flex items-center gap-1.5 rounded-xl border border-outline-variant px-4 py-2 text-label-md font-bold text-on-surface transition-all hover:bg-surface-container-low disabled:opacity-50"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">cloud_upload</span>
-                          {atualizandoTour ? 'Atualizando…' : 'Atualizar Tour existente'}
-                        </button>
-                      )}
                       <button
                         type="button"
                         onClick={substituirPassosDoJson}
@@ -1971,9 +1901,9 @@ function TourEditor() {
                 onCopiarComando={copiarComandoTeste}
               />
             </div>
-          </div>
+          </div>,
 
-          <div className="min-w-0 xl:col-start-2">
+          <div key="configuracoes" className="min-w-0 xl:col-start-2 xl:row-start-1">
             <aside className="w-full self-start rounded-3xl border border-outline-variant bg-surface-bright p-5 shadow-[0_18px_50px_rgba(20,22,26,0.12)] backdrop-blur">
               <div className="mb-5 border-b border-outline-variant pb-4">
                 <div className="flex items-center gap-3">
@@ -2240,7 +2170,7 @@ function TourEditor() {
                        <Select size="sm" value={gatilho.tipo} options={[{ value: 'entrada_tela', label: 'Entrada na tela' }, { value: 'url', label: 'URL' }, { value: 'elemento', label: 'Elemento' }, { value: 'botao_ajuda', label: 'Botão de ajuda' }, { value: 'manual', label: 'Manual' }, { value: 'evento', label: 'Evento' }]} onChange={valor => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { tipo: valor as GatilhoTour['tipo'] } : item) }))} />
                        {(gatilho.tipo === 'entrada_tela') && <input value={gatilho.tela ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, tela: e.target.value } : item) }))} placeholder="Nome da tela" className={field} />}
                        {(gatilho.tipo === 'url') && <input value={gatilho.url_contem ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, url_contem: e.target.value } : item) }))} placeholder="Parte da URL" className={field} />}
-                       {(gatilho.tipo === 'elemento') && <input value={gatilho.seletor ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, seletor_tipo: 'css', seletor: e.target.value } : item) }))} placeholder="Seletor CSS" className={field} />}
+                       {(gatilho.tipo === 'elemento') && <label className="block min-w-0 text-[11px] font-bold text-on-surface-variant">{ROTULOS_SELETOR_GATILHO[tipoSeletorGatilho(gatilho)]}<input value={gatilho.seletor ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, seletor_tipo: tipoSeletorGatilho(item), seletor: e.target.value } : item) }))} className={`${field} mt-1 font-normal`} /></label>}
                        {(gatilho.tipo === 'evento') && <input value={gatilho.evento ?? ''} onChange={e => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.map((item, i) => i === index ? { ...item, evento: e.target.value } : item) }))} placeholder="Nome do evento track()" className={field} />}
                        <button type="button" onClick={() => setForm(prev => ({ ...prev, gatilhos: prev.gatilhos.filter((_, i) => i !== index) }))} className="min-h-11 px-2 text-left text-label-md font-bold text-error md:text-center">Remover</button>
                      </div>)}
@@ -2332,7 +2262,8 @@ function TourEditor() {
 
               </div>
              </aside>
-           </div>
+           </div>,
+          ])}
           </fieldset>
           </form>
         )}

@@ -1,4 +1,18 @@
-import type { RegraSegmentacaoTour } from '../../types'
+import type { GatilhoTour, RegraSegmentacaoTour } from '../../types'
+import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
+
+// Texto digitado num campo de lista (segmentação): continua cru enquanto
+// representar a mesma lista; só é reescrito quando ela muda por fora.
+export function sincronizarTextoLista(texto: string, lista: string[]): string {
+  const externo = formatarListaSegmentacao(lista)
+  return formatarListaSegmentacao(parseListaSegmentacao(texto)) === externo ? texto : externo
+}
+
+// Gatilho "elemento": o tipo salvo não muda ao editar o valor. Sem tipo mas
+// com valor, o widget lê como data-cy; gatilho novo continua nascendo CSS.
+export function tipoSeletorGatilho(gatilho: GatilhoTour): NonNullable<GatilhoTour['seletor_tipo']> {
+  return gatilho.seletor_tipo ?? (gatilho.seletor ? 'data_cy' : 'css')
+}
 
 interface FormTour {
   descricao: string

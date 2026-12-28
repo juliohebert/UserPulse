@@ -25,14 +25,14 @@ O painel pede uma autorização ao abrir cada nova aba. Aguarde **Autorizando…
 ## Criar o tour
 
 1. Abra **Tours Guiados** e clique em **Novo Tour Guiado**.
-2. Na seção **Geral**, preencha **Nome do Tour** e **Descrição**.
+2. O editor abre na seção **Geral**. Preencha **Nome do Tour** e **Descrição**. No celular e no tablet, essa seção aparece antes dos passos ao criar um tour.
 3. Em **Destino do tour**, selecione **Sistema**. Para uso independente de uma jornada, configure também como identificar a tela inicial: **Tela informada pelo sistema**, **Elemento da tela** ou **Caminho da URL**.
 4. Na área **Passos**, selecione um passo ou use **Adicionar passo**.
 5. Preencha **Título do passo**, **Descrição**, **Tipo de seletor** e **Seletor**. O seletor é a identificação do ponto da tela que será destacado; confirme esse valor com a equipe técnica.
 6. Confira **Posição do tooltip** — a posição da caixa de orientação — e **Como avançar este passo?**. A opção **Avançar pelo botão Próximo** permite uma sequência conduzida pela pessoa.
 7. Organize a ordem dos passos.
-8. Em **Exibição e distribuição**, confira se o tour será usado sozinho, dentro de uma jornada ou das duas formas. Revise frequência e gatilhos quando houver uso autônomo.
-9. Revise **Segmentação**, se precisar limitar o público.
+8. Em **Exibição e distribuição**, confira se o tour será usado sozinho, dentro de uma jornada ou das duas formas. Revise frequência e gatilhos quando houver uso autônomo. No gatilho **Elemento**, o nome do campo informa o tipo de identificação esperado.
+9. Revise **Segmentação**, se precisar limitar o público. Separe os valores por vírgula; cada valor pode ter mais de uma palavra.
 10. Clique em **Revisar e criar**, confira o resumo e conclua em **Criar tour**.
 
 Ao editar, as ações correspondentes são **Revisar e salvar** e **Confirmar salvamento**.
@@ -78,7 +78,7 @@ JSON é o formato do arquivo que leva os passos de volta ao painel. Você pode u
 5. Volte à aba do editor. Na área **Colar passos gravados**, use **Colar da área de transferência** ou cole manualmente no campo. Clique em **Substituir passos** e confira a lista que apareceu no formulário.
 6. Use **Revisar e criar → Criar tour**, para um tour novo, ou **Revisar e salvar → Confirmar salvamento**, para o existente. Aguarde a confirmação de salvamento.
 
-Em um tour existente, **Atualizar Tour existente** é outra ação disponível após colar o JSON: ela salva após a confirmação, sem exigir a etapa separada de Substituir passos. Leia o aviso antes de confirmar.
+**Substituir passos** troca apenas a lista que está na tela. Nada é salvo até você revisar e confirmar. Se sair antes, o painel avisa sobre as alterações não salvas.
 
 Se começou pela tela de gravação do Dashboard, volte a **Tours Guiados → Importar JSON**, quando disponível para seu acesso, e siga o formulário de importação. Para atualizar um tour que já existe, prefira voltar ao editor daquele tour em vez de criar outro.
 
