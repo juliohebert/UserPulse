@@ -6294,10 +6294,43 @@
       else if (tipo !== 'css' && tipo !== 'area') {
         seletor = '[data-cy="' + tourNormalizarDataCy(passo.seletor).replace(/"/g, '\\"') + '"]';
       }
-      return Array.prototype.filter.call(document.querySelectorAll(seletor), tourElementoVisivelEInterativo);
+      var deMenu = tipo === 'css' && TOUR_SELETOR_MENU.test(seletor);
+      return Array.prototype.filter.call(document.querySelectorAll(seletor), function (el) {
+        return tourElementoVisivelEInterativo(el) && !(deMenu && (el.closest(TOUR_MENU_NUNCA) || tourItemDeMenuOculto(el)));
+      });
     } catch (_e) {
       return [];
     }
+  }
+
+  // MOTOR-01C3: dados, formulários, listas e camadas temporárias nunca são menu, mesmo dentro de nav/aside.
+  var TOUR_MENU_NUNCA = 'main, [role="main"], form, [role="form"], table, [role="table"], [role="grid"], [role="row"], ' +
+    '[role="gridcell"], select, [role="listbox"], [role="option"], ul, ol, li, [role="list"], [role="listitem"], dialog, ' +
+    '[role="dialog"], [role="alertdialog"], [role="tooltip"], [aria-modal="true"], [contenteditable], .cdk-overlay-container, ' +
+    '.ant-modal, .ant-drawer, .ant-table, .ant-select-dropdown, .ant-dropdown, .ant-popover, nz-option-item, nz-auto-option';
+
+  // Formato exato do seletor de menu do gravador: região com ID, só filhos diretos, `title` no item e nos cabeçalhos.
+  // Só ele recebe as proteções acima; seletor manual ou legado fora desse formato não muda.
+  var TOUR_SELETOR_MENU = /^(?:nav|aside|\[role="(?:navigation|menu|menubar|tablist|tree)"\])#[A-Za-z]+(?:[-_][A-Za-z]+)*(?::has\(> [a-z0-9]+\[title="[^"\\]+"\]\))?(?: > [a-z0-9]+(?:#[A-Za-z]+(?:[-_][A-Za-z]+)*)?(?::has\(> [a-z0-9]+\[title="[^"\\]+"\]\))?)* > [a-z0-9]+\[title="[^"\\]+"\]$/;
+
+  // Menus escondem cópias sem display:none: transparentes, cortadas (grupo recolhido com 0 ou poucos px, clip-path) ou
+  // empurradas para fora. Rolagem (auto/scroll) não conta como oculto: o item pode ser rolado até a tela.
+  function tourItemDeMenuOculto(el) {
+    var r = el.getBoundingClientRect();
+    var caixa = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+    for (var atual = el; atual && atual.nodeType === 1 && atual !== document.body; atual = atual.parentElement) {
+      var estilo = window.getComputedStyle(atual);
+      if (Number(estilo.opacity) === 0 || (estilo.clipPath && estilo.clipPath !== 'none')) return true;
+      if (atual !== el) {
+        var pai = atual.getBoundingClientRect();
+        if (/auto|scroll/.test(estilo.overflowX)) { caixa.left = pai.left; caixa.right = pai.right; }
+        else if (estilo.overflowX !== 'visible') { caixa.left = Math.max(caixa.left, pai.left); caixa.right = Math.min(caixa.right, pai.right); }
+        if (/auto|scroll/.test(estilo.overflowY)) { caixa.top = pai.top; caixa.bottom = pai.bottom; }
+        else if (estilo.overflowY !== 'visible') { caixa.top = Math.max(caixa.top, pai.top); caixa.bottom = Math.min(caixa.bottom, pai.bottom); }
+      }
+      if (caixa.right - caixa.left < 2 || caixa.bottom - caixa.top < 2) return true;
+    }
+    return caixa.right <= 0;
   }
 
   // Não escolhe entre candidatos: zero ou mais de um visível/interativo não identifica nada.
@@ -9676,6 +9709,152 @@
     return '';
   }
 
+  // ─── MOTOR-01C3: item de menu identificado só por `title` ────────────────
+  // Única exceção ao "title nunca é copiado" (MOTOR-01A): rótulo de NAVEGAÇÃO formado inteiramente por palavras desta
+  // lista fechada, num item dentro de uma região de navegação (nav/aside/role) com ID técnico. Nunca incluir nome de
+  // pessoa ou termo de saúde. Só com alvo único (recorderState.alvoUnico): o seletor não pode cair no "primeiro
+  // visível" do passo legado. Sem região comprovada o alvo fica bloqueado.
+  var RECORDER_ROTULOS_NAVEGACAO = Object.create(null);
+  ('agenda agendamentos ajuda atendimento atendimentos cadastro cadastros clientes compras configuracao configuracoes ' +
+  'dashboard estoque faturamento financeiro geral home indicadores inicio pacientes painel pedidos perfil produtos ' +
+  'relatorio relatorios resumo suporte usuarios vendas visao')
+    .split(' ').forEach(function (palavra) { RECORDER_ROTULOS_NAVEGACAO[palavra] = true; });
+  // Letras e os acentos do português, um espaço entre palavras. Em escape para não depender do charset do host.
+  var RECORDER_ROTULO_REGEX = /^[A-Za-z\u00C0-\u00C3\u00C7\u00C9\u00CA\u00CD\u00D3-\u00D5\u00DA\u00DC\u00E0-\u00E3\u00E7\u00E9\u00EA\u00ED\u00F3-\u00F5\u00FA\u00FC]+( [A-Za-z\u00C0-\u00C3\u00C7\u00C9\u00CA\u00CD\u00D3-\u00D5\u00DA\u00DC\u00E0-\u00E3\u00E7\u00E9\u00EA\u00ED\u00F3-\u00F5\u00FA\u00FC]+)*$/;
+  var RECORDER_TAGS_ITEM_MENU = ['div', 'span', 'a', 'button'];
+  var RECORDER_TAGS_CAMINHO_MENU = ['div', 'section', 'aside', 'nav', 'header', 'menu', 'span', 'a', 'button', 'h2', 'h3', 'h4', 'h5', 'h6'];
+  var RECORDER_SELETOR_REGIAO_MENU = 'nav, aside, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"], [role="tree"]';
+  // Termos aceitos só em ID de região/contêiner de menu, além de RECORDER_VOCABULARIO.
+  var RECORDER_TERMOS_REGIAO = Object.create(null);
+  'module feature selector rail scroll group body row children inner'
+    .split(' ').forEach(function (palavra) { RECORDER_TERMOS_REGIAO[palavra] = true; });
+
+  // Devolve o `title` como está no host (é o que o seletor precisa casar) ou ''. Acento só é ignorado na conferência.
+  function recorderRotuloDeNavegacao(el) {
+    var titulo = el && el.getAttribute && el.getAttribute('title');
+    if (typeof titulo !== 'string' || titulo.length > RECORDER_VALOR_SEGURO_MAX || !RECORDER_ROTULO_REGEX.test(titulo)) return '';
+    var comum = titulo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    return comum.split(' ').every(function (palavra) { return RECORDER_ROTULOS_NAVEGACAO[palavra] === true; }) ? titulo : '';
+  }
+
+  function recorderTagDe(el) {
+    return el.tagName ? el.tagName.toLowerCase() : '';
+  }
+
+  // Item é "folha": ícone e texto, sem outro rótulo por dentro. Um contêiner de grupo com `title` não pode virar o
+  // alvo do clique numa opção interna. O interior de <svg> não conta.
+  var RECORDER_MENU_MAX_DESCENDENTES = 8;
+
+  function recorderItemDeMenuSimples(el) {
+    var rotulo = el.getAttribute('title');
+    var fila = Array.prototype.slice.call(el.children);
+    for (var i = 0; i < fila.length; i++) {
+      if (i >= RECORDER_MENU_MAX_DESCENDENTES) return false;
+      var titulo = fila[i].getAttribute('title');
+      if (titulo && titulo !== rotulo) return false;
+      if (recorderTagDe(fila[i]) !== 'svg') Array.prototype.push.apply(fila, fila[i].children);
+    }
+    return true;
+  }
+
+  function recorderIdDeRegiao(el) {
+    var id = el.id;
+    if (typeof id !== 'string' || id.length > RECORDER_VALOR_SEGURO_MAX || !RECORDER_VALOR_SEGURO_REGEX.test(id)) return '';
+    var palavras = id.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase().split(/[-_]/);
+    return palavras.every(function (p) { return RECORDER_VOCABULARIO[p] === true || RECORDER_TERMOS_REGIAO[p] === true; }) ? id : '';
+  }
+
+  // Ancestral mais próximo que é navegação (landmark/role) E tem ID técnico estável. null = sem prova.
+  function recorderRegiaoDeMenu(el) {
+    var atual = el.parentElement;
+    for (var nivel = 0; atual && atual !== document.body && nivel < 8; nivel++, atual = atual.parentElement) {
+      if (atual.matches(RECORDER_SELETOR_REGIAO_MENU) && recorderIdDeRegiao(atual)) return atual;
+    }
+    return null;
+  }
+
+  function recorderEhItemDeMenu(el) {
+    if (!recorderState.alvoUnico || !recorderRotuloDeNavegacao(el)) return false;
+    if (RECORDER_TAGS_ITEM_MENU.indexOf(recorderTagDe(el)) === -1 || el.isContentEditable || !recorderItemDeMenuSimples(el)) return false;
+    try {
+      return !el.closest(TOUR_MENU_NUNCA) && !recorderEmContextoDeDados(el) && Boolean(recorderRegiaoDeMenu(el));
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  // Item com cara de menu (ou <div>/<span> com rótulo de navegação) sem prova: o alvo fica bloqueado, nunca cai num
+  // seletor por classe.
+  function recorderMenuSemProva(el) {
+    if (!recorderState.alvoUnico || !recorderRotuloDeNavegacao(el)) return false;
+    return /^(div|span)$/.test(recorderTagDe(el)) || recorderEhItemDeMenu(el);
+  }
+
+  function recorderItemDeMenuAcima(el) {
+    for (var atual = el.parentElement; atual; atual = atual.parentElement) {
+      if (recorderEhItemDeMenu(atual)) return atual;
+    }
+    return null;
+  }
+
+  // Par = item do mesmo nível (mesma tag e alguma classe em comum, ou ambos sem classe). As classes só são comparadas.
+  function recorderSaoPares(a, b) {
+    if (recorderTagDe(a) !== recorderTagDe(b)) return false;
+    var x = String(a.getAttribute('class') || '').split(/\s+/).filter(Boolean);
+    var y = String(b.getAttribute('class') || '').split(/\s+/).filter(Boolean);
+    return x.length || y.length ? x.some(function (classe) { return y.indexOf(classe) !== -1; }) : true;
+  }
+
+  function recorderTemPar(el) {
+    return Array.prototype.some.call(el.parentElement.children, function (irmao) {
+      return irmao !== el && recorderSaoPares(irmao, el);
+    });
+  }
+
+  // `:has()` do cabeçalho de um contêiner: filho com `title` que não é par do item. '' = não há; null = há, antes do
+  // ramo, um título fora da lista (não pode ser gravado nem ignorado).
+  function recorderCabecalhoDeMenu(container, ramo, item) {
+    var antes = true;
+    for (var i = 0; i < container.children.length; i++) {
+      var filho = container.children[i];
+      if (filho === ramo) { antes = false; continue; }
+      if (!filho.getAttribute('title') || recorderSaoPares(filho, item)) continue;
+      var rotulo = recorderRotuloDeNavegacao(filho);
+      var tag = recorderTagDe(filho);
+      if (rotulo && RECORDER_TAGS_CAMINHO_MENU.indexOf(tag) !== -1) {
+        return ':has(> ' + tag + '[title="' + recorderCssEscapeAtributo(rotulo) + '"])';
+      }
+      if (antes) return null;
+    }
+    return '';
+  }
+
+  // Seletor sem posição, texto ou classe: da região com ID até o item só por filhos diretos (`>`), com o cabeçalho de
+  // cada grupo do caminho. Assim um dado aninhado em outro nível não casa. Dúvida → ''.
+  function recorderSeletorDeMenu(el) {
+    try {
+      if (!recorderEhItemDeMenu(el)) return '';
+      var regiao = recorderRegiaoDeMenu(el);
+      var segmentos = [recorderTagDe(el) + '[title="' + recorderCssEscapeAtributo(recorderRotuloDeNavegacao(el)) + '"]'];
+      for (var ramo = el; ramo !== regiao; ramo = ramo.parentElement) {
+        var pai = ramo.parentElement;
+        var tag = recorderTagDe(pai);
+        var id = recorderIdDeRegiao(pai);
+        var cabecalho = recorderCabecalhoDeMenu(pai, ramo, el);
+        if (cabecalho === null || RECORDER_TAGS_CAMINHO_MENU.indexOf(tag) === -1) return '';
+        // Grupo que se repete sem ID nem cabeçalho (e o item não é ele próprio o título) não é diferenciável.
+        if (pai !== regiao && !id && !cabecalho && !(ramo === el && !recorderTemPar(el)) && recorderTemPar(pai)) return '';
+        if (pai === regiao && tag !== 'nav' && tag !== 'aside') tag = '[role="' + pai.getAttribute('role') + '"]';
+        segmentos.unshift(tag + (id ? '#' + id : '') + cabecalho);
+      }
+      var seletor = segmentos.join(' > ');
+      return TOUR_SELETOR_MENU.test(seletor) && recorderValidarSeletorCss(seletor) === 1 && document.querySelector(seletor) === el
+        ? seletor : '';
+    } catch (_e) {
+      return '';
+    }
+  }
+
   // Fallback quando não há data-cy/id/name/aria-label/href: tag + classe
   // estável (pula classes conhecidas como frágeis — ver
   // RECORDER_CLASSES_FRAGEIS) + posição entre irmãos do mesmo tipo, só o
@@ -9720,6 +9899,10 @@
         }
         return resultado;
       }
+
+      var deMenu = recorderSeletorDeMenu(el);
+      if (deMenu) return { seletor_tipo: 'css', seletor: deMenu };
+      if (recorderMenuSemProva(el)) return { seletor_tipo: 'css', seletor: recorderSeletorFallback(el), fragil: true, ambiguo: true };
 
       // Item de lista/dropdown conhecido: seletor constante da própria biblioteca de UI.
       if (recorderEhItemDropdown(el)) {
@@ -9920,6 +10103,8 @@
         candidatos.push({ rotulo: 'data-cy', seletor_tipo: 'data_cy', seletor: dataCy, qualidade: 'recomendado', quantidade: null });
       } else {
         var fragmentos = recorderFragmentosLocais(el);
+        var deMenu = recorderSeletorDeMenu(el);
+        if (deMenu) candidatos.push({ rotulo: 'menu', seletor_tipo: 'css', seletor: deMenu, qualidade: 'bom', quantidade: 1 });
 
         fragmentos.forEach(function (frag) {
           var qtd = recorderValidarSeletorCss(frag.seletor);
@@ -10532,6 +10717,8 @@
   function recorderSeletorEhFragil(passo) {
     if (!passo || passo.seletor_tipo !== 'css' || !passo.seletor || !passo.seletor.trim()) return false;
     var seletor = passo.seletor.trim();
+    // MOTOR-01C3: a cadeia de `>` do seletor de menu é a própria ancoragem, não fragilidade estrutural a sugerir troca.
+    if (TOUR_SELETOR_MENU.test(seletor)) return false;
     if (RECORDER_FRAGIL_NTH_REGEX.test(seletor)) return true;
     if (RECORDER_FRAGIL_CLASSE_REGEX.test(seletor) || RECORDER_FRAGIL_CLASSE_HASH_REGEX.test(seletor)) return true;
     // Caminho longo com vários ">" — estrutura profunda, quebra fácil com
@@ -11258,6 +11445,9 @@
     if (role && RECORDER_ROLES_RELEVANTES.indexOf(role) !== -1) return true;
     // Filho de um controle (ícone, texto) sem identificador próprio seguro: o alvo é o controle.
     if (recorderControleAcima(el) && !recorderEhItemDropdown(el) && !recorderAtributoSeguro(el, 'data-cy') && !recorderAtributoSeguro(el, 'data-testid')) return false;
+    // MOTOR-01C3: item de menu em <div title>; ícone/texto dentro dele sobe até o item.
+    if (recorderEhItemDeMenu(el)) return true;
+    if (recorderItemDeMenuAcima(el) && !recorderAtributoSeguro(el, 'data-cy') && !recorderAtributoSeguro(el, 'data-testid')) return false;
     if (el.getAttribute && (el.getAttribute('data-cy') || el.getAttribute('data-testid') || el.getAttribute('aria-label'))) return true;
     // Item de lista/dropdown/autocomplete conhecido (ex.: <li
     // class="ant-select-dropdown-menu-item">) — reconhecido como alvo válido
@@ -12448,7 +12638,7 @@
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
 
     // Ícone/texto dentro de um controle → o controle. Fora disso vale o ponto clicado (ex.: uma área).
-    var alvo = recorderControleDoRotulo(el) || (!recorderElementoRelevante(el) && recorderControleAcima(el)) || el;
+    var alvo = recorderControleDoRotulo(el) || (!recorderElementoRelevante(el) && (recorderControleAcima(el) || recorderItemDeMenuAcima(el))) || el;
     if (recorderCampoSensivel(alvo)) {
       recorderAvisarNaBarraTroca('Esse elemento parece um campo sensível (senha/CPF/e-mail/telefone/cartão) — escolha outro elemento.');
       return; // continua no modo de seleção, esperando outro clique
@@ -12648,6 +12838,7 @@
       var porPosicao = candidato.seletor_tipo !== 'data_cy' && !/^(id|name|tag\+name)$/.test(candidato.rotulo);
       var inseguro = quantidade !== 1 || !alvoFinal || recorderEmContextoDeDados(alvoFinal)
         || (porPosicao && recorderDentroDeListbox(alvoFinal))
+        || (porPosicao && candidato.rotulo !== 'menu' && recorderMenuSemProva(alvoFinal))
         || ((recorderState.alvoUnico || tourAlvoEstrito(passo)) && recorderSeletorPosicional(candidato.seletor));
       recorderGravarNovoSeletor(passo, el, candidato, inseguro ? candidato.seletor : null, candidato.categoria);
     }
