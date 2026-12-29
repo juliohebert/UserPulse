@@ -513,7 +513,7 @@ describe('MOTOR-01C4: select customizado e opção temporária', () => {
     assert.match(w.html(), /data-rev-bloqueio/)
     await w.acionar('userpulse-recorder-painel', '[data-rev-remover]', { 'data-rev-index': '1' })
     w.editar('modo_avanco_interacao', 'manual')
-    w.editar('descricao', 'Escolha uma opção e clique em Próximo.')
+    w.editar('descricao', 'Escolha uma opção e continue.')
     await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
     assert.equal(w.fase(), 'final')
     assert.deepEqual(w.passos().map(p => [p.seletor, p.modo_avanco_interacao]), [['convenios-agendamento', 'manual']])
@@ -541,7 +541,7 @@ describe('MOTOR-01C4: select customizado e opção temporária', () => {
       await w.acionar('userpulse-recorder-painel', '[data-rev-acao-rapida]', orientar)
       assert.deepEqual(w.passos(), [{
         ...campo, modo_avanco_interacao: 'manual', acao_ao_avancar: 'apenas_avancar',
-        descricao: escrita || 'Escolha uma opção e clique em Próximo.',
+        descricao: escrita || 'Escolha uma opção e continue.',
         tooltip_posicao: escrita ? 'right' : 'top',
       }, seguinte])
       await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
