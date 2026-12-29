@@ -71,7 +71,7 @@ let alvoUnico = true
 const api = (_metodo, caminho) => {
   if (caminho.includes('/autorizacao/')) {
     return {
-      modo: 'gravador', sistema: 'erp', expira_em: futuro(), alvo_unico: alvoUnico, navegacao: true,
+      modo: 'gravador', sistema: 'erp', expira_em: futuro(), alvo_unico: alvoUnico, navegacao: true, transicao: true,
       rascunho: { titulo: 'Rascunho', descricao: '', prioridade: 0, tour_existente: false, passos: [] },
       sessao: { token: 'sessao.ficticia', expira_em: futuro() },
     }
@@ -213,18 +213,45 @@ const cenarios = {
     assert.equal(await aba.js(`window.name`), '|Relatórios|Dashboard|Geral|btn-exportar', 'só os cliques da pessoa')
   },
 
-  // EVIDÊNCIA de limitação do MOTOR-01D2 (fora deste recorte), não é sucesso: passo que navega seguido de outro passo
-  // de navegação (Voltar imediato) nunca comprova a chegada. Quando isso for corrigido, este cenário falha.
-  async 'LIMITAÇÃO D2: relato com Voltar imediato grava os seletores, mas o player para no passo 3'() {
-    await gravarAteDestino()
+  // MOTOR-01D3: o relato completo, com Voltar IMEDIATO (sem esperar o poll) e nenhum alvo na tela intermediária.
+  async 'relato com Voltar imediato: grava, exporta v2 e o player chega ao Atendimento'() {
+    await gravar()
+    await clicarNoTexto(MODULO('Relatórios'))
+    await clicarNoTexto(TITULO('Dashboard'))
+    await aba.clicarExpr(`document.querySelector(${JSON.stringify(OPCAO('Dashboard', 'Geral') + ' span')})`, 'Geral')
+    await aba.esperar(`location.pathname === '/app/relatorios/dashboard'`, 'navegou')
     await aba.js(`history.back()`)
     await aba.esperar(`location.pathname === '/app/home'`, 'voltou')
     await pausa(800)
     await clicarNoTexto(MODULO('Atendimento'))
     assert.deepEqual((await passos()).map(p => p.seletor), [SEL_MODULO('Relatórios'), SEL_TITULO, SEL_GERAL, '', SEL_MODULO('Atendimento')])
-    await tocarAteGeral(await exportar())
-    await pausa(3000)
-    assert.equal((await tela()).progresso, 'Passo 3 de 5', 'bloqueio conhecido')
+
+    const exportados = await exportar()
+    assert.deepEqual(exportados.map(p => p.navegacao ?? null), [null, null,
+      { v: 2, origem: '/app/home', rota: '/app/relatorios/dashboard' },
+      { v: 2, origem: '/app/relatorios/dashboard', rota: '/app/home' }, null])
+
+    await tocarAteGeral(exportados)
+    await aba.esperar(`location.pathname === '/app/relatorios/dashboard'`, 'player: navegou')
+    await aba.js(`history.back()`)
+    await verTela(t => t.progresso === 'Passo 5 de 5' && t.sobre === 'modulo:Atendimento', 'chegou ao Atendimento')
+    assert.equal(await aba.js(`window.name`), '|Relatórios|Dashboard|Geral', 'só os cliques da pessoa')
+  },
+
+  async 'já no destino ou rota errada: não avança e orienta'() {
+    const passosNav = [
+      { titulo: 'Ida', seletor_tipo: 'css', seletor: '', navegacao: { v: 2, origem: '/app/home', rota: '/app/relatorios/dashboard' } },
+      { titulo: 'Volta', seletor_tipo: 'css', seletor: '', navegacao: { v: 2, origem: '/app/relatorios/dashboard', rota: '/app/home' } },
+      passo(SEL_MODULO('Atendimento')),
+    ]
+    await tocar(passosNav, '', `history.replaceState(null, '', '/app/relatorios/dashboard')`)
+    await pausa(1500)
+    let t = await tela()
+    assert.equal(t.progresso, 'Passo 1 de 3', 'já no destino')
+    await aba.js(`history.pushState(null, '', '/app/agenda'); history.pushState(null, '', '/app/relatorios/dashboard')`)
+    await pausa(1500)
+    t = await tela()
+    assert.equal(t.progresso, 'Passo 1 de 3', 'vindo de outra tela')
   },
 
   async 'menu reordenado e grupo fechado: não troca de item'() {

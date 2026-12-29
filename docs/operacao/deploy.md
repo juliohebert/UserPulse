@@ -29,6 +29,8 @@ Antes de solicitar publicação, relatar arquivos, verificações realmente exec
 
 Não publicado. `TOUR_NAVEGACAO_ENABLED` desligada por padrão. Ordem: migration, servidor, widget/painel; flag só após provas. Voltar ao servidor anterior só sem nenhuma navegação gravada; depois disso, desligar a flag e manter o servidor novo. Detalhes em [contratos](../integracoes/contratos-widget.md#passo-de-navegação-motor-01d2).
 
+Navegações consecutivas (MOTOR-01D3, não publicado): sem migration nem flag novas. Servidor antes do widget/painel; depois de gravar passo `v: 2`, não voltar a um servidor anterior. [Contrato](../integracoes/contratos-widget.md#navegações-consecutivas-motor-01d3).
+
 ## Alvo único em tour (MOTOR-01C2)
 
 Não publicado. `TOUR_ALVO_UNICO_ENABLED` desligada por padrão. Ordem: migration, servidor, widget/painel; flag só após provas. Depois de persistir a política, **sem rollback de servidor**: desligar a flag e manter o servidor novo. Detalhes em [contratos](../integracoes/contratos-widget.md#alvo-único-do-passo-motor-01c2).

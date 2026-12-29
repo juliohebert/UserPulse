@@ -4,7 +4,13 @@
 
 export const CAPACIDADE_NAVEGACAO = 'nav1'
 
-export interface NavegacaoPasso { v: 1; rota: string | null }
+// MOTOR-01D3: v2 = chegada comprovada pela transição observada origem → destino (navegações consecutivas). Capacidade
+// própria na query (`nav=2`), sem trocar `cap=nav1`: servidor anterior a ignora e tour só com v1 não muda.
+export const CAPACIDADE_TRANSICAO = '2'
+
+export type NavegacaoPasso =
+  | { v: 1; rota: string | null }
+  | { v: 2; origem: string | null; rota: string | null }
 
 export const VOCABULARIO_ROTA = new Set((
   'abrir acao acoes action add adicionar agenda agendamento agendamentos ajuda anterior app apply aplicar arquivo ' +
@@ -43,43 +49,68 @@ export function lerNavegacao(valor: unknown): NavegacaoPasso | null | undefined 
   if (valor === undefined || valor === null) return null
   if (typeof valor !== 'object' || Array.isArray(valor)) return undefined
   const { v, rota, ...resto } = valor as Record<string, unknown>
-  if (v !== 1 || Object.keys(resto).length > 0) return undefined
-  if (rota === null) return { v: 1, rota: null }
-  return rotaSegura(rota) ? { v: 1, rota } : undefined
+  const rotaValida = (r: unknown): r is string | null => r === null || rotaSegura(r)
+  if (!rotaValida(rota)) return undefined
+  if (v === 1) return Object.keys(resto).length === 0 ? { v: 1, rota } : undefined
+  const { origem, ...extra } = resto
+  if (v !== 2 || Object.keys(extra).length > 0 || !rotaValida(origem)) return undefined
+  return origem !== null && origem === rota ? undefined : { v: 2, origem, rota } // destino igual à origem não se comprova
 }
 
 type PassoMinimo = { seletor?: string | null; navegacao?: unknown }
 
+const ehTransicao = (passo: PassoMinimo) => lerNavegacao(passo.navegacao)?.v === 2
+const verificavel = (n: NavegacaoPasso | null | undefined) => Boolean(n?.rota) && (n?.v !== 2 || Boolean(n.origem))
+
 export const temNavegacao = (passos: readonly PassoMinimo[]) => passos.some(p => p.navegacao != null)
 
-/** Chegada só se comprova pelo alvo do passo seguinte: navegação nunca é a última nem antecede outra navegação. */
+/** Navegação nunca é a última. Antes de outra navegação, as duas precisam ser v2 (comprovadas pela transição). */
 export function erroSequenciaNavegacao(passos: readonly PassoMinimo[]): number | null {
-  const i = passos.findIndex((p, n) => p.navegacao != null && (!passos[n + 1] || passos[n + 1].navegacao != null))
+  const i = passos.findIndex((p, n) => p.navegacao != null &&
+    (!passos[n + 1] || (passos[n + 1].navegacao != null && !(ehTransicao(p) && ehTransicao(passos[n + 1])))))
   return i < 0 ? null : i
+}
+
+/** MOTOR-01D3: em cadeia v2 a origem de cada transição é o destino da anterior. Índice do primeiro passo que quebra. */
+export function erroContinuidadeNavegacao(passos: readonly PassoMinimo[]): number | null {
+  const i = passos.findIndex((p, n) => {
+    const atual = lerNavegacao(p.navegacao)
+    const antes = n > 0 ? lerNavegacao(passos[n - 1].navegacao) : null
+    return atual?.v === 2 && antes?.v === 2 && atual.origem !== antes.rota
+  })
+  return i < 0 ? null : i
+}
+
+/** Pedido que envia passo v2 precisa declarar `nav=2`, mesmo que o tour salvo ainda não tenha nenhum. */
+export function declaraTransicao(passos: unknown, nav: unknown): boolean {
+  return nav === CAPACIDADE_TRANSICAO || !Array.isArray(passos) ||
+    !passos.some(p => p !== null && typeof p === 'object' && ehTransicao(p as PassoMinimo))
 }
 
 /** Publicável/executável: passo comum exige seletor; navegação exige rota verificável e sequência válida. */
 export function passosExecutaveis(passos: readonly PassoMinimo[]): boolean {
-  return passos.length > 0 && erroSequenciaNavegacao(passos) === null &&
-    passos.every(p => (p.navegacao != null ? Boolean(lerNavegacao(p.navegacao)?.rota) : Boolean(p.seletor?.trim())))
+  return passos.length > 0 && erroSequenciaNavegacao(passos) === null && erroContinuidadeNavegacao(passos) === null &&
+    passos.every(p => (p.navegacao != null ? verificavel(lerNavegacao(p.navegacao)) : Boolean(p.seletor?.trim())))
 }
 
 /** Prévia/gravador (rascunho incompleto vale): o widget precisa da capacidade e o contrato salvo ser conhecido. */
-export function widgetCompativel(passos: readonly PassoMinimo[], cap: unknown): boolean {
+export function widgetCompativel(passos: readonly PassoMinimo[], cap: unknown, nav?: unknown): boolean {
   if (!temNavegacao(passos)) return true
-  return cap === CAPACIDADE_NAVEGACAO && passos.every(p => lerNavegacao(p.navegacao) !== undefined)
+  return cap === CAPACIDADE_NAVEGACAO && passos.every(p => lerNavegacao(p.navegacao) !== undefined) &&
+    (nav === CAPACIDADE_TRANSICAO || !passos.some(ehTransicao))
 }
 
 /** Uso real: tour sem navegação não muda (legado); com navegação, só compatível E executável por inteiro. */
-export function tourEntregavel(passos: readonly PassoMinimo[], cap: unknown): boolean {
+export function tourEntregavel(passos: readonly PassoMinimo[], cap: unknown, nav?: unknown): boolean {
   if (!temNavegacao(passos)) return true
-  return widgetCompativel(passos, cap) && passosExecutaveis(passos)
+  return widgetCompativel(passos, cap, nav) && passosExecutaveis(passos)
 }
 
 // O PUT substitui os passos: sobre navegação salva, só vale o editor que declara a capacidade E envia `navegacao` em
 // todo passo (objeto ou null). Assim remover é sempre explícito; omitir o campo nunca apaga.
-export function edicaoDeclaraNavegacao(passos: unknown, cap: unknown): boolean {
-  return cap === CAPACIDADE_NAVEGACAO && Array.isArray(passos) &&
+// MOTOR-01D3: sobre transição salva, o editor também precisa declarar `nav=2`.
+export function edicaoDeclaraNavegacao(passos: unknown, cap: unknown, nav?: unknown, salvos: readonly PassoMinimo[] = []): boolean {
+  return cap === CAPACIDADE_NAVEGACAO && (nav === CAPACIDADE_TRANSICAO || !salvos.some(ehTransicao)) && Array.isArray(passos) &&
     passos.every(p => p !== null && typeof p === 'object' && (p as PassoMinimo).navegacao !== undefined)
 }
 
@@ -96,7 +127,7 @@ export const MENSAGEM_NAVEGACAO_DESABILITADA =
 /** Há navegação em `novos` que não existia em `existentes`? Manter ou remover as já salvas não conta. */
 export function introduzNavegacao(novos: readonly PassoMinimo[], existentes: readonly PassoMinimo[]): boolean {
   const rotas = (passos: readonly PassoMinimo[]) =>
-    passos.filter(p => p.navegacao != null).map(p => String(lerNavegacao(p.navegacao)?.rota))
+    passos.filter(p => p.navegacao != null).map(p => JSON.stringify(lerNavegacao(p.navegacao)))
   const saldo = rotas(existentes)
   return rotas(novos).some(rota => {
     const i = saldo.indexOf(rota)

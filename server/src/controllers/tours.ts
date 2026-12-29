@@ -2,7 +2,7 @@ import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import {
-  edicaoDeclaraNavegacao, erroSequenciaNavegacao, introduzNavegacao, lerNavegacao, MENSAGEM_EDITOR_DESATUALIZADO,
+  declaraTransicao, edicaoDeclaraNavegacao, erroContinuidadeNavegacao, erroSequenciaNavegacao, introduzNavegacao, lerNavegacao, MENSAGEM_EDITOR_DESATUALIZADO,
   MENSAGEM_NAVEGACAO_DESABILITADA, navegacaoHabilitada, temNavegacao, type NavegacaoPasso,
 } from '../lib/tourNavegacao'
 import {
@@ -166,7 +166,7 @@ export function validarPassos(passos: unknown, exigirSeletor: boolean): { erro: 
     const navegacao = lerNavegacao(p.navegacao)
     if (navegacao === undefined) return { erro: `Passo ${i + 1}: navegação inválida. Grave o trecho novamente.`, lista: [] }
     if (lerPoliticaAlvo(p.politica_alvo) === undefined) return { erro: `Passo ${i + 1}: não foi possível identificar o item deste passo. Grave-o novamente.`, lista: [] }
-    if (exigirSeletor && navegacao && navegacao.rota === null) {
+    if (exigirSeletor && navegacao && (navegacao.rota === null || (navegacao.v === 2 && navegacao.origem === null))) {
       return { erro: `Passo ${i + 1}: esta navegação não pode ser verificada. Grave o trecho novamente ou remova a espera.`, lista: [] }
     }
     if (exigirSeletor && !navegacao && !p.seletor?.trim()) {
@@ -192,6 +192,10 @@ export function validarPassos(passos: unknown, exigirSeletor: boolean): { erro: 
   const semAlvoDepois = exigirSeletor ? erroSequenciaNavegacao(passos as PassoInput[]) : null
   if (semAlvoDepois !== null) {
     return { erro: `Passo ${semAlvoDepois + 1}: depois da navegação, grave um item da tela de destino.`, lista: [] }
+  }
+  const foraDaCadeia = exigirSeletor ? erroContinuidadeNavegacao(passos as PassoInput[]) : null
+  if (foraDaCadeia !== null) {
+    return { erro: `Passo ${foraDaCadeia + 1}: a navegação não começa na tela onde a anterior terminou. Grave o trecho novamente.`, lista: [] }
   }
   return { erro: null, lista: passos as PassoInput[] }
 }
@@ -445,6 +449,9 @@ export async function criar(req: Request, res: Response) {
       if (limite) return res.status(403).json({ erro: limite })
     }
 
+    if (!declaraTransicao(passos, req.query?.nav)) {
+      return res.status(409).json({ codigo: 'EDITOR_DESATUALIZADO', erro: MENSAGEM_EDITOR_DESATUALIZADO })
+    }
     const { erro: erroPassos, lista: listaPassos } = validarPassos(passos, ativoBool)
     if (erroPassos) return res.status(400).json({ erro: erroPassos })
     if (!navegacaoHabilitada() && temNavegacao(listaPassos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
@@ -518,7 +525,10 @@ export async function atualizar(req: Request, res: Response) {
     if (erroBooleanos) return res.status(400).json({ erro: erroBooleanos })
 
     // MOTOR-01D2: antes de qualquer escrita. A reserva da transação garante que os passos lidos acima não mudaram.
-    if (passos !== undefined && temNavegacao(existente.passos ?? []) && !edicaoDeclaraNavegacao(passos, req.query?.cap)) {
+    if (passos !== undefined && temNavegacao(existente.passos ?? []) && !edicaoDeclaraNavegacao(passos, req.query?.cap, req.query?.nav, existente.passos)) {
+      return res.status(409).json({ codigo: 'EDITOR_DESATUALIZADO', erro: MENSAGEM_EDITOR_DESATUALIZADO })
+    }
+    if (!declaraTransicao(passos, req.query?.nav)) {
       return res.status(409).json({ codigo: 'EDITOR_DESATUALIZADO', erro: MENSAGEM_EDITOR_DESATUALIZADO })
     }
     if (passos !== undefined && temAlvoUnico(existente.passos ?? []) && !edicaoDeclaraAlvo(passos, req.query?.alvo)) {
@@ -920,6 +930,9 @@ export async function importar(req: Request, res: Response) {
     // seletor não é exigido (igual a aplicar um template). id/slug/ativo do
     // JSON são ignorados: o tour importado nasce sempre inativo, com slug
     // novo gerado a partir do título.
+    if (!declaraTransicao(passos, req.query?.nav)) {
+      return res.status(409).json({ codigo: 'EDITOR_DESATUALIZADO', erro: MENSAGEM_EDITOR_DESATUALIZADO })
+    }
     const { erro: erroPassos, lista: listaPassos } = validarPassos(passos, false)
     if (erroPassos) return res.status(400).json({ erro: erroPassos })
     if (!navegacaoHabilitada() && temNavegacao(listaPassos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })

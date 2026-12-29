@@ -60,13 +60,13 @@ export async function buscarJornadas(req: Request, res: Response) {
 }
 
 export type ConsultaJornadas = Partial<Record<
-  'usuario_id' | 'cliente_id' | 'unidade_id' | 'perfil' | 'usuario_tipo' | 'estado' | 'dominio' | 'sistema' | 'cap' | 'alvo', unknown
+  'usuario_id' | 'cliente_id' | 'unidade_id' | 'perfil' | 'usuario_tipo' | 'estado' | 'dominio' | 'sistema' | 'cap' | 'alvo' | 'nav', unknown
 >>
 
 // Jornadas elegíveis (sistema + segmentação) com o progresso do usuário, já sem tenant_id. `tenantId` vem SEMPRE resolvido
 // pelo servidor; reaproveitada pela abertura inicial da Central interna.
 export async function listarJornadasComProgresso(tenantId: string, consulta: ConsultaJornadas) {
-  const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema, cap, alvo } = consulta
+  const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema, cap, alvo, nav } = consulta
 
   // UX-HELP-02: marca (nunca filtra) a jornada escondida da Central deste sistema. O legado, a retomada de tour e os
   // eventos usam a lista completa; só a apresentação da Central no widget a omite.
@@ -125,7 +125,7 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
     if (!alvoEntregavel(e.tour.passos, alvo)) return false
     if (!temNavegacao(e.tour.passos)) return true
     const sistemaJornada = j.sistema_id ? sistemaInformado(sistema) : null
-    return referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && tourEntregavel(e.tour.passos, cap)
+    return referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && tourEntregavel(e.tour.passos, cap, nav)
   })))
 
   const publicaveis = entregaveis.map(j => ({

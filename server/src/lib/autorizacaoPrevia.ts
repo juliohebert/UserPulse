@@ -39,7 +39,10 @@ const passoSchema = z.strictObject({
   modo_avanco_interacao: textoOpcional,
   seletor_confirmacao: textoOpcional,
   secao: textoOpcional,
-  navegacao: z.strictObject({ v: z.literal(1), rota: z.string().max(200).nullable() }).nullable().optional(),
+  navegacao: z.union([
+    z.strictObject({ v: z.literal(1), rota: z.string().max(200).nullable() }),
+    z.strictObject({ v: z.literal(2), origem: z.string().max(200).nullable(), rota: z.string().max(200).nullable() }),
+  ]).nullable().optional(),
   politica_alvo: z.literal(1).nullable().optional(),
 })
 

@@ -139,6 +139,65 @@ describe('PUT de tour com navegação salva: só o editor que a declara substitu
   })
 })
 
+describe('MOTOR-01D3: transições persistem, exportam e exigem editor e widget com nav=2', () => {
+  const v2 = (origem: string, rota: string) => ({ v: 2, origem, rota })
+  const IDA = v2('/app/home', '/app/dashboard')
+  const VOLTA = v2('/app/dashboard', '/app/home')
+  const CADEIA = [salvo(IDA), salvo(VOLTA), salvo()]
+
+  test('PUT: sem nav=2 não escreve; com nav=2 grava as duas transições', async () => {
+    const antigo = await editar(tourSalvo(CADEIA), { passos: CADEIA })
+    assert.equal(antigo.code, 409)
+    assert.deepEqual(escritas(), [])
+    const novo = await editar(tourSalvo(CADEIA), { passos: CADEIA }, { cap: 'nav1', nav: '2' })
+    assert.equal(novo.code, 200)
+    assert.deepEqual(passosGravados().map(x => x.navegacao), [IDA, VOLTA, undefined])
+  })
+
+  test('importar respeita a flag e mantém origem e destino; duas v1 seguidas continuam inativáveis', async () => {
+    flag(true)
+    instalar({ 'tourGuiado.findFirst': () => null, 'tourGuiado.create': () => ({ id: 'novo' }) })
+    const corpo = { formato: 'userpulse.tour.v2', tour: { titulo: 'T', sistema: 'erp', passos: CADEIA } }
+    const antigo = await chamar(importarTour, { body: corpo })
+    assert.equal(antigo.code, 409)
+    assert.deepEqual(escritas(), [])
+    const r = await chamar(importarTour, { body: corpo, query: { nav: '2' } })
+    assert.equal(r.code, 201, r.body?.erro)
+    assert.deepEqual(chamadas['tourGuiado.create'][0].data.passos.create.map((p: any) => p.navegacao), [IDA, VOLTA, undefined])
+
+    const duasV1 = await editar(tourSalvo([salvo(NAV), salvo(NAV), salvo()]), { ativo: true }, { cap: 'nav1' })
+    assert.equal(duasV1.code, 400)
+  })
+
+  test('v2 novo sem nav=2 é recusado mesmo sobre tour sem navegação; cadeia descontínua não ativa', async () => {
+    flag(true)
+    const novo = await editar(tourSalvo(COMUNS), { passos: CADEIA }, { cap: 'nav1' })
+    assert.equal(novo.code, 409)
+    assert.deepEqual(escritas(), [])
+
+    const quebrada = [salvo(IDA), salvo(v2('/app/agenda', '/app/home')), salvo()]
+    const r = await editar(tourSalvo(quebrada), { ativo: true }, { cap: 'nav1', nav: '2' })
+    assert.equal(r.code, 400)
+    assert.deepEqual(escritas(), [])
+  })
+
+  test('GET /tour e candidatas: só o widget com nav=2 recebe', async () => {
+    for (const nav of [undefined, '2']) {
+      instalar({
+        'tenant.findUnique': () => ({ id: 'tenantA', status: 'ACTIVE', licenca_fim: null, trial_fim: null }),
+        'tourGuiado.findFirst': () => ({ ...tourSalvo(CADEIA, { ativo: true }) }),
+        'tourGuiado.findMany': () => [{ ...tourSalvo(CADEIA, { ativo: true }) }],
+      })
+      const r = res()
+      await buscarTour({ query: { public_key: 'pk', slug: 't', cap: 'nav1', nav } } as any, r as any)
+      assert.equal(r.code, nav ? 200 : 404)
+      const lista = res()
+      await buscarTourCandidatos({ query: { public_key: 'pk', sistema: 'erp', cap: 'nav1', nav } } as any, lista as any)
+      assert.equal(lista.body.length, nav ? 1 : 0)
+    }
+  })
+})
+
 describe('gate do recurso: criar, importar, duplicar, atualizar', () => {
   const PUBLICACOES: Array<[string, unknown[], Record<string, unknown>, Record<string, unknown>]> = [
     ['acrescentar navegação', COMUNS, {}, { passos: COM_NAV }],

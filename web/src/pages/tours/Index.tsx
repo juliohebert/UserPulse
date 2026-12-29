@@ -1097,7 +1097,7 @@ function ImportarTourModal({ onClose, onImportar, avisoColar = false }: {
     setEnviando(true)
     const concluir = onImportar()
     try {
-      const tour = await post<TourGuiado>('/tours/importar', json)
+      const tour = await post<TourGuiado>('/tours/importar?nav=2', json)
       concluir(tour)
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível importar o tour. Tente novamente.')

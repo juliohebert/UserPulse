@@ -353,6 +353,16 @@ describe('resgate com navegação: capacidade do widget e gate do gravador', () 
     }
   })
 
+  test('MOTOR-01D3: rascunho com transição exige nav=2 e o campo sai íntegro do token assinado', async () => {
+    const ida = { v: 2, origem: '/app/home', rota: '/app/agenda' }
+    const volta = { v: 2, origem: '/app/agenda', rota: '/app/home' }
+    const token = (await emitirTour({ modo: 'previa', passos: [passo({ seletor: '', navegacao: ida }), passo({ seletor: '', navegacao: volta }), passo()] })).body.token
+    assert.equal((await resgatar('tour?cap=nav1', token)).status, 404)
+    const novo = await resgatar('tour?cap=nav1&nav=2', token)
+    assert.equal(novo.status, 200)
+    assert.deepEqual(novo.body.rascunho.passos.map((p: any) => p.navegacao ?? null), [ida, volta, null])
+  })
+
   test('Jornada: widget antigo não recebe parte dela; nav1 recebe inteira', async () => {
     jornada.blocos[0].etapas[0].tour.passos = passosNav
     const token = (await emitirJornada()).body.token

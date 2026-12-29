@@ -196,10 +196,20 @@ describe('jornada com tour de navegação (MOTOR-01D2)', () => {
       { id: 'e2', tipo: 'tour', obrigatoria: true, campanha: null, tour: { id: 't1', sistema: 'erp', passos } },
     ] }],
   })
-  const listar = async (jornada: unknown, cap?: string) => {
+  const listar = async (jornada: unknown, cap?: string, capNav?: string) => {
     instalar({ 'jornada.findMany': () => [jornada] })
-    return await listarJornadasComProgresso('tenantA', { sistema: 'erp', cap }) as any[]
+    return await listarJornadasComProgresso('tenantA', { sistema: 'erp', cap, nav: capNav }) as any[]
   }
+
+  test('MOTOR-01D3: transições consecutivas omitem a jornada inteira sem nav=2', async () => {
+    const passos = [
+      { seletor: '', navegacao: { v: 2, origem: '/app/home', rota: '/app/dashboard' } },
+      { seletor: '', navegacao: { v: 2, origem: '/app/dashboard', rota: '/app/home' } },
+      alvo,
+    ]
+    assert.deepEqual(await listar(jornadaCom(passos), 'nav1'), [])
+    assert.equal((await listar(jornadaCom(passos), 'nav1', '2'))[0].blocos[0].etapas.length, 2)
+  })
 
   test('omite a jornada inteira, nunca só a etapa', async () => {
     assert.equal((await listar(jornadaCom([nav(), alvo]), 'nav1'))[0].blocos[0].etapas.length, 2)

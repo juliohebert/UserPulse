@@ -7,7 +7,7 @@ import { Button } from '../../components/ui/Button'
 import { comandoIniciarTour, comandoTestarSeletor, downloadJson } from '../../utils/tour'
 import { useAuth } from '../../hooks/useAuth'
 import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
-import { inicioPorIntegracao } from './tourForm.utils'
+import { inicioPorIntegracao, navegacaoVerificavel } from './tourForm.utils'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { mensagemLeituraApi } from '../../utils/erroApi'
 import {
@@ -340,7 +340,7 @@ function ValidacaoPassosCard({ tour }: { tour: TourGuiado }) {
               {passos.map((p, i) => {
                 const temItem = Boolean(p.seletor.trim())
                 // MOTOR-01D2: na navegação o que se confere é a rota; o item da tela é opcional.
-                const preenchido = p.navegacao ? Boolean(p.navegacao.rota) : temItem
+                const preenchido = p.navegacao ? navegacaoVerificavel(p.navegacao) : temItem
                 return (
                   <tr key={p.id ?? i} className="hover:bg-surface-container-low/50 transition-colors">
                     <td className="px-4 py-3 align-top whitespace-nowrap text-[13px] text-on-surface-variant">{i + 1}</td>
