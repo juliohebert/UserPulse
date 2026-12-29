@@ -79,3 +79,9 @@ Lista explícita pode omitir arquivos. Testes puros/VM não exercitam Prisma/HTT
 ## Limitações / não confirmado
 
 DOC-006 e DOC-03 não executaram testes, type-check ou syntax checks. Não há resultado de passagem novo nem validação automática do carregamento do perfil Claude nesta missão.
+
+### SEC-PRISMA-01 — dependências transitivas da CLI
+
+Em 29/12/2026, `npm audit --omit=dev` registrou quatro alertas altos na cadeia `@prisma/config` ([deepmerge-ts](https://github.com/advisories/GHSA-ggr8-5vv4-36mx), [effect](https://github.com/advisories/GHSA-7589-6fvf-x4pw)). Mantivemos Prisma e Client 6.19.3; override temporário e restrito a essa cadeia (`deepmerge-ts` 8.0.0, `effect` 3.22.1). Não é uma combinação formalmente suportada pela versão 6; remover assim que uma versão compatível da CLI resolver nativamente ambas as dependências. Não usar `npm audit fix --force`.
+
+Validação isolada: lockfile altera somente as duas dependências; auditoria npm (inclusive produção) sem alertas reportados; 3.094 testes e builds aprovados; `prisma validate`, `generate`, configuração temporária, 90 migrations em PostgreSQL descartável e reaplicação sem pendências; Dockerfile integral e `migrate status` na imagem final aprovados. Sem alterar dados, schema, regra de negócio ou ambiente publicado.
