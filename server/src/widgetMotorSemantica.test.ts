@@ -57,7 +57,7 @@ class No {
 const h = (tag: string, attrs: Record<string, string> = {}, filhos: No[] = []) => new No(tag, attrs, filhos)
 const todos = (no: No): No[] => [no, ...no.children.flatMap(todos)]
 
-async function gravador(host: No[]) {
+async function gravador(host: No[], recursos: Record<string, unknown> = {}) {
   const body = h('body', {}, host)
   const sessao = new Map<string, string>()
   const ouvintes: Record<string, Array<(e: any) => void>> = {}
@@ -105,6 +105,7 @@ async function gravador(host: No[]) {
             modo: 'gravador', sistema: 'erp', expira_em: futuro,
             rascunho: { titulo: 'Rascunho', descricao: '', prioridade: 0, tour_existente: false, passos: [] },
             sessao: { token: 'sessao.sintetica', expira_em: futuro },
+            ...recursos,
           }
         : endereco.includes('candidatas') ? [] : {}
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(corpo), text: () => Promise.resolve('') })
@@ -351,6 +352,49 @@ describe('MOTOR-01C1: contexto fixo', () => {
     const item = h('button')
     const [passo] = await capturar(item, 'click', [h('div', { role: 'listbox' }, [item])])
     assert.equal(passo.alvo_ambiguo, passo.seletor)
+  })
+})
+
+describe('MOTOR-01C2: captura com alvo único (só com o recurso ligado)', () => {
+  const capturarCom = async (no: No, host: No[], alvo_unico: boolean) => {
+    const w = await gravador(host, alvo_unico ? { alvo_unico: true } : {})
+    await w.disparar(no)
+    return { w, passo: w.passos()[0] }
+  }
+  const salvar = () => h('button', { 'data-cy': 'btn-salvar' })
+
+  test('desligado: passo sem política e atributo repetido como antes', async () => {
+    const botao = salvar()
+    const { passo } = await capturarCom(botao, [h('div', { role: 'dialog' }, [botao]), salvar()], false)
+    assert.deepEqual([passo.politica_alvo, passo.seletor, passo.alvo_ambiguo], [undefined, 'btn-salvar', 'btn-salvar'])
+  })
+
+  test('ligado: modal e formulário desambiguam o atributo repetido; JSON sai v3', async () => {
+    for (const [container, ancora] of [
+      [(no: No) => h('div', { role: 'dialog' }, [no]), '[role="dialog"]'],
+      [(no: No) => h('form', { 'data-cy': 'form-cadastro' }, [no]), '[data-cy="form-cadastro"]'],
+    ] as const) {
+      const botao = salvar()
+      const { w, passo } = await capturarCom(botao, [container(botao), salvar()], true)
+      assert.deepEqual(
+        [passo.politica_alvo, passo.seletor_tipo, passo.seletor, passo.alvo_ambiguo],
+        [1, 'css', `${ancora} [data-cy="btn-salvar"]`, undefined],
+      )
+      await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+      await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
+      assert.match(w.html(), /userpulse\.tour\.v3/)
+      assert.match(w.html(), /passos_v3/)
+    }
+  })
+
+  test('ligado: item repetido em lista ou com role repetido pede recaptura', async () => {
+    const naLista = salvar()
+    const lista = h('ul', {}, [h('li', {}, [naLista]), h('li', {}, [salvar()])])
+    const comRole = h('div', { role: 'button' })
+    for (const [no, host] of [[naLista, [lista]], [comRole, [h('div', {}, [h('div', { role: 'button' }), comRole])]]] as const) {
+      const { passo } = await capturarCom(no, [...host], true)
+      assert.equal(passo.alvo_ambiguo, passo.seletor)
+    }
   })
 })
 

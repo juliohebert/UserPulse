@@ -493,6 +493,8 @@ export interface NavegacaoPasso {
 
 export interface TourPasso {
   navegacao?: NavegacaoPasso | null
+  // MOTOR-01C2: 1 = alvo único; null/ausente = legado.
+  politica_alvo?: 1 | null
   id: string
   tour_id: string
   ordem: number
@@ -608,6 +610,7 @@ export interface TourGuiadoListaPaginada {
 
 export interface TourExportPasso {
   navegacao?: NavegacaoPasso | null
+  politica_alvo?: 1 | null
   titulo: string
   descricao: string | null
   seletor_tipo: string

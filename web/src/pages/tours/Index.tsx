@@ -1075,7 +1075,8 @@ function ImportarTourModal({ onClose, onImportar, avisoColar = false }: {
     const tour = (obj.tour && typeof obj.tour === 'object') ? (obj.tour as Record<string, unknown>) : obj
     if (!tour.titulo || typeof tour.titulo !== 'string') return 'Campo "titulo" ausente ou inválido.'
     if (!tour.sistema || typeof tour.sistema !== 'string') return 'Campo "sistema" ausente ou inválido.'
-    if (!Array.isArray(tour.passos) || tour.passos.length === 0) return 'O tour precisa ter ao menos um passo em "passos".'
+    const passos = tour.passos_v3 ?? tour.passos
+    if (!Array.isArray(passos) || passos.length === 0) return 'O tour precisa ter ao menos um passo em "passos".'
     return null
   }
 

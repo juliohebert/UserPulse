@@ -156,7 +156,7 @@ describe('lançamento', () => {
 
     const [pedido] = w.autorizacoes()
     assert.equal(w.autorizacoes().length, 1)
-    assert.match(pedido.url, /\/api\/widget\/autorizacao\/tour\?cap=nav1$/)
+    assert.match(pedido.url, /\/api\/widget\/autorizacao\/tour\?cap=nav1&alvo=1$/)
     assert.equal(pedido.metodo, 'POST')
     assert.equal(pedido.cache, 'no-store')
     assert.deepEqual(pedido.corpo, { public_key: 'pk', token: 'tk.sintetico' })
@@ -309,7 +309,7 @@ describe('gravador', () => {
       const w = criarWidget({ sessao: new Map([[GRAVADOR_KEY, salvo]]) })
       await w.init()
       const [pedido] = w.autorizacoes()
-      assert.match(pedido.url, /\/autorizacao\/tour\/retomar\?cap=nav1$/)
+      assert.match(pedido.url, /\/autorizacao\/tour\/retomar\?cap=nav1&alvo=1$/)
       assert.deepEqual(pedido.corpo, { public_key: 'pk', token: 'sessao.sintetica' })
       assert.equal(w.gravador().ativo, false, 'não inicia antes da resposta')
       pedido.responder(status, { modo: 'gravador', sistema: 'erp', expira_em: futuro() })
@@ -436,7 +436,7 @@ describe('prévia de Jornada', () => {
     for (const [status, abriu] of [[200, true], [404, false]] as const) {
       const w = criarWidget({ hash: '#userpulse_autorizacao_jornada=tk.jornada' })
       await w.init()
-      assert.match(w.autorizacoes()[0].url, /\/autorizacao\/jornada\?cap=nav1$/)
+      assert.match(w.autorizacoes()[0].url, /\/autorizacao\/jornada\?cap=nav1&alvo=1$/)
       w.autorizacoes()[0].responder(status, { modo_teste: true, sistema: 'erp', expira_em: futuro(), jornada })
       await w.drenar()
       assert.equal(Boolean(w.up.debugState().jornada_painel_aberto), abriu)

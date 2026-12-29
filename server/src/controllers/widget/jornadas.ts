@@ -6,6 +6,7 @@ import { neutralizarUrlsCampanha, temCtaDeJornada, validarUrlExternaHttps } from
 import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
 import { passosExecutaveis, temNavegacao, tourEntregavel } from '../../lib/tourNavegacao'
+import { alvoEntregavel } from '../../lib/tourAlvo'
 import {
   TIPO_FEEDBACK_JORNADA, VALORES_FEEDBACK_JORNADA, valorFeedbackDoContexto, registrarFeedbackJornada, usuarioIdFeedback,
   filtroEventosProgressoJornada, estadoFeedbackPorJornada,
@@ -59,13 +60,13 @@ export async function buscarJornadas(req: Request, res: Response) {
 }
 
 export type ConsultaJornadas = Partial<Record<
-  'usuario_id' | 'cliente_id' | 'unidade_id' | 'perfil' | 'usuario_tipo' | 'estado' | 'dominio' | 'sistema' | 'cap', unknown
+  'usuario_id' | 'cliente_id' | 'unidade_id' | 'perfil' | 'usuario_tipo' | 'estado' | 'dominio' | 'sistema' | 'cap' | 'alvo', unknown
 >>
 
 // Jornadas elegíveis (sistema + segmentação) com o progresso do usuário, já sem tenant_id. `tenantId` vem SEMPRE resolvido
 // pelo servidor; reaproveitada pela abertura inicial da Central interna.
 export async function listarJornadasComProgresso(tenantId: string, consulta: ConsultaJornadas) {
-  const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema, cap } = consulta
+  const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema, cap, alvo } = consulta
 
   // UX-HELP-02: marca (nunca filtra) a jornada escondida da Central deste sistema. O legado, a retomada de tour e os
   // eventos usam a lista completa; só a apresentação da Central no widget a omite.
@@ -119,7 +120,10 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
   // capacidade, rota não verificável, sequência inválida ou outro sistema) omite a jornada INTEIRA: cortar só a etapa
   // falsearia o progresso. Tour sem navegação segue a regra anterior.
   const entregaveis = marcadas.filter(j => j.blocos.every(b => !b.ativo || b.etapas.every(e => {
-    if (e.tipo !== 'tour' || !e.tour || !temNavegacao(e.tour.passos)) return true
+    if (e.tipo !== 'tour' || !e.tour) return true
+    // MOTOR-01C2: mesma omissão inteira para widget que ignoraria a política de alvo.
+    if (!alvoEntregavel(e.tour.passos, alvo)) return false
+    if (!temNavegacao(e.tour.passos)) return true
     const sistemaJornada = j.sistema_id ? sistemaInformado(sistema) : null
     return referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && tourEntregavel(e.tour.passos, cap)
   })))

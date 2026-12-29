@@ -263,6 +263,43 @@ node web/scripts/motor-nav01d2-browser.mjs
 
 O pgitest aplica o SQL sobre uma tabela mínima: prova o `ALTER`, não a cadeia inteira de migrations. Para a cadeia, o mentor pode rodar `prisma migrate deploy` num banco descartável vazio, com autorização e `DATABASE_URL` explícita na própria linha, conferindo o host antes.
 
+## Alvo único do passo (MOTOR-01C2)
+
+Branch `feat/motor01c2-alvo-seguro` sobre `3828bde` (#377). **Implementado sem execução de testes, `tsc`, build ou migration**; sem integração nem publicação.
+
+**Contrato.** `TourPasso.politica_alvo` (`INTEGER NULL`, migration `20270103120000_add_tour_passo_politica_alvo`, sem backfill): `NULL` = legado, `1` = alvo único. Outro valor é recusado na escrita (400) e falha fechado no widget. O campo trafega em CRUD, duplicação, export/import, rascunho assinado de prévia e JSON do gravador.
+
+**Gate.** `TOUR_ALVO_UNICO_ENABLED=true` no servidor libera política **nova**. Padrão: desligada. Desligada, `criar`, `importar`, `duplicar` e `PUT` que aumente a quantidade de passos estritos respondem 403; o que já existe é preservado, editável, ativável e entregue como estrito. O gravador recebe `alvo_unico` no resgate/retomada autorizados e o editor em `GET /tours/recursos` (RBAC `TOURS` visualizar); sem isso, captura e passos novos seguem legados.
+
+**Quem nasce estrito (flag ligada):** passo capturado ou reapontado no gravador e passo novo no editor. Passos salvos, JSON antigo e passos de modelo continuam legados; **apontar o item de novo** converte o passo.
+
+**Painel antigo e rebaixamento.** Sobre tour com passo estrito, `PUT` com `passos` exige `?alvo=1` e `politica_alvo` (1 ou null) em todo passo; senão 409 `EDITOR_DESATUALIZADO` (cobre omissão, reordenação e troca de seletor). Só metadados continua permitido. Rebaixar é recusado (409 `ALVO_REBAIXADO`): o mesmo alvo voltar sem a regra, ou estritos diminuírem enquanto legados aumentam. Sem id estável de passo, remover um estrito e salvar antes de acrescentar um legado continua possível. Token `atualizado_em` e reserva na transação seguem valendo.
+
+**Formato.** Com algum passo estrito, export, cópia e gravador emitem `userpulse.tour.v3` com os passos em **`passos_v3`**: importador, servidor e "Colar passos" antigos não os leem, em vez de descartar o campo. Sem política, `v1`/`v2` inalterados. Um objeto `tour` colado sem envelope num servidor antigo sem passos é recusado pela falta de `passos`.
+
+**Capacidade.** O widget envia `alvo=1` na query, separado de `cap=nav1`. Sem ela, tour com passo estrito não é entregue (`/tour` 404, fora das candidatas, prévia/gravador recusados) e a **jornada inteira** que o contém é omitida, como no MOTOR-01D2: um widget antigo ignoraria o campo e escolheria o primeiro. Servidor anterior ignora a query. A allowlist do onboarding interno inclui `alvo`.
+
+**Runtime do passo estrito.**
+
+- Só há destaque com exatamente **um** candidato visível e interativo; duplicata oculta não conta. Nunca se escolhe por ordem.
+- A identidade é revalidada na mudança do DOM (a vigília dura o passo inteiro), em scroll/resize, em Próximo/Concluir e no instante de cada clique/`input`/`change`, em captura. O host nunca é bloqueado.
+- O passo fica preso ao **nó** destacado. Alvo repetido ou ausente retira o destaque; volta sozinho só quando o **mesmo nó** é o único. Outro nó com o mesmo seletor (inclusive re-render legítimo que troca o elemento) só vale depois de **Tentar novamente**: não há evidência estrutural automática que prove a identidade.
+- Sem ação comprovada no alvo, o passo estrito não oferece "Pular este passo", "Pular passo", Próximo nem Concluir; restam fechar, Voltar e Tentar novamente. Depois da ação, Próximo/Concluir ficam disponíveis. O legado não muda.
+- Depois de uma ação válida no alvo, ele sumir ou se repetir é consequência esperada: o avanço aceito e a confirmação seguem. `seletor_confirmacao` continua sendo presença de um item, não identidade, e só conta após ação válida.
+- Prévia segue sem eventos e sem ações no host.
+
+**Captura (flag ligada).** Atributo seguro repetido é composto com o container estável já permitido (`[role="dialog"] [data-cy="salvar"]`) só quando o resultado é único e é o item clicado. Qualquer posição (`:nth-of-type`/`:nth-child`) é tratada como ambígua e pede recaptura. Nenhum texto livre é gravado. Desligada, a captura é a anterior.
+
+**Custo.** A vigília do passo estrito dura o passo inteiro; recálculos por mutação/scroll são espaçados em 200 ms (o destaque acompanha o nó a cada frame) e encerrados na troca de passo. A validação no clique é imediata. A prova de navegador mede as consultas num DOM de 20 mil nós fictícios; ainda **não executada**.
+
+**Limites.** Unicidade não prova semântica: na primeira localização (inclusive após reload, Voltar a outro passo ou Tentar novamente) o único candidato é aceito mesmo que o item original tenha mudado. Mudança só por CSS sem mutação nem resize é percebida apenas na próxima ação.
+
+**Legado ambíguo — proposta, sem aprovação nem implementação.** (1) medir, só com contagem técnica (tour, passo, quantidade de candidatos), quantos passos legados têm mais de um candidato; (2) avisar no editor e na revisão do gravador, com "Apontar novamente"; (3) converter por tenant, por escolha explícita, após revisão dos casos que dependem do primeiro resultado. Nenhum backfill automático.
+
+**Publicação (não autorizada).** Ordem: migration, servidor, widget/painel, com a flag desligada; ligar só depois das provas. **Não voltar a um servidor anterior depois de persistir `politica_alvo`**: ele ignora a coluna, trata tudo como legado e um `PUT` apaga a política. Para conter, desligar a flag e manter o servidor novo.
+
+**Provas preparadas, não executadas nesta revisão:** `server/src/lib/tourAlvo.test.ts` e os cenários MOTOR-01C2 de `server/src/widgetMotorSemantica.test.ts` (ambos em `npm test`), casos de `tourForm.utils.test.ts`, e `server/scripts/prova-motor01c2.mjs` (Chrome headless, host fictício, loopback; fora do `npm test`).
+
 ## Gravação e avanço de tour (MOTOR-01A)
 
 Implementação local, não publicada. API, schema e formato `userpulse.tour.v1` não mudaram; tours salvos não são migrados.

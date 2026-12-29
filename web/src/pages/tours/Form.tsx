@@ -24,7 +24,7 @@ import {
   assinaturaTour, descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido,
   payloadTour, pendenciaAposDestino, pendenciaAposTrocaDeSistema, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho,
   sistemaInicialDoNovoTour, temPassosPreenchidos, tipoSeletorInvalido, type PendenciaSistema,
-  descreverAvancoPasso, pendenciaPasso, proximoPassoTour, caminhoEdicaoTour,
+  descreverAvancoPasso, pendenciaPasso, proximoPassoTour, caminhoEdicaoTour, envelopePassos, passosDoEnvelope,
 } from './tourForm.utils'
 import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
@@ -45,6 +45,8 @@ interface PassoState {
   secao: string
   // MOTOR-01D2: vem do gravador; o admin vê em palavras e pode remover, nunca edita a rota.
   navegacao?: NavegacaoPasso | null
+  // MOTOR-01C2: 1 = alvo único. O admin não vê nem edita; passo legado (ausente) continua como estava.
+  politica_alvo?: 1 | null
 }
 
 interface FormState {
@@ -215,7 +217,7 @@ function extrairPassosDoJson(texto: string): { passos: PassoState[] } | { erro: 
   if (!json || typeof json !== 'object') return { erro: NAO_SAO_PASSOS }
   const obj = json as Record<string, unknown>
   const tourObj = (obj.tour && typeof obj.tour === 'object') ? (obj.tour as Record<string, unknown>) : obj
-  const passosBrutos = tourObj.passos
+  const passosBrutos = passosDoEnvelope(tourObj)
   if (!Array.isArray(passosBrutos) || passosBrutos.length === 0) {
     return { erro: NAO_SAO_PASSOS }
   }
@@ -233,6 +235,7 @@ function extrairPassosDoJson(texto: string): { passos: PassoState[] } | { erro: 
       secao: typeof passo.secao === 'string' ? passo.secao : '',
       // O servidor revalida o contrato e a rota.
       ...(passo.navegacao && typeof passo.navegacao === 'object' ? { navegacao: passo.navegacao as NavegacaoPasso } : {}),
+      ...(passo.politica_alvo === 1 ? { politica_alvo: 1 as const } : {}),
     }
   })
   if (passos.some(p => !p.titulo.trim())) {
@@ -1029,6 +1032,7 @@ function TourEditor() {
             seletor_confirmacao: p.seletor_confirmacao ?? '',
             secao: p.secao ?? '',
             ...(p.navegacao ? { navegacao: p.navegacao } : {}),
+            ...(p.politica_alvo === 1 ? { politica_alvo: 1 as const } : {}),
           }
         } catch (erroPasso) {
           const motivo = erroPasso instanceof Error ? erroPasso.message : String(erroPasso)
@@ -1298,8 +1302,21 @@ function TourEditor() {
     setForm(prev => ({ ...prev, publico_geral: regrasSegmentacao.length === 0 }))
   }, [regrasSegmentacao.length])
 
+  // MOTOR-01C2: o servidor diz se este ambiente grava alvo único; sem resposta, nada novo nasce estrito.
+  const [alvoUnico, setAlvoUnico] = useState(false)
+  useEffect(() => {
+    Promise.resolve(get<{ alvo_unico?: boolean }>('/tours/recursos'))
+      .then(r => setAlvoUnico(r?.alvo_unico === true))
+      .catch(() => {})
+  }, [])
+
+  // Passo novo passa a exigir alvo único quando o item dele é informado pela primeira vez.
   const setPasso = (index: number, key: keyof PassoState, value: string) =>
-    setPassos(prev => prev.map((p, i) => (i === index ? { ...p, [key]: value } : p)))
+    setPassos(prev => prev.map((p, i) => (i !== index ? p : {
+      ...p,
+      [key]: value,
+      ...(alvoUnico && key === 'seletor' && !p.id && !p.seletor ? { politica_alvo: 1 as const } : {}),
+    })))
 
   const removerNavegacao = (index: number) =>
     setPassos(prev => prev.map((p, i) => (i === index ? { ...p, navegacao: undefined } : p)))
@@ -1328,6 +1345,7 @@ function TourEditor() {
         seletor_confirmacao: original.seletor_confirmacao,
         secao: original.secao,
         ...(original.navegacao ? { navegacao: original.navegacao } : {}),
+        ...(original.politica_alvo ? { politica_alvo: original.politica_alvo } : {}),
       }
       const next = [...prev]
       next.splice(index + 1, 0, copia)
@@ -1449,8 +1467,7 @@ function TourEditor() {
   // pra poder reimportar (aqui ou em outro tour) sem reescrever nada à mão.
   const copiarPassosAtuaisGravador = async () => {
     const copiados = passosParaGravadorPayload()
-    const formato = copiados.some(p => p.navegacao) ? 'userpulse.tour.v2' : 'userpulse.tour.v1'
-    const texto = JSON.stringify({ formato, tour: { passos: copiados } }, null, 2)
+    const texto = JSON.stringify(envelopePassos(copiados), null, 2)
     try {
       await navigator.clipboard.writeText(texto)
       setCopiadoPassosGravador(true)
