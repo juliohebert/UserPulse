@@ -196,11 +196,11 @@ function resolverModoSegmentacaoTour(regras: RegraSegmentacaoTour[]): ModoSegmen
 
 // ─── Colar passos do Gravador de Fluxo ─────────────────────────────────────
 // Lê o mesmo JSON "userpulse.tour.v1" que o widget.js gera ao finalizar uma
-// gravação (botão "Copiar JSON"/"Copiar e abrir importação") e extrai só os
+// gravação (botão "Copiar passos"/"Copiar e abrir importação") e extrai só os
 // passos — nunca troca titulo/descricao/destino já preenchidos aqui no
 // formulário. Mesma tolerância de formato do ImportarTourModal (aceita tanto
 // o envelope { tour: {...} } quanto o objeto do tour direto).
-const NAO_SAO_PASSOS = 'O conteúdo colado não são passos gravados. Na aba do gravador, clique em “Copiar JSON” e cole novamente aqui.'
+const NAO_SAO_PASSOS = 'O conteúdo colado não são passos gravados. Na aba do gravador, clique em “Copiar passos” e cole novamente aqui.'
 
 function extrairPassosDoJson(texto: string): { passos: PassoState[] } | { erro: string } {
   let json: unknown
@@ -1445,7 +1445,7 @@ function TourEditor() {
     }
     if (!montadoRef.current) return
     if (!conteudo.trim()) {
-      setAvisoColar('A área de transferência está vazia. Na aba do gravador, clique em “Copiar JSON” e tente novamente.')
+      setAvisoColar('A área de transferência está vazia. Na aba do gravador, clique em “Copiar passos” e tente novamente.')
       setColarManualAberto(true)
       return
     }
@@ -1938,7 +1938,7 @@ function TourEditor() {
                     <ol className="list-inside list-decimal space-y-1">
                       <li>Clique em <strong>{temPassosGravados ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}</strong>: o seu sistema abre em uma nova aba.</li>
                       <li>{temPassosGravados ? `Ajuste lá os ${passos.length} passo${passos.length === 1 ? '' : 's'} deste tour` : 'Faça o caminho que quer ensinar'} e finalize a gravação.</li>
-                      <li>Na aba do gravador, clique em <strong>Gerar JSON</strong> e depois no botão de <strong>copiar</strong> (não use “Copiar e abrir importação”).</li>
+                      <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>Copiar passos</strong> (não use “Copiar e abrir importação”).</li>
                       <li>Volte a esta aba, clique em <strong>Colar passos gravados</strong>, revise{isEdit ? '' : ', dê um nome ao tour'} e salve.</li>
                     </ol>
                     <p className="mt-2 text-[11px]">

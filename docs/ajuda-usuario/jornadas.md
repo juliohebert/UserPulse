@@ -125,7 +125,7 @@ O teste é uma simulação. **Ele não realiza ações na aplicação nem contab
 
 A autorização de abertura vale por **10 minutos**. Cada clique em **Abrir teste** gera uma nova autorização. Não reutilize endereços antigos. Se recarregar a página da prévia, ela não retoma: volte ao painel e abra outro teste. Se a aplicação redirecionar para login, entre nela e depois volte ao painel para uma nova abertura.
 
-Para criar ou ajustar o tour de uma etapa, use o editor de **Tours Guiados**. A gravação, a retomada e a revisão antes de **Gerar JSON** estão em [Criar e manter tours guiados](tours.md). Testar uma jornada não grava um fluxo nem salva mudanças nos tours.
+Para criar ou ajustar o tour de uma etapa, use o editor de **Tours Guiados**. A gravação, a retomada e a revisão até **Passos prontos** estão em [Criar e manter tours guiados](tours.md). Testar uma jornada não grava um fluxo nem salva mudanças nos tours.
 
 ## Se o teste não abrir
 
