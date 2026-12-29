@@ -10581,6 +10581,29 @@
     return numeros;
   }
 
+  // MOTOR-01C5: liga a opção de lista ao controle gravado logo antes, na mesma tela. Só na sessão, fora do JSON.
+  function recorderMarcarLista(el, passo) {
+    if (!el.closest) return;
+    if (el.closest('[role="option"], nz-option-item, nz-auto-option, .ant-select-dropdown-menu-item')) {
+      var anterior = recorderState.passos[recorderState.passos.length - 1];
+      if (anterior) passo.lista_de = anterior.lista_id;
+    } else if (el.closest('select, nz-select, [role="combobox"], [aria-haspopup="listbox"]')) {
+      passo.lista_id = Math.random().toString(36).slice(2);
+    }
+  }
+
+  function recorderCampoDaOpcao(indice) {
+    var opcao = recorderState.passos[indice];
+    var campo = recorderState.passos[indice - 1];
+    return opcao && campo && opcao.lista_de && campo.lista_id === opcao.lista_de && campo.seletor &&
+      campo.pagina === opcao.pagina && recorderAlvoAmbiguo(opcao) && !recorderAlvoAmbiguo(campo) &&
+      !opcao.navegacao && !campo.navegacao ? campo : null;
+  }
+
+  function recorderTemTextoDoAutor(p) {
+    return p.titulo !== 'Selecione uma opção da lista' || Boolean(String(p.descricao || '').trim());
+  }
+
   // Um campo vira um passo só. O vínculo aponta para o OBJETO do passo: desfazer, remover (em qualquer tela) ou
   // trocar o alvo liberam o campo para ser gravado de novo, sem contabilidade por índice.
   function recorderMarcarCampo(el, passo) {
@@ -10801,6 +10824,7 @@
     recorderMarcarPagina();
     passo.pagina = recorderState.pagina; // idem: fora do JSON
     recorderOrganizarTrecho(passo);
+    recorderMarcarLista(el, passo);
     recorderState.passos.push(passo);
     recorderMarcarCampo(el, passo);
     recorderAtualizarBarra();
@@ -12094,6 +12118,13 @@
     var itens = recorderAlertasPasso(p).map(function (a) {
       return '<li>' + escapeHtml(a) + '</li>';
     });
+    var indice = recorderState.passos.indexOf(p);
+    if (recorderCampoDaOpcao(indice)) {
+      itens.push('<li>' + (recorderTemTextoDoAutor(p)
+        ? escapeHtml('Este passo tem texto seu, por isso a orientação no campo anterior não é oferecida: ela removeria o passo.')
+        : escapeHtml('Se este item é uma escolha da lista aberta no passo ' + indice + ', oriente por lá: aquele passo passa a esperar o botão Próximo e este é removido.') +
+          ' <button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-rev-acao-rapida="orientar_escolha" data-rev-index="' + indice + '">Orientar escolha no campo anterior</button>') + '</li>');
+    }
     var aviso = recorderHtmlAvisoModo(p);
     if (aviso) itens.push(aviso);
     var navegacao = recorderHtmlAvisoNavegacao(p);
@@ -12244,6 +12275,20 @@
     if (!passo) return;
 
     if (acao === 'remover') {
+      recorderState.passos.splice(indice, 1);
+      recorderPersistir();
+      recorderRenderRevisao();
+      return;
+    }
+
+    if (acao === 'orientar_escolha') {
+      var campo = recorderCampoDaOpcao(indice);
+      if (!campo || recorderTemTextoDoAutor(passo)) return;
+      campo.modo_avanco_interacao = 'manual';
+      campo.acao_ao_avancar = 'apenas_avancar';
+      // Abaixo do campo o balão cobre a lista aberta.
+      if (!campo.tooltip_posicao || campo.tooltip_posicao === 'auto') campo.tooltip_posicao = 'top';
+      if (!String(campo.descricao || '').trim()) campo.descricao = 'Escolha uma opção e clique em Próximo.';
       recorderState.passos.splice(indice, 1);
       recorderPersistir();
       recorderRenderRevisao();
@@ -13160,6 +13205,8 @@
     // MOTOR-01C2: apontar de novo é o caminho de um passo legado adotar a regra (com o recurso ligado).
     if (recorderState.alvoUnico) passo.politica_alvo = POLITICA_ALVO_UNICO;
     passo.alvo_ambiguo = alvoAmbiguo;
+    delete passo.lista_id;
+    delete passo.lista_de;
     // O alvo agora é desta página: sem isso o reload religaria o campo pela página antiga. Fora do JSON, como o modo
     // comum do novo item (só para avisar na revisão; área escolhida à mão não tem um).
     recorderMarcarPagina();
