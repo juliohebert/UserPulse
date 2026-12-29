@@ -21,6 +21,16 @@ Uma jornada reúne atividades em pacotes. Cada etapa pode abrir um tour, uma cam
 
 Em uma jornada vinculada a um sistema, tours e campanhas das etapas precisam ser desse mesmo sistema. Confira também se os conteúdos referenciados estão prontos para uso.
 
+## Criar um tour exclusivo dentro da jornada
+
+Em uma etapa do tipo **Tour guiado**, quem tem permissão para gerenciar Tours pode usar **+ Criar Tour exclusivo desta Jornada**. O tour nasce como rascunho, fica selecionado na etapa e não é apresentado sozinho. Você continua no editor, e a jornada ainda precisa ser salva.
+
+- Jornada de um sistema: o tour é criado nesse mesmo sistema. A frase abaixo do botão mostra qual é.
+- Jornada para **Todos os sistemas**: se houver mais de um sistema ativo, escolha **Sistema do novo Tour** antes de criar.
+- Se o botão estiver indisponível, leia o aviso abaixo dele. O sistema da jornada pode estar inativo, ou a lista de sistemas pode não ter carregado; nesse último caso, use **Tentar carregar os sistemas novamente**.
+
+Antes de disponibilizar a jornada, complete os passos do novo tour no editor de **Tours Guiados**.
+
 ## Encontrar e organizar os itens no editor
 
 - **Estrutura da jornada** reúne as informações gerais, os pacotes e as etapas. Clique no item para editá-lo. Use as setas para mudar a ordem e a lixeira para remover.

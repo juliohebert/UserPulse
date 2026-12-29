@@ -41,6 +41,28 @@ export function avisosQualidadeReferencias(
   return avisos
 }
 
+export type SistemaTourExclusivo =
+  | { tipo: 'pronto'; identificador: string; nome: string | null }
+  | { tipo: 'escolher' }
+  | { tipo: 'indisponivel'; motivo: string }
+
+// `ativos`: catálogo de sistemas ativos do tenant; null enquanto não foi lido com sucesso.
+export function sistemaDoTourExclusivo({ sistemaIdJornada, ativos, escolhidoId }: {
+  sistemaIdJornada: string
+  ativos: Array<{ id: string; nome: string; identificador: string }> | null
+  escolhidoId: string
+}): SistemaTourExclusivo {
+  if (ativos === null) return { tipo: 'indisponivel', motivo: 'O catálogo de sistemas não está disponível.' }
+  // Sem nenhum sistema ativo, uma jornada global mantém o identificador provisório de sempre.
+  if (!sistemaIdJornada && ativos.length === 0) return { tipo: 'pronto', identificador: 'aplicacao', nome: null }
+  const id = sistemaIdJornada || (ativos.length === 1 ? ativos[0].id : escolhidoId)
+  const sistema = ativos.find(item => item.id === id)
+  if (sistema) return { tipo: 'pronto', identificador: sistema.identificador, nome: sistema.nome }
+  return sistemaIdJornada
+    ? { tipo: 'indisponivel', motivo: 'O sistema desta Jornada está inativo ou indisponível.' }
+    : { tipo: 'escolher' }
+}
+
 export function resumoQualidadeTour(tour: TourGuiado): string {
   const totalPassos = tour._count?.passos ?? tour.passos?.length
   if (totalPassos === 0) return 'sem passos'
