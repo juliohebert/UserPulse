@@ -25,6 +25,10 @@ Widget: versão determinística por build/instância deve corresponder ao `widge
 
 Antes de solicitar publicação, relatar arquivos, verificações realmente executadas, estado Git disponível, riscos, hipóteses e pendências; distinguir revisão inspecionada, integração e publicação. Se Git/infra estiverem inacessíveis ou fora do escopo, marcar “não verificado” em vez de inferir estado limpo/live.
 
+## Navegação em tour (MOTOR-01D2)
+
+Não publicado. `TOUR_NAVEGACAO_ENABLED` desligada por padrão. Ordem: migration, servidor, widget/painel; flag só após provas. Voltar ao servidor anterior só sem nenhuma navegação gravada; depois disso, desligar a flag e manter o servidor novo. Detalhes em [contratos](../integracoes/contratos-widget.md#passo-de-navegação-motor-01d2).
+
 ## Domínio próprio (DOM-01)
 
 Autorizado pelo PO: `userpulse.com.br` no mesmo serviço Render Free, sem custo novo, mantendo `userpulse-866c.onrender.com` para painel, widget e MCP OAuth existentes. **O código não comprova domínio, DNS ou TLS configurados.**

@@ -2,6 +2,8 @@ import { test, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import prisma from '../lib/prisma'
 import { registrarEventoTour, registrarEventoJornada } from './widget'
+import { listarJornadasComProgresso } from './widget/jornadas'
+import { criar as criarTour, duplicar as duplicarTour } from './tours'
 import {
   concluirEtapaCampanhaEmTransacao, filtroSistemaJornada, motivoSistemaJornadaInvalido, referenciaCompativelComSistema,
   sistemaInformado, sistemaEfetivoConclusao, chaveEventoJornada,
@@ -179,5 +181,53 @@ describe('conclusão por Campanha (concluirEtapaCampanhaEmTransacao)', () => {
     const r = await concluirEtapaCampanhaEmTransacao(tx, 'tenantA', 'c1', 'u1', { foo: 1 }, { sistemaCampanha: 'erp', usarSistemaDaCampanha: true })
     assert.deepEqual(r, { aplicada: false })
     assert.equal(visto.etapa.length, 0)
+  })
+})
+
+// ─── MOTOR-01D2: entrega da Jornada e gate da navegação (dados sintéticos) ──────────────────────────────────────────
+describe('jornada com tour de navegação (MOTOR-01D2)', () => {
+  const alvo = { seletor: 'btn', navegacao: null }
+  const nav = (rota: string | null = '/app/agenda') => ({ seletor: '', navegacao: { v: 1, rota } })
+  const jornadaCom = (passos: unknown[]) => ({
+    id: 'j1', tenant_id: 'tenantA', titulo: 'J', sistema_id: null, ativo: true, feedback_habilitado: false,
+    segmentar_cliente_ids: [], segmentar_unidade_ids: [], segmentar_perfis: [], segmentar_usuario_tipos: [], segmentar_estados: [], segmentar_dominios: [],
+    blocos: [{ id: 'b1', ativo: true, obrigatorio: true, etapas: [
+      { id: 'e1', tipo: 'link', url: 'https://exemplo.invalid', obrigatoria: true, tour: null, campanha: null },
+      { id: 'e2', tipo: 'tour', obrigatoria: true, campanha: null, tour: { id: 't1', sistema: 'erp', passos } },
+    ] }],
+  })
+  const listar = async (jornada: unknown, cap?: string) => {
+    instalar({ 'jornada.findMany': () => [jornada] })
+    return await listarJornadasComProgresso('tenantA', { sistema: 'erp', cap }) as any[]
+  }
+
+  test('omite a jornada inteira, nunca só a etapa', async () => {
+    assert.equal((await listar(jornadaCom([nav(), alvo]), 'nav1'))[0].blocos[0].etapas.length, 2)
+    const casos: Array<[unknown[], string | undefined]> = [[[nav(), alvo], undefined], [[nav(null), alvo], 'nav1'], [[alvo, nav()], 'nav1']]
+    for (const [passos, cap] of casos) assert.deepEqual(await listar(jornadaCom(passos), cap), [], JSON.stringify([passos, cap]))
+  })
+
+  test('tour sem navegação mantém a regra anterior: só a etapa inválida sai', async () => {
+    assert.deepEqual((await listar(jornadaCom([{ seletor: ' ' }])))[0].blocos[0].etapas.map((e: any) => e.id), ['e1'])
+  })
+
+  test('flag desligada: criar e duplicar com navegação são recusados sem escrever', async () => {
+    const antes = process.env.TOUR_NAVEGACAO_ENABLED
+    delete process.env.TOUR_NAVEGACAO_ENABLED
+    try {
+      const adminUser = { tenant_id: 'tenantA', tenant: { status: 'ACTIVE', licenca_fim: null, trial_fim: null, plano: null } }
+      const passo = { titulo: 'Ir', seletor: '', navegacao: { v: 1, rota: '/app/agenda' } }
+      instalar({ 'tourGuiado.findFirst': () => ({ id: 't1', titulo: 'T', passos: [passo] }) })
+      const criacao = res()
+      await criarTour({ adminUser, body: { titulo: 'T', sistema: 'erp', passos: [passo, { titulo: 'Fim', seletor: 'btn' }] } } as any, criacao)
+      assert.equal(criacao.code, 403)
+      const copia = res()
+      await duplicarTour({ adminUser, params: { id: 't1' } } as any, copia)
+      assert.equal(copia.code, 403)
+      assert.equal(vistos['tourGuiado.create'], undefined)
+      assert.deepEqual(vistos['tourGuiado.findFirst'][0].where, { id: 't1', tenant_id: 'tenantA' })
+    } finally {
+      if (antes !== undefined) process.env.TOUR_NAVEGACAO_ENABLED = antes
+    }
   })
 })

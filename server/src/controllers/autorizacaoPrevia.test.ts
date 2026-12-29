@@ -320,6 +320,50 @@ describe('resgate de prévia de Jornada', () => {
   })
 })
 
+// MOTOR-01D2 — a capacidade vai na query do resgate; o corpo estrito não muda.
+describe('resgate com navegação: capacidade do widget e gate do gravador', () => {
+  const NAV = { v: 1, rota: '/app/agenda' }
+  const passosNav = [passo({ seletor: '', navegacao: NAV }), passo()]
+
+  test('prévia e gravador: widget antigo recusado, nav1 recebe o campo', async () => {
+    for (const modo of ['previa', 'gravador']) {
+      const token = (await emitirTour({ modo, passos: passosNav })).body.token
+      const antigo = await resgatar('tour', token)
+      assert.deepEqual([antigo.status, antigo.body], [404, RECUSA], modo)
+      const novo = await resgatar('tour?cap=nav1', token)
+      assert.equal(novo.status, 200, modo)
+      assert.deepEqual(novo.body.rascunho.passos[0].navegacao, NAV)
+    }
+  })
+
+  test('gravador só anuncia navegação com o recurso ligado; a prévia continua com ele desligado', async () => {
+    const antes = process.env.TOUR_NAVEGACAO_ENABLED
+    try {
+      for (const ligada of [false, true]) {
+        if (ligada) process.env.TOUR_NAVEGACAO_ENABLED = 'true'
+        else delete process.env.TOUR_NAVEGACAO_ENABLED
+        const lancamento = (await emitirTour({ modo: 'gravador', passos: undefined })).body.token
+        const r = await resgatar('tour?cap=nav1', lancamento)
+        assert.equal(r.body.navegacao, ligada ? true : undefined)
+        assert.equal((await resgatar('tour/retomar?cap=nav1', r.body.sessao.token)).body.navegacao, ligada ? true : undefined)
+      }
+    } finally {
+      if (antes === undefined) delete process.env.TOUR_NAVEGACAO_ENABLED
+      else process.env.TOUR_NAVEGACAO_ENABLED = antes
+    }
+  })
+
+  test('Jornada: widget antigo não recebe parte dela; nav1 recebe inteira', async () => {
+    jornada.blocos[0].etapas[0].tour.passos = passosNav
+    const token = (await emitirJornada()).body.token
+    const antigo = await resgatar('jornada', token)
+    assert.deepEqual([antigo.status, antigo.body], [404, RECUSA])
+    const novo = await resgatar('jornada?cap=nav1', token)
+    assert.equal(novo.status, 200)
+    assert.equal(novo.body.jornada.blocos[0].etapas.length, 4)
+  })
+})
+
 // SEC-PREVIEW-01C — a emissão e a consulta antigas (token em query) não existem mais.
 describe('rotas legadas de prévia de Jornada', () => {
   const antigo = () => jwt.sign(

@@ -2,6 +2,10 @@ import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import {
+  edicaoDeclaraNavegacao, erroSequenciaNavegacao, introduzNavegacao, lerNavegacao, MENSAGEM_EDITOR_DESATUALIZADO,
+  MENSAGEM_NAVEGACAO_DESABILITADA, navegacaoHabilitada, temNavegacao, type NavegacaoPasso,
+} from '../lib/tourNavegacao'
+import {
   checarLimiteToursAtivos,
   deveChecarLimiteCadastro,
   motivoBloqueioAtivacao,
@@ -101,6 +105,8 @@ export interface PassoInput {
   // Agrupamento visual opcional do gravador de fluxo — texto livre, sem
   // validação (mesmo tratamento de descricao/seletor_confirmacao).
   secao?: string
+  // MOTOR-01D2: validado por lerNavegacao; ausente/null = passo comum.
+  navegacao?: unknown
 }
 
 function gerarSlugBase(titulo: string): string {
@@ -151,7 +157,12 @@ export function validarPassos(passos: unknown, exigirSeletor: boolean): { erro: 
     : { erro: null, lista: [] }
   for (const [i, p] of (passos as PassoInput[]).entries()) {
     if (!p.titulo?.trim()) return { erro: `Passo ${i + 1}: título é obrigatório.`, lista: [] }
-    if (exigirSeletor && !p.seletor?.trim()) {
+    const navegacao = lerNavegacao(p.navegacao)
+    if (navegacao === undefined) return { erro: `Passo ${i + 1}: navegação inválida. Grave o trecho novamente.`, lista: [] }
+    if (exigirSeletor && navegacao && navegacao.rota === null) {
+      return { erro: `Passo ${i + 1}: esta navegação não pode ser verificada. Grave o trecho novamente ou remova a espera.`, lista: [] }
+    }
+    if (exigirSeletor && !navegacao && !p.seletor?.trim()) {
       return { erro: 'Todos os passos precisam ter um seletor/data-cy informado.', lista: [] }
     }
     if (p.seletor_tipo && !SELETOR_TIPOS.includes(p.seletor_tipo)) {
@@ -167,9 +178,13 @@ export function validarPassos(passos: unknown, exigirSeletor: boolean): { erro: 
       return { erro: `Passo ${i + 1}: modo de avanço por interação inválido.`, lista: [] }
     }
     const modoAvanco = p.modo_avanco_interacao || 'manual'
-    if (exigirSeletor && MODOS_AVANCO_COM_CONFIRMACAO.includes(modoAvanco) && !p.seletor_confirmacao?.trim()) {
+    if (exigirSeletor && !navegacao && MODOS_AVANCO_COM_CONFIRMACAO.includes(modoAvanco) && !p.seletor_confirmacao?.trim()) {
       return { erro: `Passo ${i + 1}: informe o seletor de confirmação para o modo de avanço escolhido.`, lista: [] }
     }
+  }
+  const semAlvoDepois = exigirSeletor ? erroSequenciaNavegacao(passos as PassoInput[]) : null
+  if (semAlvoDepois !== null) {
+    return { erro: `Passo ${semAlvoDepois + 1}: depois da navegação, grave um item da tela de destino.`, lista: [] }
   }
   return { erro: null, lista: passos as PassoInput[] }
 }
@@ -187,7 +202,14 @@ export function normalizarPassoTour(p: PassoInput, i: number) {
     modo_avanco_interacao: p.modo_avanco_interacao?.trim() || 'manual',
     seletor_confirmacao: p.seletor_confirmacao?.trim() || null,
     secao: p.secao?.trim() || null,
+    // Coluna Json anulável: ausente fica NULL no banco (e fora do rascunho assinado).
+    ...navegacaoPersistida(p.navegacao),
   }
+}
+
+function navegacaoPersistida(valor: unknown): { navegacao?: NavegacaoPasso & Prisma.InputJsonObject } {
+  const navegacao = lerNavegacao(valor)
+  return navegacao ? { navegacao: { ...navegacao } } : {}
 }
 
 export interface FiltrosListaTours {
@@ -417,6 +439,7 @@ export async function criar(req: Request, res: Response) {
 
     const { erro: erroPassos, lista: listaPassos } = validarPassos(passos, ativoBool)
     if (erroPassos) return res.status(400).json({ erro: erroPassos })
+    if (!navegacaoHabilitada() && temNavegacao(listaPassos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
 
     const { erro: erroSegmentacao, lista: listaSegmentacao } = validarSegmentacaoRegras(segmentacao_regras)
     if (erroSegmentacao) return res.status(400).json({ erro: erroSegmentacao })
@@ -470,7 +493,7 @@ export async function atualizar(req: Request, res: Response) {
     const id = req.params.id as string
     const existente = await prisma.tourGuiado.findFirst({
       where: { id, tenant_id: tenantId },
-      include: { passos: true },
+      include: { passos: { orderBy: { ordem: 'asc' } } }, // a sequência da navegação depende da ordem
     })
     if (!existente) return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
 
@@ -484,6 +507,11 @@ export async function atualizar(req: Request, res: Response) {
 
     const erroBooleanos = validarBooleanosEstritos(req.body, ['ativo', 'permite_autonomo', 'permite_jornada', 'publico_geral'])
     if (erroBooleanos) return res.status(400).json({ erro: erroBooleanos })
+
+    // MOTOR-01D2: antes de qualquer escrita. A reserva da transação garante que os passos lidos acima não mudaram.
+    if (passos !== undefined && temNavegacao(existente.passos ?? []) && !edicaoDeclaraNavegacao(passos, req.query?.cap)) {
+      return res.status(409).json({ codigo: 'EDITOR_DESATUALIZADO', erro: MENSAGEM_EDITOR_DESATUALIZADO })
+    }
 
     if (permite_jornada === false && existente.permite_jornada) {
       const dependencias = await prisma.etapaJornada.count({ where: { tour_id: id, bloco: { jornada: { tenant_id: tenantId } } } })
@@ -548,6 +576,22 @@ export async function atualizar(req: Request, res: Response) {
       // valida os passos já salvos, que são os que o widget vai usar.
       const { erro: erroPassos } = validarPassos(existente.passos, true)
       if (erroPassos) return res.status(400).json({ erro: erroPassos })
+    }
+
+    // MOTOR-01D2: com o recurso desligado, o que já existe é preservado; nada novo é gravado nem publicado.
+    const passosSalvos = existente.passos ?? []
+    const passosFinais = listaPassos ?? passosSalvos
+    const publicaAgora = ativandoAgora || (permite_jornada === true && !existente.permite_jornada) ||
+      (permite_autonomo === true && !existente.permite_autonomo)
+    if (!navegacaoHabilitada() && ((listaPassos && introduzNavegacao(listaPassos, passosSalvos)) ||
+        (publicaAgora && temNavegacao(passosFinais)))) {
+      return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
+    }
+    // Tour inativo mas usado em Jornada também é publicação: a sequência precisa continuar executável.
+    if (listaPassos && !ativoEfetivo && temNavegacao(listaPassos) &&
+        await prisma.etapaJornada.count({ where: { tour_id: id, bloco: { jornada: { tenant_id: tenantId } } } }) > 0) {
+      const { erro } = validarPassos(listaPassos, true)
+      if (erro) return res.status(400).json({ erro })
     }
 
     // undefined = campo não enviado, não mexe no que já está salvo (mesmo
@@ -690,6 +734,7 @@ export async function duplicar(req: Request, res: Response) {
       include: { passos: { orderBy: { ordem: 'asc' } } },
     })
     if (!original) return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
+    if (!navegacaoHabilitada() && temNavegacao(original.passos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
 
     const tituloCopia = `Cópia de ${original.titulo}`
     const slug = await slugUnico(tenantId, gerarSlugBase(tituloCopia))
@@ -729,6 +774,7 @@ export async function duplicar(req: Request, res: Response) {
             modo_avanco_interacao: p.modo_avanco_interacao,
             seletor_confirmacao: p.seletor_confirmacao,
             secao: p.secao,
+            ...navegacaoPersistida(p.navegacao),
           })),
         },
       },
@@ -754,7 +800,8 @@ export async function exportar(req: Request, res: Response) {
     // Sem id, ativo, eventos ou datas internas — só o suficiente para recriar
     // o tour em outro lugar. slug vai só como referência (importar() ignora).
     res.json({
-      formato: 'userpulse.tour.v1',
+      // v2 só quando há navegação: importador antigo recusa em vez de descartar o campo em silêncio.
+      formato: temNavegacao(tour.passos) ? 'userpulse.tour.v2' : 'userpulse.tour.v1',
       exportado_em: new Date().toISOString(),
       tour: {
         slug: tour.slug,
@@ -783,6 +830,7 @@ export async function exportar(req: Request, res: Response) {
           modo_avanco_interacao: p.modo_avanco_interacao,
           seletor_confirmacao: p.seletor_confirmacao,
           secao: p.secao,
+          ...navegacaoPersistida(p.navegacao),
         })),
       },
     })
@@ -814,7 +862,7 @@ export async function importar(req: Request, res: Response) {
     // Aceita tanto o envelope completo ({ formato, tour }) quanto o objeto do
     // tour colado direto, sem envelope.
     const body = req.body ?? {}
-    if (body.formato !== undefined && body.formato !== 'userpulse.tour.v1') {
+    if (body.formato !== undefined && body.formato !== 'userpulse.tour.v1' && body.formato !== 'userpulse.tour.v2') {
       return res.status(400).json({ erro: `Formato não suportado: "${body.formato}".` })
     }
     const dados = (body.tour && typeof body.tour === 'object') ? body.tour : body
@@ -843,6 +891,7 @@ export async function importar(req: Request, res: Response) {
     // novo gerado a partir do título.
     const { erro: erroPassos, lista: listaPassos } = validarPassos(passos, false)
     if (erroPassos) return res.status(400).json({ erro: erroPassos })
+    if (!navegacaoHabilitada() && temNavegacao(listaPassos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
 
     // Campo opcional — JSON exportado antes desta feature existir não tem
     // segmentacao_regras, e isso é válido (nasce sem segmentação).

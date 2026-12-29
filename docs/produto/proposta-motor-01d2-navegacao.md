@@ -1,6 +1,8 @@
-# MOTOR-01D2 — ida e volta entre telas (PROPOSTA, não implementada)
+# MOTOR-01D2 — ida e volta entre telas (PROPOSTA histórica)
 
-Escrita sobre `516fb1a` (#370) + MOTOR-01D1. Não é contrato nem autorização. Contrato atual em [contratos](../integracoes/contratos-widget.md).
+Escrita sobre `516fb1a` (#370) + MOTOR-01D1. Não é contrato nem autorização.
+
+**Situação em 29/12/2026:** implementada sobre #375 na branch `feat/motor01d2-navegacao`, sem publicação e com gate desligado por padrão. Vale o [contrato](../integracoes/contratos-widget.md#passo-de-navegação-motor-01d2); o texto abaixo fica como registro. Diferenças: não há campo `tipo` (a forma da `rota` basta); rota indeterminada é `null` e **não é publicável** (não há continuação manual); o passo de navegação não tem "Pular passo"; prazo de 10 min; Jornada entrou no primeiro recorte e é omitida inteira para widget sem `cap=nav1`. Mentor/PO devem confirmar essas escolhas.
 
 **Objetivo:** o autor grava navegando (inclusive voltando) e o tour acompanha a pessoa pelas mesmas telas, sem CSS nem regras. O widget nunca navega nem clica por ninguém.
 

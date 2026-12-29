@@ -485,7 +485,14 @@ export type CampanhaStatus = 'RASCUNHO' | 'ATIVA' | 'INATIVA'
 // persistidos à parte. Ver getStatus em pages/campanhas/campanhaForm.ts.
 export type StatusCampanha = 'rascunho' | 'ativa' | 'inativa' | 'agendada' | 'encerrada'
 
+// MOTOR-01D2: rota estática segura; null = passo de navegação manual (chegada não comprovada).
+export interface NavegacaoPasso {
+  v: 1
+  rota: string | null
+}
+
 export interface TourPasso {
+  navegacao?: NavegacaoPasso | null
   id: string
   tour_id: string
   ordem: number
@@ -600,6 +607,7 @@ export interface TourGuiadoListaPaginada {
 }
 
 export interface TourExportPasso {
+  navegacao?: NavegacaoPasso | null
   titulo: string
   descricao: string | null
   seletor_tipo: string

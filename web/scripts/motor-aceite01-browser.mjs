@@ -51,10 +51,10 @@ function apiWidget(metodo, rota, corpo) {
     return {
       modo, sistema: 'a-app', expira_em: futuro(),
       rascunho: { titulo, descricao, prioridade, tour_existente, passos },
-      ...(modo === 'gravador' && { sessao: { token: 'sessao.ficticia', expira_em: futuro() } }),
+      ...(modo === 'gravador' && { sessao: { token: 'sessao.ficticia', expira_em: futuro() }, navegacao: true }),
     }
   }
-  if (rota === '/api/widget/autorizacao/tour/retomar') return { modo: 'gravador', sistema: 'a-app', expira_em: futuro() }
+  if (rota === '/api/widget/autorizacao/tour/retomar') return { modo: 'gravador', sistema: 'a-app', expira_em: futuro(), navegacao: true }
   // Formato e filtro de elegibilidade de controllers/widget/jornadas.ts (só jornada ativa; tour com passos e seletores).
   if (rota === '/api/widget/jornadas') {
     return banco.jornadas.filter(j => j.ativo).map(j => ({
@@ -62,7 +62,7 @@ function apiWidget(metodo, rota, corpo) {
       blocos: j.blocos.filter(b => b.ativo).map(b => ({
         ...b,
         etapas: b.etapas.map(e => ({ ...e, status: 'pendente', tour: banco.tours.find(t => t.id === e.tour_id) }))
-          .filter(e => e.ativo && e.tour?.passos.length && e.tour.passos.every(p => p.seletor.trim())),
+          .filter(e => e.ativo && e.tour?.passos.length && e.tour.passos.every(p => p.navegacao?.rota || p.seletor.trim())),
         progresso: { concluido: false, etapas_concluidas: 0, etapas_total: b.etapas.length },
       })),
       progresso: { concluida: false, blocos_concluidos: 0, blocos_total: j.blocos.length },
@@ -209,6 +209,7 @@ async function gravar(gravador, { voltar, revisar }) {
   await gravador.clicarExpr(cy('btn-filtros'), 'Abrir filtros')
   if (voltar === 'botao') await gravador.clicarExpr(cy('btn-voltar'), 'Voltar ao início')
   else {
+    await pausa(700) // o Voltar do navegador vem depois do clique, não por causa dele
     const { currentIndex, entries } = await cdp('Page.getNavigationHistory', {}, gravador.sessionId)
     await cdp('Page.navigateToHistoryEntry', { entryId: entries[currentIndex - 1].id }, gravador.sessionId)
   }
@@ -348,7 +349,9 @@ try {
     criado = await criarTour(painel, abas, { titulo: 'Cadastrar cliente', voltar: 'botao', revisar: true })
     const resumo = criado.tour.passos.map(p => [p.seletor, p.modo_avanco_interacao, p.secao])
     console.log('     passos salvos:', JSON.stringify(resumo))
-    assert.deepEqual(criado.tour.passos.map(p => p.seletor), ['btn-novo', 'campo-nome', 'menu-agenda', 'btn-filtros', 'btn-voltar', 'btn-salvar'])
+    // MOTOR-01D2: o "Voltar ao início" do host usa history.back (popstate), que vira uma espera própria.
+    assert.deepEqual(criado.tour.passos.map(p => p.seletor), ['btn-novo', 'campo-nome', 'menu-agenda', 'btn-filtros', 'btn-voltar', '', 'btn-salvar'])
+    assert.deepEqual(criado.tour.passos.map(p => p.navegacao?.rota ?? null), [null, null, '/app/agenda', null, null, '/app/inicio', null])
     assert.equal(criado.tour.ativo, false)
     assert.equal(criado.tour.permite_jornada, true)
   })
@@ -369,9 +372,9 @@ try {
     await previa.clicar('Começar tour').catch(() => {})
     await previa.esperar(balao, 'balão da prévia')
     await previa.js(`window.name = '[]'`)
-    await noPasso(previa, 1, 6)
+    await noPasso(previa, 1, 7)
     await previa.clicar('Próximo')
-    await noPasso(previa, 2, 6)
+    await noPasso(previa, 2, 7)
     assert.deepEqual(await cliquesHost(previa), [], 'a prévia clicou no sistema')
     assert.equal(banco.eventos.length, 0)
     await foto(previa, '4-previa')
@@ -389,19 +392,19 @@ try {
 
   await caso('pessoa usuária segue o tour da jornada até o fim; só ela clica', async () => {
     const u = await abrirTourPelaJornada()
-    await noPasso(u, 1, 6)
+    await noPasso(u, 1, 7)
     await foto(u, '5-usuario-passo-1')
     await u.clicarExpr(cy('btn-novo'), 'Novo cadastro')
-    await noPasso(u, 2, 6)
+    await noPasso(u, 2, 7)
     await u.digitar(cy('campo-nome'), 'campo Nome', SENTINELA)
-    await noPasso(u, 3, 6)
+    await noPasso(u, 3, 7)
     await u.clicarExpr(cy('menu-agenda'), 'menu Agenda')
-    await noPasso(u, 4, 6)
+    await noPasso(u, 4, 7)
     await u.clicarExpr(cy('btn-filtros'), 'Abrir filtros')
-    await noPasso(u, 5, 6)
+    await noPasso(u, 5, 7)
     await u.clicarExpr(cy('btn-voltar'), 'Voltar ao início')
-    await noPasso(u, 6, 6)
-    await foto(u, '6-usuario-passo-6')
+    await noPasso(u, 7, 7) // a espera da volta se comprova sozinha
+    await foto(u, '6-usuario-passo-7')
     await u.clicarExpr(cy('btn-salvar'), 'Salvar ficha').catch(() => {})
     await u.clicar('Concluir').catch(() => {})
     await pausa(1500)
@@ -413,32 +416,46 @@ try {
     await cdp('Target.closeTarget', { targetId: u.targetId })
   })
 
-  // Lacuna conhecida (D1): o "voltar" do navegador não vira passo. O esperado aqui é o tour NÃO acompanhar.
-  await caso('NÃO SUPORTADO confirmado: volta pelo navegador não é reproduzida pelo tour', async () => {
+  // MOTOR-01D2: o "voltar" do navegador vira passo de navegação; o player espera a pessoa voltar.
+  await caso('volta pelo navegador: gravada como navegação; só avança quando a pessoa volta', async () => {
     banco = novoBanco()
     await cdp('Page.navigate', { url: `${origem}/tours` }, painel.sessionId)
     await painel.frente()
     await painel.esperar(`!!(${painel.porTexto('Novo Tour Guiado')})`, 'lista de tours')
     const { tour } = await criarTour(painel, abas, { titulo: 'Volta pelo navegador', voltar: 'navegador', revisar: false })
-    assert.deepEqual(tour.passos.map(p => p.seletor), ['btn-novo', 'campo-nome', 'menu-agenda', 'btn-filtros', 'btn-salvar'], 'voltar virou passo?')
+    assert.deepEqual(tour.passos.map(p => p.seletor), ['btn-novo', 'campo-nome', 'menu-agenda', 'btn-filtros', '', 'btn-salvar'])
+    assert.deepEqual(tour.passos.map(p => p.navegacao?.rota ?? null), [null, null, '/app/agenda', null, '/app/inicio', null])
     await criarJornada(painel, 'Volta pelo navegador')
     await painel.clicarExpr(`document.querySelector('button[form="jornada-form"]')`, 'salvar jornada')
     await painel.esperar(`location.pathname === '/jornadas/jornada-1/editar'`, 'jornada salva')
     const u = await abrirTourPelaJornada()
-    await noPasso(u, 1, 5)
+    await noPasso(u, 1, 6)
     await u.clicarExpr(cy('btn-novo'), 'Novo cadastro')
-    await noPasso(u, 2, 5)
+    await noPasso(u, 2, 6)
     await u.digitar(cy('campo-nome'), 'campo Nome', SENTINELA)
-    await noPasso(u, 3, 5)
+    await noPasso(u, 3, 6)
     await u.clicarExpr(cy('menu-agenda'), 'menu Agenda')
-    await noPasso(u, 4, 5)
+    await noPasso(u, 4, 6)
     await u.clicarExpr(cy('btn-filtros'), 'Abrir filtros')
-    // O passo 5 está na tela inicial; o balão não diz para voltar e o player não navega.
-    await u.esperar(`!!document.querySelector('[data-up-tour-skip-passo], [data-up-tour-retry]')`, 'alvo não encontrado', 600)
+    await noPasso(u, 5, 6)
+    await pausa(1000)
+    await noPasso(u, 5, 6) // sem a pessoa voltar, não avança
     assert.equal(await u.js('location.pathname'), '/app/agenda', 'o player navegou sozinho')
-    console.log('     balão na tela:', JSON.stringify((await u.js(`document.querySelector('[data-up-tour-skip]').closest('div[class]').parentElement.innerText`)).replace(/\s+/g, ' ').slice(0, 200)))
-    await foto(u, '7-lacuna-volta-navegador')
+    assert.equal(await u.js(`!!document.querySelector('[data-up-tour-skip-passo], [data-up-tour-finish]')`), false)
+    await foto(u, '7-navegacao-aguardando')
+    // Carga completa no meio da espera: retoma o mesmo passo, sem concluir.
+    await cdp('Page.reload', {}, u.sessionId)
+    await noPasso(u, 5, 6)
+    assert.equal(banco.eventos.some(e => e.tipo_evento === 'concluido'), false)
+    const { currentIndex, entries } = await cdp('Page.getNavigationHistory', {}, u.sessionId)
+    await cdp('Page.navigateToHistoryEntry', { entryId: entries[currentIndex - 1].id }, u.sessionId)
+    await noPasso(u, 6, 6)
+    await u.clicarExpr(cy('btn-salvar'), 'Salvar ficha').catch(() => {})
+    await u.clicar('Concluir').catch(() => {})
+    await pausa(1500)
+    assert.ok(banco.eventos.some(e => e.tipo_evento === 'concluido'), 'sem conclusão')
     assert.deepEqual((await cliquesHost(u)).filter(c => c.startsWith('SINTETICO')), [])
+    assert.doesNotMatch(JSON.stringify(banco.eventos), /\/app\//, 'rota enviada em evento')
   })
 } finally {
   chrome.fechar()

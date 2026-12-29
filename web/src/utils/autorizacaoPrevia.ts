@@ -1,5 +1,5 @@
 import { HttpError } from '../services/api'
-import type { AutorizacaoPreviaResposta, Sistema } from '../types'
+import type { AutorizacaoPreviaResposta, NavegacaoPasso, Sistema } from '../types'
 
 // SEC-PREVIEW-01C — abertura de prévia/gravador com autorização emitida a cada clique. Módulo puro (node:test).
 // Contrato: docs/integracoes/contratos-widget.md. Nada aqui grava em storage nem loga token, URL ou rascunho.
@@ -72,6 +72,7 @@ export interface PassoRascunho {
   modo_avanco_interacao: string
   seletor_confirmacao: string | null
   secao: string | null
+  navegacao?: NavegacaoPasso | null
 }
 
 export interface DadosPedidoTour {
@@ -102,6 +103,7 @@ export function montarPedidoTour(dados: DadosPedidoTour): { corpo: (origin: stri
     modo_avanco_interacao: p.modo_avanco_interacao,
     seletor_confirmacao: p.seletor_confirmacao,
     secao: p.secao,
+    ...(p.navegacao && { navegacao: p.navegacao }),
   }))
   return {
     corpo: origin => ({
@@ -131,6 +133,7 @@ export function passosParaAutorizacao(lista: PassoRascunho[]): PassoRascunho[] {
       modo_avanco_interacao: p.modo_avanco_interacao || 'manual',
       seletor_confirmacao: p.seletor_confirmacao || null,
       secao: p.secao || null,
+      ...(p.navegacao && { navegacao: p.navegacao }),
     }))
 }
 

@@ -175,6 +175,94 @@ Implementação local, não publicada. API, schema, formato `userpulse.tour.v1`,
 
 Provas preparadas: `server/src/widgetMotorNavegacao.test.ts` (navegador fictício em `vm`); **não executadas** na entrega. Próximo passo apenas proposto: [MOTOR-01D2](../produto/proposta-motor-01d2-navegacao.md).
 
+## Passo de navegação (MOTOR-01D2)
+
+Branch `feat/motor01d2-navegacao`, sem integração nem publicação. O mentor informou, sobre a revisão v2: 2993/2993 testes, builds de servidor e web e aceite em navegador 6/6 (Voltar do navegador, reload e Jornada), em `/tmp/motor01d2-verificacao-v2-29.log`, não lido pelo executor. O executor **não executou** nada; o que veio depois da v2 (seção [Provas](#provas-motor-01d2)) está sem execução.
+
+**Gate.** `TOUR_NAVEGACAO_ENABLED=true` no servidor libera navegação **nova**. Padrão: desligada.
+
+| Com a flag desligada | Comportamento |
+|---|---|
+| Gravador | Não sugere navegação (o resgate não anuncia `navegacao: true`); o fluxo anterior não muda |
+| Criar, duplicar, importar com navegação; acrescentar ou trocar rota | 403 |
+| Ativar tour, ligar uso autônomo, liberar para Jornada, ativar Jornada ou vincular tour com navegação | recusado |
+| Editar mantendo ou removendo o que já existe | permitido |
+| Entrega a `cap=nav1`, prévia e dados salvos | continuam |
+
+A flag não interrompe o que já foi publicado; para isso, desative o tour ou a Jornada.
+
+**Campo.** `TourPasso.navegacao` (JSON, nulo nos passos comuns): `{ "v": 1, "rota": "/app/agenda" | null }`. Chaves extras ou outra versão são inválidas. `rota` é `/caminho` ou `/caminho#/rota`, só com palavras do vocabulário fechado do gravador (`VOCABULARIO_ROTA` espelha o widget), sem query, ID ou barra final. O passo pode não ter seletor.
+
+**Publicável.** Tour ativo ou usado em Jornada exige rota não nula e nunca pode ter navegação no último passo nem duas seguidas. `rota: null` só existe em rascunho inativo e prévia: o autor deve regravar ou remover. Não há continuação manual nem progresso sem comprovação.
+
+**Entrega (`cap=nav1`).** O widget envia `cap=nav1` em `GET /tour`, `/tour/candidatas`, `/jornadas`, `/central` e nos `POST /api/widget/autorizacao/*`. Sem a capacidade, ou com navegação não publicável: `GET /tour` responde 404, o tour sai das candidatas e **a Jornada inteira** é omitida, inclusive se o tour passou a ser de outro sistema. Prévia e gravador exigem só capacidade e contrato conhecido, porque o rascunho pode estar incompleto. Tour sem o campo mantém as regras anteriores (na Jornada, só a etapa inválida sai).
+
+**Player.** Não navega, não clica e não chama `history.back` em tour com navegação.
+
+- Avança sozinho só com a rota atual igual a `rota` **e exatamente um** alvo visível e interativo do passo seguinte. Zero ou vários não comprovam. Query na URL atual não comprova.
+- Passo revisitado por "Voltar" do balão não avança sozinho; com a prova, oferece "Próximo".
+- Sem "Pular passo" nem "Concluir" no passo de navegação.
+- Continuação de 10 min só nesse passo. Vencida: "Tentar novamente" ou "Fechar", sem conclusão.
+- Mudança de dono encerra o tour; mudança de endereço não encerra tour com navegação.
+- Prévia: "Próximo" simulado, sem eventos.
+
+**Gravador.** `pushState` (ou carga completa por link) até 3 s depois de um clique gravado marca esse passo. `popstate` (voltar, avançar, hash, `history.back` de um botão do sistema) e carga por voltar/recarregar **nunca** são atribuídos ao clique: viram um passo "Mude de tela", sem deduzir a direção. Outro clique, gravado ou não, encerra a atribuição ao anterior. Navegação no último passo não é exportada. Nenhuma URL bruta, query ou texto do host é salvo ou enviado; o estado local guarda só a rota segura ou `?`.
+
+**Painel.** Editor, cópia, duplicação, prévia e import/export levam o campo. O JSON usa `userpulse.tour.v2` só quando há navegação; o import aceita v1 e v2.
+
+**Edição (`PUT /api/tours/:id?cap=nav1`).** Se o tour salvo tem navegação e o pedido envia `passos`, exige `cap=nav1` **e** a chave `navegacao` (objeto ou `null`) em todo passo. Sem isso: 409 `EDITOR_DESATUALIZADO`, nada é escrito. Remover é sempre explícito (`null` ou retirar o passo). Sem `passos` (metadados, ativar ou inativar) e em tour sem navegação, nada muda. A regra vale com a flag ligada ou desligada. A corrida é coberta pela reserva CAS sobre `atualizado_em`: quem perde recebe 409 `EDICAO_CONCORRENTE` sem tocar em metadados nem passos. Painel antigo mostra a mensagem e precisa recarregar.
+
+**Publicação.** A flag fica desligada em todo o processo.
+
+1. Migration `20270102120000_add_tour_passo_navegacao` (coluna nula), antes do servidor.
+2. Servidor novo.
+3. Widget e painel; conferir o `widget.js` servido e o cache.
+4. Ligar a flag só depois das provas (testes, navegador e migration em PostgreSQL descartável) e com autorização (mudar variável pode disparar deploy).
+
+**Rollback.** Primeiro, desligar a flag: barra navegação nova e preserva a salva.
+
+| Há `tour_passos.navegacao` gravado? | O que pode |
+|---|---|
+| Não (conferir com contagem autorizada) | Voltar ao servidor anterior; a coluna fica |
+| Sim | **Manter o servidor novo** com a flag desligada. O anterior entregaria os passos a qualquer widget e, ao salvar, descartaria o campo |
+
+Para interromper o que já foi publicado, desativar o tour ou a Jornada. Não apagar coluna nem dados.
+
+**Limites.**
+
+- Rota com palavra fora do vocabulário não é verificável; URL com query (ex.: `utm`) nunca comprova chegada.
+- A janela de 3 s é heurística: redirecionamento automático ou endereço digitado logo após o clique pode ser atribuído a ele. O autor confere na revisão.
+- Alvo seguinte repetido na tela impede o avanço até o prazo.
+- Widget antigo em cache deixa de ver toda Jornada que contenha tour com navegação.
+- Link nativo de hash dispara `popstate`: a navegação não fica no clique e vira um passo "Mude de tela" a mais.
+- Voltar e Avançar seguidos, sem ação entre eles, viram uma só espera com a tela final.
+- Com a flag desligada, reativar um tour inativo com navegação também é recusado.
+- Não coberto pelo gate: num vínculo já existente de Jornada publicada, reativar etapa ou pacote, ou repetir a etapa, é aceito.
+
+### Provas MOTOR-01D2
+
+| Arquivo | O que cobre | Situação |
+|---|---|---|
+| `server/src/lib/tourNavegacao.test.ts`, `server/src/controllers/tourNavegacaoGate.test.ts` | contrato; gate desligado e ligado; capacidade do editor, CAS e token antigo; Jornada; `GET /tour` e candidatas | não executados |
+| `server/src/controllers/autorizacaoPrevia.test.ts` (bloco 01D2) | prévia, gravador e prévia de Jornada por capacidade | não executado |
+| `server/src/widgetMotorContencao.test.ts`, `server/src/widgetMotorNavegacao.test.ts`, `server/src/controllers/jornadaSistema.test.ts` | player, gravador, trechos, omissão da Jornada | na contagem informada da v2 |
+| `web/scripts/motor-aceite01-browser.mjs` | ponta a ponta com painel | 6/6 informado na v2; painel mudou depois |
+| `web/scripts/motor-nav01d2-browser.mjs` | hash, Voltar/Avançar, rotas parecidas, alvo ausente/repetido, outra aba e conta | não executado |
+| `server/src/controllers/tourNavegacaoMigration.pgitest.ts` | SQL da migration em PostgreSQL | não executado |
+
+Na v2, `server/package.json` tinha `tourNavegacao.test.ts` e `web/src/utils/ativacao.test.ts` colados num só caminho (corrigido). Presume-se que os dois não rodaram: esperar contagem maior que 2993.
+
+Comandos, na raiz do worktree. O pgitest só aceita banco local com "descartavel" no nome, ignora `DATABASE_URL` e usa schema próprio, apagado no fim; exige o Prisma Client gerado:
+
+```
+npm --prefix server test
+node web/scripts/motor-aceite01-browser.mjs
+node web/scripts/motor-nav01d2-browser.mjs
+(cd server && NAV01D2_PG_URL=postgresql://USUARIO:SENHA@127.0.0.1:PORTA/nav_descartavel npx tsx --test src/controllers/tourNavegacaoMigration.pgitest.ts)
+```
+
+O pgitest aplica o SQL sobre uma tabela mínima: prova o `ALTER`, não a cadeia inteira de migrations. Para a cadeia, o mentor pode rodar `prisma migrate deploy` num banco descartável vazio, com autorização e `DATABASE_URL` explícita na própria linha, conferindo o host antes.
+
 ## Gravação e avanço de tour (MOTOR-01A)
 
 Implementação local, não publicada. API, schema e formato `userpulse.tour.v1` não mudaram; tours salvos não são migrados.

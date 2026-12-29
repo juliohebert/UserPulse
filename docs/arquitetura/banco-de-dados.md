@@ -32,6 +32,10 @@ Raiz `db:migrate` delega a `server db:migrate:deploy` (`prisma migrate deploy`);
 
 `prisma generate` gera client/artefatos. Registro operacional histórico: Windows pode dar EPERM se `tsx watch` retiver a DLL do engine; parar o processo local autorizado antes de regenerar, sem encerrar processos alheios. Conferir [ambiente](../operacao/ambiente-local.md) e [deploy](../operacao/deploy.md); nenhum comando foi executado aqui.
 
+## Navegação em passo de tour (MOTOR-01D2)
+
+`tour_passos.navegacao` (JSONB nulo, sem default nem backfill). Migration `20270102120000_add_tour_passo_navegacao`: sem registro de execução em nenhum banco. Prova preparada: `server/src/controllers/tourNavegacaoMigration.pgitest.ts` (PostgreSQL descartável). Aplicar antes do servidor novo. Rollback e limites em [contratos](../integracoes/contratos-widget.md#passo-de-navegação-motor-01d2).
+
 ## Exibição na Central por sistema (UX-HELP-02)
 
 `conteudos_ajuda.oculto_na_central` (default `false`) e `central_jornadas_ocultas` (chave `(sistema_id, jornada_id)`; FKs compostas `(sistema_id, tenant_id)` e `(jornada_id, tenant_id)` com `ON DELETE CASCADE`; índice único novo `jornadas(id, tenant_id)`). Ausência = visível, sem backfill.

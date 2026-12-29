@@ -1309,6 +1309,8 @@ model TourPasso {
   // painel lateral do gravador (widget.js) e persiste pra sobreviver a
   // colar/editar/reabrir.
   secao                 String?
+  // MOTOR-01D2: { v: 1, rota: string | null }. Só rota estática segura (lib/tourNavegacao.ts); rota null = manual.
+  navegacao             Json?
   criado_em             DateTime @default(now())
   atualizado_em         DateTime @updatedAt
 
