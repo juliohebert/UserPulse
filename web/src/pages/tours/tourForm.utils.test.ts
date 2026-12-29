@@ -4,8 +4,37 @@ import { parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import {
   descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido, pendenciaAposDestino,
   pendenciaAposTrocaDeSistema, payloadTour, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho, tipoSeletorInvalido,
+  temPassosPreenchidos, sistemaInicialDoNovoTour,
 } from './tourForm.utils'
 import { validarGatilhosTour } from '../../../../server/src/lib/tourContracts'
+
+describe('substituição por passos gravados', () => {
+  const vazio = { titulo: '', descricao: '', seletor: '', seletor_confirmacao: '', secao: '' }
+
+  test('só o passo vazio inicial é trocado sem confirmação', () => {
+    assert.equal(temPassosPreenchidos([vazio]), false)
+    assert.equal(temPassosPreenchidos([{ ...vazio, titulo: '  ' }]), false)
+    assert.equal(temPassosPreenchidos([vazio, vazio]), true)
+    for (const campo of ['titulo', 'descricao', 'seletor', 'seletor_confirmacao', 'secao'] as const) {
+      assert.equal(temPassosPreenchidos([{ ...vazio, [campo]: 'x' }]), true, campo)
+    }
+  })
+})
+
+describe('sistema inicial do tour novo', () => {
+  const a = { ativo: true, padrao: false }
+  const b = { ativo: true, padrao: true }
+
+  test('atalho de gravação com vários ativos não pré-seleciona, nem o padrão', () => {
+    assert.equal(sistemaInicialDoNovoTour([a, b], true), undefined)
+  })
+
+  test('um único ativo e o editor normal mantêm a pré-seleção', () => {
+    assert.equal(sistemaInicialDoNovoTour([a], true), a)
+    assert.equal(sistemaInicialDoNovoTour([a, b], false), b)
+    assert.equal(sistemaInicialDoNovoTour([], true), undefined)
+  })
+})
 
 // Reproduz o ciclo do campo: cada tecla sobe a lista, que volta unida pela regra salva.
 function digitar(entrada: string) {

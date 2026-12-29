@@ -70,7 +70,7 @@ Não ative apresentação automática apenas para tornar um tour utilizável em 
 
 1. No editor do tour, confira **Nome do Tour** e **Sistema** na seção **Geral**.
 2. No topo, clique em **Gravar fluxo**, para um tour novo, ou **Editar fluxo**, para um já cadastrado. A área de gravação abre na mesma tela.
-3. Preencha **URL inicial** com a página preparada para esse sistema.
+3. Confira a **Página onde o fluxo começa**. Se o sistema tiver um só endereço cadastrado, ele já vem preenchido; se tiver mais de um, escolha na lista. Ajuste quando o fluxo começar em outra página. Se houver mais de um sistema, você também pode trocá-lo ali. Um endereço digitado por você é mantido na troca; se não pertencer ao novo sistema, o painel avisa.
 4. Clique em **Iniciar gravação no sistema** ou **Editar fluxo no sistema**, conforme o caso.
 5. Aguarde a nova aba e a barra **Gravando Tour**. No tour existente, os passos atuais também são levados ao gravador, se estiverem dentro do limite indicado pela tela.
 6. Faça a sequência de cliques e preenchimentos que deseja ensinar. Use **Pausar** para deixar de capturar por um momento e **Continuar** para voltar. Use **Desfazer último passo** se capturar algo por engano.
@@ -78,7 +78,7 @@ Não ative apresentação automática apenas para tornar um tour utilizável em 
 
 **Gravar é diferente de visualizar uma prévia:** na gravação, você está interagindo com a aplicação e seus próprios cliques podem realizar ações normais nela. Prepare o exemplo com sua equipe antes de começar. A gravação não é contabilizada pelo UserPulse como uso real do tour.
 
-Outra entrada disponível, conforme seu acesso, é **Dashboard → Gravar fluxo**. Na tela de gravação, preencha **Título do Tour**, **Sistema** e **URL inicial** e clique em **Iniciar gravação**. A captura e a revisão na aba aberta seguem os mesmos passos acima.
+O atalho **Gravar fluxo** da tela inicial, disponível conforme seu acesso, abre um tour novo já com a área de gravação. É o mesmo caminho descrito acima. Se houver mais de um sistema ativo, escolha o sistema antes de iniciar. O nome do tour só é exigido ao salvar, e nada é salvo sozinho.
 
 ## Retomar e respeitar a validade da gravação
 
@@ -96,12 +96,13 @@ JSON é o formato do arquivo que leva os passos de volta ao painel. Você pode u
 2. Se quiser voltar à captura, clique em **Fechar**. A barra retorna; se estiver pausada, use **Continuar**. Isso não é o mesmo que **Cancelar**, que pede confirmação para descartar a gravação.
 3. Quando estiver pronto, clique em **Gerar JSON**. Essa ação encerra a captura e apresenta o resultado; **não salva o tour no painel**.
 4. Use **Copiar JSON** ou, na edição, **Copiar JSON para atualizar Tour existente**. Você também pode usar **Baixar JSON** para guardar o arquivo.
-5. Volte à aba do editor. Na área **Colar passos gravados**, use **Colar da área de transferência** ou cole manualmente no campo. Clique em **Substituir passos** e confira a lista que apareceu no formulário.
-6. Use **Revisar e criar → Criar tour**, para um tour novo, ou **Revisar e salvar → Confirmar salvamento**, para o existente. Aguarde a confirmação de salvamento.
+5. Volte à aba do editor e clique em **Colar passos gravados**. Se o formulário já tiver passos, confirme em **Substituir** ou escolha **Manter atuais**.
+6. Se o navegador não liberar a área de transferência, a tela abre um campo: cole com **Ctrl+V** (ou **Cmd+V**) e clique em **Usar passos colados**.
+7. Confira a lista no formulário e use **Revisar e criar → Criar tour**, para um tour novo, ou **Revisar e salvar → Confirmar salvamento**, para o existente. Aguarde a confirmação de salvamento.
 
-**Substituir passos** troca apenas a lista que está na tela. Nada é salvo até você revisar e confirmar. Se sair antes, o painel avisa sobre as alterações não salvas.
+Colar os passos troca apenas a lista que está na tela. Nada é salvo nem publicado até você revisar e confirmar. Se sair antes, o painel avisa sobre as alterações não salvas.
 
-Se começou pela tela de gravação do Dashboard, volte a **Tours Guiados → Importar JSON**, quando disponível para seu acesso, e siga o formulário de importação. Para atualizar um tour que já existe, prefira voltar ao editor daquele tour em vez de criar outro.
+Se você usar **Copiar e abrir importação** no gravador, será levado à lista de tours. O caminho recomendado continua sendo voltar à aba do editor, onde está o seu rascunho. A importação por arquivo tem permissão mais restrita.
 
 ## Testar um tour salvo no sistema real
 
@@ -116,8 +117,8 @@ Não é preciso ativar o tour. Quem tem apenas permissão de visualizar vê o re
 
 ## Testar passos colados antes de salvar
 
-1. No editor, abra **Gravar fluxo** ou **Editar fluxo** para mostrar a área com **URL inicial** e **Colar passos gravados**.
-2. Confira o sistema ativo, o endereço e o JSON colado no campo.
+1. No editor, abra **Gravar fluxo** ou **Editar fluxo** e clique em **Colar manualmente ou testar antes**.
+2. Confira o sistema ativo e o endereço e cole no campo o que você copiou no gravador.
 3. Clique em **Testar estes passos**. Aguarde a autorização e a nova aba.
 4. Leia as orientações do tour e use **Próximo** para simular o avanço. O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.
 
@@ -132,6 +133,7 @@ A abertura é válida por **10 minutos**, com horário informado no painel. Se r
 | “Selecione um sistema ativo…” | Confira o Sistema do tour; peça à administração para cadastrar ou reativar o sistema correto. |
 | “A URL não pertence aos endereços cadastrados…” | Corrija a URL inicial ou peça a conferência da URL base e dos domínios. Abra novamente pelo painel. |
 | “O navegador bloqueou a nova aba…” | Permita pop-ups para o UserPulse e clique novamente na ação de abertura. |
+| A aba abre, mas a barra **Gravando Tour** não aparece | Entre no sistema, se ele pedir login, e abra a gravação de novo pelo painel. Se continuar, peça ao responsável técnico para conferir o widget daquela página. |
 | “Sua sessão terminou” ou falta de permissão | Entre novamente no painel; se continuar bloqueado, peça à administração que confira seu acesso e a disponibilidade do recurso. |
 | Link antigo, prévia não autorizada ou expirada | Volte ao painel e abra um novo teste ou gravador. Não reutilize o link anterior. |
 | Aviso de que a página não informou o sistema necessário | Peça ao responsável técnico para conferir a integração da página com o sistema escolhido; depois abra novamente pelo painel. |

@@ -91,15 +91,15 @@ const COMO_CRIAR = [
 ]
 
 const GRAVADOR_PASSO_A_PASSO = [
-  { titulo: 'Iniciar gravação', desc: 'Em "Gravador de fluxo", preencha título, descrição, sistema e a URL inicial e clique em "Iniciar gravação" — abre a página real numa nova aba, já em modo de gravação.' },
+  { titulo: 'Iniciar gravação', desc: 'No editor do tour, clique em "Gravar fluxo", confira o sistema e a página onde o fluxo começa e clique em "Iniciar gravação no sistema" — a página real abre numa nova aba, já em modo de gravação.' },
   { titulo: 'Navegar pelo sistema', desc: 'Use o sistema normalmente: clique em botões/links, preencha campos, selecione opções. Cada interação vira um passo automaticamente, sem nenhuma configuração manual.' },
   { titulo: 'Finalizar', desc: 'Clique em "Finalizar" na barra flutuante quando terminar o fluxo — a gravação continua ativa (nada é descartado), só abre o painel de revisão com todos os passos capturados.' },
   { titulo: 'Revisar passos', desc: 'Ajuste título, descrição, posição do tooltip, como avançar e ação ao clicar em Próximo de cada passo — tudo isso antes de gerar o JSON.' },
   { titulo: 'Analisar passos', desc: 'Clique em "Analisar passos" para ver sugestões automáticas por passo: seletor CSS frágil, título genérico, descrição vazia, passo duplicado ou modo de avanço inadequado pro tipo de elemento.' },
   { titulo: 'Trocar elemento, se necessário', desc: 'Se um seletor veio errado ou frágil, clique em "Trocar elemento" no passo e clique de novo no elemento certo na tela real — ou escolha entre os seletores candidatos sugeridos, sem precisar clicar em nada.' },
   { titulo: 'Gerar JSON', desc: 'Com os passos revisados, clique em "Gerar JSON" — o gravador monta o tour completo no formato userpulse.tour.v1 e encerra a gravação.' },
-  { titulo: 'Copiar e abrir importação', desc: 'Use "Copiar e abrir importação" pra copiar o JSON e já abrir a tela de Tours Guiados com o modal de importação pronto — nada é enviado automaticamente.' },
-  { titulo: 'Importar e revisar', desc: 'Cole o JSON (ou use "Colar JSON" no próprio modal) e clique em "Importar". Revise título, descrição e seletores antes de ativar a exibição autônoma ou usar o tour numa jornada.' },
+  { titulo: 'Copiar e voltar ao editor', desc: 'Use o botão de copiar do gravador e volte à aba do editor, onde o rascunho continua.' },
+  { titulo: 'Colar, revisar e salvar', desc: 'Clique em "Colar passos gravados". Se já houver passos, o painel pede confirmação antes de substituir. Confira os passos e salve; nada é publicado sozinho.' },
 ]
 
 const GRAVADOR_BOAS_PRATICAS = [
@@ -285,11 +285,11 @@ export function TourGuide() {
             </ul>
           </div>
           <button
-            onClick={() => navigate('/tours/gravador', retornoLista)}
+            onClick={() => navigate('/tours/novo?gravar=1', retornoLista)}
             className="flex items-center justify-center gap-1.5 px-4 py-2 bg-primary text-on-primary rounded-xl text-label-md font-bold shadow-md hover:opacity-90 transition-all active:scale-95 w-full sm:w-auto"
           >
             <span className="material-symbols-outlined text-[18px]">radio_button_checked</span>
-            Abrir Gravador de Fluxo
+            Gravar fluxo
           </button>
         </SectionCard>
 

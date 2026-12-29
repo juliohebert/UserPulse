@@ -152,7 +152,24 @@ export function origensPermitidas(sistema: Pick<Sistema, 'url_base' | 'dominios'
   return [...new Set([...(base ? [new URL(base).origin] : []), ...dominios])]
 }
 
-/** Sistema ativo + URL cadastrada + rascunho: o que Form, Gravador e Prévia precisam antes de abrir a aba. */
+/** Endereços para iniciar a gravação: URL base válida (com o caminho cadastrado) e a origem dos demais domínios. Nunca inventa rota. */
+export function enderecosSugeridos(sistema: Pick<Sistema, 'url_base' | 'dominios'>): string[] {
+  const base = urlCadastrada(sistema)
+  const origemBase = base ? new URL(base).origin : null
+  const dominios = origensPermitidas(sistema).filter(origem => origem !== origemBase && 'url' in validarDestino(origem, sistema))
+  return base ? [base, ...dominios] : dominios
+}
+
+export interface CampoUrl { url: string; sugerida: string }
+
+/** Ao escolher o sistema: preenche só com endereço único e nunca troca o que a pessoa digitou. */
+export function sugerirUrl(atual: CampoUrl, opcoes: string[]): CampoUrl {
+  if (atual.url.trim() && (atual.url !== atual.sugerida || opcoes.includes(atual.url))) return atual
+  const unica = opcoes.length === 1 ? opcoes[0] : ''
+  return { url: unica, sugerida: unica }
+}
+
+/** Sistema ativo + URL cadastrada + rascunho: o que Form e Prévia precisam antes de abrir a aba. */
 export function prepararAberturaTour(
   dados: Omit<DadosPedidoTour, 'sistemaId'>,
   urlTexto: string,
