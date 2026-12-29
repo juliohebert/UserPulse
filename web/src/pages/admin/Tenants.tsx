@@ -1261,7 +1261,7 @@ export function AdminTenantsIndex() {
             </div>
 
             <form onSubmit={salvar} className="flex flex-col min-h-0 flex-1">
-              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3">
                 {formError && <div className="p-3 bg-error-container text-on-error-container rounded-xl text-body-md">{formError}</div>}
 
                 {editando && (
@@ -1278,106 +1278,85 @@ export function AdminTenantsIndex() {
                   </p>
                 )}
                 {!modoInterno && (<>
-                <div className="rounded-xl border border-outline-variant/60 p-4 space-y-4">
+                <div className="rounded-xl border border-outline-variant/60 p-3 space-y-3">
                   <h4 className={`${sectionHeader} flex items-center gap-1.5`}>
                     <span className="material-symbols-outlined text-[15px]">badge</span>
                     Dados do cliente
                   </h4>
-                  <div>
-                    <label className="block text-label-md text-on-surface-variant mb-1.5">Nome <span className="text-error">*</span></label>
-                    <input
-                      required
-                      value={form.nome}
-                      onChange={e => {
-                        const nome = e.target.value
-                        setForm(prev => ({ ...prev, nome, slug: editando ? prev.slug : gerarSlug(nome) }))
-                      }}
-                      placeholder="Ex: Clínica Acme"
-                      className={field}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-label-md text-on-surface-variant mb-1.5">Slug <span className="text-error">*</span></label>
-                    <input required value={form.slug} onChange={e => set('slug', e.target.value)} placeholder="Ex: clinica-acme" className={field} />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <label htmlFor="cliente-nome" className="block text-label-md text-on-surface-variant mb-1.5">Nome <span className="text-error">*</span></label>
+                      <input
+                        id="cliente-nome"
+                        required
+                        value={form.nome}
+                        onChange={e => {
+                          const nome = e.target.value
+                          setForm(prev => ({ ...prev, nome, slug: editando ? prev.slug : gerarSlug(nome) }))
+                        }}
+                        placeholder="Ex: Clínica Acme"
+                        className={field}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label htmlFor="cliente-slug" className="block text-label-md text-on-surface-variant mb-1.5">Identificador (slug) <span className="text-error">*</span></label>
+                      <input id="cliente-slug" aria-describedby="cliente-slug-ajuda" required value={form.slug} onChange={e => set('slug', e.target.value)} placeholder="Ex: clinica-acme" className={field} />
+                      <p id="cliente-slug-ajuda" className="mt-1 text-[12px] text-on-surface-variant">
+                        {editando ? 'Nome curto e único do cliente.' : 'Gerado a partir do nome; você pode editar.'}
+                      </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-outline-variant/60 p-4 space-y-4">
+                <div className="rounded-xl border border-outline-variant/60 p-3 space-y-3">
                   <h4 className={`${sectionHeader} flex items-center gap-1.5`}>
                     <span className="material-symbols-outlined text-[15px]">workspace_premium</span>
                     Licença
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Plano</label>
-                      <Select value={form.plano_id} options={planoOpcoes} onChange={v => set('plano_id', v)} />
+                      <label htmlFor="cliente-plano" className="block text-label-md text-on-surface-variant mb-1.5">Plano</label>
+                      <Select id="cliente-plano" value={form.plano_id} options={planoOpcoes} onChange={v => set('plano_id', v)} />
                     </div>
                     <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Status</label>
-                      <Select value={form.status} options={STATUS_OPCOES} onChange={v => set('status', v)} />
+                      <label htmlFor="cliente-status" className="block text-label-md text-on-surface-variant mb-1.5">Status</label>
+                      <Select id="cliente-status" value={form.status} options={STATUS_OPCOES} onChange={v => set('status', v)} />
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Trial início</label>
-                      <input type="date" value={form.trial_inicio} onChange={e => set('trial_inicio', e.target.value)} className={field} />
+                      <label htmlFor="cliente-trial-fim" className="block text-label-md text-on-surface-variant mb-1.5">Teste até</label>
+                      <input id="cliente-trial-fim" type="date" value={form.trial_fim} onChange={e => set('trial_fim', e.target.value)} className={field} />
                     </div>
                     <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Trial fim</label>
-                      <input type="date" value={form.trial_fim} onChange={e => set('trial_fim', e.target.value)} className={field} />
+                      <label htmlFor="cliente-licenca-fim" className="block text-label-md text-on-surface-variant mb-1.5">Licença até</label>
+                      <input id="cliente-licenca-fim" type="date" value={form.licenca_fim} onChange={e => set('licenca_fim', e.target.value)} className={field} />
                     </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Licença início</label>
-                      <input type="date" value={form.licenca_inicio} onChange={e => set('licenca_inicio', e.target.value)} className={field} />
-                    </div>
-                    <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Licença fim</label>
-                      <input type="date" value={form.licenca_fim} onChange={e => set('licenca_fim', e.target.value)} className={field} />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Próxima cobrança</label>
-                      <input type="date" value={form.proxima_cobranca} onChange={e => set('proxima_cobranca', e.target.value)} className={field} />
-                    </div>
-                    <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Último pagamento</label>
-                      <input type="date" value={form.ultimo_pagamento_em} onChange={e => set('ultimo_pagamento_em', e.target.value)} className={field} />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-label-md text-on-surface-variant mb-1.5">Observação comercial</label>
-                    <textarea
-                      value={form.observacao_comercial}
-                      onChange={e => set('observacao_comercial', e.target.value)}
-                      rows={2}
-                      placeholder="Ex: negociando renovação, pagou via PIX direto…"
-                      className={`${field} w-full`}
-                    />
                   </div>
                 </div>
                 </>)}
 
                 {!editando && (
-                  <div className="rounded-xl border border-outline-variant/60 bg-primary/5 p-4 space-y-4">
+                  <div className="rounded-xl border border-outline-variant/60 bg-primary/5 p-3 space-y-3">
                     <h4 className={`${sectionHeader} flex items-center gap-1.5`}>
                       <span className="material-symbols-outlined text-[15px]">person_add</span>
                       Administrador do cliente
                     </h4>
-                    <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Nome do administrador <span className="text-error">*</span></label>
-                      <input required value={form.admin_nome} onChange={e => set('admin_nome', e.target.value)} className={field} />
-                    </div>
-                    <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">E-mail do administrador <span className="text-error">*</span></label>
-                      <input required type="email" value={form.admin_email} onChange={e => set('admin_email', e.target.value)} className={field} />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="min-w-0">
+                        <label htmlFor="cliente-admin-nome" className="block text-label-md text-on-surface-variant mb-1.5">Nome do administrador <span className="text-error">*</span></label>
+                        <input id="cliente-admin-nome" required value={form.admin_nome} onChange={e => set('admin_nome', e.target.value)} className={field} />
+                      </div>
+                      <div className="min-w-0">
+                        <label htmlFor="cliente-admin-email" className="block text-label-md text-on-surface-variant mb-1.5">E-mail do administrador <span className="text-error">*</span></label>
+                        <input id="cliente-admin-email" required type="email" value={form.admin_email} onChange={e => set('admin_email', e.target.value)} className={field} />
+                      </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-label-md text-on-surface-variant mb-1.5">Senha temporária <span className="text-error">*</span></label>
+                        <label htmlFor="cliente-admin-senha" className="block text-label-md text-on-surface-variant mb-1.5">Senha temporária <span className="text-error">*</span></label>
                         <input
+                          id="cliente-admin-senha"
                           required
                           type="password"
                           autoComplete="new-password"
@@ -1389,8 +1368,9 @@ export function AdminTenantsIndex() {
                         />
                       </div>
                       <div>
-                        <label className="block text-label-md text-on-surface-variant mb-1.5">Confirmar senha <span className="text-error">*</span></label>
+                        <label htmlFor="cliente-admin-confirmacao" className="block text-label-md text-on-surface-variant mb-1.5">Confirmar senha <span className="text-error">*</span></label>
                         <input
+                          id="cliente-admin-confirmacao"
                           required
                           type="password"
                           autoComplete="new-password"
@@ -1405,6 +1385,42 @@ export function AdminTenantsIndex() {
                       A senha temporária deve ser enviada manualmente ao cliente. O usuário será obrigado a trocar a senha no primeiro acesso.
                     </p>
                   </div>
+                )}
+
+                {/* Sem campos obrigatórios; onInvalid abre o bloco se uma data incompleta travar o envio. */}
+                {!modoInterno && (
+                  <details open={!!editando} onInvalid={e => { e.currentTarget.open = true }} className="rounded-xl border border-outline-variant/60 px-4">
+                    <summary className="cursor-pointer py-3 text-label-md text-primary">Mais datas e observação comercial</summary>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-4">
+                      <div>
+                        <label htmlFor="cliente-trial-inicio" className="block text-label-md text-on-surface-variant mb-1.5">Início do teste</label>
+                        <input id="cliente-trial-inicio" type="date" value={form.trial_inicio} onChange={e => set('trial_inicio', e.target.value)} className={field} />
+                      </div>
+                      <div>
+                        <label htmlFor="cliente-licenca-inicio" className="block text-label-md text-on-surface-variant mb-1.5">Início da licença</label>
+                        <input id="cliente-licenca-inicio" type="date" value={form.licenca_inicio} onChange={e => set('licenca_inicio', e.target.value)} className={field} />
+                      </div>
+                      <div>
+                        <label htmlFor="cliente-proxima-cobranca" className="block text-label-md text-on-surface-variant mb-1.5">Próxima cobrança</label>
+                        <input id="cliente-proxima-cobranca" type="date" value={form.proxima_cobranca} onChange={e => set('proxima_cobranca', e.target.value)} className={field} />
+                      </div>
+                      <div>
+                        <label htmlFor="cliente-ultimo-pagamento" className="block text-label-md text-on-surface-variant mb-1.5">Último pagamento</label>
+                        <input id="cliente-ultimo-pagamento" type="date" value={form.ultimo_pagamento_em} onChange={e => set('ultimo_pagamento_em', e.target.value)} className={field} />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label htmlFor="cliente-observacao" className="block text-label-md text-on-surface-variant mb-1.5">Observação comercial</label>
+                        <textarea
+                          id="cliente-observacao"
+                          value={form.observacao_comercial}
+                          onChange={e => set('observacao_comercial', e.target.value)}
+                          rows={2}
+                          placeholder="Ex: negociando renovação, pagou via PIX direto…"
+                          className={`${field} w-full`}
+                        />
+                      </div>
+                    </div>
+                  </details>
                 )}
               </div>
 
