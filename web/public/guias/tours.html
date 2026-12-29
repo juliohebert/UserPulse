@@ -34,6 +34,8 @@
 <li><a href="#criar-o-tour">Criar o tour</a></li>
 <li><a href="#uso-autonomo-e-uso-em-jornada">Uso autônomo e uso em jornada</a></li>
 <li><a href="#gravar-ou-completar-um-fluxo-no-sistema">Gravar ou completar um fluxo no sistema</a></li>
+<li><a href="#o-que-o-gravador-preenche-e-o-que-voce-revisa">O que o gravador preenche e o que você revisa</a></li>
+<li><a href="#como-o-tour-avanca-para-quem-usa">Como o tour avança para quem usa</a></li>
 <li><a href="#retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</a></li>
 <li><a href="#revisar-gerar-o-json-e-salvar-no-painel">Revisar, gerar o JSON e salvar no painel</a></li>
 <li><a href="#testar-um-tour-salvo-no-sistema-real">Testar um tour salvo no sistema real</a></li>
@@ -102,6 +104,11 @@
 </ol>
 <p><strong>Gravar é diferente de visualizar uma prévia:</strong> na gravação, você está interagindo com a aplicação e seus próprios cliques podem realizar ações normais nela. Prepare o exemplo com sua equipe antes de começar. A gravação não é contabilizada pelo UserPulse como uso real do tour.</p>
 <p>O atalho <strong>Gravar fluxo</strong> da tela inicial, disponível conforme seu acesso, abre um tour novo já com a área de gravação. É o mesmo caminho descrito acima. Se houver mais de um sistema ativo, escolha o sistema antes de iniciar. O nome do tour só é exigido ao salvar, e nada é salvo sozinho.</p>
+<h2 id="o-que-o-gravador-preenche-e-o-que-voce-revisa">O que o gravador preenche e o que você revisa</h2>
+<p>Para proteger os dados da sua aplicação, o gravador não copia textos da tela, nomes nem o que foi digitado. Os títulos vêm genéricos, como <strong>Clique no botão</strong> ou <strong>Preencha o campo</strong>: escreva o título definitivo na revisão, sem dados de pessoas. Ele só aproveita identificadores da tela formados por palavras comuns de interface; os demais ficam de fora. O endereço inicial fica em branco quando tem número, nome ou é a página principal: antes de ativar, revise o destino no editor.</p>
+<p>Se aparecer <strong>“Alvo não identificado com segurança”</strong>, o botão <strong>Gerar JSON</strong> fica bloqueado, porque o tour poderia apontar para o item errado. Use <strong>Trocar</strong> e escolha algo que não muda, como o campo que abre a lista ou a área inteira; ou use <strong>Remover</strong> e, se quiser, <strong>Fechar</strong> a revisão para gravar de novo. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso.</p>
+<h2 id="como-o-tour-avanca-para-quem-usa">Como o tour avança para quem usa</h2>
+<p>O tour nunca clica na aplicação pela pessoa. No passo configurado para clicar no elemento destacado, é ela quem clica; <strong>Pular passo</strong> segue o tour sem executar a ação. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.</p>
 <h2 id="retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</h2>
 <p>O link de abertura vale por <strong>10 minutos</strong>; o painel mostra até que horário ele é válido. Depois de abrir o gravador, a sessão de captura vale por <strong>2 horas</strong>, com aviso <strong>5 minutos antes</strong> do término. Retomar não reinicia esse prazo.</p>
 <p>Se a página recarregar durante a gravação, o UserPulse tenta retomar na mesma aba, com a mesma pessoa, sistema e site, enquanto a sessão estiver válida. Aguarde a barra voltar antes de continuar. Se aparecer <strong>“Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.”</strong>, recarregue para uma nova tentativa.</p>
