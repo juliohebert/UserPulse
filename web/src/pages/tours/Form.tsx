@@ -24,6 +24,7 @@ import {
   assinaturaTour, descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido,
   payloadTour, pendenciaAposDestino, pendenciaAposTrocaDeSistema, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho,
   sistemaInicialDoNovoTour, temPassosPreenchidos, tipoSeletorInvalido, type PendenciaSistema,
+  descreverAvancoPasso, pendenciaPasso, proximoPassoTour,
 } from './tourForm.utils'
 import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
@@ -159,7 +160,7 @@ function nomeGatilhoSugerido(g: GatilhoTour): string {
 
 const ACOES_AO_AVANCAR = [
   { value: 'apenas_avancar', label: 'Apenas avançar' },
-  { value: 'clicar_elemento', label: 'Clicar no elemento destacado e avançar' },
+  { value: 'clicar_elemento', label: 'A pessoa clica no item e avança' },
 ]
 
 const MODOS_AVANCO_INTERACAO = [
@@ -551,7 +552,7 @@ function alertasPasso(passo: PassoState): string[] {
 
   if (passo.acao_ao_avancar === 'clicar_elemento' && passo.modo_avanco_interacao === 'ao_clicar') {
     alertas.push(
-      'Este passo possui clique automático no botão Próximo e avanço automático por clique. Confirme se os dois comportamentos são necessários.'
+      'Este passo tem duas opções que esperam o clique da pessoa no item (ação no item destacado e modo de avanço). Confirme se as duas são necessárias.'
     )
   }
 
@@ -571,7 +572,7 @@ function alertasPasso(passo: PassoState): string[] {
 
   if (passo.seletor_tipo === 'area' && passo.acao_ao_avancar === 'clicar_elemento') {
     alertas.push(
-      "Este passo destaca uma Área (grupo), mas está configurado para clicar automaticamente no elemento ao avançar. Clicar num container geralmente não faz nada — considere usar 'Apenas avançar'."
+      "Este passo destaca uma Área (grupo), mas espera a pessoa clicar nela para avançar. Se não houver onde clicar, use 'Apenas avançar'."
     )
   }
 
@@ -611,7 +612,7 @@ function AlertasConfiguracaoPasso({ passo }: { passo: PassoState }) {
 
 function PassosEditor({
   passos, selecionado, onSelecionar, onAdicionar, onSetPasso, onMover, onDuplicar, onRemover, onReordenar,
-  passoRefs, passoDestacado, copiadoPasso, onCopiarSeletor, onCopiarComando,
+  passoRefs, passoDestacado, copiadoPasso, onCopiarSeletor, onCopiarComando, avancadoAberto, onAvancado,
 }: {
   passos: PassoState[]
   selecionado: number
@@ -627,11 +628,15 @@ function PassosEditor({
   copiadoPasso: { index: number; tipo: 'seletor' | 'comando' } | null
   onCopiarSeletor: (index: number) => void
   onCopiarComando: (index: number) => void
+  avancadoAberto: boolean
+  onAvancado: (aberto: boolean) => void
 }) {
   const [arrastado, setArrastado] = useState<number | null>(null)
   const indice = passos[selecionado] ? selecionado : 0
   const passo = passos[indice] ?? PASSO_VAZIO
   const definir = (key: keyof PassoState) => (value: string) => onSetPasso(indice, key, value)
+  const pendencia = pendenciaPasso(passo)
+  const alertas = alertasPasso(passo).length
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(320px,40fr)_minmax(0,60fr)]">
@@ -647,7 +652,8 @@ function PassosEditor({
         </div>
         <div className="mt-4 space-y-2">
           {passos.map((item, i) => {
-            const incompleto = !item.titulo.trim() || !item.seletor.trim()
+            const falta = pendenciaPasso(item)
+            const incompleto = !item.titulo.trim() || falta !== null
             return (
               <div
                 key={item.id ?? `passo-${i}`}
@@ -663,7 +669,7 @@ function PassosEditor({
                   <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i === indice ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface-variant'}`}>{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate text-[12px] font-bold ${i === indice ? 'text-primary' : 'text-on-surface'}`}>{item.titulo.trim() || 'Sem título'}</span>
-                    <span className="mt-0.5 block truncate text-[10px] text-on-surface-variant">{item.seletor.trim() || 'Seletor pendente'}</span>
+                    <span className="mt-0.5 block truncate text-[10px] text-on-surface-variant">{falta === 'elemento' ? 'Falta identificar o item' : falta === 'confirmacao' ? 'Falta o item que aparece ou some' : 'Item da tela informado'}</span>
                   </span>
                   <span className={`material-symbols-outlined text-[17px] ${incompleto ? 'text-[#e65100]' : 'text-tertiary'}`} title={incompleto ? 'Passo pendente' : 'Passo configurado'}>{incompleto ? 'warning' : 'check_circle'}</span>
                 </button>
@@ -682,7 +688,7 @@ function PassosEditor({
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-primary">Passo {indice + 1} de {passos.length}</p>
             <h3 className="mt-1 text-title-md font-bold text-on-surface">Editar passo</h3>
-            <p className="mt-0.5 text-[11px] text-on-surface-variant">Conteúdo, seletor e comportamento deste passo.</p>
+            <p className="mt-0.5 text-[11px] text-on-surface-variant">O que a pessoa lê e o que acontece neste passo.</p>
           </div>
           <div className="flex items-center gap-1">
             <Tooltip label="Mover para cima">
@@ -710,6 +716,25 @@ function PassosEditor({
             <textarea id="tour-passo-descricao" value={passo.descricao} maxLength={200} onChange={e => definir('descricao')(e.target.value)} placeholder="Instrução exibida ao usuário neste passo" rows={3} className={`${field} resize-none`} />
             <p className="mt-1 text-right text-[10px] text-outline">{passo.descricao.length}/200</p>
           </div>
+          <div className="rounded-xl bg-surface-container-low p-3 text-body-sm text-on-surface">
+            <p className="font-bold">O que acontece neste passo</p>
+            <p className="mt-1">{descreverAvancoPasso(passo)}</p>
+            <p className={`mt-1 flex items-start gap-1.5 ${pendencia ? 'text-[#e65100]' : 'text-on-surface-variant'}`}>
+              <span aria-hidden="true" className="material-symbols-outlined shrink-0 overflow-hidden text-[16px]">{pendencia ? 'warning' : 'check_circle'}</span>
+              <span>
+                {pendencia === 'elemento'
+                  ? 'Falta identificar o item da tela. Grave o fluxo no sistema ou informe o seletor em “Avançado”.'
+                  : pendencia === 'confirmacao'
+                    ? 'Falta indicar, em “Avançado”, qual item deve aparecer ou sumir.'
+                    : 'Item da tela informado. Depois de salvar, confira em “Testar tour”.'}
+              </span>
+            </p>
+          </div>
+          <details id="tour-passo-avancado" open={avancadoAberto} onToggle={e => onAvancado(e.currentTarget.open)} className="rounded-xl border border-outline-variant">
+          <summary className="min-h-11 cursor-pointer px-3 py-3 text-label-md font-bold text-on-surface">
+            Avançado: ajustes técnicos{alertas > 0 ? ` (${alertas} alerta${alertas === 1 ? '' : 's'})` : ''}
+          </summary>
+          <div className="space-y-4 border-t border-outline-variant/50 p-3">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="tour-passo-tipo" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Tipo de seletor <span className="text-error">*</span></label>
@@ -730,7 +755,7 @@ function PassosEditor({
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div><label htmlFor="tour-passo-posicao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Posição do tooltip</label><Select id="tour-passo-posicao" value={passo.tooltip_posicao} onChange={definir('tooltip_posicao')} options={TOOLTIP_POSICOES} size="sm" /></div>
-            <div><label htmlFor="tour-passo-acao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Ação ao clicar em Próximo</label><Select id="tour-passo-acao" value={passo.acao_ao_avancar} onChange={definir('acao_ao_avancar')} options={ACOES_AO_AVANCAR} size="sm" /><p className="mt-1 text-[11px] text-on-surface-variant">Apenas avança ou também clica no elemento destacado.</p></div>
+            <div><label htmlFor="tour-passo-acao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Ação no item destacado</label><Select id="tour-passo-acao" value={passo.acao_ao_avancar} onChange={definir('acao_ao_avancar')} options={ACOES_AO_AVANCAR} size="sm" /><p className="mt-1 text-[11px] text-on-surface-variant">Avançar pelo botão Próximo ou esperar a pessoa clicar no item destacado.</p></div>
           </div>
           <div>
             <label htmlFor="tour-passo-modo" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Como avançar este passo?</label>
@@ -739,6 +764,8 @@ function PassosEditor({
           </div>
           {MODOS_AVANCO_COM_CONFIRMACAO.includes(passo.modo_avanco_interacao) && <div><label htmlFor="tour-passo-confirmacao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Seletor de confirmação <span className="text-error">*</span></label><input id="tour-passo-confirmacao" value={passo.seletor_confirmacao} onChange={e => definir('seletor_confirmacao')(e.target.value)} placeholder='[data-cy="overlay-aberto"] ou .dropdown-aberto' className={`${field} font-mono text-[13px]`} /><p className="mt-1 text-[11px] text-on-surface-variant">Elemento que deve aparecer ou sumir antes de avançar.</p></div>}
           <AlertasConfiguracaoPasso passo={passo} />
+          </div>
+          </details>
         </div>
       </section>
     </div>
@@ -807,6 +834,7 @@ function TourEditor() {
   const [success, setSuccess] = useState(false)
   const [copiadoPasso, setCopiadoPasso] = useState<{ index: number; tipo: 'seletor' | 'comando' } | null>(null)
   const [passoSelecionado, setPassoSelecionado] = useState(0)
+  const [avancadoAberto, setAvancadoAberto] = useState(false)
   // Abre em "Geral": nome e destino são o começo do cadastro.
   const [secaoConfiguracao, setSecaoConfiguracao] = useState<SecaoConfiguracaoTour>('geral')
   // Destino, gatilhos e domínios ainda não conferidos após uma troca de sistema.
@@ -1521,6 +1549,14 @@ function TourEditor() {
     document.getElementById('tour-passos-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
+  // Seleciona o passo (e abre o Avançado, se o campo for técnico) que impede salvar.
+  const mostrarCampoDoPasso = (indice: number, campo: 'titulo' | 'seletor' | 'confirmacao') => {
+    if (indice >= 0) setPassoSelecionado(indice)
+    if (campo !== 'titulo') setAvancadoAberto(true)
+    focarEditorPassos()
+    setCampoComErro(`tour-passo-${campo}`)
+  }
+
   const confirmarSalvar = async () => {
     if (!pronto || conflito || emAcaoRef.current) return
     emAcaoRef.current = true
@@ -1577,7 +1613,7 @@ function TourEditor() {
       return
     }
     if (passos.length === 0 || passos.some(p => !p.titulo.trim())) {
-      focarEditorPassos()
+      mostrarCampoDoPasso(passos.findIndex(p => !p.titulo.trim()), 'titulo')
       setError('Todo passo precisa de título preenchido.')
       return
     }
@@ -1614,12 +1650,12 @@ function TourEditor() {
     // inativa, o tour pode ficar com seletores vazios enquanto os passos são
     // revisados e ainda assim ser salvo e usado numa Jornada.
     if (form.ativo && passos.some(p => !p.seletor.trim())) {
-      focarEditorPassos()
-      setError('Para ativar a exibição autônoma deste tour, todos os passos precisam ter um seletor/data-cy informado.')
+      mostrarCampoDoPasso(passos.findIndex(p => !p.seletor.trim()), 'seletor')
+      setError('Para ativar a exibição autônoma, todos os passos precisam do item da tela identificado (“Avançado” → Seletor).')
       return
     }
     if (form.ativo && passos.some(p => MODOS_AVANCO_COM_CONFIRMACAO.includes(p.modo_avanco_interacao) && !p.seletor_confirmacao.trim())) {
-      focarEditorPassos()
+      mostrarCampoDoPasso(passos.findIndex(p => MODOS_AVANCO_COM_CONFIRMACAO.includes(p.modo_avanco_interacao) && !p.seletor_confirmacao.trim()), 'confirmacao')
       setError('Para ativar a exibição autônoma, os passos com avanço "quando outro elemento aparecer/sumir" precisam do seletor de confirmação.')
       return
     }
@@ -1767,6 +1803,16 @@ function TourEditor() {
             Versão atual carregada.
           </div>
         )}
+        {!revisaoAberta && !conflito && (
+          <div role="status" className="mb-5 flex flex-col gap-2 rounded-2xl border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="min-w-0 text-body-md text-on-surface">
+              <strong>Próximo passo:</strong> {proximoPassoTour({ titulo: form.titulo, passos, isEdit, sujo })}
+            </p>
+            <span className={`w-fit shrink-0 rounded-full px-2.5 py-1 text-[12px] font-bold ${sujo ? 'bg-[#fff8e1] text-[#e65100]' : 'bg-surface-container-high text-on-surface-variant'}`}>
+              {sujo ? 'Alterações não salvas' : isEdit ? 'Nada pendente para salvar' : 'Ainda não criado'}
+            </span>
+          </div>
+        )}
         {!isEdit && !form.ativo && (
           <div className="mb-5 p-3 bg-[#fff8e1] border border-[#ffe082] text-[#e65100] rounded-xl text-body-md flex items-center gap-2">
             <span className="material-symbols-outlined text-[18px]">info</span>
@@ -1838,7 +1884,7 @@ function TourEditor() {
           </div>
         )}
         {error && (
-          <div className="mb-5 p-3 bg-error-container text-on-error-container rounded-xl text-body-md flex items-center gap-2">
+          <div role="alert" className="mb-5 p-3 bg-error-container text-on-error-container rounded-xl text-body-md flex items-center gap-2">
             <span className="material-symbols-outlined text-[18px]">error</span>
             {error}
           </div>
@@ -1938,7 +1984,7 @@ function TourEditor() {
                     <ol className="list-inside list-decimal space-y-1">
                       <li>Clique em <strong>{temPassosGravados ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}</strong>: o seu sistema abre em uma nova aba.</li>
                       <li>{temPassosGravados ? `Ajuste lá os ${passos.length} passo${passos.length === 1 ? '' : 's'} deste tour` : 'Faça o caminho que quer ensinar'} e finalize a gravação.</li>
-                      <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>Copiar passos</strong> (não use “Copiar e abrir importação”).</li>
+                      <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>{isEdit ? 'Copiar passos para atualizar o Tour' : 'Copiar passos'}</strong> (não use “Copiar e abrir importação”).</li>
                       <li>Volte a esta aba, clique em <strong>Colar passos gravados</strong>, revise{isEdit ? '' : ', dê um nome ao tour'} e salve.</li>
                     </ol>
                     <p className="mt-2 text-[11px]">
@@ -1987,7 +2033,7 @@ function TourEditor() {
                   )}
 
                   {erroGravador && (
-                    <div className="flex items-center gap-2 rounded-xl bg-error-container p-3 text-body-md text-on-error-container">
+                    <div role="alert" className="flex items-center gap-2 rounded-xl bg-error-container p-3 text-body-md text-on-error-container">
                       <span className="material-symbols-outlined text-[18px]">error</span>
                       {erroGravador}
                     </div>
@@ -2041,10 +2087,15 @@ function TourEditor() {
                       </button>
                     </div>
                     {passosTrazidos !== null && (
-                      <p role="status" className="mt-2 flex items-start gap-1 text-label-sm font-semibold text-tertiary">
-                        <span className="material-symbols-outlined text-[15px]">check_circle</span>
-                        {passosTrazidos} passo{passosTrazidos === 1 ? '' : 's'} no formulário, ainda não salvo{passosTrazidos === 1 ? '' : 's'}. Confira abaixo antes de salvar.
-                      </p>
+                      <div className="mt-2 rounded-xl bg-tertiary/10 p-3">
+                        <p role="status" className="flex items-start gap-1 text-body-sm font-semibold text-tertiary">
+                          <span aria-hidden="true" className="material-symbols-outlined shrink-0 overflow-hidden text-[16px]">check_circle</span>
+                          {passosTrazidos} passo{passosTrazidos === 1 ? '' : 's'} no formulário, ainda não salvo{passosTrazidos === 1 ? '' : 's'}. Confira os títulos e depois revise e {isEdit ? 'salve' : 'crie o tour'}.
+                        </p>
+                        <button type="button" onClick={() => setCampoComErro('tour-passo-titulo')} className="min-h-11 text-label-md font-bold text-primary underline">
+                          Conferir os passos
+                        </button>
+                      </div>
                     )}
                     {avisoColar && <p role="alert" className="mt-2 text-body-sm text-on-surface-variant">{avisoColar}</p>}
                     {erroColar && (
@@ -2121,6 +2172,8 @@ function TourEditor() {
                 copiadoPasso={copiadoPasso}
                 onCopiarSeletor={copiarSeletor}
                 onCopiarComando={copiarComandoTeste}
+                avancadoAberto={avancadoAberto}
+                onAvancado={setAvancadoAberto}
               />
             </div>
           </div>,

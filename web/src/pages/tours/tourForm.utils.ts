@@ -8,6 +8,48 @@ export function sincronizarTextoLista(texto: string, lista: string[]): string {
   return formatarListaSegmentacao(parseListaSegmentacao(texto)) === externo ? texto : externo
 }
 
+interface PassoResumo {
+  titulo: string
+  descricao: string
+  seletor: string
+  seletor_confirmacao: string
+  secao: string
+  acao_ao_avancar: string
+  modo_avanco_interacao: string
+}
+
+// O que falta no passo para o widget conseguir conduzir a pessoa.
+export function pendenciaPasso(p: PassoResumo): 'elemento' | 'confirmacao' | null {
+  if (!p.seletor.trim()) return 'elemento'
+  const esperaOutro = p.modo_avanco_interacao === 'ao_aparecer_elemento' || p.modo_avanco_interacao === 'ao_sumir_elemento'
+  return esperaOutro && !p.seletor_confirmacao.trim() ? 'confirmacao' : null
+}
+
+// Espelha o player (widget.js, tourExigeCliqueReal): ele nunca clica pela pessoa.
+export function descreverAvancoPasso(p: PassoResumo): string {
+  const modo = p.modo_avanco_interacao || 'manual'
+  if (modo === 'ao_alterar_valor') return 'O tour continua quando a pessoa preencher o campo destacado.'
+  if (modo === 'ao_clicar' || (modo === 'manual' && p.acao_ao_avancar === 'clicar_elemento')) {
+    return 'A pessoa clica no item destacado para continuar.'
+  }
+  if (modo === 'ao_aparecer_elemento') return 'O tour continua quando outro item aparecer na tela.'
+  if (modo === 'ao_sumir_elemento') return 'O tour continua quando outro item sumir da tela.'
+  return 'A pessoa lê a orientação e clica em Próximo.'
+}
+
+// Orientação do editor. Não valida nem bloqueia: quem faz isso é o envio do formulário.
+export function proximoPassoTour(estado: { titulo: string; passos: PassoResumo[]; isEdit: boolean; sujo: boolean }): string {
+  const { titulo, passos, isEdit, sujo } = estado
+  if (!temPassosPreenchidos(passos)) {
+    return 'Grave o caminho no seu sistema: use “Gravar fluxo” ou “Editar fluxo”, no topo. Se preferir, escreva os passos.'
+  }
+  if (passos.some(p => !p.titulo.trim())) return 'Dê um título a cada passo.'
+  if (!titulo.trim()) return 'Dê um nome ao tour, na seção Geral.'
+  if (!isEdit) return 'Confira os passos e clique em “Revisar e criar”. O teste fica disponível depois de criar.'
+  if (sujo) return 'Clique em “Revisar e salvar”. O teste usa a última versão salva.'
+  return 'Clique em “Testar tour” para conferir no sistema real. Onde ele aparece é definido em “Exibição e distribuição” ou na Jornada.'
+}
+
 // Gatilho "elemento": o tipo salvo não muda ao editar o valor. Sem tipo mas
 // com valor, o widget lê como data-cy; gatilho novo continua nascendo CSS.
 export function tipoSeletorGatilho(gatilho: GatilhoTour): NonNullable<GatilhoTour['seletor_tipo']> {
