@@ -22,7 +22,7 @@ export function limiteTrial(
   total: number,
   entidadeSingular: string
 ): LimiteTrialInfo {
-  if (!plano?.eh_plano_trial || !limite || total < limite) return LIMITE_TRIAL_NAO_ATINGIDO
+  if (!plano?.eh_plano_trial || limite == null || total < limite) return LIMITE_TRIAL_NAO_ATINGIDO
   const entidade = limite === 1 ? entidadeSingular : `${entidadeSingular}s`
   return {
     atingido: true,

@@ -23,8 +23,9 @@ export function avisoCriacao(
   total: number | undefined,
   entidadeSingular: string,
 ): string | null {
-  if (total !== undefined) return limiteTrial(plano, limite, total, entidadeSingular).mensagem
-  if (!plano?.eh_plano_trial || !limite) return null
+  // Limite zero já bloqueia sem depender da contagem.
+  if (total !== undefined || limite === 0) return limiteTrial(plano, limite, total ?? 0, entidadeSingular).mensagem
+  if (!plano?.eh_plano_trial || limite == null) return null
   return `Ainda não foi possível conferir o limite do teste grátis. Aguarde a consulta de ${entidadeSingular}s ou use "Tentar novamente" se ela falhar.`
 }
 

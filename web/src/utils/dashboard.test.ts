@@ -40,8 +40,19 @@ describe('avisoCriacao', () => {
     assert.match(avisoCriacao(trial, 1, 1, 'campanha')!, /Limite do teste grátis atingido/)
   })
 
+  test('limite zero no trial bloqueia com total zero ou desconhecido', () => {
+    for (const total of [0, undefined]) {
+      assert.match(avisoCriacao(trial, 0, total, 'campanha')!, /permite até 0 campanhas/)
+    }
+  })
+
   test('sem limite ou plano pago não dependem do total', () => {
-    assert.equal(avisoCriacao(trial, null, undefined, 'tour'), null)
+    for (const limite of [null, undefined]) {
+      assert.equal(avisoCriacao(trial, limite, undefined, 'tour'), null)
+      assert.equal(avisoCriacao(trial, limite, 0, 'tour'), null)
+    }
+    assert.equal(avisoCriacao(pago, 0, 0, 'tour'), null)
+    assert.equal(avisoCriacao(pago, 0, undefined, 'tour'), null)
     assert.equal(avisoCriacao(pago, 1, undefined, 'tour'), null)
     assert.equal(avisoCriacao(pago, 1, 5, 'tour'), null)
   })

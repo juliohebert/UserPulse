@@ -1,4 +1,4 @@
-import { test, describe } from 'node:test'
+import { test, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   tenantPublicoPermiteAcesso, obterSituacaoComercialTenant, motivoBloqueioEscrita,
@@ -7,7 +7,10 @@ import {
   motivoLimiteTrialAtingido, deveChecarLimiteCadastro,
   situacaoAdimplenciaTenant, diasRestantesTolerancia, motivoBloqueioOperacionalInadimplencia,
   TOLERANCIA_INADIMPLENCIA_DIAS, menorLimite, planoEfetivoParaLimite, avaliarEncaixeLimitesDowngrade,
+  checarLimiteCampanhasAtivas, checarLimiteToursAtivos, checarLimiteJornadasAtivas,
+  checarLimiteUsuariosAdmin, checarLimiteAcessosComConvites,
 } from './tenantGuards'
+import prisma from './prisma'
 import type { Plano } from '@prisma/client'
 
 const AGORA = new Date('2026-07-10T12:00:00Z')
@@ -647,5 +650,51 @@ describe('motivoBloqueioOperacionalInadimplencia — só bloqueia depois da tole
   test('EXPIRED com licenca_fim vencido segue a mesma regra de ACTIVE (comportamento atual documentado)', () => {
     assert.equal(motivoBloqueioOperacionalInadimplencia({ status: 'EXPIRED', trial_fim: null, licenca_fim: passado(1) }, AGORA), null)
     assert.match(motivoBloqueioOperacionalInadimplencia({ status: 'EXPIRED', trial_fim: null, licenca_fim: passado(6) }, AGORA) ?? '', /pagamento pendente/i)
+  })
+})
+
+// PGT-04-LIMIT-01 — zero = nenhuma vaga; null/undefined = ilimitado. Cliente falso, sem banco.
+describe('limite zero x nulo nas checagens de criação/ativação', () => {
+  const MODELOS = ['campanha', 'tourGuiado', 'jornada', 'adminUser', 'conviteUsuario'] as const
+  const p = prisma as any
+  const originais = MODELOS.map((m) => [m, p[m]] as const)
+  beforeEach(() => { for (const m of MODELOS) p[m] = { count: async () => 0 } })
+  afterEach(() => { for (const [m, original] of originais) p[m] = original })
+
+  const plano = (limite: number | null | undefined, trial = false) => ({
+    eh_plano_trial: trial,
+    limite_campanhas_ativas: limite, limite_tours_ativos: limite, limite_jornadas_ativas: limite, limite_usuarios_admin: limite,
+  }) as Plano
+  const checagens = (pl: Plano) => Promise.all([
+    checarLimiteCampanhasAtivas('t1', pl),
+    checarLimiteToursAtivos('t1', pl),
+    checarLimiteJornadasAtivas('t1', pl),
+    checarLimiteUsuariosAdmin('t1', pl),
+    checarLimiteAcessosComConvites('t1', pl),
+  ])
+
+  for (const trial of [true, false]) {
+    const nome = trial ? 'trial' : 'plano ativo'
+    test(`${nome}: zero bloqueia campanhas, tours, jornadas, admin e convite mesmo sem nenhum uso`, async () => {
+      for (const motivo of await checagens(plano(0, trial))) assert.match(motivo ?? '', /Limite/)
+    })
+    test(`${nome}: null e undefined são ilimitados`, async () => {
+      for (const limite of [null, undefined]) {
+        assert.deepEqual(await checagens(plano(limite, trial)), [null, null, null, null, null])
+      }
+    })
+  }
+
+  test('downgrade agendado para zero já bloqueia novas vagas, mesmo com plano atual ilimitado', async () => {
+    const efetivo = planoEfetivoParaLimite({
+      plano: plano(null), plano_downgrade: plano(0), plano_downgrade_id: 'destino',
+      downgrade_efetivar_em: futuro(10), downgrade_valor_origem: 349, downgrade_valor_destino: 149,
+    })!
+    for (const motivo of await checagens(efetivo)) assert.match(motivo ?? '', /Limite/)
+  })
+
+  test('downgrade com destino zero: uso existente é excedente', () => {
+    const uso = { campanhas: 1, tours: 0, jornadas: 0, admins: 0 }
+    assert.deepEqual(avaliarEncaixeLimitesDowngrade(uso, plano(0)), [{ recurso: 'campanhas', usoAtual: 1, limiteDestino: 0, excedente: 1 }])
   })
 })
