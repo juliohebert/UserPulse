@@ -30,7 +30,7 @@ Uma jornada reúne atividades em pacotes. Cada etapa pode abrir um tour, uma cam
 
 ## Ver o que falta
 
-No fim do **Painel de edição**, a lista **Antes de publicar** (ou **Antes de salvar**, se a jornada estiver marcada como ativa) mostra quantos itens faltam. Use **Ir para o item** para abrir o pacote ou a etapa já no campo certo.
+Na barra do editor, **Pendências** mostra entre parênteses quantos avisos há e leva você à lista. No fim do **Painel de edição**, a lista **Antes de publicar** (ou **Antes de salvar**, se a jornada estiver marcada como ativa) mostra quantos itens faltam. Use **Ir para o item** para abrir o pacote ou a etapa já no campo certo.
 
 - **Impede salvar:** corrija antes de salvar. Exemplos: título vazio, pacote sem etapa ou link sem `https://`.
 - **Só para publicar:** o rascunho pode ser salvo; para publicar, corrija. Exemplos: tour sem passos ou campanha que não está ativa.
@@ -39,6 +39,22 @@ No fim do **Painel de edição**, a lista **Antes de publicar** (ou **Antes de s
 A lista é uma ajuda. Ao salvar, o sistema confere tudo novamente e pode apontar algo que a tela não consegue ver, como um passo de tour sem o elemento definido.
 
 Em uma jornada vinculada a um sistema, tours e campanhas das etapas precisam ser desse mesmo sistema. Confira também se os conteúdos referenciados estão prontos para uso.
+
+## Usar a barra do editor
+
+A barra fica no alto da tela e continua visível enquanto você rola a página. No celular, ela pode ocupar duas linhas. Os atalhos levam você até uma parte do editor e não salvam nada.
+
+| Atalho ou aviso | O que faz | Quando aparece |
+|---|---|---|
+| **Estrutura** | Vai para a estrutura da jornada. | Em celular, tablet e janelas mais estreitas. |
+| **Voltar à edição** | Vai para o **Painel de edição**, no item escolhido. | Em todas as telas, exceto as muito largas. |
+| **Ver prévia** | Vai para a **Prévia ilustrativa**. | Em todas as telas, exceto as muito largas. |
+| **Pendências** | Vai para a lista do que falta. | Sempre. |
+| Botão de salvar | Salva a jornada. O nome muda conforme a situação, como explicado acima. | Sempre. |
+| **Salvo** | Avisa que o salvamento deu certo. | Depois de salvar, até você fazer outra alteração. |
+| **Ver erro** | Leva você à mensagem no alto do editor. | Quando há um erro ou conflito, como um salvamento recusado. |
+
+Em telas muito largas, estrutura, painel e prévia aparecem lado a lado, por isso os três primeiros atalhos não são necessários. O botão **Cancelar** fica no alto da página, fora da barra.
 
 ## Criar um tour exclusivo dentro da jornada
 
@@ -66,8 +82,8 @@ A lista não se atualiza sozinha. Se você publicou uma campanha em outra aba, u
 ## Encontrar e organizar os itens no editor
 
 - **Estrutura da jornada** reúne as informações gerais, os pacotes e as etapas. Clique no item para editá-lo. Use as setas para mudar a ordem e a lixeira para remover.
-- **Painel de edição** mostra os campos do item escolhido. No computador, fica ao lado da estrutura; no celular e no tablet, logo abaixo. Para voltar, use **Voltar à estrutura** ou role a página.
-- **Prévia no produto** mostra o rascunho como a Central de ajuda, inclusive o que ainda não foi salvo. Ela só permite navegar entre pacotes e etapas, sem alterar nada. Itens inativos aparecem sinalizados para conferência.
+- **Painel de edição** mostra os campos do item escolhido. No computador, fica ao lado da estrutura; no celular e no tablet, logo abaixo. Para ir de um ao outro, use **Estrutura** e **Voltar à edição** na barra do editor, ou role a página.
+- **Prévia ilustrativa** simula o rascunho na Central de ajuda, inclusive o que ainda não foi salvo; não é a tela real. Os usuários só veem a Central de ajuda quando ela está habilitada para o sistema. A prévia só permite navegar entre pacotes e etapas, sem alterar nada. Itens inativos aparecem sinalizados para conferência.
 
 Mudanças na estrutura, inclusive remoções, só são gravadas quando você salva.
 
@@ -89,7 +105,7 @@ O link da etapa é diferente de um artigo da aba Documentações. Consultar Docu
 Para abrir o teste, você precisa estar conectado ao painel, com permissão para **Visualizar Jornadas** e acesso disponível à conta. Se estiver usando uma senha temporária, troque-a antes. Criar ou alterar a jornada continua exigindo permissão para gerenciar o módulo.
 
 1. Salve a jornada e as alterações feitas no editor. O teste usa **a última versão salva**, não o que ainda estiver sendo digitado.
-2. No editor, na área **Prévia no produto**, clique em **Testar na aplicação**. Você também encontra essa ação no ícone de olho da lista de **Jornadas**.
+2. No editor, na área **Prévia ilustrativa**, clique em **Testar na aplicação**. Você também encontra essa ação no ícone de olho da lista de **Jornadas**.
 3. Na janela **Testar na aplicação**, confira **Sistema**. Se a jornada pertence a um sistema específico, ele já vem escolhido e não pode ser trocado nessa janela. Se ela vale para **Todos os sistemas**, escolha onde quer testar.
 4. Preencha **URL da aplicação** com o endereço completo da página de início. Quando há URL base cadastrada para o sistema escolhido, ela pode vir preenchida; confira se é a página desejada.
 5. O sistema precisa estar cadastrado e ativo. O site da página deve corresponder à **URL base** ou aos **Domínios** desse sistema e, se a jornada tiver uma restrição de domínio, também respeitá-la.
