@@ -30,6 +30,8 @@
         <details class="toc" open>
           <summary>Neste artigo</summary>
           <nav aria-label="Seções deste artigo"><ul><li><a href="#criar-uma-jornada">Criar uma jornada</a></li>
+<li><a href="#o-que-o-botao-de-salvar-faz">O que o botão de salvar faz</a></li>
+<li><a href="#ver-o-que-falta">Ver o que falta</a></li>
 <li><a href="#criar-um-tour-exclusivo-dentro-da-jornada">Criar um tour exclusivo dentro da jornada</a></li>
 <li><a href="#encontrar-e-organizar-os-itens-no-editor">Encontrar e organizar os itens no editor</a></li>
 <li><a href="#exemplo-ficticio">Exemplo fictício</a></li>
@@ -52,8 +54,27 @@
 <li>Preencha <strong>Título da etapa</strong> e selecione o <strong>Tour guiado</strong>, a <strong>Campanha</strong> ou a <strong>URL</strong>, conforme o tipo. Para links, use endereço HTTPS válido.</li>
 <li>Confira quais pacotes e etapas ficam ativos e quais são obrigatórios.</li>
 <li>Revise <strong>Permitir refazer etapas</strong>, <strong>Liberar pacotes fora de ordem</strong> e <strong>Público e segmentação</strong>.</li>
-<li>Com a jornada inativa, use <strong>Salvar como rascunho</strong>. Confira a sequência pelo teste descrito abaixo. Para disponibilizá-la depois da revisão, edite, confira a opção <strong>Jornada ativa</strong> e salve as alterações.</li>
+<li>Com a jornada inativa, use <strong>Salvar rascunho</strong>. Confira a sequência pelo teste descrito abaixo. Para disponibilizá-la depois da revisão, edite, ligue a opção <strong>Jornada ativa</strong> e use <strong>Salvar e publicar</strong>.</li>
 </ol>
+<h2 id="o-que-o-botao-de-salvar-faz">O que o botão de salvar faz</h2>
+<table>
+<caption class="sr-only">O que o botão de salvar faz</caption>
+<thead><tr><th scope="col">Botão</th><th scope="col">Quando aparece</th><th scope="col">Resultado</th></tr></thead>
+<tbody>
+<tr><td><strong>Salvar rascunho</strong></td><td>A jornada está e continua inativa</td><td>Guarda o trabalho; os usuários não veem.</td></tr>
+<tr><td><strong>Salvar e publicar</strong></td><td>Você ligou <strong>Jornada ativa</strong> e ela ainda não estava ativa</td><td>A jornada fica disponível para os usuários.</td></tr>
+<tr><td><strong>Salvar na jornada ativa</strong></td><td>A jornada já está ativa</td><td>As mudanças passam a valer assim que você salva.</td></tr>
+<tr><td><strong>Salvar e desativar</strong></td><td>Você desligou <strong>Jornada ativa</strong></td><td>A jornada deixa de aparecer.</td></tr>
+</tbody>
+</table>
+<h2 id="ver-o-que-falta">Ver o que falta</h2>
+<p>No fim do <strong>Painel de edição</strong>, a lista <strong>Antes de publicar</strong> (ou <strong>Antes de salvar</strong>, se a jornada estiver marcada como ativa) mostra quantos itens faltam. Use <strong>Ir para o item</strong> para abrir o pacote ou a etapa já no campo certo.</p>
+<ul>
+<li><strong>Impede salvar:</strong> corrija antes de salvar. Exemplos: título vazio, pacote sem etapa ou link sem <code>https://</code>.</li>
+<li><strong>Só para publicar:</strong> o rascunho pode ser salvo; para publicar, corrija. Exemplos: tour sem passos ou campanha que não está ativa.</li>
+<li><strong>Conferir:</strong> a tela não tem informação suficiente para afirmar que há problema. O sistema confere ao salvar.</li>
+</ul>
+<p>A lista é uma ajuda. Ao salvar, o sistema confere tudo novamente e pode apontar algo que a tela não consegue ver, como um passo de tour sem o elemento definido.</p>
 <p>Em uma jornada vinculada a um sistema, tours e campanhas das etapas precisam ser desse mesmo sistema. Confira também se os conteúdos referenciados estão prontos para uso.</p>
 <h2 id="criar-um-tour-exclusivo-dentro-da-jornada">Criar um tour exclusivo dentro da jornada</h2>
 <p>Em uma etapa do tipo <strong>Tour guiado</strong>, quem tem permissão para gerenciar Tours pode usar <strong>+ Criar Tour exclusivo desta Jornada</strong>. O tour nasce como rascunho, fica selecionado na etapa e não é apresentado sozinho. Você continua no editor, e a jornada ainda precisa ser salva.</p>
@@ -70,6 +91,7 @@
 <li><strong>Prévia no produto</strong> mostra o rascunho como a Central de ajuda, inclusive o que ainda não foi salvo. Ela só permite navegar entre pacotes e etapas, sem alterar nada. Itens inativos aparecem sinalizados para conferência.</li>
 </ul>
 <p>Mudanças na estrutura, inclusive remoções, só são gravadas quando você salva.</p>
+<p>Ao excluir um pacote que tem etapas, a tela pede confirmação e informa quantas etapas saem junto. <strong>Cancelar</strong> mantém tudo como estava. Se houver itens já salvos, depois do salvamento o progresso das pessoas nessas etapas deixa de contar e o histórico perde o vínculo com elas.</p>
 <h2 id="exemplo-ficticio">Exemplo fictício</h2>
 <p><strong>Jornada:</strong> Primeiros relatórios no Portal Horizonte.<br><strong>Pacote:</strong> Conheça os relatórios.</p>
 <ol>

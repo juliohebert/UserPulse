@@ -10,13 +10,14 @@ import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { ICONE_CONTIDO } from '../../components/ui/iconeContido'
 import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
-import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, sistemaDoTourExclusivo, type SistemaTourExclusivo } from './jornadaForm.utils'
+import { assinaturaRascunho, impedeSalvar, itemDaMensagem, pendenciasJornada, resumoQualidadeTour, rotuloSalvar, sistemaDoTourExclusivo, type Pendencia, type SistemaTourExclusivo } from './jornadaForm.utils'
 import { TestarJornadaModal } from './TestarJornadaModal'
 
 interface FormState {
@@ -129,28 +130,6 @@ function tipoEtapaConfig(tipo: TipoEtapaJornada) {
   return TIPOS_ETAPA.find(t => t.value === tipo) ?? TIPOS_ETAPA[2]
 }
 
-function pendenciasJornada(form: FormState, blocos: BlocoFormState[]): string[] {
-  const pendencias: string[] = []
-  if (!form.titulo.trim()) pendencias.push('Informe o título da jornada.')
-  if (blocos.length === 0) pendencias.push('Adicione pelo menos um pacote.')
-
-  blocos.forEach((bloco, bi) => {
-    const pacote = `Pacote ${bi + 1}`
-    if (!bloco.titulo.trim()) pendencias.push(`${pacote}: informe o título.`)
-    if (bloco.etapas.length === 0) pendencias.push(`${pacote}: adicione pelo menos uma etapa.`)
-
-    bloco.etapas.forEach((etapa, ei) => {
-      const rotulo = `${pacote}, etapa ${ei + 1}`
-      if (!etapa.titulo.trim()) pendencias.push(`${rotulo}: informe o título.`)
-      if (etapa.tipo === 'tour' && !etapa.tour_id) pendencias.push(`${rotulo}: selecione um tour.`)
-      if (etapa.tipo === 'campanha' && !etapa.campanha_id) pendencias.push(`${rotulo}: selecione uma campanha.`)
-      if (etapa.tipo === 'link' && !etapa.url.trim()) pendencias.push(`${rotulo}: informe a URL.`)
-    })
-  })
-
-  return pendencias
-}
-
 function blocosDaJornada(jornada: Jornada): BlocoFormState[] {
   return (jornada.blocos ?? []).map(b => ({
     id: b.id,
@@ -216,6 +195,12 @@ function JornadaEditor() {
   const [testeAberto, setTesteAberto] = useState(false)
   const [criandoTourInline, setCriandoTourInline] = useState(false)
   const [erroTourInline, setErroTourInline] = useState<string | null>(null)
+  // Status como está no servidor: define o rótulo do botão principal.
+  const [ativaSalva, setAtivaSalva] = useState(false)
+  const [tentouSalvar, setTentouSalvar] = useState(false)
+  const [pacoteParaRemover, setPacoteParaRemover] = useState<number | null>(null)
+  const campoPendente = useRef<string | null>(null)
+  const origemRemocao = useRef<HTMLElement | null>(null)
   const [assinaturaSalva, setAssinaturaSalva] = useState<string | null>(() => (id ? null : assinaturaRascunho(EMPTY, [])))
   // CONS-02: carimbo da versão sobre a qual o rascunho foi montado (só muda em carga ou save bem-sucedido).
   const [tokenEdicao, setTokenEdicao] = useState<string | null>(null)
@@ -301,6 +286,8 @@ function JornadaEditor() {
     }
     const proximosBlocos = blocosDaJornada(j)
     setSistemaVinculado(j.sistema ?? null)
+    setAtivaSalva(j.ativo)
+    setTentouSalvar(false)
     setForm(proximoForm)
     setSlug(j.slug)
     setBlocos(proximosBlocos)
@@ -373,6 +360,19 @@ function JornadaEditor() {
   useEffect(() => {
     const painel = painelRef.current
     if (!pedidoFoco || !painel) return
+    const campo = campoPendente.current
+    campoPendente.current = null
+    if (campo) {
+      // Pendência: leva ao campo (no painel) ou ao botão de adicionar (na estrutura).
+      const marcado = painel.querySelector<HTMLElement>(`[data-campo="${campo}"]`)
+        ?? estruturaRef.current?.querySelector<HTMLElement>(`[data-foco="${campo}"]`)
+      const controle = marcado?.matches('button, input') ? marcado : marcado?.querySelector<HTMLElement>('input, button')
+      if (controle) {
+        controle.focus({ preventScroll: true })
+        controle.scrollIntoView({ block: 'center' })
+        return
+      }
+    }
     const { top } = painel.getBoundingClientRect()
     if (top < 64 || top > window.innerHeight * 0.6) painel.scrollIntoView({ block: 'start' })
     painelTituloRef.current?.focus({ preventScroll: true })
@@ -457,18 +457,46 @@ function JornadaEditor() {
     marcarSelecao({ tipo: 'etapa', blocoIndex, etapaIndex: etapaIndex + dir })
   }
 
+  // F04: identificador do sistema escolhido ('' = todos → referências livres); vem do catálogo ativo ou do vínculo atual.
+  const identificadorSistema = form.sistema_id
+    ? (sistemasConfig.find(s => s.id === form.sistema_id) ?? (sistemaVinculado?.id === form.sistema_id ? sistemaVinculado : null))?.identificador ?? null
+    : null
+  const pendencias = pendenciasJornada({ titulo: form.titulo, blocos, tours, campanhas, identificadorSistema })
+
+  const irParaPendencia = (p: Pendencia) => {
+    const alvo: Selecionado = p.blocoIndex === undefined
+      ? { tipo: 'jornada' }
+      : p.etapaIndex === undefined
+        ? { tipo: 'bloco', blocoIndex: p.blocoIndex }
+        : { tipo: 'etapa', blocoIndex: p.blocoIndex, etapaIndex: p.etapaIndex }
+    campoPendente.current = p.campo === 'add-etapa' ? `b${p.blocoIndex}:add` : p.campo
+    selecionar(alvo)
+  }
+
+  // Pacote com etapas só sai depois de confirmação.
+  const pedirRemocaoBloco = (index: number) => {
+    if (!blocos[index]?.etapas.length) return removeBloco(index)
+    origemRemocao.current = document.activeElement as HTMLElement | null
+    setPacoteParaRemover(index)
+  }
+  const cancelarRemocao = () => {
+    setPacoteParaRemover(null)
+    origemRemocao.current?.focus()
+  }
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
     if (!pronto || conflito || emAcaoRef.current) return
 
-    const pendencias = [
-      ...pendenciasJornada(form, blocos),
-      ...(form.ativo ? avisosQualidadeReferencias(blocos, tours, campanhas) : []),
-    ]
-    if (pendencias.length > 0) {
-      setError(pendencias[0])
+    const primeira = pendencias.find(p => impedeSalvar(p, form.ativo))
+    if (primeira) {
+      setTentouSalvar(true)
+      setError(null)
+      setSuccessMsg(null)
+      irParaPendencia(primeira)
       return
     }
+    setTentouSalvar(false)
 
     emAcaoRef.current = true
     setSubmitting(true)
@@ -520,6 +548,7 @@ function JornadaEditor() {
         const blocosSalvos = blocosDaJornada(saved)
         setBlocos(blocosSalvos)
         setTokenEdicao(saved.atualizado_em)
+        setAtivaSalva(saved.ativo)
         setAssinaturaSalva(assinaturaRascunho(form, blocosSalvos))
         setSuccessMsg('Jornada atualizada com sucesso.')
       } else {
@@ -562,7 +591,8 @@ function JornadaEditor() {
         permite_autonomo: false, permite_jornada: true, publico_geral: true, gatilhos: [], frequencia: 'uma_vez_por_usuario',
         frequencia_intervalo_dias: null, passos: [], segmentacao_regras: null,
       })
-      setTours(prev => [...(prev ?? []), tour])
+      // Catálogo desconhecido continua desconhecido: uma lista só com o novo tour acusaria as outras etapas.
+      setTours(prev => prev && [...prev, tour])
       onCreated(tour)
     } catch (e) {
       setErroTourInline(e instanceof Error ? e.message : 'Não foi possível criar o Tour em rascunho.')
@@ -599,12 +629,9 @@ function JornadaEditor() {
     }
   }
 
-  // F04: identificador do sistema escolhido ('' = todos → referências livres); vem do catálogo ativo ou do vínculo atual.
-  const identificadorSistema = form.sistema_id
-    ? (sistemasConfig.find(s => s.id === form.sistema_id) ?? (sistemaVinculado?.id === form.sistema_id ? sistemaVinculado : null))?.identificador ?? null
-    : null
   const destinoNovoTour = sistemaDoTourExclusivo({ sistemaIdJornada: form.sistema_id, ativos: estadoSistemas === 'pronto' ? sistemasConfig : null, escolhidoId: sistemaNovoTour })
-  const pendencias = [...pendenciasJornada(form, blocos), ...avisosQualidadeReferencias(blocos, tours, campanhas)]
+  const bloqueantes = pendencias.filter(p => impedeSalvar(p, form.ativo))
+  const itemDoErro = error ? itemDaMensagem(error) : null
   const segmentos = totalSegmentos(form)
   const selecionadoExiste = selecionado.tipo === 'bloco'
     ? Boolean(blocos[selecionado.blocoIndex])
@@ -612,6 +639,11 @@ function JornadaEditor() {
       ? Boolean(blocos[selecionado.blocoIndex]?.etapas[selecionado.etapaIndex])
       : true
   const selecaoAtual = selecionadoExiste ? selecionado : { tipo: 'jornada' as const }
+  const errosDoItem = bloqueantes.filter(p => selecaoAtual.tipo === 'etapa'
+    ? p.blocoIndex === selecaoAtual.blocoIndex && p.etapaIndex === selecaoAtual.etapaIndex
+    : selecaoAtual.tipo === 'bloco'
+      ? p.blocoIndex === selecaoAtual.blocoIndex && p.etapaIndex === undefined
+      : selecaoAtual.tipo === 'jornada' && p.blocoIndex === undefined)
 
   return (
     // scroll-mt nos controles: ao rolar/focar, eles não param sob a Topbar fixa (64px).
@@ -634,8 +666,13 @@ function JornadaEditor() {
             <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:justify-end">
               <Button type="button" onClick={voltarParaLista} variant="ghost" disabled={ocupado}>Cancelar</Button>
               <Button form="jornada-form" type="submit" disabled={ocupado || Boolean(conflito)} size="md" variant="gradient">
-                {submitting ? 'Salvando...' : isEdit ? 'Salvar alterações' : 'Salvar como rascunho'}
+                {submitting ? 'Salvando...' : rotuloSalvar(ativaSalva, form.ativo)}
               </Button>
+              <p className="w-full text-label-sm text-on-surface-variant xl:text-right">
+                {form.ativo
+                  ? ativaSalva ? 'Jornada ativa: as mudanças valem para os usuários assim que você salvar.' : 'Ao salvar, a jornada fica disponível para os usuários.'
+                  : ativaSalva ? 'Ao salvar, a jornada deixa de aparecer para os usuários.' : 'Rascunho: os usuários não veem esta jornada.'}
+              </p>
             </div>
           </div>
         </div>
@@ -651,13 +688,25 @@ function JornadaEditor() {
           </div>
         )}
         {error && (
-          <div className="mb-5 rounded-2xl bg-error-container p-4 text-on-error-container">
+          <div role="alert" className="mb-5 rounded-2xl bg-error-container p-4 text-on-error-container">
             <p className="flex items-center gap-2 text-body-md font-bold"><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>error</span>{error}</p>
+            {itemDoErro && blocos[itemDoErro.blocoIndex] && (
+              <button type="button" onClick={() => irParaPendencia({ nivel: 'salvar', mensagem: error, campo: itemDoErro.etapaIndex === undefined ? 'bloco-titulo' : 'etapa-ref', ...itemDoErro })} className="min-h-11 text-label-md font-bold underline">Ir para o item</button>
+            )}
+          </div>
+        )}
+        {tentouSalvar && bloqueantes.length > 0 && (
+          <div role="alert" className="mb-5 rounded-2xl bg-error-container p-4 text-on-error-container">
+            <p className="flex items-center gap-2 text-body-md font-bold">
+              <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>error</span>
+              Ainda não salvamos: {bloqueantes.length === 1 ? 'falta corrigir 1 item' : `faltam corrigir ${bloqueantes.length} itens`}.
+            </p>
+            <button type="button" onClick={() => irParaPendencia(bloqueantes[0])} className="min-h-11 text-label-md font-bold underline">Ir para o primeiro item</button>
           </div>
         )}
 
         {/* DOM = estrutura → edição → prévia: é a ordem visual e de teclado em telas estreitas. */}
-        <form id="jornada-form" onSubmit={handleSubmit} aria-busy={submitting} className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[360px_minmax(0,1fr)] xl:grid-rows-[auto_1fr] min-[1680px]:grid-cols-[340px_minmax(0,1fr)_380px] min-[1680px]:grid-rows-1">
+        <form id="jornada-form" noValidate onSubmit={handleSubmit} aria-busy={submitting} className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[360px_minmax(0,1fr)] xl:grid-rows-[auto_1fr] min-[1680px]:grid-cols-[340px_minmax(0,1fr)_380px] min-[1680px]:grid-rows-1">
           <fieldset disabled={submitting || recarregando} className="contents">
             <div ref={estruturaRef} className="min-w-0 scroll-mt-20 xl:row-span-2 min-[1680px]:row-span-1">
               <EstruturaJornada
@@ -669,7 +718,7 @@ function JornadaEditor() {
                 onAddBloco={addBloco}
                 onAddEtapa={addEtapa}
                 onMoveBloco={moveBloco}
-                onRemoveBloco={removeBloco}
+                onRemoveBloco={pedirRemocaoBloco}
                 onMoveEtapa={moveEtapa}
                 onRemoveEtapa={removeEtapa}
               />
@@ -691,6 +740,11 @@ function JornadaEditor() {
                 <h3 ref={painelTituloRef} tabIndex={-1} className="mt-1 break-words text-title-md font-bold text-on-surface">{tituloPainel(selecaoAtual, blocos)}</h3>
               </div>
               <div className="p-4">
+                {tentouSalvar && errosDoItem.length > 0 && (
+                  <ul className="mb-4 space-y-1 rounded-2xl bg-error-container p-3 text-body-md text-on-error-container">
+                    {errosDoItem.map(p => <li key={p.mensagem}>{p.mensagem}</li>)}
+                  </ul>
+                )}
                 {selecaoAtual.tipo === 'jornada' && (
                   <PainelJornada form={form} slug={slug} isEdit={isEdit} segmentos={segmentos} sistemas={sistemasConfig} sistemaVinculado={sistemaVinculado} onSet={set} onOpenSegmentacao={() => selecionar({ tipo: 'segmentacao' })} />
                 )}
@@ -729,14 +783,7 @@ function JornadaEditor() {
               </div>
 
               <div className="rounded-b-[28px] border-t border-outline-variant/50 bg-surface-container-low/40 p-4">
-                <p className="mb-2 text-label-md font-bold text-on-surface">Pronto para publicar?</p>
-                {pendencias.length === 0 ? (
-                  <p className="flex items-start gap-2 text-body-md text-tertiary"><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>task_alt</span>A jornada já tem o mínimo necessário.</p>
-                ) : (
-                  <ul className="space-y-1.5 text-body-md text-on-surface-variant">
-                    {pendencias.slice(0, 4).map(p => <li key={p} className="flex gap-2"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-error" />{p}</li>)}
-                  </ul>
-                )}
+                <ListaPendencias pendencias={pendencias} jornadaAtiva={form.ativo} onIr={irParaPendencia} />
               </div>
             </div>
 
@@ -764,6 +811,16 @@ function JornadaEditor() {
         </form>
 
       </section>
+      {pacoteParaRemover !== null && blocos[pacoteParaRemover] && (
+        <ConfirmDialog
+          title={`Excluir o pacote ${pacoteParaRemover + 1}?`}
+          description={textoRemocaoPacote(blocos[pacoteParaRemover])}
+          confirmLabel="Excluir pacote"
+          variant="danger"
+          onCancel={cancelarRemocao}
+          onConfirm={() => { removeBloco(pacoteParaRemover); setPacoteParaRemover(null) }}
+        />
+      )}
       {testeAberto && id && (
         <TestarJornadaModal
           jornada={{ id, titulo: form.titulo, sistema_id: form.sistema_id || null, dominios: form.segmentar_dominios }}
@@ -771,6 +828,47 @@ function JornadaEditor() {
         />
       )}
     </div>
+  )
+}
+
+function textoRemocaoPacote(bloco: BlocoFormState): string {
+  const total = bloco.etapas.length
+  const salvo = Boolean(bloco.id) || bloco.etapas.some(e => e.id)
+  return [
+    `O pacote “${bloco.titulo.trim() || 'Sem título'}” tem ${total} ${total === 1 ? 'etapa, que também será excluída' : 'etapas, que também serão excluídas'}.`,
+    salvo ? 'Há itens já salvos: quando você salvar a jornada, o progresso das pessoas nessas etapas deixa de contar e o histórico perde o vínculo com elas.' : '',
+    'Nada é gravado até você salvar a jornada.',
+  ].filter(Boolean).join(' ')
+}
+
+function ListaPendencias({ pendencias, jornadaAtiva, onIr }: { pendencias: Pendencia[]; jornadaAtiva: boolean; onIr: (p: Pendencia) => void }) {
+  const erros = pendencias.filter(p => p.nivel !== 'atencao').length
+  const atencoes = pendencias.length - erros
+  const total = [
+    erros ? `${erros} ${erros === 1 ? 'pendência' : 'pendências'}` : '',
+    atencoes ? `${atencoes} ${atencoes === 1 ? 'ponto' : 'pontos'} para conferir` : '',
+  ].filter(Boolean).join(' · ')
+  return (
+    <>
+      <p className="mb-2 text-label-md font-bold text-on-surface" role="status">{jornadaAtiva ? 'Antes de salvar' : 'Antes de publicar'}{total && `: ${total}`}</p>
+      {pendencias.length === 0 ? (
+        <p className="flex items-start gap-2 text-body-md text-tertiary"><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>task_alt</span>Nenhuma pendência encontrada aqui. O sistema confere tudo ao salvar.</p>
+      ) : (
+        <ul className="max-h-80 space-y-2 overflow-y-auto text-body-md text-on-surface-variant">
+          {pendencias.map((p, i) => (
+            <li key={`${i}-${p.mensagem}`} className="rounded-xl border border-outline-variant bg-surface p-2">
+              <p className="break-words">{p.mensagem}</p>
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
+                <span className={`text-label-sm font-bold ${impedeSalvar(p, jornadaAtiva) ? 'text-error' : 'text-on-surface-variant'}`}>
+                  {p.nivel === 'atencao' ? 'Conferir' : impedeSalvar(p, jornadaAtiva) ? 'Impede salvar' : 'Só para publicar'}
+                </span>
+                <button type="button" onClick={() => onIr(p)} aria-label={`Ir para o item: ${p.mensagem}`} className="min-h-11 text-label-md font-bold text-primary hover:underline">Ir para o item</button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   )
 }
 
@@ -876,7 +974,7 @@ function EstruturaJornada({ tituloRef, titulo, blocos, selecionado, onSelecionar
                   <p className="mb-1 mt-3 text-label-md font-bold text-on-surface-variant">Adicionar etapa</p>
                   <div className="flex flex-wrap gap-2">
                     {TIPOS_ETAPA.map(tipo => (
-                      <button key={tipo.value} type="button" onClick={() => onAddEtapa(bi, tipo.value)} aria-label={`Adicionar etapa ${tipo.label} ao pacote ${bi + 1}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-outline-variant bg-surface px-3 text-label-md font-bold text-primary transition-colors hover:border-primary">
+                      <button key={tipo.value} type="button" data-foco={tipo.value === 'tour' ? `b${bi}:add` : undefined} onClick={() => onAddEtapa(bi, tipo.value)} aria-label={`Adicionar etapa ${tipo.label} ao pacote ${bi + 1}`} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-outline-variant bg-surface px-3 text-label-md font-bold text-primary transition-colors hover:border-primary">
                         <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>{tipo.icon}</span>
                         {tipo.label}
                       </button>
@@ -1061,7 +1159,7 @@ function PainelJornada({ form, slug, isEdit, segmentos, sistemas, sistemaVincula
     <div className="space-y-4">
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Título <span className="text-error">*</span></span>
-        <input required value={form.titulo} onChange={e => onSet('titulo', e.target.value)} placeholder="Ex: Primeiros passos na agenda" className={field} />
+        <input data-campo="titulo" required value={form.titulo} onChange={e => onSet('titulo', e.target.value)} placeholder="Ex: Primeiros passos na agenda" className={field} />
         {isEdit && slug && <span className="mt-1 block text-label-sm text-outline">O slug não muda ao editar o título.</span>}
       </label>
       <label className="block">
@@ -1161,13 +1259,13 @@ function PainelBloco({ bloco, index, onPatch }: { bloco: BlocoFormState; index: 
     <div className="space-y-4">
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Título do pacote <span className="text-error">*</span></span>
-        <input required value={bloco.titulo} onChange={e => onPatch({ titulo: e.target.value })} placeholder={`Pacote ${index + 1}`} className={field} />
+        <input data-campo="bloco-titulo" required value={bloco.titulo} onChange={e => onPatch({ titulo: e.target.value })} placeholder={`Pacote ${index + 1}`} className={field} />
       </label>
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Descrição</span>
         <textarea rows={3} value={bloco.descricao} onChange={e => onPatch({ descricao: e.target.value })} placeholder="Explique o objetivo deste pacote." className={textarea} />
       </label>
-      <SwitchRow checked={bloco.ativo} onChange={v => onPatch({ ativo: v })} title={bloco.ativo ? 'Pacote ativo' : 'Pacote inativo'} desc="Pacotes inativos não aparecem na jornada." />
+      <div data-campo="bloco-ativo"><SwitchRow checked={bloco.ativo} onChange={v => onPatch({ ativo: v })} title={bloco.ativo ? 'Pacote ativo' : 'Pacote inativo'} desc="Pacotes inativos não aparecem na jornada." /></div>
       <SwitchRow checked={bloco.obrigatorio} onChange={v => onPatch({ obrigatorio: v })} title="Pacote obrigatório" desc="O usuário precisa concluir este pacote para avançar." />
     </div>
   )
@@ -1193,7 +1291,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
       <p className="text-label-md font-bold text-primary">Pacote {blocoIndex + 1} · Etapa {etapaIndex + 1}</p>
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Título da etapa <span className="text-error">*</span></span>
-        <input required value={etapa.titulo} onChange={e => onPatch({ titulo: e.target.value })} placeholder="Ex: Conheça a agenda" className={field} />
+        <input data-campo="etapa-titulo" required value={etapa.titulo} onChange={e => onPatch({ titulo: e.target.value })} placeholder="Ex: Conheça a agenda" className={field} />
       </label>
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Descrição</span>
@@ -1204,7 +1302,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         <Select ariaLabel="Tipo da etapa" size="sm" value={etapa.tipo} onChange={v => onPatch({ tipo: v as TipoEtapaJornada })} options={TIPOS_ETAPA.map(t => ({ value: t.value, label: t.label }))} />
       </div>
       {etapa.tipo === 'tour' && (
-        <div>
+        <div data-campo="etapa-ref">
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Tour guiado <span className="text-error">*</span></label>
            <Select ariaLabel="Tour guiado" size="sm" value={etapa.tour_id} onChange={v => onPatch({ tour_id: v })} placeholder="Selecione um tour existente" options={tours?.map(t => ({ value: t.id, label: `${t.titulo} · ${resumoQualidadeTour(t)}` })) ?? (etapa.tour_id ? [{ value: etapa.tour_id, label: 'Tour atual (catálogo indisponível)' }] : [])} />
            {podeGerenciarTours ? (
@@ -1233,7 +1331,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         </div>
       )}
       {etapa.tipo === 'campanha' && (
-        <div>
+        <div data-campo="etapa-ref">
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Campanha <span className="text-error">*</span></label>
           <Select ariaLabel="Campanha" size="sm" value={etapa.campanha_id} onChange={v => onPatch({ campanha_id: v })} placeholder="Selecione uma campanha existente" options={campanhas?.map(c => ({ value: c.id, label: `${c.nome_interno} — ${c.titulo}${c.status === 'RASCUNHO' ? ' (rascunho)' : c.status === 'INATIVA' ? ' (inativa)' : ''}` })) ?? (etapa.campanha_id ? [{ value: etapa.campanha_id, label: 'Campanha atual (catálogo indisponível)' }] : [])} />
           {campanhas !== null && avisoSistema(campanhaIncompativel)}
@@ -1245,7 +1343,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         <>
           <label className="block">
             <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">URL <span className="text-error">*</span></span>
-            <input type="url" required value={etapa.url} onChange={e => onPatch({ url: e.target.value })} placeholder="https://..." className={field} />
+            <input data-campo="etapa-ref" type="url" required value={etapa.url} onChange={e => onPatch({ url: e.target.value })} placeholder="https://..." className={field} />
           </label>
           <label className="block">
             <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Texto do botão</span>
@@ -1255,7 +1353,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         </>
       )}
       <SwitchRow checked={etapa.obrigatoria} onChange={v => onPatch({ obrigatoria: v })} title="Etapa obrigatória" desc="Conta como requisito de conclusão do pacote." />
-      <SwitchRow checked={etapa.ativo} onChange={v => onPatch({ ativo: v })} title="Etapa ativa" desc="Etapas inativas ficam ocultas para os usuários." />
+      <div data-campo="etapa-ativo"><SwitchRow checked={etapa.ativo} onChange={v => onPatch({ ativo: v })} title="Etapa ativa" desc="Etapas inativas ficam ocultas para os usuários." /></div>
     </div>
   )
 }
