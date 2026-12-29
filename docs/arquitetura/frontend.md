@@ -178,6 +178,13 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - Modal Novo/Editar (`pages/admin/Tenants.tsx`): dados; plano, status, "Teste até" e "Licença até"; administrador inicial (só na criação); e um `<details>` com as demais datas e a observação (fechado na criação, aberto na edição).
 - Campos obrigatórios e as duas datas finais ficam fora do `<details>`: o backend aceita data final vazia, e sem ela o acesso não vence pela data.
 
+## Gestão SaaS: planos (SAAS-UX04)
+
+- `pages/admin/Planos.tsx`: lista única responsiva com preço, estado e nível; descrição, limites e recursos no `<details>` da linha. Interno só tem Editar; oficiais não têm Remover.
+- Modal: nome, preço, nível e ativo no topo; limites e recursos visíveis; slug/descrição e Asaas em `<details>` (fechados na criação, abertos na edição). Filtros, handlers, payload, confirmações e API não mudaram.
+- Limite nulo aparece como "Ilimitado". `0` aparece como `0`, mas as checagens de criação/ativação em `server/src/lib/tenantGuards.ts` o tratam como sem limite, e a de downgrade como zero. Regra não alterada.
+- `limite_jornadas_ativas`, `eh_plano_trial` e `trial_dias` seguem fora desta tela. Sem prova em navegador pelo executor.
+
 ## Sistemas: erros e recuperação (UXR-05)
 
 - Listagem: falha na primeira carga mostra `ErrorState` com "Tentar novamente"; falha em releitura mantém a lista e avisa. O retry só faz GET.
