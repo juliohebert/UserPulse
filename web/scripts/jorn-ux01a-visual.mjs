@@ -216,12 +216,29 @@ const alternarAtiva = async () => {
 }
 const salvar = () => clicar(SALVAR, 'salvar')
 
-// Foco no campo esperado, visível e abaixo da Topbar fixa.
+// Foco no campo esperado, visível e abaixo da Topbar e da barra do editor.
+const BASE_BARRA = `document.querySelector('[data-barra-editor]').getBoundingClientRect().bottom`
 async function conferirFoco(seletorAncestral) {
   const f = await js(`(() => { const a = document.activeElement; const r = a.getBoundingClientRect()
-    return { ok: !!a.closest(${JSON.stringify(seletorAncestral)}), tag: a.tagName, rotulo: a.getAttribute('aria-label') ?? a.textContent.slice(0, 40), topo: r.top, base: r.bottom, alt: innerHeight } })()`)
+    return { ok: !!a.closest(${JSON.stringify(seletorAncestral)}), tag: a.tagName, rotulo: a.getAttribute('aria-label') ?? a.textContent.slice(0, 40), topo: r.top, base: r.bottom, alt: innerHeight, barra: ${BASE_BARRA} } })()`)
   assert.ok(f.ok, `foco fora de ${seletorAncestral}: ${f.tag} ${f.rotulo}`)
-  assert.ok(f.topo >= 60 && f.base <= f.alt, `campo focado fora da área visível: ${f.topo}..${f.base} de ${f.alt}`)
+  assert.ok(f.topo >= f.barra - 1 && f.base <= f.alt, `campo focado fora da área visível: ${f.topo}..${f.base} (barra até ${f.barra}, altura ${f.alt})`)
+}
+
+// Controle visível na tela e não coberto por outro elemento.
+const alcancavel = expr => js(`(() => { const el = ${expr}; const r = el.getBoundingClientRect()
+  const alvo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+  return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight && el.contains(alvo) })()`)
+const visivel = expr => js(`(() => { const el = ${expr}; return !!el && el.getClientRects().length > 0 })()`)
+const foto = async nome => {
+  const f = await cdp('Page.captureScreenshot', { format: 'png' }, pagina.sessionId)
+  writeFileSync(join(saida, `${nome}.png`), Buffer.from(f.data, 'base64'))
+}
+const tab = async voltar => {
+  const tecla = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: voltar ? 8 : 0 }
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...tecla }, pagina.sessionId)
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...tecla }, pagina.sessionId)
+  await pausa(30)
 }
 
 async function abrir({ nivel = 'GERENCIAR', largura = 1366, rota = '/jornadas/jornada-ficticia/editar', falhaCatalogos = false, ...dados } = {}) {
@@ -411,6 +428,80 @@ try {
       writeFileSync(join(saida, `jornada-${largura}.png`), Buffer.from(foto.data, 'base64'))
     })
   }
+
+  // ---------- JORN-UX-01C: barra do editor, navegação entre áreas e rolagem longa ----------
+  const CINCO_ETAPAS = () => [
+    pacote(1, 'Pacote com cinco etapas', [1, 2, 3, 4, 5].map(n => etapa(n, 'link', { url: `https://exemplo.invalid/${n}` }))),
+    pacote(2, 'Segundo pacote', [etapa(6, 'link', { url: 'https://exemplo.invalid/6' })]),
+  ]
+  for (const largura of [390, 768, 1024, 1280, 1366, 1680]) {
+    await caso(`01C ${largura}px: navegação, foco, barra fixa e teclado sem salvar`, async () => {
+      await abrir({ largura, blocos: CINCO_ETAPAS() })
+      await abrirEtapa(5)
+      await conferirFoco('h3')
+      assert.equal(await visivel(botao('Estrutura')), largura < 1280, 'atalho Estrutura')
+      assert.equal(await visivel(botao('Ver prévia')), largura < 1680, 'atalho Ver prévia')
+
+      if (largura < 1680) {
+        await clicar(botao('Ver prévia'), 'ver prévia')
+        await conferirFoco('h3')
+        assert.equal(await js('document.activeElement.textContent'), 'Prévia ilustrativa')
+        await foto(`01c-${largura}-previa`)
+        await clicar(botao('Voltar à edição'), 'voltar à edição')
+        await conferirFoco('h3')
+        assert.equal(await js('document.activeElement.textContent'), 'Etapa ficticia 5')
+      }
+      if (largura < 1280) {
+        await clicar(botao('Estrutura'), 'estrutura')
+        await conferirFoco('h3')
+        assert.equal(await js('document.activeElement.textContent'), 'Estrutura da jornada')
+      }
+
+      await js('scrollTo(0, document.documentElement.scrollHeight)')
+      await pausa(200)
+      assert.ok(await alcancavel(SALVAR), 'Salvar fora da tela ou coberto no fim da página')
+      assert.ok(await alcancavel(botao('Pendências (')), 'Pendências fora da tela ou coberto')
+      await foto(`01c-${largura}-fim`)
+      await clicar(botao('Pendências ('), 'pendências')
+      assert.ok(await js(`document.activeElement.textContent.includes('Antes de publicar') && document.activeElement.getBoundingClientRect().top >= ${BASE_BARRA} - 1`), 'pendências sem foco ou sob a barra')
+
+      // Focar um botão da barra com a página rolada não pode mover a rolagem.
+      await js('scrollTo(0, 500)')
+      const antes = await js('scrollY')
+      await js(`(${SALVAR}).focus()`)
+      assert.equal(await js('scrollY'), antes, 'foco na barra moveu a página')
+
+      // Ida e volta por teclado: nada dentro do formulário fica focado sob a barra.
+      await js(`scrollTo(0, 0); (${botao('Título, sistema, regras e público')}).focus()`)
+      for (const voltar of [false, true]) {
+        for (let i = 0; i < 70; i++) {
+          await tab(voltar)
+          const coberto = await js(`(() => { const a = document.activeElement
+            if (!a.closest('#jornada-form')) return null
+            const r = a.getBoundingClientRect()
+            return r.top < ${BASE_BARRA} - 1 || r.top >= innerHeight ? (a.getAttribute('aria-label') ?? a.textContent.slice(0, 30)) : null })()`)
+          assert.equal(coberto, null, `foco coberto ou fora da tela: ${coberto}`)
+        }
+      }
+      assert.ok(await js(`document.documentElement.scrollWidth <= innerWidth`), 'rolagem horizontal')
+      assert.equal(cenario.puts.length, 0)
+    })
+  }
+
+  await caso('01C 390px: recusa e sucesso do salvamento aparecem na barra, longe do topo', async () => {
+    await abrir({ largura: 390, blocos: CINCO_ETAPAS() })
+    await js('scrollTo(0, document.documentElement.scrollHeight)')
+    cenario.recusaPut = 'Recusa ficticia do servidor.'
+    await salvar()
+    await clicar(botao('Ver erro'), 'ver erro')
+    assert.ok(await js(`document.activeElement.textContent.includes('Recusa ficticia') && document.activeElement.getBoundingClientRect().top >= ${BASE_BARRA} - 1`), 'erro sem foco ou sob a barra')
+    cenario.recusaPut = null
+    await salvar()
+    await esperar(`document.querySelector('[data-barra-editor] [role=status]').textContent === 'Salvo'`, 'estado Salvo')
+    await informacoes()
+    await digitar(TITULO_JORNADA, 'Outro titulo')
+    await esperar(`document.querySelector('[data-barra-editor] [role=status]').textContent === ''`, 'Salvo some ao editar')
+  })
 } finally {
   chrome.removeAllListeners('exit')
   chrome.kill()

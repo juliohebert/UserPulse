@@ -219,6 +219,29 @@ function JornadaEditor() {
   const painelTituloRef = useRef<HTMLHeadingElement>(null)
   const [pedidoFoco, setPedidoFoco] = useState(0)
   const estruturaTituloRef = useRef<HTMLHeadingElement>(null)
+  const previaRef = useRef<HTMLDivElement>(null)
+  const previaTituloRef = useRef<HTMLHeadingElement>(null)
+  const pendenciasRef = useRef<HTMLDivElement>(null)
+  const avisoErroRef = useRef<HTMLDivElement>(null)
+  // Barra fixa do editor: a altura dela (varia com a quebra de linha) vira folga de rolagem.
+  const [barra, setBarra] = useState<HTMLDivElement | null>(null)
+  // Rolar ou focar um campo não pode deixá-lo sob a Topbar (64px) nem sob a barra.
+  useEffect(() => {
+    if (!barra) return
+    const raiz = document.documentElement
+    const medir = () => { raiz.style.scrollPaddingTop = `${64 + barra.offsetHeight + 8}px` }
+    medir()
+    const observador = new ResizeObserver(medir)
+    observador.observe(barra)
+    return () => {
+      observador.disconnect()
+      raiz.style.scrollPaddingTop = ''
+    }
+  }, [barra])
+  const irParaArea = (area: RefObject<HTMLElement>, titulo: RefObject<HTMLElement>) => {
+    area.current?.scrollIntoView({ block: 'start' })
+    titulo.current?.focus({ preventScroll: true })
+  }
   // Ordenar/remover: alvos (data-foco) a tentar depois de a estrutura ser redesenhada.
   const focoPendente = useRef<string[] | null>(null)
   const emAcaoRef = useRef(false) // guarda síncrona contra duplo envio
@@ -424,7 +447,7 @@ function JornadaEditor() {
       }
     }
     const { top } = painel.getBoundingClientRect()
-    if (top < 64 || top > window.innerHeight * 0.6) painel.scrollIntoView({ block: 'start' })
+    if (top < 64 + (barra?.offsetHeight ?? 0) || top > window.innerHeight * 0.6) painel.scrollIntoView({ block: 'start' })
     painelTituloRef.current?.focus({ preventScroll: true })
   }, [pedidoFoco])
 
@@ -705,39 +728,49 @@ function JornadaEditor() {
       : selecaoAtual.tipo === 'jornada' && p.blocoIndex === undefined)
 
   return (
-    // scroll-mt nos controles: ao rolar/focar, eles não param sob a Topbar fixa (64px).
-    <div className="min-h-[calc(100vh-64px)] bg-surface-container-lowest [&_button]:scroll-mt-20 [&_input]:scroll-mt-20 [&_textarea]:scroll-mt-20">
-      <div className="border-b border-outline-variant/40 bg-surface/95 backdrop-blur">
-        <div className="px-4 lg:px-margin-desktop py-4">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-            <div className="min-w-0">
-              <button type="button" onClick={voltarParaLista} disabled={ocupado} className="mb-2 inline-flex items-center gap-1 text-label-md font-bold text-on-surface-variant transition-colors hover:text-primary disabled:opacity-50">
-                <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>arrow_back</span>
-                Jornadas
-              </button>
-              <h2 ref={tituloRef} tabIndex={-1} className="text-headline-sm font-semibold text-on-surface">{isEdit ? 'Editar jornada' : 'Criar jornada'}</h2>
-              <p className="mt-1 max-w-2xl text-body-md text-on-surface-variant">
-                Organize pacotes e etapas na estrutura, edite o item selecionado e confira o resultado na prévia.
-              </p>
-              {isEdit && slug && <p className="mt-1 break-all text-label-sm text-outline">Slug: {slug}</p>}
-            </div>
+    <div className="min-h-[calc(100vh-64px)] bg-surface-container-lowest">
+      <div className="bg-surface px-4 pb-2 pt-4 lg:px-margin-desktop">
+        <button type="button" onClick={voltarParaLista} disabled={ocupado} className="mb-2 inline-flex items-center gap-1 text-label-md font-bold text-on-surface-variant transition-colors hover:text-primary disabled:opacity-50">
+          <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>arrow_back</span>
+          Jornadas
+        </button>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 ref={tituloRef} tabIndex={-1} className="text-headline-sm font-semibold text-on-surface">{isEdit ? 'Editar jornada' : 'Criar jornada'}</h2>
+            {isEdit && slug && <p className="mt-1 break-all text-label-sm text-outline">Slug: {slug}</p>}
+          </div>
+          <Button type="button" onClick={voltarParaLista} variant="ghost" disabled={ocupado}>Cancelar</Button>
+        </div>
+        <p className="mt-1 text-label-md text-on-surface-variant">
+          {form.ativo
+            ? ativaSalva ? 'Jornada ativa: as mudanças valem para os usuários assim que você salvar.' : 'Ao salvar, a jornada fica disponível para os usuários.'
+            : ativaSalva ? 'Ao salvar, a jornada deixa de aparecer para os usuários.' : 'Rascunho: os usuários não veem esta jornada.'}
+        </p>
+      </div>
 
-            <div className="flex flex-wrap items-center gap-2 xl:shrink-0 xl:justify-end">
-              <Button type="button" onClick={voltarParaLista} variant="ghost" disabled={ocupado}>Cancelar</Button>
-              <Button form="jornada-form" type="submit" disabled={ocupado || Boolean(conflito)} size="md" variant="gradient">
-                {submitting ? 'Salvando...' : rotuloSalvar(ativaSalva, form.ativo)}
-              </Button>
-              <p className="w-full text-label-sm text-on-surface-variant xl:text-right">
-                {form.ativo
-                  ? ativaSalva ? 'Jornada ativa: as mudanças valem para os usuários assim que você salvar.' : 'Ao salvar, a jornada fica disponível para os usuários.'
-                  : ativaSalva ? 'Ao salvar, a jornada deixa de aparecer para os usuários.' : 'Rascunho: os usuários não veem esta jornada.'}
-              </p>
-            </div>
+      {/* Fica sob a Topbar. O scroll-mt negativo evita que o foco por teclado nos botões dela role a página. */}
+      <div ref={setBarra} data-barra-editor className="sticky top-16 z-30 border-b border-outline-variant/40 bg-surface/95 px-4 py-2 backdrop-blur lg:px-margin-desktop [&_button]:scroll-mt-[-12rem]">
+        <div className="flex flex-wrap items-center gap-2">
+          <nav aria-label="Áreas do editor" className="flex flex-wrap gap-1 min-[1680px]:hidden">
+            <button type="button" onClick={() => irParaArea(estruturaRef, estruturaTituloRef)} className={`${ATALHO} xl:hidden`}>Estrutura</button>
+            <button type="button" onClick={() => irParaArea(painelRef, painelTituloRef)} className={ATALHO}>Voltar à edição</button>
+            <button type="button" onClick={() => irParaArea(previaRef, previaTituloRef)} className={ATALHO}>Ver prévia</button>
+          </nav>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <p role="status" className="text-label-md font-bold text-tertiary">{successMsg && !sujo ? 'Salvo' : ''}</p>
+            {(error || conflito) && (
+              <button type="button" onClick={() => irParaArea(avisoErroRef, avisoErroRef)} className={`${ATALHO} !text-error`}>Ver erro</button>
+            )}
+            <button type="button" onClick={() => irParaArea(pendenciasRef, pendenciasRef)} className={ATALHO}>Pendências ({pendencias.length})</button>
+            <Button form="jornada-form" type="submit" disabled={ocupado || Boolean(conflito)} variant="gradient" className="min-h-11 whitespace-nowrap">
+              {submitting ? 'Salvando...' : rotuloSalvar(ativaSalva, form.ativo)}
+            </Button>
           </div>
         </div>
       </div>
 
       <section className="px-4 lg:px-margin-desktop py-5">
+        <div ref={avisoErroRef} tabIndex={-1}>
         {conflito && (
           <AvisoEdicaoConcorrente mensagem={conflito} urlVersaoAtual={`/jornadas/${id}/editar`} onRecarregar={recarregarVersaoAtual} />
         )}
@@ -754,6 +787,7 @@ function JornadaEditor() {
             )}
           </div>
         )}
+        </div>
         {tentouSalvar && bloqueantes.length > 0 && (
           <div role="alert" className="mb-5 rounded-2xl bg-error-container p-4 text-on-error-container">
             <p className="flex items-center gap-2 text-body-md font-bold">
@@ -767,7 +801,7 @@ function JornadaEditor() {
         {/* DOM = estrutura → edição → prévia: é a ordem visual e de teclado em telas estreitas. */}
         <form id="jornada-form" noValidate onSubmit={handleSubmit} aria-busy={submitting} className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[360px_minmax(0,1fr)] xl:grid-rows-[auto_1fr] min-[1680px]:grid-cols-[340px_minmax(0,1fr)_380px] min-[1680px]:grid-rows-1">
           <fieldset disabled={submitting || recarregando} className="contents">
-            <div ref={estruturaRef} className="min-w-0 scroll-mt-20 xl:row-span-2 min-[1680px]:row-span-1">
+            <div ref={estruturaRef} className="min-w-0 xl:row-span-2 min-[1680px]:row-span-1">
               <EstruturaJornada
                 tituloRef={estruturaTituloRef}
                 titulo={form.titulo}
@@ -784,12 +818,8 @@ function JornadaEditor() {
               />
             </div>
 
-            <div ref={painelRef} className="min-w-0 scroll-mt-20 rounded-[28px] border border-outline-variant bg-surface shadow-sm">
+            <div ref={painelRef} className="min-w-0 rounded-[28px] border border-outline-variant bg-surface shadow-sm">
               <div className="rounded-t-[28px] border-b border-outline-variant/50 bg-surface-container-low/50 p-4">
-                <button type="button" onClick={() => { estruturaRef.current?.scrollIntoView({ block: 'start' }); estruturaTituloRef.current?.focus({ preventScroll: true }) }} className="mb-1 inline-flex min-h-11 items-center gap-1 text-label-md font-bold text-primary hover:underline xl:hidden">
-                  <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>arrow_upward</span>
-                  Voltar à estrutura
-                </button>
                 {selecaoAtual.tipo === 'segmentacao' && (
                   <button type="button" onClick={() => selecionar({ tipo: 'jornada' })} className="mb-1 flex min-h-11 items-center gap-1 text-label-md font-bold text-primary hover:underline">
                     <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>arrow_back</span>
@@ -848,14 +878,14 @@ function JornadaEditor() {
                 )}
               </div>
 
-              <div className="rounded-b-[28px] border-t border-outline-variant/50 bg-surface-container-low/40 p-4">
+              <div ref={pendenciasRef} tabIndex={-1} className="rounded-b-[28px] border-t border-outline-variant/50 bg-surface-container-low/40 p-4">
                 <ListaPendencias pendencias={pendencias} jornadaAtiva={form.ativo} onIr={irParaPendencia} />
               </div>
             </div>
 
-            <div className="min-w-0 rounded-[28px] border border-outline-variant bg-surface p-4 shadow-sm xl:col-start-2 min-[1680px]:col-start-3 min-[1680px]:row-start-1">
-              <p className="text-label-md font-bold uppercase tracking-wide text-primary">Prévia no produto</p>
-              <p className="mt-1 text-body-md text-on-surface-variant">Mostra o rascunho, mesmo sem salvar. Aqui você só navega; para alterar, use a estrutura e o painel de edição. O teste na aplicação usa a última versão salva.</p>
+            <div ref={previaRef} className="min-w-0 rounded-[28px] border border-outline-variant bg-surface p-4 shadow-sm xl:col-start-2 min-[1680px]:col-start-3 min-[1680px]:row-start-1">
+              <h3 ref={previaTituloRef} tabIndex={-1} className="text-label-md font-bold uppercase tracking-wide text-primary">Prévia ilustrativa</h3>
+              <p className="mt-1 text-body-md text-on-surface-variant">Simula o rascunho, mesmo sem salvar; não é a tela real. Os usuários só veem a Central de ajuda quando ela está habilitada para o sistema. O teste na aplicação usa a última versão salva.</p>
               <Button
                 type="button"
                 onClick={abrirPreviewHospedado}
@@ -945,6 +975,8 @@ function tituloPainel(selecionado: Selecionado, blocos: BlocoFormState[]): strin
   return 'Informações da jornada'
 }
 
+const ATALHO = 'inline-flex min-h-11 items-center rounded-full border border-outline-variant bg-surface px-3 text-label-md font-bold text-primary hover:border-primary'
+
 const ACAO_ICONE = 'flex h-11 w-11 items-center justify-center rounded-full transition-colors disabled:opacity-30'
 
 function AcoesOrdem({ chave, alvo, nome, primeiro, ultimo, travado, onMove, onRemove }: { chave: string; alvo: 'pacote' | 'etapa'; nome: string; primeiro: boolean; ultimo: boolean; travado: boolean;onMove: (dir: -1 | 1) => void; onRemove: () => void }) {
@@ -1001,7 +1033,7 @@ function EstruturaJornada({ tituloRef, titulo, blocos, selecionado, onSelecionar
   const informacoes = selecionado.tipo === 'jornada' || selecionado.tipo === 'segmentacao'
   return (
     <div className="rounded-[28px] border border-outline-variant bg-surface p-4 shadow-sm">
-      <h3 ref={tituloRef} tabIndex={-1} className="scroll-mt-20 text-title-md font-bold text-on-surface">Estrutura da jornada</h3>
+      <h3 ref={tituloRef} tabIndex={-1} className="text-title-md font-bold text-on-surface">Estrutura da jornada</h3>
       <p className="mt-1 text-body-md text-on-surface-variant">Pacotes agrupam etapas. A ordem daqui é a ordem da jornada.</p>
       {ordemTravada && <p role="status" className="mt-2 text-label-md font-bold text-on-surface-variant">Criando o Tour: mover e excluir voltam em instantes.</p>}
 
@@ -1152,7 +1184,6 @@ function JornadaProdutoPreview({ form, blocos, blocoAbertoIndex, onAbrirBloco }:
             </>
           )}
         </div>
-        <p className="m-0 text-[11px] leading-[1.4] text-[#727785]">Prévia da Central de ajuda quando habilitada para o sistema; não indica que a Central esteja ativada.</p>
       </div>
 
       <div className="rounded-b-[20px] border-t border-[#e0e2ef] px-4 py-3 text-[11px] font-bold text-[#727785]">
