@@ -16,7 +16,7 @@ import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
-import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour } from './jornadaForm.utils'
+import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, sistemaDoTourExclusivo, type SistemaTourExclusivo } from './jornadaForm.utils'
 import { TestarJornadaModal } from './TestarJornadaModal'
 
 interface FormState {
@@ -264,9 +264,16 @@ function JornadaEditor() {
   // união de Sistema.dominios de TODOS os sistemas do tenant, não de um
   // único sistema (diferente de CampanhaForm/tours Form.tsx).
   const [sistemasConfig, setSistemasConfig] = useState<Sistema[]>([])
+  const [estadoSistemas, setEstadoSistemas] = useState<'carregando' | 'pronto' | 'erro'>('carregando')
+  const [tentativaSistemas, setTentativaSistemas] = useState(0)
+  // Só vale para Jornada em "Todos os sistemas"; não faz parte do rascunho da Jornada.
+  const [sistemaNovoTour, setSistemaNovoTour] = useState('')
   useEffect(() => {
-    get<Sistema[]>('/sistemas?ativo=true').then(setSistemasConfig).catch(() => {})
-  }, [])
+    setEstadoSistemas('carregando')
+    get<Sistema[]>('/sistemas?ativo=true')
+      .then(lista => { setSistemasConfig(lista); setEstadoSistemas('pronto') })
+      .catch(() => setEstadoSistemas('erro'))
+  }, [tentativaSistemas])
   const catalogoDominios = Array.from(new Set(sistemasConfig.flatMap(s => s.dominios)))
   // F04: sistema já vinculado (pode estar inativo e, então, fora do catálogo ativo acima).
   const [sistemaVinculado, setSistemaVinculado] = useState<Jornada['sistema']>(null)
@@ -541,7 +548,7 @@ function JornadaEditor() {
     setTesteAberto(true)
   }
 
-  const criarTourInline = async (onCreated: (tour: TourGuiado) => void) => {
+  const criarTourInline = async (sistema: string, onCreated: (tour: TourGuiado) => void) => {
     if (!podeGerenciarTours || emAcaoRef.current) return
     const titulo = window.prompt('Título do novo Tour para esta Jornada:', 'Novo tour de Jornada')?.trim()
     if (!titulo) return
@@ -550,7 +557,7 @@ function JornadaEditor() {
     setErroTourInline(null)
     try {
       const tour = await post<TourGuiado>('/tours', {
-        titulo, descricao: null, sistema: sistemasConfig[0]?.identificador || 'aplicacao',
+        titulo, descricao: null, sistema,
         modo_identificacao: 'sistema_tela', tela: null, data_cy: null, url_contem: null, ativo: false,
         permite_autonomo: false, permite_jornada: true, publico_geral: true, gatilhos: [], frequencia: 'uma_vez_por_usuario',
         frequencia_intervalo_dias: null, passos: [], segmentacao_regras: null,
@@ -596,6 +603,7 @@ function JornadaEditor() {
   const identificadorSistema = form.sistema_id
     ? (sistemasConfig.find(s => s.id === form.sistema_id) ?? (sistemaVinculado?.id === form.sistema_id ? sistemaVinculado : null))?.identificador ?? null
     : null
+  const destinoNovoTour = sistemaDoTourExclusivo({ sistemaIdJornada: form.sistema_id, ativos: estadoSistemas === 'pronto' ? sistemasConfig : null, escolhidoId: sistemaNovoTour })
   const pendencias = [...pendenciasJornada(form, blocos), ...avisosQualidadeReferencias(blocos, tours, campanhas)]
   const segmentos = totalSegmentos(form)
   const selecionadoExiste = selecionado.tipo === 'bloco'
@@ -705,7 +713,16 @@ function JornadaEditor() {
                     podeGerenciarTours={podeGerenciarTours}
                     criandoTour={criandoTourInline}
                     erroCriacaoTour={erroTourInline}
-                    onCriarTour={() => criarTourInline(tour => setEtapa(selecaoAtual.blocoIndex, selecaoAtual.etapaIndex, { tour_id: tour.id }))}
+                    destinoNovoTour={destinoNovoTour}
+                    estadoSistemas={estadoSistemas}
+                    sistemasParaEscolha={!form.sistema_id && estadoSistemas === 'pronto' && sistemasConfig.length > 1 ? sistemasConfig : null}
+                    sistemaNovoTour={sistemaNovoTour}
+                    onSistemaNovoTour={setSistemaNovoTour}
+                    onRecarregarSistemas={() => setTentativaSistemas(n => n + 1)}
+                    onCriarTour={() => {
+                      if (destinoNovoTour.tipo !== 'pronto') return
+                      criarTourInline(destinoNovoTour.identificador, tour => setEtapa(selecaoAtual.blocoIndex, selecaoAtual.etapaIndex, { tour_id: tour.id }))
+                    }}
                     onPatch={patch => setEtapa(selecaoAtual.blocoIndex, selecaoAtual.etapaIndex, patch)}
                   />
                 )}
@@ -1156,7 +1173,7 @@ function PainelBloco({ bloco, index, onPatch }: { bloco: BlocoFormState; index: 
   )
 }
 
-function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanhas: todasCampanhas, identificadorSistema, podeGerenciarTours, criandoTour, erroCriacaoTour, onCriarTour, onPatch }: { etapa: EtapaFormState; blocoIndex: number; etapaIndex: number; tours: TourGuiado[] | null; campanhas: Campanha[] | null; identificadorSistema: string | null; podeGerenciarTours: boolean; criandoTour: boolean; erroCriacaoTour: string | null; onCriarTour: () => void; onPatch: (patch: Partial<EtapaFormState>) => void }) {
+function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanhas: todasCampanhas, identificadorSistema, podeGerenciarTours, criandoTour, erroCriacaoTour, destinoNovoTour, estadoSistemas, sistemasParaEscolha, sistemaNovoTour, onSistemaNovoTour, onRecarregarSistemas, onCriarTour, onPatch }: { etapa: EtapaFormState; blocoIndex: number; etapaIndex: number; tours: TourGuiado[] | null; campanhas: Campanha[] | null; identificadorSistema: string | null; podeGerenciarTours: boolean; criandoTour: boolean; erroCriacaoTour: string | null; destinoNovoTour: SistemaTourExclusivo; estadoSistemas: 'carregando' | 'pronto' | 'erro'; sistemasParaEscolha: Sistema[] | null; sistemaNovoTour: string; onSistemaNovoTour: (id: string) => void; onRecarregarSistemas: () => void; onCriarTour: () => void; onPatch: (patch: Partial<EtapaFormState>) => void }) {
   // F04: jornada de um sistema só oferece tours/campanhas desse sistema. A seleção atual incompatível continua visível
   // (não é apagada); o aviso orienta e o servidor recusa o salvamento. "Todos os sistemas" = referências livres.
   const compativel = (sistema: string) => !identificadorSistema || sistema === identificadorSistema
@@ -1190,7 +1207,25 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         <div>
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Tour guiado <span className="text-error">*</span></label>
            <Select ariaLabel="Tour guiado" size="sm" value={etapa.tour_id} onChange={v => onPatch({ tour_id: v })} placeholder="Selecione um tour existente" options={tours?.map(t => ({ value: t.id, label: `${t.titulo} · ${resumoQualidadeTour(t)}` })) ?? (etapa.tour_id ? [{ value: etapa.tour_id, label: 'Tour atual (catálogo indisponível)' }] : [])} />
-           {podeGerenciarTours ? <button type="button" disabled={criandoTour} onClick={onCriarTour} className="mt-2 min-h-11 text-label-md font-bold text-primary hover:underline disabled:opacity-50">{criandoTour ? 'Criando rascunho...' : '+ Criar Tour exclusivo desta Jornada'}</button> : <p className="mt-2 text-label-sm text-on-surface-variant">Você não tem permissão para criar Tours inline.</p>}
+           {podeGerenciarTours ? (
+             <div className="mt-2">
+               {sistemasParaEscolha && (
+                 <div className="mb-1">
+                   <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Sistema do novo Tour</span>
+                   <Select ariaLabel="Sistema do novo Tour" size="sm" value={sistemaNovoTour} onChange={onSistemaNovoTour} placeholder="Selecione um sistema" options={sistemasParaEscolha.map(s => ({ value: s.id, label: s.nome }))} />
+                 </div>
+               )}
+               <button type="button" disabled={criandoTour || destinoNovoTour.tipo !== 'pronto'} onClick={onCriarTour} className="min-h-11 text-label-md font-bold text-primary hover:underline disabled:opacity-50">{criandoTour ? 'Criando rascunho...' : '+ Criar Tour exclusivo desta Jornada'}</button>
+               <p role="status" className={`break-words text-label-sm ${destinoNovoTour.tipo === 'indisponivel' && estadoSistemas !== 'carregando' ? 'text-error' : 'text-outline'}`}>
+                 {estadoSistemas === 'carregando' ? 'Carregando sistemas...'
+                   : destinoNovoTour.tipo === 'indisponivel' ? destinoNovoTour.motivo
+                     : destinoNovoTour.tipo === 'escolher' ? 'Escolha o sistema do novo Tour para criá-lo.'
+                       : destinoNovoTour.nome ? `O novo Tour será um rascunho do sistema “${destinoNovoTour.nome}”.`
+                         : 'Nenhum sistema ativo cadastrado: o rascunho usará o identificador provisório “aplicacao”.'}
+               </p>
+               {estadoSistemas === 'erro' && <button type="button" onClick={onRecarregarSistemas} className="min-h-11 text-label-md font-bold text-primary hover:underline">Tentar carregar os sistemas novamente</button>}
+             </div>
+           ) : <p className="mt-2 text-label-sm text-on-surface-variant">Você não tem permissão para criar Tours inline.</p>}
            {erroCriacaoTour && <p className="mt-1 rounded-lg bg-error-container p-2 text-label-sm text-on-error-container">{erroCriacaoTour}</p>}
           {tours !== null && avisoSistema(tourIncompativel)}
           {tours === null && <p className="mt-1 text-label-sm text-outline">O catálogo de Tours não está disponível. A referência atual será preservada e validada pelo servidor.</p>}
