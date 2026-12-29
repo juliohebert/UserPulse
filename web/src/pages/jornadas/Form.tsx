@@ -112,10 +112,10 @@ type Selecionado =
 const field = 'w-full h-11 rounded-xl border border-[#ced0d4] bg-white px-3 text-body-md text-on-surface outline-none transition-colors focus:border-2 focus:border-primary'
 const textarea = `${field} h-auto resize-none py-3`
 
-const TIPOS_ETAPA: { value: TipoEtapaJornada; label: string; icon: string }[] = [
-  { value: 'tour', label: 'Tour guiado', icon: 'map' },
-  { value: 'campanha', label: 'Campanha', icon: 'campaign' },
-  { value: 'link', label: 'Link externo', icon: 'link' },
+const TIPOS_ETAPA: { value: TipoEtapaJornada; label: string; icon: string; desc: string }[] = [
+  { value: 'tour', label: 'Tour guiado', icon: 'map', desc: 'Mostra o passo a passo na tela do sistema.' },
+  { value: 'campanha', label: 'Campanha', icon: 'campaign', desc: 'Usa uma campanha já cadastrada.' },
+  { value: 'link', label: 'Link externo', icon: 'link', desc: 'Abre uma página em outro endereço.' },
 ]
 
 const SEGMENTOS: Array<{ key: keyof Pick<FormState, 'segmentar_cliente_ids' | 'segmentar_unidade_ids' | 'segmentar_perfis' | 'segmentar_usuario_tipos' | 'segmentar_estados'>; label: string; hint: string }> = [
@@ -474,7 +474,7 @@ function JornadaEditor() {
 
   const addBloco = () => {
     const novoIndex = blocos.length
-    setBlocos(prev => [...prev, { ...BLOCO_VAZIO, etapas: [{ ...ETAPA_VAZIA }] }])
+    setBlocos(prev => [...prev, { ...BLOCO_VAZIO }])
     selecionar({ tipo: 'bloco', blocoIndex: novoIndex })
   }
 
@@ -845,6 +845,7 @@ function JornadaEditor() {
                     bloco={blocos[selecaoAtual.blocoIndex]}
                     index={selecaoAtual.blocoIndex}
                     onPatch={patch => setBloco(selecaoAtual.blocoIndex, patch)}
+                    onAddEtapa={tipo => addEtapa(selecaoAtual.blocoIndex, tipo)}
                   />
                 )}
                 {selecaoAtual.tipo === 'etapa' && blocos[selecaoAtual.blocoIndex]?.etapas[selecaoAtual.etapaIndex] && (
@@ -1353,13 +1354,30 @@ function CampoDominiosJornada({ catalogo, value, onChange }: {
   )
 }
 
-function PainelBloco({ bloco, index, onPatch }: { bloco: BlocoFormState; index: number; onPatch: (patch: Partial<BlocoFormState>) => void }) {
+function PainelBloco({ bloco, index, onPatch, onAddEtapa }: { bloco: BlocoFormState; index: number; onPatch: (patch: Partial<BlocoFormState>) => void; onAddEtapa: (tipo: TipoEtapaJornada) => void }) {
   return (
     <div className="space-y-4">
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Título do pacote <span className="text-error">*</span></span>
         <input data-campo="bloco-titulo" required value={bloco.titulo} onChange={e => onPatch({ titulo: e.target.value })} placeholder={`Pacote ${index + 1}`} className={field} />
       </label>
+      {bloco.etapas.length === 0 && (
+        <div role="group" aria-labelledby="escolha-primeira-etapa" className="rounded-2xl border border-primary/40 bg-primary/5 p-3">
+          <p id="escolha-primeira-etapa" className="text-body-md font-bold text-on-surface">Como será a primeira etapa?</p>
+          <p className="mt-0.5 text-label-md text-on-surface-variant">Depois você pode adicionar outras, de qualquer tipo.</p>
+          <div className="mt-2 space-y-2">
+            {TIPOS_ETAPA.map(tipo => (
+              <button key={tipo.value} type="button" data-escolha={tipo.value} onClick={() => onAddEtapa(tipo.value)} className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-outline-variant bg-surface p-3 text-left transition-colors hover:border-primary">
+                <span aria-hidden="true" className={`${ICONE_CONTIDO} shrink-0 text-[20px] text-primary`}>{tipo.icon}</span>
+                <span className="min-w-0">
+                  <span className="block text-body-md font-bold text-primary">{tipo.label}</span>
+                  <span className="block text-label-md text-on-surface-variant">{tipo.desc}</span>
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Descrição</span>
         <textarea rows={3} value={bloco.descricao} onChange={e => onPatch({ descricao: e.target.value })} placeholder="Explique o objetivo deste pacote." className={textarea} />
