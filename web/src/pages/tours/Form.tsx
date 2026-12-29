@@ -1304,6 +1304,8 @@ function TourEditor() {
   // Mesmo formato usado no rascunho autorizado (gravador e teste) e no botão
   // "Copiar passos atuais (JSON)" abaixo — um só lugar pra não desalinhar.
   const passosParaGravadorPayload = (lista: PassoState[] = passos) => passosParaAutorizacao(lista)
+  // Tour salvo ainda sem passos (ex.: criado dentro de uma Jornada) é apresentado como gravação, não edição.
+  const temPassosGravados = isEdit && passosParaGravadorPayload().length > 0
 
   // Cada clique emite uma autorização nova (rascunho no corpo do POST) para o
   // sistema ativo do tour. Retorna null quando o clique foi ignorado/descartado.
@@ -1859,10 +1861,10 @@ function TourEditor() {
                   icon="videocam"
                   iconBg="bg-secondary-fixed"
                   iconColor="text-secondary"
-                  title={isEdit ? 'Editar fluxo no sistema' : 'Gravar fluxo no sistema'}
-                  description={isEdit
+                  title={temPassosGravados ? 'Editar fluxo no sistema' : 'Gravar fluxo no sistema'}
+                  description={temPassosGravados
                     ? 'Abra o sistema integrado para ajustar os passos deste tour visualmente.'
-                    : 'Capture os passos no sistema integrado e traga o resultado para este novo tour.'}
+                    : `Capture os passos no sistema integrado e traga o resultado para este ${isEdit ? '' : 'novo '}tour.`}
                   action={(
                     <Tooltip label="Fechar">
                       <button
@@ -1934,8 +1936,8 @@ function TourEditor() {
 
                   <div className="rounded-xl bg-surface-container-low p-3 text-body-sm text-on-surface-variant">
                     <ol className="list-inside list-decimal space-y-1">
-                      <li>Clique em <strong>{isEdit ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}</strong>: o seu sistema abre em uma nova aba.</li>
-                      <li>{isEdit ? `Ajuste lá os ${passos.length} passo${passos.length === 1 ? '' : 's'} deste tour` : 'Faça o caminho que quer ensinar'} e finalize a gravação.</li>
+                      <li>Clique em <strong>{temPassosGravados ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}</strong>: o seu sistema abre em uma nova aba.</li>
+                      <li>{temPassosGravados ? `Ajuste lá os ${passos.length} passo${passos.length === 1 ? '' : 's'} deste tour` : 'Faça o caminho que quer ensinar'} e finalize a gravação.</li>
                       <li>Na aba do gravador, clique em <strong>Gerar JSON</strong> e depois no botão de <strong>copiar</strong> (não use “Copiar e abrir importação”).</li>
                       <li>Volte a esta aba, clique em <strong>Colar passos gravados</strong>, revise{isEdit ? '' : ', dê um nome ao tour'} e salve.</li>
                     </ol>
@@ -2005,7 +2007,7 @@ function TourEditor() {
                     className="flex items-center gap-1.5 rounded-xl bg-secondary px-4 py-2 text-label-md font-bold text-on-secondary shadow-md transition-all hover:opacity-90 active:scale-95 disabled:opacity-50"
                   >
                     <span className="material-symbols-outlined text-[18px]">videocam</span>
-                    {autorizando ? 'Autorizando…' : isEdit ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}
+                    {autorizando ? 'Autorizando…' : temPassosGravados ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}
                   </button>
 
                   <details className="rounded-xl border border-outline-variant p-3 text-body-sm text-on-surface-variant">

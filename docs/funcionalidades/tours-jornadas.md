@@ -41,12 +41,25 @@ Só frontend: `pages/jornadas/{Form.tsx,jornadaForm.utils.ts}`. Sem mudança de 
 - **Rótulo principal** pelo status salvo e o do formulário: Salvar rascunho, Salvar e publicar, Salvar na jornada ativa, Salvar e desativar.
 - **Pendências** (`pendenciasJornada`) espelham `controllers/jornadas.ts`: ao mudar uma regra lá, mudar aqui. `salvar` bloqueia sempre; `publicar` só com a jornada ativa; `atencao` nunca bloqueia. O link repete `validarUrlExternaHttps`. Recusa do servidor no formato "Pacote N, etapa M" ganha "Ir para o item".
 - **Limites do espelho:** catálogo ausente (sem permissão ou falha) não gera pendência de referência. `GET /tours` traz só a contagem de passos, então seletores ficam com o servidor. `GET /campanhas` não traz `destaques`: sem outra ação de conclusão, o editor só alerta. Limites de plano e bloqueios comerciais não são antecipados.
-- **Catálogo desatualizado:** tours e campanhas são lidos ao abrir o editor. Passos gravados ou campanha publicada depois, em outra aba, ainda aparecem como pendência e bloqueiam publicar até reabrir o editor (salvar rascunho continua possível). Recarga de catálogo sem perder o rascunho é o recorte B, não implementado.
+- **Catálogo desatualizado:** tours e campanhas são lidos ao abrir o editor. Passos gravados ou campanha publicada depois, em outra aba, aparecem como pendência até usar a recarga explícita (JORN-UX-01B, abaixo).
 - **Excluir pacote com etapas** pede confirmação. No servidor, a remoção salva zera o vínculo dos eventos (`SetNull`) com o pacote e as etapas. A exclusão de etapa avulsa continua sem confirmação.
 
 **Decisão pendente do PO (registrada em 28/12/2026, não alterada):** "Adicionar pacote" cria uma etapa de link, obrigatória, ativa e vazia, que logo aparece como pendência. Alternativas: manter; criar o pacote sem etapa e deixar a pessoa escolher o tipo. Não há dado de uso que sustente a troca.
 
 Provas: `pages/jornadas/jornadaForm.utils.test.ts` (16/16 em 28/12/2026, execução informada pelo mentor) e `web/scripts/jorn-ux01a-visual.mjs` (browser local, API simulada, origem externa bloqueada; **preparado, ainda não executado**). Depois daquela execução, `Form.tsx` mudou: criar tour exclusivo com o catálogo de tours indisponível o mantém desconhecido, sem acusar as outras etapas. Typecheck precisa cobrir essa versão; build não executado.
+
+## Gravar o Tour da etapa e voltar (JORN-UX-01B, não publicado)
+
+Só frontend, sobre `f2e6801` (#366). Sem mudança de API, payload, schema, widget, RBAC, CAS, publicação ou autorização de prévia (#347).
+
+- **Atalho:** etapa de Tour com `tour_id` e TOURS/GERENCIAR mostra "Gravar passos" (contagem zero), "Editar passos" ou "Gravar ou editar passos" (catálogo desconhecido). É um link para `/tours/:id/editar?gravar=1` em nova aba, com `noopener noreferrer`, sem `opener`/`postMessage`. Some se o catálogo lido não contém o Tour.
+- **Retorno:** manual. "Atualizar lista de tours/campanhas" relê `GET /tours` e `GET /campanhas`, cada um só com VISUALIZAR no módulo, sem recarregar a página nem tocar no rascunho. Falha ou 15 s sem resposta mantém a lista anterior; a leitura inicial também tem esse limite. Uma leitura por vez; foco da janela não relê.
+- **Editor de Tour:** Tour salvo sem passos é apresentado como gravação ("Gravar fluxo no sistema"), não como edição de 1 passo.
+- **Criação exclusiva:** o resultado era aplicado por índices capturados no clique. Agora mover e excluir ficam pausados durante o `POST /tours` e o vínculo só ocorre se a etapa do clique continuar igual (`podeVincularTourCriado`: id, tipo e `tour_id`). Senão, o Tour fica em rascunho e a tela orienta. Criar e atualizar não correm em paralelo.
+- **Escala:** as duas rotas seguem sem paginação, como antes; a mudança só acrescenta leituras por clique.
+- **Decisão reservada ao PO:** retorno automático (aviso do servidor ou entre abas) não foi implementado.
+
+Provas preparadas: `pages/jornadas/jornadaForm.utils.test.ts` (regras de vínculo e rótulo) e `web/scripts/jorn-ux01b-visual.mjs` (browser local, API simulada). **Nenhuma delas, nem typecheck ou build, foi executada** nesta entrega (execução dependia de aprovação).
 
 ## Edição concorrente da Jornada (CONS-02A)
 
