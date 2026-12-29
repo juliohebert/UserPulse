@@ -96,6 +96,35 @@ body {
   pointer-events: none;
 }
 
+/* Editor de Tour: as colunas seguem a largura real disponível (sidebar aberta
+   ou recolhida), não a da janela. Sem regra, tudo empilha na ordem do DOM.
+   Modais, Select e Tooltip ficam fora ou em portal no body, então o
+   containment abaixo não os desloca. */
+.tour-editor { container: tour-editor / inline-size; }
+.tour-passos { container: tour-passos / inline-size; }
+.tour-campos { container: tour-campos / inline-size; }
+.tour-config { container: tour-config / inline-size; }
+
+/* 1000px deixa ao menos 620px para lista + editor do passo. */
+@container tour-editor (min-width: 1000px) {
+  .tour-editor-grade { grid-template-columns: minmax(0, 1fr) clamp(360px, 34cqw, 440px); }
+  .tour-editor-passos { grid-column: 1; grid-row: 1; }
+  .tour-editor-config { grid-column: 2; grid-row: 1; }
+}
+
+@container tour-passos (min-width: 620px) {
+  .tour-passos-grade { grid-template-columns: minmax(200px, 240px) minmax(0, 1fr); }
+  .tour-passos-lista { position: sticky; top: 1rem; align-self: start; }
+}
+
+@container tour-campos (min-width: 420px) {
+  .tour-campos-par { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container tour-config (min-width: 640px) {
+  .tour-config-par { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .widget-pulse {
   animation: pulse-ring 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }

@@ -96,12 +96,20 @@ Provas: `server/src/lib/edicaoConcorrente.test.ts`, `web/src/utils/edicaoConcorr
 
 Só frontend e um texto do widget; sem mudança de API, schema ou regra de execução. Fonte: `web/src/pages/tours/{Form.tsx,tourForm.utils.ts}`.
 
-- Abre em **Geral**. Só no tour novo, as configurações vêm antes dos passos no DOM (visual, Tab e leitor de tela abaixo de `xl`). No `xl` o grid mantém passos à esquerda e configurações à direita, então ali o Tab começa pela coluna direita. A edição segue passos → configurações.
+- Abre em **Geral**. Só no tour novo, as configurações vêm antes dos passos no DOM (visual, Tab e leitor de tela em coluna única). Com duas colunas, o grid mantém passos à esquerda e configurações à direita, então ali o Tab começa pela coluna direita. A edição segue passos → configurações. O corte é pela largura do container (MOTOR-01E2, abaixo), não mais por `xl`.
 - Listas de segmentação guardam o texto digitado e sobem a lista a cada mudança (mesmo parser de Campanhas, que descarta repetidos); normalizam no blur.
 - "Substituir passos" altera só a memória. O atalho "Atualizar Tour existente", que também gravava as demais edições sem revisão, foi removido; a gravação passa por revisão e confirmação. Widget em cache antigo pode ainda citar o atalho.
 - Gatilho **Elemento** preserva `seletor_tipo` e rotula o campo. Sem tipo e com valor, segue como `data_cy` (leitura do widget); gatilho novo nasce `css`. Não há seletor para trocar o tipo.
 
 Prova: `web/src/pages/tours/tourForm.utils.test.ts`.
+
+### Layout adaptativo (MOTOR-01E2, não publicado)
+
+Só layout; sem mudança de regra, payload, autorização ou ação de salvar. **Type-check, testes, build e navegador não executados** pelo executor.
+
+- **Editor:** container queries nomeadas em `web/src/index.css`, pela largura disponível (vale com sidebar aberta ou recolhida). `tour-editor` ≥1000px: passos + configurações (360–440px). `tour-passos` ≥620px: lista (200–240px, `sticky`) + editor do passo. Os pares de campos de Avançado (≥420px) e de configurações (≥640px) seguem o próprio container.
+- **Revisão do gravador** (`widget.js`): `box-sizing:border-box` escopado em `.up-rec-overlay` (os overlays ficam fora de `.up-widget-root`) e grade de Avançado com `minmax(0,1fr)`. O `box-sizing` vale para todos os modais do gravador; nenhum CSS atinge elementos do host.
+- **Provas preparadas:** `web/scripts/motor01e-visual.mjs` (390/768/1366/1440/1680, editor ≥340px) e `web/scripts/motor-aceite01-browser.mjs` (revisão sem transbordo nas mesmas larguras).
 
 ### Distribuição e revisão (UX-CAD01-P2, não publicado)
 

@@ -1709,6 +1709,9 @@
       // Pouca altura no painel: lista e detalhe rolam juntos; cabeçalho e rodapé (ações) ficam fixos.
       '@media (max-width:600px),(max-height:500px){.up-rec-lateral-corpo{overflow-y:auto}.up-rec-lateral-lista{max-height:96px}.up-rec-lateral-detalhe{flex:none;overflow:visible}}',
       '@media (max-width:480px){.up-rec-overlay{padding:8px}.up-rec-modal{max-height:calc(100vh - 16px);border-radius:12px;padding:14px;gap:8px}}',
+      // Os overlays do gravador ficam fora de .up-widget-root: sem isto, width:100% + padding dos modais e campos
+      // estoura na horizontal em host sem reset de box-sizing. Escopo só no overlay, nada global no host.
+      '.up-rec-overlay, .up-rec-overlay *{box-sizing:border-box}',
       '.up-rec-modal-title{font-size:16px;font-weight:800;margin:0;flex-shrink:0}',
       '.up-rec-modal-sub{font-size:12px;color:#424754;margin:0;flex-shrink:0}',
       // flex:1 (com flex-basis generoso) + min-height:0 deixa o textarea ser
@@ -1846,7 +1849,9 @@
       // conteúdo principal (título/descrição) editado acima.
       '.up-rec-revisao-config{background:#fff;border:1px solid rgba(194,198,214,.5);border-radius:8px;padding:7px 9px;margin-top:4px}',
       '.up-rec-revisao-config-titulo{cursor:pointer;font-size:9.5px;font-weight:800;color:#8a90a3;text-transform:uppercase;letter-spacing:.04em;margin:0 0 2px}',
-      '.up-rec-revisao-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}',
+      // minmax(0,1fr) + min-width:0: seletor longo (nowrap) encurta em vez de alargar a coluna.
+      '.up-rec-revisao-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}',
+      '.up-rec-revisao-grid>div{min-width:0}',
       // Seletor: chip de leitura (não deve parecer um input editável).
       '.up-rec-revisao-codigo{display:inline-flex;max-width:100%;font:10.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#eef1f8;border:1px solid #dde1ee;border-radius:6px;padding:3px 7px;color:#425066;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}',
       // Localizar/Trocar agrupados numa linha compacta, em vez de dois botões
@@ -1880,7 +1885,7 @@
       '.up-rec-preview-titulo.up-rec-preview-vazio{color:#8a90a3;font-style:italic;font-weight:600}',
       '.up-rec-preview-desc{font-size:12px;line-height:16px;color:#424754;margin:0}',
       '.up-rec-preview-desc.up-rec-preview-vazio{color:#8a90a3;font-style:italic}',
-      '@media (max-width:480px){.up-rec-revisao-grid{grid-template-columns:1fr}}',
+      '@media (max-width:480px){.up-rec-revisao-grid{grid-template-columns:minmax(0,1fr)}}',
       // Botão "Analisar passos" (topo do painel de revisão) e as sugestões
       // discretas por passo — visualmente distintas dos alertas (tom azul,
       // marcador redondo em vez de triângulo), já que são opcionais/

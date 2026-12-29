@@ -294,7 +294,7 @@ const semGravacao = () => {
 }
 
 try {
-  for (const largura of [390, 768, 1440]) {
+  for (const largura of [390, 768, 1366, 1440, 1680]) {
     await caso(`${largura} novo sem passos: faixa, colar mock e "Conferir os passos" foca o passo`, async () => {
       await abrir({ rota: '/tours/novo', largura })
       await faixa('Grave o caminho no seu sistema', 'Ainda não criado')
@@ -334,6 +334,9 @@ try {
       assert.ok((await js(`document.getElementById('tour-passo-acao').textContent`)).includes('A pessoa clica no item e avança'), 'rótulo da ação')
       assert.ok(!/clique automático|clicar automaticamente|Clicar no elemento destacado e avançar/i.test(await js('document.body.textContent')), 'texto sugere clique automático')
       await semEstouro(largura, 'avançado aberto')
+      // Largura útil do editor do passo (MOTOR-01E2): antes ficava em ~212px no desktop.
+      const editor = await js(`document.querySelector('[aria-label^="Editor do passo"]').getBoundingClientRect().width`)
+      assert.ok(editor >= 340, `editor do passo estreito: ${editor}px`)
       await js(`document.getElementById('tour-passo-avancado').scrollIntoView()`)
       await foto(`${largura}-4-avancado`)
       await clicar(`document.querySelectorAll('[aria-label="Lista de passos"] button[type=button]')[1]`, 'passo 2')

@@ -639,8 +639,9 @@ function PassosEditor({
   const alertas = alertasPasso(passo).length
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(320px,40fr)_minmax(0,60fr)]">
-      <section className="rounded-2xl border border-outline-variant bg-surface-bright p-4 xl:sticky xl:top-4 xl:self-start" aria-label="Lista de passos">
+    <div className="tour-passos min-w-0">
+    <div className="tour-passos-grade grid min-w-0 grid-cols-1 gap-4">
+      <section className="tour-passos-lista min-w-0 rounded-2xl border border-outline-variant bg-surface-bright p-4" aria-label="Lista de passos">
         <div className="flex items-center justify-between gap-2">
           <div>
             <h3 className="flex items-center gap-2 text-title-md font-bold text-on-surface">
@@ -734,8 +735,8 @@ function PassosEditor({
           <summary className="min-h-11 cursor-pointer px-3 py-3 text-label-md font-bold text-on-surface">
             Avançado: ajustes técnicos{alertas > 0 ? ` (${alertas} alerta${alertas === 1 ? '' : 's'})` : ''}
           </summary>
-          <div className="space-y-4 border-t border-outline-variant/50 p-3">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="tour-campos space-y-4 border-t border-outline-variant/50 p-3">
+          <div className="tour-campos-par grid grid-cols-1 gap-4">
             <div>
               <label htmlFor="tour-passo-tipo" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Tipo de seletor <span className="text-error">*</span></label>
               <Select id="tour-passo-tipo" value={passo.seletor_tipo} onChange={definir('seletor_tipo')} options={SELETOR_TIPOS} size="sm" />
@@ -753,7 +754,7 @@ function PassosEditor({
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="tour-campos-par grid grid-cols-1 gap-4">
             <div><label htmlFor="tour-passo-posicao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Posição do tooltip</label><Select id="tour-passo-posicao" value={passo.tooltip_posicao} onChange={definir('tooltip_posicao')} options={TOOLTIP_POSICOES} size="sm" /></div>
             <div><label htmlFor="tour-passo-acao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Ação no item destacado</label><Select id="tour-passo-acao" value={passo.acao_ao_avancar} onChange={definir('acao_ao_avancar')} options={ACOES_AO_AVANCAR} size="sm" /><p className="mt-1 text-[11px] text-on-surface-variant">Avançar pelo botão Próximo ou esperar a pessoa clicar no item destacado.</p></div>
           </div>
@@ -768,6 +769,7 @@ function PassosEditor({
           </details>
         </div>
       </section>
+    </div>
     </div>
   )
 }
@@ -1893,13 +1895,14 @@ function TourEditor() {
         </div>
 
         {!revisaoAberta && (
-        <form id="tour-form" onSubmit={handleSubmit} aria-busy={ocupado} className="mx-auto grid min-w-0 max-w-[1600px] items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(360px,520px)]">
+        <div className="tour-editor mx-auto w-full min-w-0 max-w-[1600px]">
+        <form id="tour-form" onSubmit={handleSubmit} aria-busy={ocupado} className="tour-editor-grade grid min-w-0 grid-cols-1 items-start gap-4">
           <fieldset disabled={ocupado} className="contents">
-          {/* No tour novo, configurações vêm primeiro no DOM: abaixo de xl, a ordem
-              visual, o Tab e o leitor de tela começam por nome e destino. No xl, as
-              colunas são fixadas pelo grid. As keys evitam remontar ao inverter. */}
+          {/* No tour novo, configurações vêm primeiro no DOM: em coluna única, a ordem
+              visual, o Tab e o leitor de tela começam por nome e destino. Com espaço,
+              o CSS (.tour-editor) fixa as colunas. As keys evitam remontar ao inverter. */}
           {emOrdemDeLeitura(isEdit, [
-          <div key="passos" className="min-w-0 space-y-4 xl:col-start-1 xl:row-start-1">
+          <div key="passos" className="tour-editor-passos min-w-0 space-y-4">
              {/* Ferramenta auxiliar aberta explicitamente pela barra do topo. */}
               {fluxoSistemaAberto && (
               <div id="tour-gravador-integrado" className={`${card} min-w-0 scroll-mt-4`}>
@@ -2178,7 +2181,7 @@ function TourEditor() {
             </div>
           </div>,
 
-          <div key="configuracoes" className="min-w-0 xl:col-start-2 xl:row-start-1">
+          <div key="configuracoes" className="tour-editor-config tour-config min-w-0">
             <aside className="w-full self-start rounded-3xl border border-outline-variant bg-surface-bright p-5 shadow-[0_18px_50px_rgba(20,22,26,0.12)] backdrop-blur">
               <div className="mb-5 border-b border-outline-variant pb-4">
                 <div className="flex items-center gap-3">
@@ -2484,7 +2487,7 @@ function TourEditor() {
                )}
 
                {(form.permite_autonomo || intervaloComErro || manterCorrecao) && (
-                 <div className="mt-5 grid grid-cols-1 gap-3 border-t border-outline-variant/50 pt-5 sm:grid-cols-2 xl:grid-cols-1">
+                 <div className="tour-config-par mt-5 grid grid-cols-1 gap-3 border-t border-outline-variant/50 pt-5">
                    <label className="text-label-md text-on-surface-variant">Frequência
                      <select value={form.frequencia} onChange={e => set('frequencia', e.target.value)} className={`${field} mt-1`}>
                        <option value="sempre">Sempre</option><option value="uma_vez_por_usuario">Uma vez por usuário</option><option value="uma_vez_por_sessao">Uma vez por sessão</option><option value="ate_concluir">Até concluir</option><option value="intervalo_dias">Intervalo em dias</option>
@@ -2553,7 +2556,7 @@ function TourEditor() {
                 )}
 
                 {(modoSegmentacao === 'cliente' || modoSegmentacao === 'combinada') && (
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="tour-config-par grid grid-cols-1 gap-3">
                     <CampoListaSegmentacao label="IDs de clientes" value={valoresSegmentacao(regrasSegmentacao, 'cliente_id')} onChange={valores => atualizarCampoSegmentacao('cliente_id', valores)} />
                     <CampoListaSegmentacao label="IDs de unidades" value={valoresSegmentacao(regrasSegmentacao, 'unidade_id')} onChange={valores => atualizarCampoSegmentacao('unidade_id', valores)} />
                   </div>
@@ -2592,6 +2595,7 @@ function TourEditor() {
           ])}
           </fieldset>
           </form>
+        </div>
         )}
         {passosPendentes && (
           <ConfirmDialog
