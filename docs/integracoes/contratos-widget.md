@@ -148,6 +148,44 @@ Identidade no runtime = `public_key` (ou o fallback sem chave), `sistema` e `usu
 
 Regressões em `server/src/widgetIsolamentoContexto.test.ts` (runtime em `vm`, sem DOM, rede ou banco reais).
 
+## Gravação e avanço de tour (MOTOR-01A)
+
+Implementação local, não publicada. API, schema e formato `userpulse.tour.v1` não mudaram; tours salvos não são migrados.
+
+**Gravador (passos novos):**
+
+- Título só pelo tipo do elemento ("Clique no botão", "Preencha o campo", "Abra o link"…). Texto visível, valor digitado, `aria-label`, `title` e placeholder nunca são copiados.
+- De `data-cy`/`data-testid`/`data-test`/`data-qa`, `id`, `name`, `type`, classe e segmentos de `href` só entra valor formado inteiramente por palavras do vocabulário fechado `RECORDER_VOCABULARIO` (ações, componentes e poucos nomes de módulo), separadas por `-`, `_` ou camelCase, até 50 caracteres. Uma palavra fora da lista descarta o valor inteiro. Atributos de linha, célula, opção e item de lista fora de navegação/menu são ignorados. `href` com query, fragmento ou segmento recusado não é usado. `aria-label`/`title` também saíram de "Trocar elemento".
+- `url_contem` só recebe o caminho **inteiro** quando todos os segmentos são aceitos; nunca um prefixo (cortar ID ou nome ampliaria o gatilho). Caminho com ID/nome, e a raiz `/` (o gatilho `url` usa `indexOf`, casaria com tudo, inclusive rotas em `#/`), vêm vazios; o painel final pede revisar o destino no editor. Vazio não gera gatilho.
+- Alvo ambíguo **bloqueia** "Gerar JSON": seletor sem alvo único, achado só por estrutura em lista/tabela de dados, seletor genérico de lista (incl. `.cdk-overlay-container [role="option"]` e `[data-cy^=…]`, também em passo reaberto) e passo de "Criar próximo passo". Saídas: "Trocar" por algo fixo (campo que abre a lista ou a área) ou remover e gravar de novo. Item sem identificador único dentro de lista continua bloqueado se regravado. Com a autorização expirada, o JSON só aparece depois de remover esses passos.
+
+**Limites da contenção (não é detector de dado pessoal):** a garantia cobre apenas o que o gravador copia de atributos e caminho. Não cobre nomes de tags (inclusive elementos customizados), seletores de passos já salvos, textos digitados pelo admin na revisão, nem `usuario_id` e identificadores que o host passa no `init`. Palavra nova no vocabulário exige revisão: nunca nome, sobrenome, apelido ou termo de saúde.
+
+**Player:**
+
+- Não há clique sintético. `acao_ao_avancar: clicar_elemento` (inclusive em tours antigos) espera o clique real no alvo; o rodapé troca "Próximo" por "Pular passo", que não toca no host. Campo editável, `ao_alterar_valor` e modos com `seletor_confirmacao` mantêm "Próximo" (só avança o tour).
+- `ao_aparecer_elemento`/`ao_sumir_elemento` só avançam depois de clique ou alteração no alvo.
+- A continuação gravada ao exibir um passo aponta para o **próprio passo**. Navegação, `replaceState`, hash, back e reload o mantêm; se o alvo saiu do DOM, é procurado de novo, sem novo evento. Enquanto houver continuação válida, a navegação não encerra o tour.
+- Clique disparado por script do host (`isTrusted=false`) não conta.
+- Em passo sem avanço automático, avança por navegação só com: clique real no alvo há até 5 s, sem clique posterior em outro lugar, URL diferente aberta por `pushState` ou link `#` (nunca só `replaceState`, voltar ou avançar) e próximo alvo encontrado (senão volta ao passo atual). Em carga completa de página, só quando o navegador a classifica como `navigate` (nunca `reload`/`back_forward`), sem a checagem de URL. Nunca conclui a última etapa sem ação configurada ou "Concluir".
+- Último passo já exibido cujo alvo sai da tela (navegação SPA) mantém "Concluir" manual, no lugar de "Pular este passo"; nada conclui sozinho por isso. Essa tela só aparece depois de esgotada a busca do alvo (16 tentativas, ~18 s); durante a espera o rodapé de "Aguardando" também oferece "Concluir". Depois de recarga completa o widget não sabe que o passo foi exibido e mostra "Elemento não encontrado" com "Pular este passo" (pendente).
+- Conservador por desenho (o passo fica e a pessoa usa "Próximo"): roteador que navega com `replaceState`, `location.hash` definido após espera e recarga feita pelo próprio host como efeito do clique. Limite oposto: até 5 s após o clique, digitar um endereço ou usar favorito também conta como carga `navigate`.
+
+**Decisões pendentes (levar ao PO):**
+
+- D1 (legado): tours já salvos e rascunhos reabertos no gravador podem conter texto, `aria-label` ou seletor com nome de pessoa. Não são alterados. Decidir entre varredura somente leitura, aviso no editor ou regravação.
+- D2 (seletor frágil): vocabulário fechado gera mais seletores por posição e `url_contem` vazio. Decidir a lista de palavras e a origem de termos do integrador. Ambíguo já bloqueia a geração no gravador (a marca não vai no JSON; o salvamento no painel não a confere), o que impede tour com clique em opção/linha específica sem identificador: decidir se haverá forma de apontar "qualquer item". Frágil só avisa.
+- D5: confirmar que a raiz `/` deve continuar vindo vazia, mesmo quando é a tela desejada.
+- D3 (legado): tours com `clicar_elemento` mudam de comportamento; alvo que não recebe clique (área, desabilitado) só sai por "Pular passo". Decidir se o valor é renomeado ou retirado do editor, cujo rótulo ainda diz "Clicar no elemento destacado e avançar".
+- D4: confirmação por aparecer/sumir sem interação no alvo (ex.: fim de carregamento) agora depende de "Próximo".
+
+Provas preparadas: `server/src/widgetMotorContencao.test.ts` (host fictício em `vm`) e `web/scripts/motor01-browser.mjs` (Chrome local, host e API fictícios):
+
+```bash
+cd server && ./node_modules/.bin/tsx --test src/widgetMotorContencao.test.ts
+node web/scripts/motor01-browser.mjs   # na raiz; 0 passou, 1 falhou, 2 sem Chrome
+```
+
 ## Retomada de tour de jornada após reload (JORN-AUD02)
 
 Continuação com `jornadaContexto` (todo tour aberto por etapa, exclusivo ou não) não usa `GET /tour?slug=`: a retomada consulta `GET /jornadas`, também no modo interno, e usa o tour embutido na etapa. O "Ajuda" legado mantém sua própria consulta de elegibilidade. Tour autônomo segue como antes; prévia não é retomada após reload.

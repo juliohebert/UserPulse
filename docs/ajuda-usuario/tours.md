@@ -80,6 +80,16 @@ Não ative apresentação automática apenas para tornar um tour utilizável em 
 
 O atalho **Gravar fluxo** da tela inicial, disponível conforme seu acesso, abre um tour novo já com a área de gravação. É o mesmo caminho descrito acima. Se houver mais de um sistema ativo, escolha o sistema antes de iniciar. O nome do tour só é exigido ao salvar, e nada é salvo sozinho.
 
+## O que o gravador preenche e o que você revisa
+
+Para proteger os dados da sua aplicação, o gravador não copia textos da tela, nomes nem o que foi digitado. Os títulos vêm genéricos, como **Clique no botão** ou **Preencha o campo**: escreva o título definitivo na revisão, sem dados de pessoas. Ele só aproveita identificadores da tela formados por palavras comuns de interface; os demais ficam de fora. O endereço inicial fica em branco quando tem número, nome ou é a página principal: antes de ativar, revise o destino no editor.
+
+Se aparecer **“Alvo não identificado com segurança”**, o botão **Gerar JSON** fica bloqueado, porque o tour poderia apontar para o item errado. Use **Trocar** e escolha algo que não muda, como o campo que abre a lista ou a área inteira; ou use **Remover** e, se quiser, **Fechar** a revisão para gravar de novo. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso.
+
+## Como o tour avança para quem usa
+
+O tour nunca clica na aplicação pela pessoa. No passo configurado para clicar no elemento destacado, é ela quem clica; **Pular passo** segue o tour sem executar a ação. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.
+
 ## Retomar e respeitar a validade da gravação
 
 O link de abertura vale por **10 minutos**; o painel mostra até que horário ele é válido. Depois de abrir o gravador, a sessão de captura vale por **2 horas**, com aviso **5 minutos antes** do término. Retomar não reinicia esse prazo.

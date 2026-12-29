@@ -306,12 +306,13 @@ describe('F2: resposta de evento de jornada atrasada', () => {
 })
 
 describe('F3: continuação de tour após reload', () => {
-  test('mesma conta retoma no passo seguinte, inclusive em outro sistema com a mesma public_key', async () => {
+  // MOTOR-01A: reload sem ação do usuário retoma o MESMO passo (antes avançava sozinho).
+  test('mesma conta retoma no mesmo passo, inclusive em outro sistema com a mesma public_key', async () => {
     for (const extra of [{}, { sistema: 'crm' }]) {
       const w = criarWidget({ sessao: await tourEmAndamento('a') })
       await w.init('a', extra)
       assert.equal(w.tourAtivo(), true)
-      assert.equal(w.tourIndice(), 1)
+      assert.equal(w.tourIndice(), 0)
     }
   })
 
@@ -409,7 +410,7 @@ describe('JORN-AUD02: retomada de tour de jornada', () => {
     assert.equal(consultas(w, '/jornadas'), 1)
     await w.drenar()
     assert.equal(w.tourAtivo(), true)
-    assert.equal(w.tourIndice(), 1)
+    assert.equal(w.tourIndice(), 0)
     assert.equal(consultas(w, '/tour'), 0)
     assert.equal(consultas(w, '/jornadas'), 2, '1 da retomada + 1 do FAB legado')
   })
@@ -464,7 +465,7 @@ describe('JORN-AUD02: retomada de tour de jornada', () => {
     etapaTour(lista).status = 'concluida'
     retomada.responder(lista)
     await w.drenar()
-    assert.equal(w.tourIndice(), 1)
+    assert.equal(w.tourIndice(), 0)
     assert.equal(w.tourAtivo(), true)
   })
 
@@ -488,7 +489,7 @@ describe('JORN-AUD02: retomada de tour de jornada', () => {
       w.retidos.at(-1)!.responder(jornadas('a'))
       await w.drenar()
       assert.equal(w.tourAtivo(), true)
-      assert.equal(w.tourIndice(), 1)
+      assert.equal(w.tourIndice(), 0)
     }
   })
 
@@ -545,7 +546,7 @@ describe('JORN-AUD02: retomada de tour de jornada', () => {
         const [, retry] = w.retidos.filter(r => r.rota === '/jornadas' && r.signal)
         retry.responder(jornadas('a'))
         await w.drenar()
-        assert.equal(w.tourIndice(), 1)
+        assert.equal(w.tourIndice(), 0)
       } else {
         assert.ok(w.porId('userpulse-tour-root'), 'aviso amigável')
         assert.equal(w.sessao.has(RETOMADA), false)

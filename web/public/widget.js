@@ -5532,6 +5532,12 @@
   // DESSE, e um pushState tardio da mesma navegação lia essa continuação já
   // atualizada e retomava direto nele, pulando o passo intermediário).
   var TOUR_SPA_ASSENTAMENTO_MS = 500;
+  // popstate de link com "#" é síncrono ao clique; depois disso é Voltar/Avançar do navegador.
+  var TOUR_HISTORICO_DO_CLIQUE_MS = 100;
+  var tourIntencaoUrl = null;
+  var tourIntencaoEm = 0;
+  // Última navegação que ABRE destino (pushState ou link "#"). replaceState não conta; voltar/avançar zera.
+  var tourUrlEmpurradaEm = 0;
 
   function handleUrlChange(forcarReavaliacao) {
     var currentUrl = window.location.href;
@@ -5589,32 +5595,18 @@
         });
       }
       if (tourState.ativo && !tourState.suprimirAbandonoNavegacao && !emAssentamento) {
-        // Passo com acao_ao_avancar/modo_avanco_interacao default (o caso mais
-        // comum) nunca passa por suprimirAbandonoNavegacao — o usuário clica
-        // direto no elemento real destacado, e SE isso navegar via SPA
-        // (pushState, sem reload completo), chegamos aqui com o tour ainda
-        // ativo em memória. Antes disso finalizava incondicionalmente,
-        // apagando a continuação que irParaPasso() tinha acabado de salvar
-        // preventivamente (ver tourSalvarContinuacao ali) — o tour sumia e
-        // nunca retomava no próximo passo. Agora, antes de desistir, confere
-        // se existe uma continuação válida pra ESSE MESMO tour: se houver,
-        // trata como retomada (sem apagar sessionStorage, sem finalizarTour)
-        // em vez de abandono.
+        // MOTOR-01A: rota, replaceState, back ou hash sozinhos não avançam nem concluem. Só muda de passo pelo
+        // Voltar do tour ou por clique real recente no alvo que mudou a URL; senão o passo atual é mantido.
         var retomadaSpa = tourContinuacaoValidaParaSpa();
-        if (retomadaSpa) {
-          if (retomadaSpa.concluir) {
-            tourState.indice = tourState.tour.passos.length - 1;
-            tourConcluir();
-          } else {
-            // irParaPasso() já tem sua própria espera/retry pro elemento
-            // aparecer (localizarComRetry) — cobre o "aguardar rota/DOM
-            // estabilizar" sem precisar de nenhum delay extra aqui. Só limpa
-            // a continuação quando resolver de verdade (achado ou fallback
-            // "não encontrado"), nunca antes.
-            irParaPasso(retomadaSpa.indice);
-          }
-        } else {
+        if (!retomadaSpa) {
           finalizarTour('navegacao_url');
+        } else if (tourState.voltarFallbackTimer && !retomadaSpa.concluir) {
+          irParaPasso(retomadaSpa.indice);
+        } else if (retomadaSpa.intencao && window.location.href !== tourIntencaoUrl &&
+            tourUrlEmpurradaEm >= retomadaSpa.salvaEm) {
+          irParaPasso(retomadaSpa.indice, { voltarPara: tourState.indice });
+        } else if (tourState.elementoAtual && tourState.elementoAtual.isConnected === false) {
+          irParaPasso(tourState.indice, { semEvento: true });
         }
       }
       evaluateUrlCampaigns();
@@ -5663,7 +5655,9 @@
     var origReplaceState = history.replaceState;
 
     history.pushState = function () {
+      var antes = window.location.href;
       origPushState.apply(this, arguments);
+      if (window.location.href !== antes) tourUrlEmpurradaEm = Date.now();
       handleUrlChange(true);
     };
     history.replaceState = function () {
@@ -5671,7 +5665,11 @@
       handleUrlChange(true);
     };
 
-    window.addEventListener('popstate', function () { handleUrlChange(true); });
+    window.addEventListener('popstate', function () {
+      var agora = Date.now();
+      tourUrlEmpurradaEm = agora - tourIntencaoEm <= TOUR_HISTORICO_DO_CLIQUE_MS ? agora : 0;
+      handleUrlChange(true);
+    });
     window.addEventListener('hashchange', function () { handleUrlChange(true); });
   }
 
@@ -5738,8 +5736,7 @@
     urlPorPasso: {},
     // Timer do fallback de tourVoltarNavegar() — ver TOUR_VOLTAR_FALLBACK_MS.
     // Também funciona como guarda contra clicar "Voltar" várias vezes
-    // enquanto uma navegação já está em andamento (mesmo padrão de
-    // nextClickTimer).
+    // enquanto uma navegação já está em andamento.
     voltarFallbackTimer: null,
     buscaTimer: null,
     // MutationObserver ativo durante uma busca de elemento (localizarComRetry)
@@ -5816,7 +5813,6 @@
     ativo: false,
     interacaoCleanup: null,
     interacaoTimer: null,
-    nextClickTimer: null,
     // tela: null (fluxo normal de passos) | 'intro' | 'concluido' — telas que
     // não dependem de um elemento no DOM, renderizadas antes/depois dos passos.
     tela: null,
@@ -6909,16 +6905,21 @@
     var passo = tourState.tour.passos[tourState.indice];
     var total = tourState.tour.passos.length;
     var rotuloEncerrar = tourRotuloEncerrar();
+    // Último passo que já tinha sido exibido (ex.: o clique real levou a outra página): segue o "Concluir" manual.
+    var podeConcluir = tourState.indice === total - 1 && tourState.passoExibido === passo;
     return [
       '<div class="up-tour-tooltip up-tour-tooltip-central" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)">',
       '<button type="button" class="up-tour-close" data-up-tour-skip="true" aria-label="' + rotuloEncerrar + '">' + icon('close') + '</button>',
       '<p class="up-tour-progress">Passo ' + (tourState.indice + 1) + ' de ' + total + '</p>',
-      '<p class="up-tour-title">Elemento não encontrado</p>',
+      '<p class="up-tour-title">' + (podeConcluir ? 'Último passo' : 'Elemento não encontrado') + '</p>',
       passo.titulo ? '<p class="up-tour-desc" style="font-weight:700;color:#0b1c30">' + escapeHtml(passo.titulo) + '</p>' : '',
       passo.descricao ? '<p class="up-tour-desc">' + escapeHtml(passo.descricao) + '</p>' : '',
-      '<div class="up-tour-warning">' + icon('close') + '<span>Elemento não encontrado nesta tela. Ele pode estar oculto, ter mudado ou estar em outra página.</span></div>',
+      '<div class="up-tour-warning">' + icon('close') + '<span>' + (podeConcluir
+        ? 'O destaque deste passo não está mais na tela. Se você já fez o que ele pedia, toque em Concluir.'
+        : 'Elemento não encontrado nesta tela. Ele pode estar oculto, ter mudado ou estar em outra página.') + '</span></div>',
       '<div class="up-tour-footer up-tour-footer-stack">',
-      '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-retry="true">Tentar novamente</button>',
+      (podeConcluir ? '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-finish="true">Concluir</button>' : ''),
+      '<button type="button" class="up-tour-btn up-tour-btn-' + (podeConcluir ? 'secondary' : 'primary') + '" data-up-tour-retry="true">Tentar novamente</button>',
       '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-back="true"' + (tourState.indice === 0 ? ' disabled' : '') + '>Voltar</button>',
       // Só na prévia do gravador (tourState.preview) e fora do modo "usuário
       // final" (tourState.previewModoUsuarioFinal) — no tour real não faz
@@ -6931,7 +6932,7 @@
       (tourState.preview && recorderState.ativo && !tourState.previewModoUsuarioFinal
         ? '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-trocar-passo="true">Trocar elemento deste passo</button>'
         : ''),
-      '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular este passo</button>',
+      (podeConcluir ? '' : '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular este passo</button>'),
       '<button type="button" class="up-tour-btn up-tour-btn-text" data-up-tour-skip="true">' + rotuloEncerrar + '</button>',
       '</div>',
       '</div>',
@@ -6959,6 +6960,7 @@
   }
 
   function tourFooter(total, ultimo) {
+    var exigeClique = !ultimo && tourExigeCliqueReal(tourState.tour.passos[tourState.indice], tourState.elementoAtual);
     return [
       '<div class="up-tour-footer">',
       '<button type="button" class="up-tour-btn up-tour-btn-text" data-up-tour-skip="true">Pular</button>',
@@ -6966,7 +6968,9 @@
       '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-back="true"' + (tourState.indice === 0 ? ' disabled' : '') + '>Voltar</button>',
       ultimo
         ? '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-finish="true">Concluir</button>'
-        : '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">Próximo</button>',
+        : (exigeClique
+          ? '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular passo</button>'
+          : '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">Próximo</button>'),
       '</div>',
       '</div>',
     ].join('');
@@ -7098,7 +7102,7 @@
       return exigeInteracao ? 'Este passo depende de uma interação. Na prévia, use o botão para simular o avanço.' : '';
     }
     if (modo === 'ao_alterar_valor') return 'Preencha o campo destacado para continuar.';
-    if (modo === 'ao_clicar') return 'Clique no elemento destacado para continuar.';
+    if (modo === 'ao_clicar' || tourExigeCliqueReal(passo, tourState.elementoAtual)) return 'Clique no elemento destacado para continuar.';
     return '';
   }
 
@@ -7304,7 +7308,7 @@
   // Persiste pra QUALQUER sessão de tour (runtime, jornada e também prévia do
   // gravador). A de prévia fica só em memória (tourContinuacaoPrevia): vale para
   // navegação SPA e nunca sobrevive a reload.
-  function tourSalvarContinuacao(indiceProximo, concluir) {
+  function tourSalvarContinuacao(indiceProximo, concluir, intencao) {
     if (!tourState.tour) return;
     if (jornadaState && jornadaState.modoTeste) return;
     try {
@@ -7315,6 +7319,7 @@
         tourId: tourState.tour.id || null,
         indiceProximo: concluir ? null : indiceProximo,
         concluir: Boolean(concluir),
+        intencao: Boolean(intencao),
         jornadaContexto: tourState.jornadaContexto || null,
         dono: tourState.preview ? undefined : tourDonoContinuacao(),
         execucao_id: tourState.execucao_id || null,
@@ -7371,9 +7376,10 @@
       return null;
     }
     if (dados.concluir) return { concluir: true };
-    var indice = dados.indiceProximo;
+    var lido = tourLerIndiceContinuacao(dados);
+    var indice = lido.indice;
     if (typeof indice !== 'number' || indice < 0 || indice >= tourState.tour.passos.length) return null;
-    return { concluir: false, indice: indice };
+    return { concluir: false, indice: indice, intencao: lido.intencao, salvaEm: dados.savedAt };
   }
 
   // Tour embutido na etapa salva, só se o retorno ATUAL de GET /jornadas ainda permitir o clique original. O servidor já
@@ -7559,8 +7565,11 @@
         callback();
         return;
       }
-      var indice = dados.indiceProximo;
+      var lido = tourLerIndiceContinuacao(dados);
+      if (lido.intencao && !tourCargaPorNavegacao()) lido = { indice: lido.indice - 1, intencao: false };
+      var indice = lido.indice;
       if (typeof indice !== 'number' || indice < 0 || indice >= tour.passos.length) { tourLimparContinuacao(); callback(); return; }
+      if (lido.intencao) tourComprovacaoPendente = { slug: tour.slug, indice: indice };
       // iniciarTour()->irParaPasso() limpa a continuação assim que o passo
       // resolver (achado ou "não encontrado") — não antes. preservarContinuacao=
       // true impede que a própria chamada a finalizarTour() dentro de
@@ -7646,20 +7655,6 @@
     }
   }
 
-  // Avanço agendado pelo botão Próximo quando o passo usa acao_ao_avancar =
-  // "clicar_elemento" (ver tourProximo). Mesmo motivo de limpeza do timer
-  // acima: sem cancelar ao trocar de passo/encerrar o tour, um "Próximo"
-  // clicado logo antes de Voltar/Pular/Concluir podia disparar o avanço
-  // agendado depois, no passo errado.
-  var TOUR_NEXT_CLICK_DELAY_MS = 250;
-
-  function limparNextClickTimer() {
-    if (tourState.nextClickTimer) {
-      window.clearTimeout(tourState.nextClickTimer);
-      tourState.nextClickTimer = null;
-    }
-  }
-
   // Espera até esse tanto por um popstate (ver tourVoltarNavegar/history.back())
   // antes de desistir de navegar e tentar localizar o passo anterior na
   // própria página atual mesmo assim — cobre o caso raro de não haver
@@ -7674,6 +7669,35 @@
       window.clearTimeout(tourState.voltarFallbackTimer);
       tourState.voltarFallbackTimer = null;
     }
+  }
+
+  // Clique real no alvo de um passo sem avanço automático: se a URL mudar logo em seguida (SPA ou reload) e o
+  // próximo passo for encontrado, avança. Nunca conclui a última etapa.
+  var TOUR_INTENCAO_MS = 5000;
+  var tourComprovacaoPendente = null;
+
+  function tourRegistrarIntencao() {
+    if (!tourState.ativo || tourState.indice >= tourState.tour.passos.length - 1) return;
+    tourIntencaoUrl = window.location.href;
+    tourIntencaoEm = Date.now();
+    tourSalvarContinuacao(tourState.indice + 1, false, true);
+  }
+
+  // el.click()/dispatchEvent do host não é ação de quem usa.
+  function tourCliqueDeScript(event) {
+    return Boolean(event) && event.isTrusted === false;
+  }
+
+  // Só carga de página nova vale como destino do clique: recarregar e voltar/avançar não.
+  function tourCargaPorNavegacao() {
+    try { return window.performance.getEntriesByType('navigation')[0].type === 'navigate'; } catch (_e) { return false; }
+  }
+
+  // Intenção vencida volta a valer como "estou neste passo".
+  function tourLerIndiceContinuacao(dados) {
+    if (!dados.intencao || typeof dados.indiceProximo !== 'number') return { indice: dados.indiceProximo, intencao: false };
+    if (Date.now() - dados.savedAt > TOUR_INTENCAO_MS) return { indice: dados.indiceProximo - 1, intencao: false };
+    return { indice: dados.indiceProximo, intencao: true };
   }
 
   // Agenda o avanço do passo atual — usado por todos os modos de
@@ -7698,9 +7722,12 @@
     // no meio da transição (ver comentário na declaração de tourState), e
     // mesma continuação salva em sessionStorage pro caso de reload completo
     // de página (ver tourSalvarContinuacao).
-    tourState.suprimirAbandonoNavegacao = true;
-    var ultimoAoAgendar = tourState.indice === tourState.tour.passos.length - 1;
-    tourSalvarContinuacao(ultimoAoAgendar ? null : tourState.indice + 1, ultimoAoAgendar);
+    // Digitação (reagendar) ainda não é interação concluída: não antecipa a continuação.
+    if (!reagendar) {
+      tourState.suprimirAbandonoNavegacao = true;
+      var ultimoAoAgendar = tourState.indice === tourState.tour.passos.length - 1;
+      tourSalvarContinuacao(ultimoAoAgendar ? null : tourState.indice + 1, ultimoAoAgendar);
+    }
     tourState.interacaoTimer = window.setTimeout(function () {
       tourState.interacaoTimer = null;
       if (!tourState.ativo || tourState.elementoAtual !== el) { tourState.suprimirAbandonoNavegacao = false; return; }
@@ -7722,10 +7749,17 @@
     if (tourState.preview) return; // prévia avança só pelos botões do próprio tour
     var modo = passo.modo_avanco_interacao || 'manual';
 
+    if (tourExigeCliqueReal(passo, el)) {
+      var handlerCliqueReal = function (event) { if (!tourCliqueDeScript(event)) agendarAvancoInteracao(el); };
+      el.addEventListener('click', handlerCliqueReal);
+      tourState.interacaoCleanup = function () { el.removeEventListener('click', handlerCliqueReal); };
+      return;
+    }
+
     if (modo === 'ao_clicar') {
       if (isEditableTarget(el) || isComboboxTarget(el)) return; // não faz sentido nesses elementos — ver ao_alterar_valor
       var handlerClique = function (event) {
-        if (isEditableTarget(event.target) || isComboboxTarget(event.target)) return;
+        if (tourCliqueDeScript(event) || isEditableTarget(event.target) || isComboboxTarget(event.target)) return;
         agendarAvancoInteracao(el);
       };
       el.addEventListener('click', handlerClique);
@@ -7747,6 +7781,8 @@
         if (valorPreenchido(event.target)) {
           agendarAvancoInteracao(el, true);
         } else if (tourState.interacaoTimer) {
+          tourState.suprimirAbandonoNavegacao = false;
+          tourSalvarContinuacao(tourState.indice, false);
           window.clearTimeout(tourState.interacaoTimer);
           tourState.interacaoTimer = null;
         }
@@ -7760,44 +7796,63 @@
       return;
     }
 
+    // Demais modos só valem depois de o usuário agir no próprio alvo: elemento que some/aparece por troca de rota,
+    // back ou carregamento não avança o passo. Em 'manual' o botão Próximo segue valendo; o clique só registra
+    // intenção (ver tourRegistrarIntencao).
+    var agiu = false;
+    var handlerGesto = function (event) {
+      if (event.type === 'click' && tourCliqueDeScript(event)) return;
+      agiu = true;
+      if (event.type === 'click' && !isEditableTarget(event.target) && !isComboboxTarget(event.target)) tourRegistrarIntencao();
+    };
+    // Clique da pessoa em outro lugar desfaz a intenção: a navegação seguinte não veio do alvo.
+    var handlerOutroClique = function (event) {
+      if (!tourIntencaoEm || tourState.interacaoTimer || tourCliqueDeScript(event)) return;
+      for (var no = event.target; no; no = no.parentElement) if (no === el) return;
+      tourIntencaoEm = 0;
+      tourSalvarContinuacao(tourState.indice, false);
+    };
+    var poll = null;
+    // click em captura: lê a URL antes de o host navegar no próprio elemento.
+    el.addEventListener('click', handlerGesto, true);
+    el.addEventListener('change', handlerGesto);
+    if (document.addEventListener) document.addEventListener('click', handlerOutroClique, true);
+    tourState.interacaoCleanup = function () {
+      if (document.removeEventListener) document.removeEventListener('click', handlerOutroClique, true);
+      el.removeEventListener('click', handlerGesto, true);
+      el.removeEventListener('change', handlerGesto);
+      if (poll) window.clearInterval(poll);
+    };
+
+    var seletorConfirmacao = passo.seletor_confirmacao;
+    if (!seletorConfirmacao) return; // sem seletor configurado — só o botão Próximo avança
+    var existe = function () {
+      try { return Boolean(document.querySelector(seletorConfirmacao)); } catch (_e) { return false; }
+    };
+
     if (modo === 'ao_aparecer_elemento') {
-      var seletorAparecer = passo.seletor_confirmacao;
-      if (!seletorAparecer) return; // sem seletor configurado — só o botão Próximo avança
-      var pollAparecer = window.setInterval(function () {
-        var encontrado;
-        try { encontrado = document.querySelector(seletorAparecer); } catch (_e) { encontrado = null; }
-        if (encontrado) agendarAvancoInteracao(el);
+      poll = window.setInterval(function () {
+        if (agiu && existe()) agendarAvancoInteracao(el);
       }, TOUR_RETRY_INTERVAL_MS);
-      tourState.interacaoCleanup = function () {
-        window.clearInterval(pollAparecer);
-      };
-      return;
-    }
-
-    if (modo === 'ao_sumir_elemento') {
-      var seletorSumir = passo.seletor_confirmacao;
-      if (!seletorSumir) return; // sem seletor configurado — só o botão Próximo avança
-      var jaViuElemento = false;
-      var pollSumir = window.setInterval(function () {
-        var existe;
-        try { existe = Boolean(document.querySelector(seletorSumir)); } catch (_e) { existe = false; }
-        if (existe) { jaViuElemento = true; return; }
-        if (jaViuElemento) agendarAvancoInteracao(el);
+    } else if (modo === 'ao_sumir_elemento') {
+      var jaViuElemento = existe();
+      poll = window.setInterval(function () {
+        if (existe()) { jaViuElemento = true; return; }
+        if (jaViuElemento && agiu) agendarAvancoInteracao(el);
       }, TOUR_RETRY_INTERVAL_MS);
-      tourState.interacaoCleanup = function () {
-        window.clearInterval(pollSumir);
-      };
-      return;
     }
-
-    // modo === 'manual' (ou desconhecido/legado) — nenhum listener; só o botão
-    // Próximo avança este passo.
   }
 
-  function irParaPasso(indice) {
+  // opcoes.voltarPara: passo a retomar se este não for encontrado (avanço por navegação sem comprovação).
+  // opcoes.semEvento: reexibição do mesmo passo, sem nova requisição de evento.
+  function irParaPasso(indice, opcoes) {
+    var semEvento = Boolean(opcoes && opcoes.semEvento);
+    var voltarPara = opcoes && opcoes.voltarPara != null ? opcoes.voltarPara : null;
+    var pendente = tourComprovacaoPendente;
+    tourComprovacaoPendente = null;
+    if (pendente && pendente.indice === indice && tourState.tour && pendente.slug === tourState.tour.slug) voltarPara = indice - 1;
     limparBuscaTimer();
     limparInteracao();
-    limparNextClickTimer();
     limparVoltarFallback();
     // Cancela a vigilância de reposicionamento do passo anterior (se havia)
     // ANTES de resolver o novo — nunca reaproveita observer/listener/timer
@@ -7841,29 +7896,20 @@
       // renderTour() usa pra falhas na própria renderização.
       try {
         if (!el) {
+          if (voltarPara != null) { irParaPasso(voltarPara, { semEvento: true }); return; }
           tourState.naoEncontrado = true;
-          registrarEventoTour('elemento_nao_encontrado', indice);
+          tourSalvarContinuacao(indice, false);
+          if (!semEvento) registrarEventoTour('elemento_nao_encontrado', indice);
           renderTour();
           return;
         }
         tourState.elementoAtual = el;
+        tourState.passoExibido = passo;
         bindInteracao(el, passo);
-        registrarEventoTour('passo_visualizado', indice);
-        // Salva a continuação preventivamente, assim que o passo é destacado
-        // com sucesso — ANTES de qualquer clique acontecer, e sem depender de
-        // nenhum handler de clique/interação. O elemento destacado costuma
-        // ser um link/botão real do host: se o usuário clicar nele
-        // diretamente (em vez de "Próximo", e mesmo sem modo_avanco_interacao
-        // configurado), o navegador navega e nosso JS nunca chega a rodar
-        // tourProximo()/agendarAvancoInteracao() — sem isso, a continuação
-        // nunca seria salva a tempo do reload/navegação acontecer. Os pontos
-        // que já salvam no clique (tourProximo/agendarAvancoInteracao)
-        // continuam existindo — eles reescrevem savedAt mais perto do
-        // clique de verdade, então essa cópia preventiva não precisa cobrir
-        // uma janela de expiração maior do que já é (TOUR_RESUME_EXPIRY_MS).
-        var totalPassosAtual = tourState.tour.passos.length;
-        var ultimoPassoAtual = indice === totalPassosAtual - 1;
-        tourSalvarContinuacao(ultimoPassoAtual ? null : indice + 1, ultimoPassoAtual);
+        if (!semEvento) registrarEventoTour('passo_visualizado', indice);
+        // Reload/navegação sem ação do usuário retoma ESTE passo, nunca o próximo (MOTOR-01A). O avanço só é
+        // gravado por interação real (agendarAvancoInteracao/tourRegistrarIntencao).
+        tourSalvarContinuacao(indice, false);
         // Rola até o elemento só se necessário e estabiliza o highlight com
         // rechecagens curtas (rAF + timeouts) em vez de um delay fixo — evita
         // desenhar spotlight/tooltip com o rect capturado antes do
@@ -7877,58 +7923,24 @@
     });
   }
 
-  // Botão "Próximo": por padrão só avança (acao_ao_avancar = "apenas_avancar").
-  // Se o passo estiver configurado com "clicar_elemento", primeiro dispara um
-  // clique real no elemento destacado (sem preventDefault/stopPropagation —
-  // o clique se comporta como se o próprio usuário tivesse clicado) e só
-  // avança depois de um pequeno delay, dando tempo do host reagir ao clique
-  // (abrir painel, navegar, etc.) antes do próximo passo tentar localizar seu
-  // elemento. Não clica em campos editáveis, e um clique agendado pendente
-  // bloqueia novos cliques em "Próximo" (evita duplo clique disparando dois
-  // cliques no elemento).
+  // MOTOR-01A: o player nunca clica no sistema do host. Passo "clicar_elemento" espera o clique REAL do usuário
+  // (ver bindInteracao), salvo quando o modo de avanço já tem detector próprio ou o alvo é campo editável.
+  function tourExigeCliqueReal(passo, el) {
+    if (tourState.preview || !passo || passo.acao_ao_avancar !== 'clicar_elemento' || !el || isEditableTarget(el)) return false;
+    var modo = passo.modo_avanco_interacao || 'manual';
+    if (modo === 'manual' || modo === 'ao_clicar') return true;
+    return (modo === 'ao_aparecer_elemento' || modo === 'ao_sumir_elemento') && !passo.seletor_confirmacao;
+  }
+
+  // Botão "Próximo": ação intencional no próprio tour, só avança o passo.
   function tourProximo() {
-    if (tourState.nextClickTimer) return;
     var total = tourState.tour.passos.length;
     if (tourState.indice >= total - 1) return;
-    var indiceProximo = tourState.indice + 1;
 
-    // Passo atual sem elemento localizado ("Elemento não encontrado") — avança
-    // direto pro próximo passo, sem clicar em nada e sem depender de
-    // acao_ao_avancar/modo_avanco_interacao (não há elemento real pra clicar
-    // ou observar). Explícito aqui em vez de confiar em tourState.elementoAtual
-    // ser null nesse estado — protege esse comportamento de mudanças futuras.
-    if (tourState.naoEncontrado) { irParaPasso(indiceProximo); return; }
+    // Passo atual sem elemento localizado ("Elemento não encontrado") — avança direto.
+    if (!tourState.naoEncontrado && tourExigeCliqueReal(tourState.tour.passos[tourState.indice], tourState.elementoAtual)) return;
 
-    var passo = tourState.tour.passos[tourState.indice];
-    var el = tourState.elementoAtual;
-
-    // Prévia só simula o avanço: nunca clica no sistema do host.
-    if (!tourState.preview && passo && passo.acao_ao_avancar === 'clicar_elemento' && el && !isEditableTarget(el)) {
-      // O elemento pode ter listener/observador de modo_avanco_interacao ligado
-      // (ex.: ao_clicar); remove antes do clique sintético para não agendar um
-      // segundo avanço concorrente a partir do mesmo clique.
-      limparInteracao();
-      // Esse clique pode navegar de tela — suprime o auto-encerramento do
-      // tour por navegação (handleUrlChange) até irParaPasso() resolver o
-      // próximo passo (ver comentário na declaração de tourState acima), e
-      // salva uma continuação em sessionStorage pro caso de ser um reload
-      // completo de página, não apenas SPA (ver tourSalvarContinuacao).
-      tourState.suprimirAbandonoNavegacao = true;
-      tourSalvarContinuacao(indiceProximo, false);
-      try { el.click(); } catch (_e) {}
-      tourState.nextClickTimer = window.setTimeout(function () {
-        tourState.nextClickTimer = null;
-        if (!tourState.ativo) return;
-        try {
-          irParaPasso(indiceProximo);
-        } catch (erro) {
-          renderTourErroFallback();
-        }
-      }, TOUR_NEXT_CLICK_DELAY_MS);
-      return;
-    }
-
-    irParaPasso(indiceProximo);
+    irParaPasso(tourState.indice + 1);
   }
 
   // Tour multipágina: o passo anterior pode ter sido encontrado numa URL
@@ -8188,7 +8200,6 @@
       if (tourState.tour) tourMarkShown(tourState.tour, 'concluido');
     limparBuscaTimer();
     limparInteracao();
-    limparNextClickTimer();
     tourLimparVigiaPosicionamento();
     unbindTourReposHandlers();
     tourState.elementoAtual = null;
@@ -8235,7 +8246,6 @@
   function finalizarTour(motivo, preservarContinuacao, manterApresentacao) {
     limparBuscaTimer();
     limparInteracao();
-    limparNextClickTimer();
     limparVoltarFallback();
     limparFimTimer();
     tourLimparVigiaPosicionamento();
@@ -8830,7 +8840,7 @@
       var el = candidatos[c];
       if (!tourElementoVisivelEInterativo(el)) continue;
       var prefixo = recorderPrefixoDataCyIndexado(el.getAttribute('data-cy'));
-      if (!prefixo) continue;
+      if (!prefixo || !recorderValorSeguro(prefixo.replace(/[-_]+$/, ''))) continue;
       if (!recorderCandidatoValidoParaListaDinamica(el, prefixo)) continue;
       return '[data-cy^="' + recorderCssEscapeAtributo(prefixo) + '"]';
     }
@@ -9174,6 +9184,73 @@
     return REGEX_CAMPO_SENSIVEL_GRAVADOR.test(pistas);
   }
 
+  // MOTOR-01A: de atributo do host só entra no passo valor formado INTEIRAMENTE por palavras deste vocabulário fechado
+  // (separadas por -, _ ou camelCase). Texto visível, valor, aria-label, title e placeholder nunca são copiados;
+  // atributos de linha/opção de dados são ignorados. Não é detector de dado pessoal: o que não está na lista não é
+  // gravado, mesmo parecendo técnico. Nunca incluir nome, sobrenome, apelido ou termo de saúde.
+  var RECORDER_VOCABULARIO = Object.create(null);
+  ('abrir acao acoes action add adicionar agenda agendamento agendamentos ajuda anterior app apply aplicar arquivo ' +
+  'aside avancar back baixar busca buscar button btn cadastrar cadastro cadastros calendar calendario campo cancel ' +
+  'cancelar card cartao check checkbox clear cliente clientes close combobox concluir config configuracao ' +
+  'configuracoes confirm confirmar content continuar criar dashboard data date delete dialog download drawer ' +
+  'dropdown edit editar email entrar enviar excluir export exportar fechar file filter filtrar filtro filtros ' +
+  'finalizar footer form gerar header help home icon icone import importar imprimir inicio input item link list ' +
+  'lista login logout main menu modal mostrar nav new next nome nova novo number ocultar open option paciente ' +
+  'pacientes page pagina painel panel password pedido pedidos perfil pesquisa pesquisar popup prev previous primary print produto ' +
+  'produtos profile proximo radio refresh relatorio relatorios remover report reports reset sair salvar save ' +
+  'search secondary section select selecionar send settings show sidebar status step submit tab tabela table ' +
+  'tabs tel text titulo toggle toolbar topbar update upload url usuario usuarios ver view voltar wizard')
+    .split(' ').forEach(function (palavra) { RECORDER_VOCABULARIO[palavra] = true; });
+  var RECORDER_VALOR_SEGURO_REGEX = /^[A-Za-z]+(?:[-_][A-Za-z]+)*$/;
+  var RECORDER_VALOR_SEGURO_MAX = 50;
+  var RECORDER_ROLES_SEGUROS = ['button', 'link', 'tab', 'menuitem', 'checkbox', 'radio', 'switch', 'combobox', 'listbox',
+    'option', 'dialog', 'grid', 'table', 'row', 'menu', 'menubar', 'tablist', 'toolbar', 'form', 'search', 'navigation', 'region'];
+
+  function recorderValorSeguro(valor) {
+    if (typeof valor !== 'string' || valor.length > RECORDER_VALOR_SEGURO_MAX || !RECORDER_VALOR_SEGURO_REGEX.test(valor)) return false;
+    return valor.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase().split(/[-_]/).every(function (palavra) {
+      return RECORDER_VOCABULARIO[palavra] === true;
+    });
+  }
+
+  function recorderEmContextoDeDados(el) {
+    try {
+      if (!el || !el.closest) return false;
+      if (el.closest('tbody tr, [role="row"], [role="gridcell"], [role="option"], nz-option-item, nz-auto-option, .ant-select-dropdown-menu-item')) return true;
+      return Boolean(el.closest('li, [role="listitem"]')) && !el.closest('nav, [role="navigation"], [role="menu"], [role="menubar"], [role="tablist"]');
+    } catch (_e) { return true; }
+  }
+
+  function recorderAtributoSeguro(el, nome) {
+    var valor = el.getAttribute && el.getAttribute(nome);
+    return recorderValorSeguro(valor) && !recorderEmContextoDeDados(el) ? valor : '';
+  }
+
+  function recorderIdSeguro(el) {
+    return recorderValorSeguro(el.id) && !recorderEmContextoDeDados(el) ? el.id : '';
+  }
+
+  function recorderRoleSeguro(el) {
+    var role = el.getAttribute && el.getAttribute('role');
+    return RECORDER_ROLES_SEGUROS.indexOf(role) !== -1 ? role : '';
+  }
+
+  function recorderCaminhoSeguro(caminho) {
+    var partes = String(caminho || '').split('/');
+    if (partes[0] !== '' || partes.length < 2) return false;
+    for (var i = 1; i < partes.length; i++) {
+      if (partes[i] === '' && i === partes.length - 1) continue;
+      if (!recorderValorSeguro(partes[i])) return false;
+    }
+    return true;
+  }
+
+  // Ativação do tour: o caminho só entra INTEIRO e seguro. Cortar segmento (ID, nome) ampliaria o gatilho, e "/"
+  // casa com qualquer endereço (o gatilho usa indexOf): nesses casos vem vazio e o admin revisa o destino no editor.
+  function recorderUrlContemSegura(caminho) {
+    return caminho !== '/' && recorderCaminhoSeguro(caminho) ? caminho : '';
+  }
+
   function recorderCssEscapeSimples(valor) {
     return String(valor).replace(/([ #.:[\]"'>+~^$|=(),])/g, '\\$1');
   }
@@ -9188,7 +9265,7 @@
     if (!el.className || typeof el.className !== 'string') return '';
     var classes = el.className.trim().split(/\s+/).filter(Boolean);
     for (var i = 0; i < classes.length; i++) {
-      if (!RECORDER_CLASSES_FRAGEIS.test(classes[i])) return classes[i];
+      if (!RECORDER_CLASSES_FRAGEIS.test(classes[i]) && recorderValorSeguro(classes[i])) return classes[i];
     }
     return '';
   }
@@ -9216,78 +9293,73 @@
     return base;
   }
 
-  // Ordem de preferência: data-cy/data-testid/data-test/data-qa → id → aria-
-  // label (+ role, se houver) → name → href interno (só <a>) → CSS estrutural
-  // como último recurso (marcado fragil:true — ver recorderRegistrarPasso,
-  // usado só pra avisar na UI do gravador, nunca bloqueia a captura).
+  // Ordem de preferência: data-cy/data-testid/data-test/data-qa → id → name → href interno sem query/fragmento →
+  // CSS estrutural (fragil). Só valores seguros (ver recorderValorSeguro). `ambiguo` = o seletor não aponta pra um
+  // único elemento: o passo é mantido, mas marcado pra recaptura.
   function recorderGerarSeletor(el) {
     try {
-      var dataCy = el.getAttribute && el.getAttribute('data-cy');
-      if (dataCy) return { seletor_tipo: 'data_cy', seletor: dataCy };
-
-      // Convenções equivalentes de outros frameworks/times de teste — mesmo
-      // princípio do data-cy (atributo dedicado a automação, não muda com
-      // redesign visual), só com nomes diferentes.
-      var attrsAlternativos = ['data-testid', 'data-test', 'data-qa'];
-      for (var i = 0; i < attrsAlternativos.length; i++) {
-        var valorAlt = el.getAttribute && el.getAttribute(attrsAlternativos[i]);
-        if (valorAlt) {
-          return { seletor_tipo: 'css', seletor: '[' + attrsAlternativos[i] + '="' + recorderCssEscapeAtributo(valorAlt) + '"]' };
-        }
+      var resultado = recorderSeletorPorAtributo(el);
+      if (resultado) {
+        var css = resultado.seletor_tipo === 'data_cy' ? '[data-cy="' + recorderCssEscapeAtributo(resultado.seletor) + '"]'
+          : (resultado.seletor_tipo === 'id' ? '#' + recorderCssEscapeSimples(resultado.seletor) : resultado.seletor);
+        if (recorderValidarSeletorCss(css) > 1) resultado.ambiguo = true;
+        return resultado;
       }
 
-      // Ids gerados dinamicamente por overlays de framework (ver
-      // recorderEhIdOverlayDinamico) mudam a cada abertura/sessão — nunca
-      // viram o seletor principal de um passo, mesmo clicando direto no
-      // elemento; cai pras próximas prioridades (aria-label/name/href/
-      // estrutural) como se o elemento não tivesse id nenhum.
-      if (el.id && !recorderEhIdOverlayDinamico(el.id)) return { seletor_tipo: 'id', seletor: el.id };
-
-      var ariaLabel = el.getAttribute && el.getAttribute('aria-label');
-      if (ariaLabel) {
-        var role = el.getAttribute && el.getAttribute('role');
-        var seletorAria = role
-          ? '[role="' + recorderCssEscapeAtributo(role) + '"][aria-label="' + recorderCssEscapeAtributo(ariaLabel) + '"]'
-          : '[aria-label="' + recorderCssEscapeAtributo(ariaLabel) + '"]';
-        return { seletor_tipo: 'css', seletor: seletorAria };
-      }
-
-      var name = el.getAttribute && el.getAttribute('name');
-      if (name) {
-        var tag = el.tagName ? el.tagName.toLowerCase() : '';
-        return { seletor_tipo: 'css', seletor: tag + '[name="' + recorderCssEscapeAtributo(name) + '"]' };
-      }
-
-      // Link com destino interno (mesma origem ou caminho relativo) — o href
-      // tende a ser bem mais estável que classes/estrutura, mesmo sem
-      // data-cy/id/name (comum em menus/navegação de SPA).
-      var tagLower = el.tagName ? el.tagName.toLowerCase() : '';
-      if (tagLower === 'a' && el.getAttribute) {
-        var href = el.getAttribute('href');
-        if (href && (href.charAt(0) === '/' || href.indexOf(window.location.origin) === 0)) {
-          var caminho = href.indexOf(window.location.origin) === 0 ? href.slice(window.location.origin.length) : href;
-          return { seletor_tipo: 'css', seletor: 'a[href="' + recorderCssEscapeAtributo(caminho) + '"]' };
-        }
-      }
-
-      // Item de lista/dropdown/autocomplete conhecido, sem nenhum dos
-      // identificadores acima (ex.: item do Ant Design sem data-cy) — usa o
-      // mesmo fallback CSS concreto e conhecido da detecção de lista
-      // dinâmica (ver RECORDER_FALLBACK_LISTA_DINAMICA/
-      // recorderMelhorSeletorFallbackLista) em vez de cair direto no
-      // fallback estrutural genérico (tag+classe+nth-of-type), que tende a
-      // ser mais frágil e mais confuso pra esse tipo de elemento.
+      // Item de lista/dropdown conhecido: seletor constante da própria biblioteca de UI.
       if (recorderEhItemDropdown(el)) {
         var fallbackListaItem = recorderMelhorSeletorFallbackLista();
         if (fallbackListaItem) {
-          return { seletor_tipo: 'css', seletor: fallbackListaItem.seletor, fragil: true };
+          return { seletor_tipo: 'css', seletor: fallbackListaItem.seletor, fragil: true, ambiguo: true };
         }
       }
 
-      return { seletor_tipo: 'css', seletor: recorderSeletorFallback(el), fragil: true };
+      var estrutural = recorderSeletorFallback(el);
+      var quantidade = recorderValidarSeletorCss(estrutural);
+      if (quantidade !== 1) {
+        var ancora = recorderAncoraAncestral(el);
+        if (ancora && recorderValidarSeletorCss(ancora + ' ' + estrutural) === 1) {
+          estrutural = ancora + ' ' + estrutural;
+          quantidade = 1;
+        }
+      }
+      // Posição dentro de lista/tabela de dados não identifica o registro: pede recaptura mesmo sendo única agora.
+      return { seletor_tipo: 'css', seletor: estrutural, fragil: true, ambiguo: quantidade !== 1 || recorderEmContextoDeDados(el) };
     } catch (_e) {
-      return { seletor_tipo: 'css', seletor: el.tagName ? el.tagName.toLowerCase() : '*', fragil: true };
+      return { seletor_tipo: 'css', seletor: el.tagName ? el.tagName.toLowerCase() : '*', fragil: true, ambiguo: true };
     }
+  }
+
+  function recorderSeletorPorAtributo(el) {
+    var dataCy = recorderAtributoSeguro(el, 'data-cy');
+    if (dataCy) return { seletor_tipo: 'data_cy', seletor: dataCy };
+
+    // Convenções equivalentes ao data-cy (atributo dedicado a automação).
+    var attrsAlternativos = ['data-testid', 'data-test', 'data-qa'];
+    for (var i = 0; i < attrsAlternativos.length; i++) {
+      var valorAlt = recorderAtributoSeguro(el, attrsAlternativos[i]);
+      if (valorAlt) {
+        return { seletor_tipo: 'css', seletor: '[' + attrsAlternativos[i] + '="' + recorderCssEscapeAtributo(valorAlt) + '"]' };
+      }
+    }
+
+    // Id com dígito (overlay de framework, id de registro) cai fora por recorderValorSeguro.
+    var id = recorderIdSeguro(el);
+    if (id) return { seletor_tipo: 'id', seletor: id };
+
+    var tag = el.tagName ? el.tagName.toLowerCase() : '';
+    var name = recorderAtributoSeguro(el, 'name');
+    if (name) return { seletor_tipo: 'css', seletor: tag + '[name="' + recorderCssEscapeAtributo(name) + '"]' };
+
+    // Href com query/fragmento ou segmento dinâmico não é usado (nem truncado).
+    if (tag === 'a' && el.getAttribute && !recorderEmContextoDeDados(el)) {
+      var href = el.getAttribute('href') || '';
+      var caminho = href.indexOf(window.location.origin + '/') === 0 ? href.slice(window.location.origin.length) : href;
+      if (recorderCaminhoSeguro(caminho)) {
+        return { seletor_tipo: 'css', seletor: 'a[href="' + recorderCssEscapeAtributo(caminho) + '"]' };
+      }
+    }
+    return null;
   }
 
   // Lista de candidatos pra "Trocar elemento" na revisão — mesma ordem de
@@ -9368,15 +9440,11 @@
     while (atual && niveis < 5) {
       var inadequado = atual === document.body || atual === document.documentElement || recorderAncoraInadequada(atual);
       if (!inadequado) {
-        var dataCy = atual.getAttribute && atual.getAttribute('data-cy');
+        var dataCy = recorderAtributoSeguro(atual, 'data-cy');
         if (dataCy) return '[data-cy="' + recorderCssEscapeAtributo(dataCy) + '"]';
-        // Mesma guarda de recorderGerarSeletor — nunca usa um id de overlay
-        // dinâmico (ex.: um ancestral que por acaso é o painel de overlay do
-        // framework) como âncora; continua procurando aria-label/role/classe.
-        if (atual.id && !recorderEhIdOverlayDinamico(atual.id)) return '#' + recorderCssEscapeSimples(atual.id);
-        var ariaLabel = atual.getAttribute && atual.getAttribute('aria-label');
-        if (ariaLabel) return '[aria-label="' + recorderCssEscapeAtributo(ariaLabel) + '"]';
-        var role = atual.getAttribute && atual.getAttribute('role');
+        var id = recorderIdSeguro(atual);
+        if (id) return '#' + recorderCssEscapeSimples(id);
+        var role = recorderRoleSeguro(atual);
         if (role) return '[role="' + recorderCssEscapeAtributo(role) + '"]';
         // Último recurso antes de subir mais um nível: uma classe própria
         // não gerada por framework (ver RECORDER_CLASSES_FRAGEIS) — só
@@ -9399,33 +9467,22 @@
     var tag = el.tagName ? el.tagName.toLowerCase() : '';
     var fragmentos = [];
 
-    if (el.id) fragmentos.push({ rotulo: 'id', seletor: '#' + recorderCssEscapeSimples(el.id) });
+    var id = recorderIdSeguro(el);
+    if (id) fragmentos.push({ rotulo: 'id', seletor: '#' + recorderCssEscapeSimples(id) });
 
-    var name = el.getAttribute && el.getAttribute('name');
+    var name = recorderAtributoSeguro(el, 'name');
     if (name) {
       fragmentos.push({ rotulo: 'name', seletor: '[name="' + recorderCssEscapeAtributo(name) + '"]' });
       fragmentos.push({ rotulo: 'tag+name', seletor: tag + '[name="' + recorderCssEscapeAtributo(name) + '"]' });
     }
 
-    var ariaLabel = el.getAttribute && el.getAttribute('aria-label');
-    if (ariaLabel) {
-      fragmentos.push({ rotulo: 'aria-label', seletor: '[aria-label="' + recorderCssEscapeAtributo(ariaLabel) + '"]' });
-      fragmentos.push({ rotulo: 'tag+aria-label', seletor: tag + '[aria-label="' + recorderCssEscapeAtributo(ariaLabel) + '"]' });
-    }
-
-    var title = el.getAttribute && el.getAttribute('title');
-    if (title) {
-      fragmentos.push({ rotulo: 'title', seletor: '[title="' + recorderCssEscapeAtributo(title) + '"]' });
-      fragmentos.push({ rotulo: 'tag+title', seletor: tag + '[title="' + recorderCssEscapeAtributo(title) + '"]' });
-    }
-
-    var role = el.getAttribute && el.getAttribute('role');
+    var role = recorderRoleSeguro(el);
     if (role) {
       fragmentos.push({ rotulo: 'role', seletor: '[role="' + recorderCssEscapeAtributo(role) + '"]' });
       fragmentos.push({ rotulo: 'tag+role', seletor: tag + '[role="' + recorderCssEscapeAtributo(role) + '"]' });
     }
 
-    var tipo = el.getAttribute && el.getAttribute('type');
+    var tipo = recorderAtributoSeguro(el, 'type');
     if (tipo) fragmentos.push({ rotulo: 'tag+type', seletor: tag + '[type="' + recorderCssEscapeAtributo(tipo) + '"]' });
 
     return fragmentos;
@@ -9440,7 +9497,7 @@
     var ancora = null;
     try { ancora = recorderAncoraAncestral(el); } catch (_e) { ancora = null; }
     try {
-      var dataCy = el.getAttribute && el.getAttribute('data-cy');
+      var dataCy = recorderAtributoSeguro(el, 'data-cy');
       if (dataCy) {
         // data-cy é prioridade máxima — não precisa de alternativas CSS.
         candidatos.push({ rotulo: 'data-cy', seletor_tipo: 'data_cy', seletor: dataCy, qualidade: 'recomendado', quantidade: null });
@@ -9513,6 +9570,7 @@
   // que faz sentido nele é clique (ver recorderEhItemDropdown).
   function recorderInferirModo(el) {
     if (recorderEhItemDropdown(el)) return 'ao_clicar';
+    if (isEditableTarget(el)) return 'ao_alterar_valor'; // inclui contenteditable
     var tag = el.tagName ? el.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return 'ao_alterar_valor';
     var role = el.getAttribute && el.getAttribute('role');
@@ -9526,40 +9584,20 @@
     return 'ao_clicar';
   }
 
-  // Acima disso, o texto de um item de lista/dropdown provavelmente não é
-  // mais o rótulo de UM item só (ex.: o alvo capturado acabou sendo um
-  // container com vários itens dentro, cujo textContent concatena o texto
-  // de todos eles) — o título genérico curto é mais seguro que expor esse
-  // texto bruto truncado no meio de uma palavra.
-  var RECORDER_TITULO_ITEM_LISTA_MAX = 40;
-
-  // Título específico pra item de lista/dropdown (ver recorderEhItemDropdown)
-  // — "Selecionar <texto do item>" quando o texto é curto o bastante pra ser
-  // razoavelmente o rótulo de um item só; "Selecionar item da lista" como
-  // fallback curto e genérico caso contrário (sem texto, ou texto longo
-  // demais pra ser um item único). Nunca concatena o texto de vários itens.
-  function recorderGerarTituloItemLista(el) {
-    var texto = (el.textContent || '').trim().replace(/\s+/g, ' ');
-    if (texto && texto.length <= RECORDER_TITULO_ITEM_LISTA_MAX) return 'Selecionar ' + texto;
-    return 'Selecionar item da lista';
-  }
-
-  // Só usa texto/atributos estáticos da própria UI (rótulo do botão, placeholder,
-  // name) — nunca o valor digitado pelo usuário.
+  // Título leigo pelo TIPO do elemento. Nunca copia texto, valor nem atributo do host (MOTOR-01A).
   function recorderGerarTitulo(el) {
-    // Item de lista/dropdown tem uma regra própria e mais curta (ver
-    // recorderGerarTituloItemLista) — checado antes do texto genérico
-    // abaixo, que não tem limite de tamanho pensado pra esse caso.
-    if (recorderEhItemDropdown(el)) return recorderGerarTituloItemLista(el);
-    var texto = (el.textContent || '').trim().replace(/\s+/g, ' ');
-    if (texto) return texto.length > 60 ? texto.slice(0, 57) + '...' : texto;
-    var ariaLabel = el.getAttribute && el.getAttribute('aria-label');
-    if (ariaLabel) return ariaLabel;
-    var placeholder = el.getAttribute && el.getAttribute('placeholder');
-    if (placeholder) return 'Preencha: ' + placeholder;
-    var name = el.getAttribute && el.getAttribute('name');
-    if (name) return 'Campo: ' + name;
-    return 'Interaja com ' + (el.tagName ? el.tagName.toLowerCase() : 'elemento');
+    var tag = el.tagName ? el.tagName.toUpperCase() : '';
+    var role = el.getAttribute && el.getAttribute('role');
+    var tipo = ((el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
+    if (recorderEhItemDropdown(el)) return role === 'menuitem' ? 'Selecione um item do menu' : 'Selecione uma opção da lista';
+    if (tipo === 'checkbox' || role === 'checkbox' || role === 'switch') return 'Marque ou desmarque a opção';
+    if (tipo === 'radio' || role === 'radio') return 'Escolha uma opção';
+    if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' && /^(button|submit|reset|image)$/.test(tipo))) return 'Clique no botão';
+    if (tag === 'SELECT' || role === 'combobox' || role === 'listbox') return 'Escolha uma opção da lista';
+    if (isEditableTarget(el)) return 'Preencha o campo';
+    if (tag === 'A' || role === 'link') return 'Abra o link';
+    if (role === 'tab') return 'Selecione a aba';
+    return 'Clique no item destacado';
   }
 
   // ─── Sugestões simples de descrição (sem IA externa) ──────────────────────
@@ -9669,6 +9707,24 @@
     }, RECORDER_AVISO_BARRA_MS);
   }
 
+  var RECORDER_MSG_ALVO_AMBIGUO = 'Alvo não identificado com segurança: pode apontar para o item errado. Use "Trocar" e escolha algo fixo (o campo que abre a lista ou a área inteira), ou remova o passo.';
+
+  // Passo que não pode ser exportado: marcado na captura/troca, ou com seletor genérico de lista (vale também para
+  // passo reaberto, que não traz a marca).
+  function recorderAlvoAmbiguo(p) {
+    if (!p || !p.seletor) return false;
+    if (p.alvo_ambiguo && p.alvo_ambiguo === p.seletor) return true;
+    if (p.seletor.indexOf('[data-cy^=') === 0) return true;
+    return RECORDER_FALLBACK_LISTA_DINAMICA.some(function (f) { return f.seletor === p.seletor; });
+  }
+
+  // Números (1, 2, …) dos passos que impedem gerar o JSON.
+  function recorderPassosAmbiguos() {
+    var numeros = [];
+    recorderState.passos.forEach(function (p, i) { if (recorderAlvoAmbiguo(p)) numeros.push(i + 1); });
+    return numeros;
+  }
+
   function recorderRegistrarPasso(el, modo) {
     var sel = recorderGerarSeletor(el);
     var passo = {
@@ -9692,6 +9748,8 @@
       // só pelo campo "Seção" no detalhe do passo.
       secao: '',
     };
+    // Só do gravador (fora do JSON): vale enquanto o seletor não for trocado.
+    if (sel.ambiguo) passo.alvo_ambiguo = sel.seletor;
     recorderState.passos.push(passo);
     recorderState.elParaIndice.set(el, recorderState.passos.length - 1);
     recorderAtualizarBarra();
@@ -9706,7 +9764,9 @@
     // o fallback estrutural (tag+classe+nth-of-type) — dá a chance de ajustar
     // o seletor manualmente (painel lateral) ou pelo "Trocar elemento" antes
     // de seguir gravando. Não bloqueia a captura, só avisa.
-    if (sel.fragil) {
+    if (sel.ambiguo) {
+      recorderMostrarAvisoBarra(RECORDER_MSG_ALVO_AMBIGUO);
+    } else if (sel.fragil) {
       recorderMostrarAvisoBarra('Seletor frágil capturado para "' + passo.titulo + '" — considere ajustar manualmente.');
     }
     // Opcional (desativado por padrão) — painel lateral não-bloqueante:
@@ -9940,7 +10000,7 @@
     if (!recorderSeletorEhFragil(passo)) return '';
     var alternativa = recorderSugerirSeletorAlternativo(passo, elementoAtual);
     return [
-      '<p style="margin:4px 0 0"><span style="display:inline-block;font-size:10px;line-height:1.3;color:#e65100;background:#fff8e1;border:1px solid #ffe082;border-radius:6px;padding:2px 6px">Seletor frágil. Prefira data-cy, id ou aria-label.</span></p>',
+      '<p style="margin:4px 0 0"><span style="display:inline-block;font-size:10px;line-height:1.3;color:#e65100;background:#fff8e1;border:1px solid #ffe082;border-radius:6px;padding:2px 6px">Seletor frágil. Prefira data-cy ou id.</span></p>',
       (alternativa
         ? '<p style="margin:2px 0 0"><span style="display:inline-block;font-size:10px;line-height:1.3;color:#0058be;background:#eff4ff;border:1px solid rgba(0,88,190,.15);border-radius:6px;padding:2px 6px">Alternativa sugerida: <code>' + escapeHtml(alternativa) + '</code></span></p>'
         : ''),
@@ -10549,22 +10609,21 @@
         seletor_tipo: sugNovo.seletor_tipo,
         seletor: sugNovo.seletor,
         tooltip_posicao: 'auto',
-        // O item real só existe depois da lista abrir — faz sentido este
-        // passo avançar quando o usuário clica nele (modo_avanco_interacao)
-        // e, se avançado pelo botão Próximo em vez de um clique direto,
-        // simular esse clique no elemento destacado antes de seguir
-        // (acao_ao_avancar) — mesmo padrão já usado por outros passos
-        // "clicar num elemento real" do gravador.
+        // O item real só existe depois da lista abrir — este passo avança
+        // quando o usuário clica nele; o player nunca clica por ele.
         acao_ao_avancar: 'clicar_elemento',
         modo_avanco_interacao: 'ao_clicar',
         seletor_confirmacao: null,
         secao: passoOrigemNovo.secao || '',
       };
+      // Seletor de lista casa com qualquer item: fica marcado até ser trocado ou removido.
+      novoPasso.alvo_ambiguo = novoPasso.seletor;
       recorderState.passos.splice(idxNovo + 1, 0, novoPasso);
       recorderState.painelLateralIndiceSelecionado = idxNovo + 1;
       recorderPersistir();
       recorderAtualizarBarra();
       recorderRenderPainelLateral();
+      recorderMostrarAvisoBarra(RECORDER_MSG_ALVO_AMBIGUO);
       return;
     }
 
@@ -10895,6 +10954,7 @@
     var alertas = [];
     if (!p.titulo || !p.titulo.trim()) alertas.push('Título vazio — preencha antes de importar.');
     if (!p.descricao || !String(p.descricao).trim()) alertas.push('Descrição vazia — opcional, mas ajuda o usuário a entender o passo.');
+    if (recorderAlvoAmbiguo(p)) alertas.push(RECORDER_MSG_ALVO_AMBIGUO);
     if (p.seletor_tipo === 'css') alertas.push('Seletor CSS pode ser frágil. Prefira data-cy quando possível.');
     if (RECORDER_MODOS_AVANCO_COM_CONFIRMACAO.indexOf(p.modo_avanco_interacao) !== -1 && (!p.seletor_confirmacao || !String(p.seletor_confirmacao).trim())) {
       alertas.push('Informe o seletor de confirmação para este modo funcionar corretamente.');
@@ -10932,7 +10992,7 @@
   // usuário provavelmente não revisou esse título ainda.
   function recorderTituloGenerico(titulo) {
     if (!titulo || !titulo.trim()) return true;
-    return /^(Interaja com |Preencha: |Campo: )/.test(titulo.trim());
+    return /^(Interaja com |Preencha: |Campo: |(Clique no (botão|item destacado)|Preencha o campo|Abra o link|Selecione (a aba|um item do menu|uma opção da lista)|Escolha uma opção( da lista)?|Marque ou desmarque a opção)$)/.test(titulo.trim());
   }
 
   // Heurísticas por texto (seletor + título do PASSO já salvo) — não dependem
@@ -11164,6 +11224,7 @@
     var passos = recorderState.passos;
     var vazio = passos.length === 0;
     var itens = passos.map(function (p, i) { return recorderHtmlRevisaoItem(p, i, passos.length, passos); }).join('');
+    var ambiguos = recorderPassosAmbiguos();
     return [
       '<div class="up-rec-modal up-rec-modal-revisao">',
       '<div class="up-rec-revisao-cabecalho">',
@@ -11181,9 +11242,10 @@
       '<div class="up-rec-revisao-lista">',
       (vazio ? '<p class="up-rec-modal-sub">Capture pelo menos um passo para gerar o JSON.</p>' : itens),
       '</div>',
+      (ambiguos.length ? '<ul class="up-rec-revisao-alertas" data-rev-bloqueio><li>Ainda não dá para gerar o JSON. Revise o(s) passo(s) ' + ambiguos.join(', ') + ': use "Trocar" ou "Remover". Para gravar de novo, remova e toque em "Fechar".</li></ul>' : ''),
       '<div class="up-rec-modal-actions">',
       '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-rev-fechar>Fechar</button>',
-      '<button type="button" class="up-rec-btn up-rec-btn-primary" data-rev-gerar' + (vazio ? ' disabled title="Capture pelo menos um passo para gerar o JSON."' : '') + '>Gerar JSON</button>',
+      '<button type="button" class="up-rec-btn up-rec-btn-primary" data-rev-gerar' + (vazio ? ' disabled title="Capture pelo menos um passo para gerar o JSON."' : (ambiguos.length ? ' disabled title="Há passo sem alvo seguro."' : '')) + '>Gerar JSON</button>',
       '</div>',
       '</div>',
     ].join('');
@@ -11349,7 +11411,8 @@
 
     if (alvo.closest('[data-rev-fechar]')) { recorderFecharRevisao(); return; }
     if (alvo.closest('[data-rev-gerar]')) {
-      if (recorderState.passos.length === 0) return; // defesa extra — o botão já vem "disabled" nesse caso
+      // defesa extra — o botão já vem "disabled" nesses casos
+      if (recorderState.passos.length === 0 || recorderPassosAmbiguos().length) return;
       recorderGerarJsonFinal();
       return;
     }
@@ -11854,6 +11917,11 @@
     if (passo && RECORDER_TIPOS_SELETOR_VALIDOS.indexOf(candidato.seletor_tipo) !== -1) {
       passo.seletor_tipo = candidato.seletor_tipo;
       passo.seletor = candidato.seletor;
+      var quantidade = candidato.seletor_tipo === 'data_cy'
+        ? recorderValidarSeletorCss('[data-cy="' + recorderCssEscapeAtributo(candidato.seletor) + '"]')
+        : candidato.quantidade;
+      var alvoFinal = candidato.categoria === 'area' ? document.querySelector(candidato.seletor) : el;
+      passo.alvo_ambiguo = quantidade !== 1 || !alvoFinal || recorderEmContextoDeDados(alvoFinal) ? candidato.seletor : null;
       if (!passo.titulo || !passo.titulo.trim()) passo.titulo = recorderGerarTitulo(el);
       // Mesma regra do título — só sugere quando ainda está vazio, nunca
       // sobrescreve o que o admin já escreveu (ver recorderSugerirDescricao).
@@ -11899,7 +11967,38 @@
     };
   }
 
+  // Só se chega aqui sem revisão quando a autorização expira: como não dá mais para trocar o alvo, a saída é
+  // remover (por escolha explícita) os passos sem alvo seguro.
+  function recorderRenderExportacaoBloqueada(ambiguos) {
+    var root = document.createElement('div');
+    root.id = RECORDER_PAINEL_ID;
+    root.className = 'up-rec-overlay';
+    root.innerHTML = [
+      '<div class="up-rec-modal">',
+      '<h3 class="up-rec-modal-title">JSON não liberado</h3>',
+      '<p class="up-rec-modal-sub">A gravação expirou e o(s) passo(s) ' + ambiguos.join(', ') + ' podem apontar para o item errado. Remova-os para copiar os demais, ou descarte e grave de novo.</p>',
+      '<div class="up-rec-modal-actions">',
+      '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-up-rec-descartar>Descartar gravação</button>',
+      '<button type="button" class="up-rec-btn up-rec-btn-primary" data-up-rec-remover-ambiguos>Remover esses passos</button>',
+      '</div>',
+      '</div>',
+    ].join('');
+    document.body.appendChild(root);
+    root.addEventListener('click', function (event) {
+      var alvo = event.target;
+      if (!(alvo instanceof Element)) return;
+      if (alvo.closest('[data-up-rec-descartar]') || !recorderExportacaoValida()) { recorderDescartar(); return; }
+      if (!alvo.closest('[data-up-rec-remover-ambiguos]')) return;
+      recorderState.passos = recorderState.passos.filter(function (p) { return !recorderAlvoAmbiguo(p); });
+      if (!recorderState.passos.length) { recorderDescartar(); return; }
+      root.remove();
+      recorderRenderPainelFinal();
+    });
+  }
+
   function recorderRenderPainelFinal() {
+    var ambiguos = recorderPassosAmbiguos();
+    if (ambiguos.length) { recorderRenderExportacaoBloqueada(ambiguos); return; }
     var json = recorderMontarJson();
     var texto = JSON.stringify(json, null, 2);
     var copiarTimer = null;
@@ -11927,6 +12026,10 @@
       ? '<p class="up-rec-modal-sub">' + recorderState.navegacoes.length + ' navegação(ões) de URL detectada(s) durante a gravação — não viraram passo (sem elemento associado); o tour usa a URL onde a gravação começou.</p>'
       : '';
 
+    var avisoDestino = !paraTourExistente && !json.tour.url_contem
+      ? '<p class="up-rec-modal-sub" data-up-rec-aviso-destino>O endereço inicial ficou em branco para não copiar dados nem abrir o tour em telas demais. Antes de ativar, revise o destino no editor.</p>'
+      : '';
+
     var root = document.createElement('div');
     root.id = RECORDER_PAINEL_ID;
     root.className = 'up-rec-overlay';
@@ -11936,6 +12039,7 @@
       '<p class="up-rec-modal-sub">' + textos.subtitulo + '</p>',
       textos.instrucaoAtualizarHtml,
       avisoNavegacao,
+      avisoDestino,
       '<textarea class="up-rec-textarea" readonly data-up-rec-json>' + escapeHtml(texto) + '</textarea>',
       '<div class="up-rec-modal-actions">',
       '<button type="button" class="' + textos.classeBotaoCopiar + '" data-up-rec-copiar>' + textoBotaoCopiar + '</button>',
@@ -12125,7 +12229,7 @@
     recorderState.pausado = Boolean(dados.pausado);
     recorderState.passos = Array.isArray(dados.passos) ? dados.passos : [];
     recorderState.navegacoes = new Array(Number(dados.total_navegacoes) || 0).fill('');
-    recorderState.meta = dados.meta || { titulo: '', descricao: '', sistema: '', prioridade: 0, url_contem: window.location.pathname };
+    recorderState.meta = dados.meta || { titulo: '', descricao: '', sistema: '', prioridade: 0, url_contem: recorderUrlContemSegura(window.location.pathname) };
     recorderState.contexto = dados.contexto || null;
     recorderState.revisarCadaPasso = Boolean(dados.revisarCadaPasso);
     recorderState.revisarTempoReal = Boolean(dados.revisarTempoReal);
@@ -12194,7 +12298,7 @@
       descricao: rascunho.descricao || '',
       sistema: sistema,
       prioridade: Number(rascunho.prioridade || 0),
-      url_contem: window.location.pathname,
+      url_contem: recorderUrlContemSegura(window.location.pathname),
     };
     recorderState.contexto = rascunho.tour_existente ? 'editar_tour_existente' : null;
     // Passos já cadastrados aparecem de cara na lista lateral; gravação do zero começa com o painel desligado.
