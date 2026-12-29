@@ -74,7 +74,7 @@ test('preview de Jornada bloqueia avaliações reais desde antes da resposta do 
   await new Promise(resolve => setTimeout(resolve, 10))
 
   assert.equal(chamadas.length, 1)
-  assert.match(chamadas[0], /\/api\/widget\/autorizacao\/jornada\?cap=nav1&alvo=1$/) // MOTOR-01D2: capacidade na query; o bloqueio não muda
+  assert.match(chamadas[0], /\/api\/widget\/autorizacao\/jornada\?cap=nav1&alvo=1&nav=2$/) // MOTOR-01D2: capacidade na query; o bloqueio não muda
   assert.deepEqual(urlsSubstituidas, ['https://host.test/app#/clientes/42?aba=dados'])
   assert.equal([...session.keys()].some(k => k === 'userpulse:tour_resume:v1'), false)
 })

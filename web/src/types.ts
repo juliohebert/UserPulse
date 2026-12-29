@@ -486,10 +486,10 @@ export type CampanhaStatus = 'RASCUNHO' | 'ATIVA' | 'INATIVA'
 export type StatusCampanha = 'rascunho' | 'ativa' | 'inativa' | 'agendada' | 'encerrada'
 
 // MOTOR-01D2: rota estática segura; null = passo de navegação manual (chegada não comprovada).
-export interface NavegacaoPasso {
-  v: 1
-  rota: string | null
-}
+// MOTOR-01D3: v2 comprova a transição origem → destino (navegações consecutivas).
+export type NavegacaoPasso =
+  | { v: 1; rota: string | null }
+  | { v: 2; origem: string | null; rota: string | null }
 
 export interface TourPasso {
   navegacao?: NavegacaoPasso | null

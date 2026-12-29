@@ -1,5 +1,6 @@
 import type { Campanha, TipoEtapaJornada, TourGuiado } from '../../types'
 import { urlCampanhaSegura } from '../campanhas/campanhaForm.utils'
+import { navegacaoVerificavel, passoForaDaCadeia } from '../tours/tourForm.utils'
 
 export function assinaturaRascunho(form: unknown, blocos: unknown): string {
   return JSON.stringify({ form, blocos })
@@ -91,7 +92,7 @@ export function pendenciasJornada({ titulo, blocos, tours, campanhas, identifica
         if (incompativel(tour.sistema)) add('salvar', 'etapa-ref', 'o tour é de outro sistema. Escolha um tour do sistema da jornada.')
         if ((tour._count?.passos ?? tour.passos?.length) === 0) add('publicar', 'etapa-ref', 'o tour ainda não tem passos.')
         else if (tour.passos?.some(passo => !passo.navegacao && !passo.seletor.trim())) add('publicar', 'etapa-ref', 'há um passo do tour sem o elemento da tela definido (seletor).')
-        else if (tour.passos?.some(passo => passo.navegacao && !passo.navegacao.rota)) add('publicar', 'etapa-ref', 'o tour tem uma navegação que não pode ser verificada. Grave o trecho novamente.')
+        else if (tour.passos?.some(passo => passo.navegacao && !navegacaoVerificavel(passo.navegacao)) || passoForaDaCadeia(tour.passos ?? []) >= 0) add('publicar', 'etapa-ref', 'o tour tem uma navegação que não pode ser verificada. Grave o trecho novamente.')
       } else {
         if (!etapa.campanha_id) return add('salvar', 'etapa-ref', 'escolha uma campanha.')
         if (campanhas === null) return
@@ -178,7 +179,7 @@ export function resumoQualidadeTour(tour: TourGuiado): string {
   const totalPassos = tour._count?.passos ?? tour.passos?.length
   if (totalPassos === 0) return 'sem passos'
   if (tour.passos?.some(passo => !passo.navegacao && !passo.seletor.trim())) return 'com seletor pendente'
-  if (tour.passos?.some(passo => passo.navegacao && !passo.navegacao.rota)) return 'com navegação pendente'
+  if (tour.passos?.some(passo => passo.navegacao && !navegacaoVerificavel(passo.navegacao))) return 'com navegação pendente'
   const qualidade = tour.passos ? 'pronto para Jornada' : `${totalPassos ?? '?'} passo(s)`
   const usos = tour._count?.etapasJornada ?? 0
   return `${qualidade}${usos ? ` · ${usos} uso(s)` : ''}`

@@ -24,7 +24,7 @@ import {
   assinaturaTour, descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido,
   payloadTour, pendenciaAposDestino, pendenciaAposTrocaDeSistema, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho,
   sistemaInicialDoNovoTour, temPassosPreenchidos, tipoSeletorInvalido, type PendenciaSistema,
-  descreverAvancoPasso, pendenciaPasso, proximoPassoTour, caminhoEdicaoTour, envelopePassos, passosDoEnvelope,
+  descreverAvancoPasso, pendenciaPasso, navegacaoVerificavel, passoForaDaCadeia, proximoPassoTour, caminhoEdicaoTour, envelopePassos, passosDoEnvelope,
 } from './tourForm.utils'
 import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
@@ -360,8 +360,8 @@ function montarChecklist(form: FormState, passos: PassoState[], origemDestino: s
   const comuns = passos.filter(p => !p.navegacao)
   const comSeletor = comuns.filter(p => p.seletor.trim()).length
   const semSeletor = comuns.length - comSeletor
-  const semRota = passos.filter(p => p.navegacao && !p.navegacao.rota).length
-  const algumIncompleto = passos.some(p => !p.titulo.trim() || (p.navegacao ? !p.navegacao.rota : !p.seletor.trim()))
+  const semRota = passos.filter(p => p.navegacao && !navegacaoVerificavel(p.navegacao)).length
+  const algumIncompleto = passos.some(p => !p.titulo.trim() || (p.navegacao ? !navegacaoVerificavel(p.navegacao) : !p.seletor.trim()))
   const algumComCss = passos.some(p => p.seletor_tipo === 'css')
 
   const items: ChecklistItem[] = [
@@ -1624,7 +1624,7 @@ function TourEditor() {
       const payload = montarPayloadTour(passos)
       const saved = isEdit
         ? await put<TourGuiado>(caminhoEdicaoTour(id!), { ...payload, atualizado_em: tokenEdicao ?? undefined })
-        : await post<TourGuiado>('/tours', payload)
+        : await post<TourGuiado>('/tours?nav=2', payload) // MOTOR-01D3: passos colados podem trazer v2
 
       if (!montadoRef.current) return // saiu durante o envio: não puxa de volta
       setAssinaturaSalva(assinaturaTour(form, passos, regrasSegmentacao))
@@ -1708,11 +1708,18 @@ function TourEditor() {
       setError('Para ativar a exibição autônoma, todos os passos precisam do item da tela identificado (“Avançado” → Seletor).')
       return
     }
-    const semRota = passos.findIndex(p => p.navegacao && !p.navegacao.rota)
+    const semRota = passos.findIndex(p => p.navegacao && !navegacaoVerificavel(p.navegacao))
     if (form.ativo && semRota >= 0) {
       setPassoSelecionado(semRota)
       focarEditorPassos()
       setError(`Passo ${semRota + 1}: esta navegação não pode ser verificada. Grave o trecho novamente ou remova a espera.`)
+      return
+    }
+    const foraDaCadeia = passoForaDaCadeia(passos)
+    if (form.ativo && foraDaCadeia >= 0) {
+      setPassoSelecionado(foraDaCadeia)
+      focarEditorPassos()
+      setError(`Passo ${foraDaCadeia + 1}: a navegação não começa na tela onde a anterior terminou. Grave o trecho novamente.`)
       return
     }
     if (form.ativo && passos.some(p => MODOS_AVANCO_COM_CONFIRMACAO.includes(p.modo_avanco_interacao) && !p.seletor_confirmacao.trim())) {

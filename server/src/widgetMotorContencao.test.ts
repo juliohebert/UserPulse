@@ -72,7 +72,7 @@ const h = (tag: string, attrs: Record<string, string> = {}, filhos: No[] = [], t
 const todos = (no: No): No[] => [no, ...no.children.flatMap(todos)]
 
 // ─── Harness ───────────────────────────────────────────────────────────────
-interface Opcoes { host?: No[]; sessao?: Map<string, string>; href?: string; tour?: unknown; previa?: { modo: string; passos: unknown[]; navegacao?: boolean }; carga?: 'navigate' | 'reload' | 'back_forward' }
+interface Opcoes { host?: No[]; sessao?: Map<string, string>; href?: string; tour?: unknown; previa?: { modo: string; passos: unknown[]; navegacao?: boolean; transicao?: boolean }; carga?: 'navigate' | 'reload' | 'back_forward'; referrer?: string }
 
 function criar(opcoes: Opcoes = {}) {
   const body = h('body', {}, opcoes.host ?? [])
@@ -132,9 +132,9 @@ function criar(opcoes: Opcoes = {}) {
     fetch: (endereco: string, init?: { body?: string }) => {
       pedidos.push({ url: endereco, corpo: init?.body ? JSON.parse(init.body) : null })
       if (endereco.includes('/autorizacao/')) {
-        const { modo, passos, navegacao } = opcoes.previa!
+        const { modo, passos, navegacao, transicao } = opcoes.previa!
         return responder({
-          modo, sistema: 'erp', expira_em: futuro(), ...(navegacao && { navegacao: true }),
+          modo, sistema: 'erp', expira_em: futuro(), ...(navegacao && { navegacao: true }), ...(transicao && { transicao: true }),
           rascunho: { titulo: 'Rascunho', descricao: '', prioridade: 0, tour_existente: false, passos },
           sessao: { token: 'sessao.sintetica', expira_em: futuro() },
         })
@@ -143,7 +143,7 @@ function criar(opcoes: Opcoes = {}) {
       return responder(endereco.includes('candidatas') ? [] : {})
     },
     document: {
-      currentScript: { src: 'http://localhost/widget.js' }, title: '', readyState: 'complete',
+      currentScript: { src: 'http://localhost/widget.js' }, title: '', readyState: 'complete', referrer: opcoes.referrer ?? '',
       body: Object.assign(body, { appendChild() {}, style: {} }),
       head: { appendChild() {} },
       documentElement: { style: { setProperty() {}, removeProperty() {} }, clientWidth: 1024, clientHeight: 768 },
@@ -208,6 +208,17 @@ function criar(opcoes: Opcoes = {}) {
     // SPA troca o endereço e a aba sai antes de o poll do gravador rodar.
     trocarEnderecoESair: (destino: string) => { ir(destino); for (const fn of daJanela.pagehide ?? []) fn() },
     sair: () => { for (const fn of daJanela.pagehide ?? []) fn() },
+    // Volta do cache de Voltar/Avançar: mesmo documento, com o endereço dele de volta.
+    restaurar: async (destino: string) => {
+      ir(destino)
+      for (const fn of (daJanela.pageshow ?? []) as Array<(e: unknown) => void>) fn({ persisted: true })
+      await avancar(1000)
+    },
+    // Navega SEM passar tempo (ida e volta mais rápida que qualquer poll). 'silencioso' não avisa o widget.
+    jaNavegar: (como: 'pushState' | 'popstate' | 'silencioso', destino: string) => {
+      if (como === 'pushState') (history as any).pushState(null, '', destino)
+      else { ir(destino); if (como === 'popstate') for (const fn of daJanela.popstate ?? []) fn() }
+    },
     // Passa o tempo SEM rodar timers, como numa aba suspensa.
     saltar: (ms: number) => { agora += ms },
     // Tudo que o gravador persiste ou mostra: armazenamento, console, UI própria e requisições.
@@ -1137,5 +1148,346 @@ describe('gravador: sugestão de navegação sem atribuir ao clique errado', () 
     await w.navegar('pushState', '/app/agenda')
     await w.navegar('popstate', '/app')
     assert.deepEqual(rotas(w), [['btn-novo', undefined]])
+  })
+})
+
+// ─── MOTOR-01D3: navegações consecutivas comprovadas pela transição ─────────
+// Cenário do relato: Relatórios > Dashboard > item que navega, Voltar imediato e Atendimento.
+const HOME = '/app/home'
+const DASH = '/app/relatorios/dashboard'
+const transicao = (origem: string | null, rota: string | null, seletor = '') =>
+  ({ titulo: 'Ir', descricao: '', seletor_tipo: 'data_cy', seletor, navegacao: { v: 2, origem, rota } })
+const ida = () => transicao(HOME, DASH, 'geral')
+const volta = () => transicao(DASH, HOME)
+const relato = () => tourDe(passo('menu-relatorios', { acao_ao_avancar: 'clicar_elemento' }), ida(), volta(), passo('atendimento', { politica_alvo: 1 }))
+const cadeia = () => tourDe(ida(), volta(), passo('atendimento', { politica_alvo: 1 }))
+const botaoCy = (cy: string) => h('button', { 'data-cy': cy })
+const telaRelato = () => ['menu-relatorios', 'geral', 'atendimento'].map(botaoCy)
+
+async function noTour(tour: unknown, opcoes: Partial<Opcoes> = {}) {
+  const w = criar({ host: telaRelato(), tour, href: 'http://host' + HOME, ...opcoes })
+  await w.init()
+  await w.iniciar()
+  assert.equal(w.snapshot().ativo, true, 'pré-condição: tour ativo')
+  return w
+}
+const semConclusao = (w: Widget) => {
+  assert.equal(w.eventos().includes('concluido'), false)
+  assert.doesNotMatch(w.html(), /data-up-tour-finish|data-up-tour-skip-passo/)
+}
+
+describe('player: navegações consecutivas (MOTOR-01D3)', () => {
+  test('ida e volta imediata, sem alvo intermediário, chega ao Atendimento sem clique sintético', async () => {
+    const host = telaRelato()
+    const w = await noTour(relato(), { host })
+    await w.disparar(host[0], 'click')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    w.jaNavegar('pushState', DASH)
+    w.jaNavegar('popstate', HOME)
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 3)
+    assert.deepEqual(host.map(n => n.cliquesSinteticos), [0, 0, 0])
+    assert.equal(w.eventos().includes('concluido'), false)
+    assert.doesNotMatch(JSON.stringify(w.pedidos.map(p => p.corpo)), /\/app\//)
+  })
+
+  test('cada transição exige a própria prova: a primeira não vale para a segunda', async () => {
+    const w = await noTour(cadeia())
+    await w.navegar('pushState', DASH)
+    assert.equal(w.snapshot().indice, 1)
+    await w.navegar('pushState', '/app/agenda')
+    await w.navegar('pushState', HOME) // chegou à tela certa por outro caminho
+    assert.equal(w.snapshot().indice, 1)
+    assert.match(w.html(), /não vi a mudança acontecer/)
+    semConclusao(w)
+    await w.navegar('pushState', DASH)
+    await w.navegar('popstate', HOME)
+    assert.equal(w.snapshot().indice, 2)
+  })
+
+  test('já estar no destino não avança; refazer o caminho recupera', async () => {
+    const w = await noTour(cadeia(), { href: 'http://host' + DASH })
+    await w.avancar(2000)
+    assert.equal(w.snapshot().indice, 0)
+    assert.match(w.html(), /não vi a mudança acontecer/)
+    semConclusao(w)
+    await w.navegar('popstate', HOME)
+    await w.navegar('pushState', DASH)
+    assert.equal(w.snapshot().indice, 1)
+  })
+
+  test('rota errada, parecida, com query, com ID ou só replaceState não comprovam', async () => {
+    for (const caminho of [['/app/agenda', DASH], [DASH + '-x'], [DASH + '?x=1'], [DASH + '/7']]) {
+      const w = await noTour(cadeia())
+      for (const destino of caminho) await w.navegar('pushState', destino)
+      assert.equal(w.snapshot().indice, 0, caminho.join(' > '))
+      semConclusao(w)
+    }
+    const w = await noTour(cadeia())
+    await w.navegar('replaceState', DASH)
+    assert.equal(w.snapshot().indice, 0)
+  })
+
+  test('redirecionamento (push + replace) e rota por hash contam como uma transição', async () => {
+    const w = await noTour(cadeia())
+    w.jaNavegar('pushState', '/app/relatorios')
+    await w.navegar('replaceState', DASH)
+    assert.equal(w.snapshot().indice, 1)
+
+    const hash = await noTour(tourDe(transicao('/app#/home', '/app#/dashboard'), transicao('/app#/dashboard', '/app#/home'), passo('atendimento')),
+      { href: 'http://host/app#/home' })
+    hash.jaNavegar('popstate', '/app#/dashboard')
+    hash.jaNavegar('popstate', '/app#/home')
+    await hash.avancar(1000)
+    assert.equal(hash.snapshot().indice, 2)
+  })
+
+  test('roteador que o widget não intercepta: ida e volta rápida não avança; devagar o poll enxerga', async () => {
+    const w = await noTour(cadeia())
+    w.jaNavegar('silencioso', DASH)
+    w.jaNavegar('silencioso', HOME)
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 0)
+    w.jaNavegar('silencioso', DASH)
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+  })
+
+  test('alvo final ausente ou duplicado não é pulado; prazo vencido não avança', async () => {
+    for (const alvos of [[botaoCy('geral')], [botaoCy('geral'), botaoCy('atendimento'), botaoCy('atendimento')]]) {
+      const w = await noTour(cadeia(), { host: alvos })
+      await w.navegar('pushState', DASH)
+      await w.navegar('popstate', HOME)
+      assert.equal(w.snapshot().indice, 1)
+      semConclusao(w)
+    }
+    const vencido = await noTour(cadeia())
+    vencido.saltar(600_000)
+    await vencido.avancar(500)
+    await vencido.navegar('pushState', DASH)
+    assert.equal(vencido.snapshot().indice, 0)
+    assert.match(vencido.html(), /data-up-tour-retry/)
+  })
+
+  test('carga completa: só com saída registrada da origem, recente, e nunca em reload ou aba copiada', async () => {
+    const primeiro = await noTour(cadeia())
+    const copiada = new Map(primeiro.sessao) // aba duplicada: não houve pagehide
+    primeiro.sair()
+    const abrir = async (sessao: Map<string, string>, caminho: string, carga: Opcoes['carga'], referrer = 'http://host' + HOME) => {
+      const w = criar({ host: telaRelato(), tour: cadeia(), sessao, href: 'http://host' + caminho, carga, referrer })
+      await w.init()
+      await w.avancar(2000)
+      return w
+    }
+    const chave = retomada(primeiro.sessao)
+    const velha = new Map(primeiro.sessao)
+    const dados = JSON.parse(velha.get(chave)!)
+    velha.set(chave, JSON.stringify({ ...dados, navSaida: { ...dados.navSaida, em: dados.navSaida.em - 30_000 } }))
+
+    assert.equal((await abrir(copiada, DASH, 'navigate')).snapshot().indice, 0, 'aba copiada')
+    assert.equal((await abrir(velha, DASH, 'navigate')).snapshot().indice, 0, 'saída antiga')
+    assert.equal((await abrir(new Map(primeiro.sessao), DASH, 'reload')).snapshot().indice, 0, 'reload')
+    assert.equal((await abrir(new Map(primeiro.sessao), '/app/agenda', 'navigate')).snapshot().indice, 0, 'destino errado')
+
+    // Página sem o widget no meio, referrer ausente, reduzido ou com query: não comprova.
+    for (const referrer of ['http://host/app/agenda', '', 'http://host/', 'http://host' + HOME + '?x=1', 'http://outro' + HOME]) {
+      assert.equal((await abrir(new Map(primeiro.sessao), DASH, 'navigate', referrer)).snapshot().indice, 0, 'referrer ' + referrer)
+    }
+    const outroSistema = criar({ host: telaRelato(), tour: cadeia(), sessao: new Map(primeiro.sessao), href: 'http://host' + DASH, referrer: 'http://host' + HOME })
+    outroSistema.up.init({ public_key: 'pk', sistema: 'crm', tela: 'home', usuario_id: 'u1' })
+    await outroSistema.avancar(2000)
+    assert.equal(outroSistema.snapshot().indice, 0, 'outro sistema')
+
+    const segundo = await abrir(new Map(primeiro.sessao), DASH, 'navigate')
+    assert.equal(segundo.snapshot().indice, 1)
+    assert.doesNotMatch(JSON.stringify([...segundo.sessao]), /navSaida|http:\/\/host/)
+    segundo.sair()
+    assert.equal((await abrir(new Map(segundo.sessao), HOME, 'back_forward', 'http://host' + DASH)).snapshot().indice, 1, 'Voltar não comprova')
+    assert.equal((await abrir(new Map(segundo.sessao), HOME, 'navigate', 'http://host' + DASH)).snapshot().indice, 2)
+  })
+
+  test('restaurada do cache: não comprova transição e não ressuscita progresso encerrado', async () => {
+    const primeiro = await noTour(cadeia())
+    primeiro.sair()
+    const segundo = criar({ host: telaRelato(), tour: cadeia(), sessao: primeiro.sessao, href: 'http://host' + DASH, referrer: 'http://host' + HOME })
+    await segundo.init()
+    await segundo.avancar(2000)
+    assert.equal(segundo.snapshot().indice, 1)
+    segundo.sair()
+    await primeiro.restaurar(HOME)
+    assert.equal(primeiro.snapshot().indice, 1)
+    assert.match(primeiro.html(), /não vi a mudança acontecer/)
+
+    primeiro.sessao.delete(retomada(primeiro.sessao))
+    await primeiro.restaurar(HOME)
+    assert.equal(primeiro.snapshot().ativo, false)
+  })
+
+  const comAcao = () => tourDe(passo('menu-relatorios'), transicao(HOME, DASH), passo('atendimento'))
+
+  test('rota visitada antes da ação no passo anterior não vale', async () => {
+    const w = await noTour(comAcao())
+    await w.navegar('pushState', DASH)
+    await w.navegar('pushState', HOME)
+    await w.botaoDoTour('[data-up-tour-next]')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    await w.navegar('pushState', DASH)
+    assert.equal(w.snapshot().indice, 2)
+  })
+
+  test('navegação logo após a ação vale; atrasada em relação a ela, não', async () => {
+    const rapido = telaRelato()
+    const w = await noTour(comAcao(), { host: rapido })
+    await w.disparar(rapido[0], 'click')
+    await w.navegar('pushState', DASH)
+    assert.equal(w.snapshot().indice, 2)
+
+    const lento = telaRelato()
+    const atrasado = await noTour(comAcao(), { host: lento })
+    await atrasado.disparar(lento[0], 'click')
+    atrasado.saltar(6000)
+    await atrasado.navegar('pushState', DASH)
+    await atrasado.botaoDoTour('[data-up-tour-next]')
+    await atrasado.avancar(1000)
+    assert.equal(atrasado.snapshot().indice, 1)
+    assert.match(atrasado.html(), /não vi a mudança acontecer/)
+  })
+
+  test('prova vence e é perdida ao sair do destino antes de ser usada', async () => {
+    for (const depois of ['vencer', 'sair']) {
+      const alvos = [botaoCy('atendimento'), botaoCy('atendimento')]
+      const w = await noTour(tourDe(transicao(HOME, DASH), passo('atendimento', { politica_alvo: 1 })), { host: alvos })
+      await w.navegar('pushState', DASH)
+      assert.equal(w.snapshot().indice, 0, 'alvo repetido')
+      if (depois === 'vencer') w.saltar(16_000)
+      else { await w.navegar('pushState', '/app/agenda'); await w.navegar('pushState', DASH) }
+      alvos[1].isConnected = false
+      await w.avancar(1000)
+      assert.equal(w.snapshot().indice, 0, depois)
+    }
+  })
+
+  test('transição já usada não vale de novo; replaceState tardio não completa outra', async () => {
+    const w = await noTour(tourDe(transicao(HOME, DASH), transicao(DASH, HOME), transicao(HOME, DASH), passo('atendimento')))
+    await w.navegar('pushState', DASH)
+    await w.navegar('popstate', HOME)
+    assert.equal(w.snapshot().indice, 2)
+    await w.navegar('pushState', DASH)
+    assert.equal(w.snapshot().indice, 3)
+
+    const tardio = await noTour(cadeia())
+    await tardio.navegar('pushState', '/app/agenda')
+    tardio.saltar(5000)
+    await tardio.navegar('replaceState', DASH)
+    assert.equal(tardio.snapshot().indice, 0)
+  })
+})
+
+describe('gravador e player: o relato de ponta a ponta (MOTOR-01D3)', () => {
+  const tela = () => ['menu-relatorios', 'menu-dashboard', 'btn-dashboard', 'menu-pacientes'].map(botaoCy)
+  const gravadorNav = async (host: No[], transicaoLigada = true, caminho = HOME) => {
+    const w = criar({
+      host, href: 'http://host' + caminho + '#userpulse_autorizacao_tour=tk.sintetico',
+      previa: { modo: 'gravador', passos: [], navegacao: true, transicao: transicaoLigada },
+    })
+    await w.init()
+    return w
+  }
+  const exportar = async (w: Widget) => { await concluir(w); return JSON.parse(exportado(w)!).tour.passos as any[] }
+  async function gravarRelato(transicaoLigada = true) {
+    const host = tela()
+    const w = await gravadorNav(host, transicaoLigada)
+    for (const item of host.slice(0, 3)) { await w.disparar(item, 'click'); await w.avancar(1000) }
+    w.jaNavegar('pushState', DASH)
+    await w.avancar(1) // bem antes do poll de 500 ms
+    w.jaNavegar('popstate', HOME)
+    await w.avancar(1000)
+    await w.disparar(host[3], 'click')
+    await w.avancar(1000)
+    return exportar(w)
+  }
+
+  test('grava navegando normalmente, exporta v2 e o player reproduz', async () => {
+    const passos = await gravarRelato()
+    assert.deepEqual(passos.map(p => p.navegacao ?? null),
+      [null, null, { v: 2, origem: HOME, rota: DASH }, { v: 2, origem: DASH, rota: HOME }, null])
+
+    const host = tela()
+    const w = await noTour(tourDe(...passos), { host })
+    for (const [i, item] of host.slice(0, 2).entries()) {
+      await w.disparar(item, 'click')
+      await w.avancar(1000)
+      if (w.snapshot().indice === i) { await w.botaoDoTour('[data-up-tour-next]'); await w.avancar(1000) }
+    }
+    assert.equal(w.snapshot().indice, 2)
+    w.jaNavegar('pushState', DASH)
+    w.jaNavegar('popstate', HOME)
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 4)
+    assert.deepEqual(host.map(n => n.cliquesSinteticos), [0, 0, 0, 0])
+  })
+
+  test('servidor sem a capacidade anunciada: o gravador continua emitindo v1', async () => {
+    const passos = await gravarRelato(false)
+    assert.deepEqual(passos.map(p => p.navegacao?.v), [undefined, undefined, 1, 1, undefined])
+  })
+
+  test('link de hash (popstate): ida e volta não se fundem em uma espera só', async () => {
+    const [a, b] = [botaoCy('menu-relatorios'), botaoCy('menu-pacientes')]
+    const w = await gravadorNav([a, b])
+    await w.disparar(a, 'click')
+    await w.navegar('popstate', DASH)
+    await w.navegar('popstate', HOME)
+    await w.disparar(b, 'click')
+    assert.deepEqual((await exportar(w)).map(p => p.navegacao ?? null),
+      [null, { v: 2, origem: HOME, rota: DASH }, { v: 2, origem: DASH, rota: HOME }, null])
+  })
+
+  test('A>B>C separados continuam três navegações; redirecionamento e replaceState não viram etapa', async () => {
+    const [a, b] = [botaoCy('menu-relatorios'), botaoCy('menu-pacientes')]
+    const w = await gravadorNav([a, b])
+    await w.disparar(a, 'click')
+    await w.navegar('pushState', DASH)
+    await w.navegar('pushState', '/app/agenda')
+    await w.navegar('pushState', HOME)
+    await w.disparar(b, 'click')
+    assert.deepEqual((await exportar(w)).map(p => p.navegacao ?? null), [
+      { v: 2, origem: HOME, rota: DASH }, { v: 2, origem: DASH, rota: '/app/agenda' }, { v: 2, origem: '/app/agenda', rota: HOME }, null])
+
+    for (const mesmoCiclo of [true, false]) {
+      const [c, d] = [botaoCy('menu-relatorios'), botaoCy('menu-pacientes')]
+      const r = await gravadorNav([c, d])
+      await r.disparar(c, 'click')
+      if (mesmoCiclo) r.jaNavegar('pushState', '/app/relatorios')
+      else await r.navegar('pushState', '/app/relatorios')
+      await r.navegar('replaceState', DASH)
+      await r.navegar('pushState', HOME)
+      await r.disparar(d, 'click')
+      assert.deepEqual((await exportar(r)).map(p => p.navegacao ?? null),
+        [{ v: 2, origem: HOME, rota: DASH }, { v: 2, origem: DASH, rota: HOME }, null], String(mesmoCiclo))
+    }
+
+    const [e, f] = [botaoCy('menu-relatorios'), botaoCy('menu-pacientes')]
+    const tardio = await gravadorNav([e, f])
+    await tardio.disparar(e, 'click')
+    await tardio.navegar('pushState', DASH)
+    await tardio.avancar(5000)
+    await tardio.navegar('replaceState', '/app/agenda')
+    await tardio.disparar(f, 'click')
+    assert.deepEqual((await exportar(tardio)).map(p => p.navegacao ?? null), [{ v: 1, rota: DASH }, null])
+  })
+
+  test('origem com nome ou ID vira null, sem vazar', async () => {
+    const [a, b] = [botaoCy('menu-relatorios'), botaoCy('menu-pacientes')]
+    const w = await gravadorNav([a, b], true, '/pacientes/maria-souza')
+    await w.disparar(a, 'click')
+    await w.navegar('pushState', DASH)
+    await w.navegar('popstate', HOME)
+    await w.disparar(b, 'click')
+    const passos = await exportar(w)
+    assert.deepEqual(passos[0].navegacao, { v: 2, origem: null, rota: DASH })
+    assert.doesNotMatch(JSON.stringify([passos, [...w.sessao]]), /maria|souza/i)
   })
 })

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  erroSequenciaNavegacao, introduzNavegacao, lerNavegacao, navegacaoHabilitada, passosExecutaveis, rotaSegura,
+  declaraTransicao, edicaoDeclaraNavegacao, erroContinuidadeNavegacao, erroSequenciaNavegacao, introduzNavegacao, lerNavegacao, navegacaoHabilitada, passosExecutaveis, rotaSegura,
   tourEntregavel, VOCABULARIO_ROTA, widgetCompativel,
 } from './tourNavegacao'
 
@@ -56,6 +56,42 @@ describe('rota de navegação (MOTOR-01D2)', () => {
     assert.equal(widgetCompativel(manual, 'nav1'), true)
     assert.equal(widgetCompativel(manual, undefined), false)
     assert.equal(tourEntregavel([alvo, nav()], 'nav1'), false, 'sequência inválida não é entregue')
+  })
+
+  test('MOTOR-01D3: v2 é estrita; só duas v2 podem ser consecutivas; exige nav=2', () => {
+    const v2 = (origem: string | null, rota: string | null) => ({ seletor: '', navegacao: { v: 2, origem, rota } })
+    const ida = v2('/app/home', '/app/dashboard')
+    const volta = v2('/app/dashboard', '/app/home')
+    assert.deepEqual(lerNavegacao(ida.navegacao), ida.navegacao)
+    for (const invalido of [
+      { v: 2, rota: '/app' }, { v: 2, origem: '/app', rota: '/app' }, { v: 2, origem: '/pacientes/1', rota: '/app' },
+      { v: 2, origem: '/app', rota: '/home', x: 1 }, { v: 3, origem: '/app', rota: '/home' },
+    ]) assert.equal(lerNavegacao(invalido), undefined, JSON.stringify(invalido))
+
+    assert.equal(erroSequenciaNavegacao([ida, volta, alvo]), null)
+    assert.equal(erroSequenciaNavegacao([ida, nav(), alvo]), 0)
+    assert.equal(erroSequenciaNavegacao([nav(), volta, alvo]), 0)
+    assert.equal(erroSequenciaNavegacao([alvo, ida, volta]), 2, 'nunca termina em navegação')
+    assert.equal(passosExecutaveis([v2(null, '/app/dashboard'), volta, alvo]), false)
+
+    const quebrada = [ida, v2('/app/agenda', '/app/home'), alvo]
+    assert.equal(erroContinuidadeNavegacao(quebrada), 1)
+    assert.equal(passosExecutaveis(quebrada), false)
+    assert.equal(erroContinuidadeNavegacao([ida, volta, alvo]), null)
+    assert.equal(declaraTransicao([ida, alvo], undefined), false)
+    assert.equal(declaraTransicao([ida, alvo], '2'), true)
+    assert.equal(declaraTransicao([nav(), alvo], undefined), true)
+
+    const passos = [ida, volta, alvo]
+    assert.equal(tourEntregavel(passos, 'nav1'), false, 'widget sem nav=2 não recebe nada do tour')
+    assert.equal(widgetCompativel(passos, 'nav1'), false)
+    assert.equal(tourEntregavel(passos, 'nav1', '2'), true)
+    assert.equal(tourEntregavel(passos, undefined, '2'), false)
+    assert.equal(tourEntregavel([nav(), alvo], 'nav1'), true, 'v1 não passa a exigir nav=2')
+
+    assert.equal(edicaoDeclaraNavegacao(passos, 'nav1', undefined, passos), false)
+    assert.equal(edicaoDeclaraNavegacao(passos, 'nav1', '2', passos), true)
+    assert.equal(introduzNavegacao([ida, alvo], [nav('/app/dashboard'), alvo]), true, 'converter para v2 é novidade')
   })
 
   test('gate desligado por padrão; só "true" liga', () => {

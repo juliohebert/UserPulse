@@ -5,7 +5,7 @@ import {
   descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido, pendenciaAposDestino,
   pendenciaAposTrocaDeSistema, payloadTour, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho, tipoSeletorInvalido,
   temPassosPreenchidos, sistemaInicialDoNovoTour, pendenciaPasso, descreverAvancoPasso, proximoPassoTour,
-  caminhoEdicaoTour, envelopePassos, passosDoEnvelope,
+  caminhoEdicaoTour, envelopePassos, passosDoEnvelope, passoForaDaCadeia,
 } from './tourForm.utils'
 import { validarGatilhosTour } from '../../../../server/src/lib/tourContracts'
 import { edicaoDeclaraNavegacao } from '../../../../server/src/lib/tourNavegacao'
@@ -51,6 +51,18 @@ describe('edição declara o passo de navegação (MOTOR-01D2)', () => {
     assert.deepEqual(passos.map(p => p.navegacao), [nav, null])
     const cap = new URL(caminhoEdicaoTour('t1'), 'http://x').searchParams.get('cap')
     assert.equal(edicaoDeclaraNavegacao(passos, cap), true)
+  })
+
+  test('MOTOR-01D3: o editor declara nav=2 e trata v2 sem origem como pendência', () => {
+    const params = new URL(caminhoEdicaoTour('t1'), 'http://x').searchParams
+    const ida = { v: 2 as const, origem: '/app/home', rota: '/app/agenda' }
+    assert.equal(edicaoDeclaraNavegacao([{ navegacao: ida }], params.get('cap'), params.get('nav'), [{ navegacao: ida }]), true)
+    const passo = { titulo: 'A', seletor: '', seletor_confirmacao: '', acao_ao_avancar: 'apenas_avancar', modo_avanco_interacao: 'manual' }
+    assert.equal(pendenciaPasso({ ...passo, navegacao: ida }), null)
+    assert.equal(pendenciaPasso({ ...passo, navegacao: { ...ida, origem: null } }), 'navegacao')
+    const volta = { v: 2 as const, origem: '/app/agenda', rota: '/app/home' }
+    assert.equal(passoForaDaCadeia([{ navegacao: ida }, { navegacao: volta }]), -1)
+    assert.equal(passoForaDaCadeia([{ navegacao: ida }, { navegacao: ida }]), 1)
   })
 })
 

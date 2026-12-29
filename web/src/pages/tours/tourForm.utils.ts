@@ -19,10 +19,19 @@ interface PassoResumo {
   navegacao?: NavegacaoPasso | null
 }
 
+// Espelha o servidor: v2 precisa de origem e destino.
+export const navegacaoVerificavel = (n: NavegacaoPasso) => Boolean(n.rota) && (n.v !== 2 || Boolean(n.origem))
+
+// Espelha o servidor: em cadeia v2 a origem é o destino da navegação anterior. -1 = contínua.
+export const passoForaDaCadeia = (passos: ReadonlyArray<{ navegacao?: NavegacaoPasso | null }>) => passos.findIndex((p, i) => {
+  const antes = passos[i - 1]?.navegacao
+  return p.navegacao?.v === 2 && antes?.v === 2 && p.navegacao.origem !== antes.rota
+})
+
 // O que falta no passo para o widget conseguir conduzir a pessoa.
 export function pendenciaPasso(p: PassoResumo): 'elemento' | 'confirmacao' | 'navegacao' | null {
   // Na navegação o item destacado é opcional; sem rota verificável o tour não pode ser publicado.
-  if (p.navegacao) return p.navegacao.rota ? null : 'navegacao'
+  if (p.navegacao) return navegacaoVerificavel(p.navegacao) ? null : 'navegacao'
   if (!p.seletor.trim()) return 'elemento'
   const esperaOutro = p.modo_avanco_interacao === 'ao_aparecer_elemento' || p.modo_avanco_interacao === 'ao_sumir_elemento'
   return esperaOutro && !p.seletor_confirmacao.trim() ? 'confirmacao' : null
@@ -31,7 +40,7 @@ export function pendenciaPasso(p: PassoResumo): 'elemento' | 'confirmacao' | 'na
 // Espelha o player (widget.js, tourExigeCliqueReal): ele nunca clica pela pessoa.
 export function descreverAvancoPasso(p: PassoResumo): string {
   if (p.navegacao) {
-    return p.navegacao.rota
+    return navegacaoVerificavel(p.navegacao)
       ? 'A pessoa abre a próxima tela; o tour continua quando ela aparecer.'
       : 'Esta navegação não pode ser verificada. O tour não pode ser ativado nem usado em Jornada com ela.'
   }
@@ -238,7 +247,7 @@ interface PassoTour {
 }
 
 // MOTOR-01D2/01C2: a edição declara que este painel entende navegação e alvo único (ver `atualizar` no servidor).
-export const caminhoEdicaoTour = (id: string) => `/tours/${id}?cap=nav1&alvo=1`
+export const caminhoEdicaoTour = (id: string) => `/tours/${id}?cap=nav1&alvo=1&nav=2`
 
 // Passos colados/copiados. Com alvo único o envelope é v3 e usa `passos_v3`: painel antigo recusa em vez de descartar.
 export function envelopePassos(passos: Array<{ navegacao?: unknown; politica_alvo?: unknown }>) {

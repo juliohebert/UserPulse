@@ -15,7 +15,7 @@ import { contextoEventoJornadaCorresponde, filtroSistemaJornada, sincronizarConc
 
 export async function buscarTour(req: Request, res: Response) {
   try {
-    const { public_key, slug, cap, alvo } = req.query
+    const { public_key, slug, cap, alvo, nav } = req.query
     if (!slug) return res.status(400).json({ erro: 'Informe slug.' })
 
     const resolucao = await resolverTenantPublico(public_key)
@@ -32,7 +32,7 @@ export async function buscarTour(req: Request, res: Response) {
       },
       include: { passos: { orderBy: { ordem: 'asc' } } },
     })
-    if (!tour || !tourEntregavel(tour.passos, cap) || !alvoEntregavel(tour.passos, alvo)) return res.status(404).json({ erro: 'Nenhum tour guiado ativo encontrado.' })
+    if (!tour || !tourEntregavel(tour.passos, cap, nav) || !alvoEntregavel(tour.passos, alvo)) return res.status(404).json({ erro: 'Nenhum tour guiado ativo encontrado.' })
     res.json(ocultarTenantId(tour))
   } catch (err) {
     console.error(err)
@@ -42,7 +42,7 @@ export async function buscarTour(req: Request, res: Response) {
 
 export async function buscarTourCandidatos(req: Request, res: Response) {
   try {
-    const { public_key, sistema, tela, usuario_id, cap, alvo } = req.query
+    const { public_key, sistema, tela, usuario_id, cap, alvo, nav } = req.query
     if (!sistema) return res.status(400).json({ erro: 'Informe sistema.' })
 
     const resolucao = await resolverTenantPublico(public_key)
@@ -55,7 +55,7 @@ export async function buscarTourCandidatos(req: Request, res: Response) {
       orderBy: [{ prioridade: 'desc' }, { criado_em: 'desc' }],
       include: { passos: { orderBy: { ordem: 'asc' } } },
     })
-    const tours = encontrados.filter(t => tourEntregavel(t.passos, cap) && alvoEntregavel(t.passos, alvo))
+    const tours = encontrados.filter(t => tourEntregavel(t.passos, cap, nav) && alvoEntregavel(t.passos, alvo))
 
     if (!usuario_id || tours.length === 0) {
       return res.json(ocultarTenantId(tours))

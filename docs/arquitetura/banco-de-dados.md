@@ -34,6 +34,8 @@ Raiz `db:migrate` delega a `server db:migrate:deploy` (`prisma migrate deploy`);
 
 ## Navegação em passo de tour (MOTOR-01D2)
 
+MOTOR-01D3 (não publicado) guarda o formato `v: 2`, com `origem`, na mesma coluna, sem migration.
+
 `tour_passos.navegacao` (JSONB nulo, sem default nem backfill). Migration `20270102120000_add_tour_passo_navegacao`: sem registro de execução em nenhum banco. Prova preparada: `server/src/controllers/tourNavegacaoMigration.pgitest.ts` (PostgreSQL descartável). Aplicar antes do servidor novo. Rollback e limites em [contratos](../integracoes/contratos-widget.md#passo-de-navegação-motor-01d2).
 
 ## Exibição na Central por sistema (UX-HELP-02)

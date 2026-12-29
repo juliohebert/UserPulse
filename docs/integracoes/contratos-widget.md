@@ -193,7 +193,7 @@ A flag não interrompe o que já foi publicado; para isso, desative o tour ou a 
 
 **Campo.** `TourPasso.navegacao` (JSON, nulo nos passos comuns): `{ "v": 1, "rota": "/app/agenda" | null }`. Chaves extras ou outra versão são inválidas. `rota` é `/caminho` ou `/caminho#/rota`, só com palavras do vocabulário fechado do gravador (`VOCABULARIO_ROTA` espelha o widget), sem query, ID ou barra final. O passo pode não ter seletor.
 
-**Publicável.** Tour ativo ou usado em Jornada exige rota não nula e nunca pode ter navegação no último passo nem duas seguidas. `rota: null` só existe em rascunho inativo e prévia: o autor deve regravar ou remover. Não há continuação manual nem progresso sem comprovação.
+**Publicável.** Tour ativo ou usado em Jornada exige rota não nula e nunca pode ter navegação no último passo; duas seguidas só no formato `v: 2` ([MOTOR-01D3](#navegações-consecutivas-motor-01d3)). `rota: null` só existe em rascunho inativo e prévia: o autor deve regravar ou remover. Não há continuação manual nem progresso sem comprovação.
 
 **Entrega (`cap=nav1`).** O widget envia `cap=nav1` em `GET /tour`, `/tour/candidatas`, `/jornadas`, `/central` e nos `POST /api/widget/autorizacao/*`. Sem a capacidade, ou com navegação não publicável: `GET /tour` responde 404, o tour sai das candidatas e **a Jornada inteira** é omitida, inclusive se o tour passou a ser de outro sistema. Prévia e gravador exigem só capacidade e contrato conhecido, porque o rascunho pode estar incompleto. Tour sem o campo mantém as regras anteriores (na Jornada, só a etapa inválida sai).
 
@@ -235,7 +235,7 @@ Para interromper o que já foi publicado, desativar o tour ou a Jornada. Não ap
 - Alvo seguinte repetido na tela impede o avanço até o prazo.
 - Widget antigo em cache deixa de ver toda Jornada que contenha tour com navegação.
 - Link nativo de hash dispara `popstate`: a navegação não fica no clique e vira um passo "Mude de tela" a mais.
-- Voltar e Avançar seguidos, sem ação entre eles, viram uma só espera com a tela final.
+- Voltar e Avançar seguidos, sem ação entre eles, viram uma só espera com a tela final (com `transicao`, a volta fica separada: MOTOR-01D3).
 - Com a flag desligada, reativar um tour inativo com navegação também é recusado.
 - Não coberto pelo gate: num vínculo já existente de Jornada publicada, reativar etapa ou pacote, ou repetir a etapa, é aceito.
 
@@ -262,6 +262,64 @@ node web/scripts/motor-nav01d2-browser.mjs
 ```
 
 O pgitest aplica o SQL sobre uma tabela mínima: prova o `ALTER`, não a cadeia inteira de migrations. Para a cadeia, o mentor pode rodar `prisma migrate deploy` num banco descartável vazio, com autorização e `DATABASE_URL` explícita na própria linha, conferindo o host antes.
+
+## Navegações consecutivas (MOTOR-01D3)
+
+Branch `fix/motor01d3-navegacoes-consecutivas` sobre `575d1c5` (#379). O mentor executou 3060/3060 testes na **primeira versão**. A revisão posterior (provas com prazo, carga completa, gravador sem fusão, continuidade) foi **feita só por leitura: sintaxe, testes, `tsc`, build e navegador não executados sobre ela**. Sem commit, integração ou publicação.
+
+**Problema.** O D2 só comprovava a chegada pelo alvo do passo seguinte. Em "Geral" (abre o Dashboard) → Voltar → "Atendimento" há duas navegações seguidas: o tour não podia ser ativado nem avançava.
+
+**Contrato.** `TourPasso.navegacao` ganha `{ "v": 2, "origem": "/app/home" | null, "rota": "/app/relatorios/dashboard" | null }`, com as mesmas regras de rota do D2 (vocabulário fechado, sem ID, query ou barra final). `origem` igual a `rota` é inválida. `v: 1` não muda. Sem migration nem flag novas: mesma coluna JSON e `TOUR_NAVEGACAO_ENABLED`.
+
+**Publicável.** Duas navegações seguidas só se **ambas** forem `v: 2`, com `origem` e `rota` não nulas; o último passo nunca é navegação. A cadeia é contínua: a `origem` de cada `v: 2` é a `rota` da `v: 2` anterior (servidor recusa ativar ou publicar; o painel espelha). Navegação isolada continua `v: 1`.
+
+**Capacidade.** Parâmetro separado `nav=2`, junto de `cap=nav1`, nas entregas, nos resgates de autorização e no `PUT` do editor. `POST /tours`, `POST /tours/importar` e `PUT` que **enviem** passo `v: 2` sem `nav=2` recebem 409, mesmo que o tour salvo não tenha navegação. Com algum passo `v: 2` e sem `nav=2`: o tour é recusado inteiro (404, fora das candidatas, prévia/gravador recusados), a Jornada inteira é omitida e o `PUT` com passos responde 409 `EDITOR_DESATUALIZADO`. `alvo=1` segue independente. Servidor anterior ignora `nav`.
+
+**Player (só passo `v: 2`).**
+
+- Exige ter **visto** a transição exata `origem → rota`, com as duas telas adjacentes. Estar no destino, recarregar, rota parecida ou passar por tela intermediária não comprovam.
+- **Elegibilidade.** Só vale o que for visto depois: (a) da entrada no passo; (b) da transição anterior da cadeia, para a ida e volta rápida; ou (c) da ação real da pessoa no alvo do passo comum anterior, se a navegação vier em até 5 s. Clique em outro lugar desfaz (c). Visita anterior não conta.
+- **Uso único e prazo.** A prova vale 15 s até ser usada. Antes de um passo comum, sair do destino a descarta. Descartar uma prova descarta as seguintes; "Voltar" e "Tentar novamente" zeram.
+- A prova fica em memória, presa a tour, sistema, usuário/contexto e documento. `replaceState` só conclui uma transição até 3 s após o `pushState` (redirecionamento); depois disso não cria transição.
+- Seguido de outra navegação, a transição vista basta. Seguido de passo comum, também exige estar em `rota` com alvo único.
+- Sem prova no destino, o balão pede para voltar à tela anterior e refazer o caminho. Não há pular nem concluir; o prazo do passo continua em 10 min.
+- **Carga completa.** Ao sair da `origem`, o documento elegível grava na continuação (`sessionStorage`) `navSaida { para, origem, sistema, em }`, consumida uma vez, em até 15 s. Ela não basta: exige carga `navigate` (nunca recarga ou Voltar/Avançar), `document.referrer` **igual** a `location.origin + origem` e documento carregado em `rota`. Referrer ausente, reduzido, com query ou de outra página não comprova. A `origem` (rota do vocabulário, sem query) é a única rota persistida; o `referrer` só é lido.
+- **Cache de Voltar/Avançar.** A página restaurada descarta provas, assume o passo salvo pela página seguinte e encerra o tour se a continuação não existir mais (progresso encerrado ou revogado).
+- Nada navega nem clica pela pessoa. A prévia segue simulada.
+
+**Gravador.** Com `TOUR_NAVEGACAO_ENABLED`, o resgate anuncia `transicao: true`. A pessoa só navega: navegações em sequência saem como `v: 2`. Cada `pushState` ou Voltar/Avançar é uma etapa própria (A→B→C nunca vira A→C). `replaceState` até 3 s depois corrige o destino (redirecionamento); fora disso não vira etapa. Saem com origem `null` (revisão: regravar o trecho, não publicável): origem não observada ou não verificável, carga completa sem origem direta comprovável, clique que navegou só por `replaceState` e quebra de continuidade. Sem `transicao`, o gravador exporta só `v: 1` e funde como no D2.
+
+**Publicação (não autorizada).** Servidor, depois widget/painel. Depois de persistir `v: 2`, **não voltar** a um servidor anterior a este: ele não conhece o formato. Para conter, desativar o tour ou a Jornada. O servidor anterior também recusa importar arquivo com `v: 2`.
+
+**Limites.**
+
+- Roteador que guardou o `pushState` original antes do widget só é visto pelo poll (250 ms): uma ida e volta mais rápida não é provada e o tour pede para refazer. O mesmo vale para `pushState` e `back` no mesmo ciclo do navegador.
+- Menu que navega só com `replaceState` não gera transição.
+- Redirecionamento por `replaceState` depois de 3 s, URL com query ou palavra fora do vocabulário não comprovam. Redirecionamento feito com um segundo `pushState` vira duas etapas.
+- Mudança vista só pelo poll não distingue `replaceState` de navegação: roteador que guardou o `replaceState` original pode ter uma correção de endereço aceita como transição.
+- Se o passo da cadeia já avançou e o host redireciona depois, o avanço não é desfeito; a transição seguinte ainda exige a própria origem.
+- Carga completa não comprova com origem `/`, rota por hash, `Referrer-Policy` que reduza o referrer, redirecionamento do servidor para outra rota, nem pelo Voltar/Avançar do navegador: a pessoa precisa usar um link do sistema. Em sistema multipágina isso pode travar o passo de volta; validar antes de ativar.
+- Redirecionamento HTTP do servidor que termine em `rota` mantém o referrer e é aceito como a mesma transição.
+- Ação no passo anterior seguida de resposta lenta (mais de 5 s até navegar) pede para refazer.
+- Rascunho gravado antes do D3 com navegações seguidas não tem origem: é preciso regravar.
+- Reordenar ou remover passos no editor pode deixar a origem incoerente com o passo anterior; o player espera a transição declarada.
+- Widget antigo em cache deixa de ver toda Jornada que contenha passo `v: 2`.
+
+**Provas preparadas, não executadas:** cenários MOTOR-01D3 em `server/src/widgetMotorContencao.test.ts`, `lib/tourNavegacao.test.ts`, `controllers/tourNavegacaoGate.test.ts`, `controllers/jornadaSistema.test.ts`, `controllers/autorizacaoPrevia.test.ts` e `web/src/pages/tours/tourForm.utils.test.ts` (todos no `npm test` do servidor), e `web/scripts/motor01c3-browser.mjs`. Inspecionar o ambiente antes: sem banco real.
+
+```bash
+node --check web/public/widget.js
+npm --prefix server test
+npm --prefix server run build
+npm --prefix web run build   # gera artefatos
+node web/scripts/motor01c3-browser.mjs
+node web/scripts/motor-nav01d2-browser.mjs
+node web/scripts/motor-aceite01-browser.mjs
+node web/scripts/motor01d1-browser.mjs
+node web/scripts/motor01c1-browser.mjs
+node web/scripts/motor01-browser.mjs
+node server/scripts/prova-motor01c2.mjs
+```
 
 ## Alvo único do passo (MOTOR-01C2)
 
@@ -339,9 +397,9 @@ Cabeçalho é um `title` que não é par do item (tag ou classe diferente; as cl
 - Recorte por `transform` sem contêiner que corte, máscara, outro elemento por cima ou item fora da tela à direita/abaixo não são detectados.
 - Fade do host por `opacity`, sem nova mutação, pode adiar o destaque até a próxima ação.
 
-**Limitação relacionada, não corrigida (MOTOR-01D2):** passo que navega, seguido de outro passo de navegação (a pessoa volta logo), nunca comprova a chegada, porque `tourChegadaComprovada` exige alvo no passo seguinte. No fluxo relatado, o tour para no passo "Geral", sem "Próximo". Proposta, sem aprovação: avaliar comprovar a chegada pelo passo de navegação quando a rota dele e a do seguinte forem verificáveis, incluindo o caso de a pessoa voltar antes da verificação (intervalo); exige provas próprias de que nada é concluído sozinho.
+**Ida e volta imediata:** o bloqueio do fluxo relatado, que vinha do D2, é tratado em [MOTOR-01D3](#navegações-consecutivas-motor-01d3).
 
-**Prova preparada, não executada:** `web/scripts/motor01c3-browser.mjs` (Chrome headless, host fictício, token só no fragmento, gravação por clique, exportação e player). O cenário com item comprovável no destino percorre o tour até o fim; o cenário `LIMITAÇÃO D2` registra o bloqueio e **não** é prova de sucesso. O fluxo relatado completo (com o Voltar) continua não funcionando.
+**Prova preparada, não executada:** `web/scripts/motor01c3-browser.mjs` (Chrome headless, host fictício, token só no fragmento, gravação por clique, exportação e player), incluindo o fluxo completo com o Voltar e o caso de já estar no destino ou em rota errada.
 
 ```bash
 node web/scripts/motor01c3-browser.mjs   # na raiz; 0 passou, 1 falhou, 2 sem Chrome
