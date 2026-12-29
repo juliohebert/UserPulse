@@ -9876,7 +9876,7 @@
   'finalizar footer form gerar header help home icon icone import importar imprimir inicio input item link list ' +
   'lista login logout main menu modal mostrar nav new next nome nova novo number ocultar open option paciente ' +
   'pacientes page pagina painel panel password pedido pedidos perfil pesquisa pesquisar popup prev previous primary print produto ' +
-  'produtos profile proximo radio refresh relatorio relatorios remover report reports reset sair salvar save ' +
+  'produtos profile profissional profissionais convenio convenios proximo radio refresh relatorio relatorios remover report reports reset sair salvar save ' +
   'search secondary section select selecionar send settings show sidebar status step submit tab tabela table ' +
   'tabs tel text titulo toggle toolbar topbar update upload url usuario usuarios ver view voltar wizard')
     .split(' ').forEach(function (palavra) { RECORDER_VOCABULARIO[palavra] = true; });
