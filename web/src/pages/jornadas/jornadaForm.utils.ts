@@ -157,6 +157,22 @@ export function sistemaDoTourExclusivo({ sistemaIdJornada, ativos, escolhidoId }
     : { tipo: 'escolher' }
 }
 
+// O Tour criado dentro da etapa só é vinculado se o alvo do clique continua igual:
+// mesma etapa, ainda do tipo Tour e sem outra escolha feita durante a criação.
+export function podeVincularTourCriado(
+  atual: { id?: string; tipo: TipoEtapaJornada; tour_id: string } | undefined,
+  noClique: { id?: string; tour_id: string },
+): boolean {
+  return Boolean(atual) && atual!.tipo === 'tour' && atual!.id === noClique.id && atual!.tour_id === noClique.tour_id
+}
+
+// Sem contagem conhecida (catálogo indisponível), não afirmar se o Tour já tem passos.
+export function rotuloPassosTour(tour: TourGuiado | undefined): string {
+  const total = tour?._count?.passos ?? tour?.passos?.length
+  if (total === undefined) return 'Gravar ou editar passos'
+  return total === 0 ? 'Gravar passos' : 'Editar passos'
+}
+
 export function resumoQualidadeTour(tour: TourGuiado): string {
   const totalPassos = tour._count?.passos ?? tour.passos?.length
   if (totalPassos === 0) return 'sem passos'

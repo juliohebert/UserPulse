@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assinaturaRascunho, erroLinkEtapa, impedeSalvar, itemDaMensagem, pendenciasJornada, resumoQualidadeTour, rotuloSalvar, sistemaDoTourExclusivo, urlPermitidaNosDominios, type BlocoParaPendencias } from './jornadaForm.utils'
+import { assinaturaRascunho, erroLinkEtapa, impedeSalvar, itemDaMensagem, pendenciasJornada, podeVincularTourCriado, resumoQualidadeTour, rotuloPassosTour, rotuloSalvar, sistemaDoTourExclusivo, urlPermitidaNosDominios, type BlocoParaPendencias } from './jornadaForm.utils'
 import type { Campanha, TourGuiado } from '../../types'
 
 const tour = (patch: Partial<TourGuiado>): TourGuiado => ({
@@ -27,6 +27,32 @@ describe('utilitários do formulário de Jornada', () => {
     assert.equal(resumoQualidadeTour(tour({ _count: { passos: 3, etapasJornada: 2 } })), '3 passo(s) · 2 uso(s)')
   })
 
+})
+
+describe('gravação do Tour vinculado à etapa', () => {
+  const noClique = { id: 'e1', tour_id: '' }
+  const etapa = { id: 'e1', tipo: 'tour' as const, tour_id: '' }
+
+  test('vincula o Tour criado somente ao mesmo alvo', () => {
+    assert.equal(podeVincularTourCriado(etapa, noClique), true)
+    assert.equal(podeVincularTourCriado({ tipo: 'tour', tour_id: '' }, { tour_id: '' }), true)
+  })
+
+  test('não vincula quando a etapa sumiu, é outra ou mudou durante a criação', () => {
+    assert.equal(podeVincularTourCriado(undefined, noClique), false)
+    assert.equal(podeVincularTourCriado({ ...etapa, id: 'e2' }, noClique), false)
+    assert.equal(podeVincularTourCriado({ ...etapa, id: undefined }, noClique), false)
+    assert.equal(podeVincularTourCriado({ ...etapa, tipo: 'link' }, noClique), false)
+    assert.equal(podeVincularTourCriado({ ...etapa, tour_id: 'escolhido-depois' }, noClique), false)
+  })
+
+  test('chama de gravar ou editar conforme os passos conhecidos', () => {
+    assert.equal(rotuloPassosTour(tour({ _count: { passos: 0 } })), 'Gravar passos')
+    assert.equal(rotuloPassosTour(tour({ passos: [] })), 'Gravar passos')
+    assert.equal(rotuloPassosTour(tour({ _count: { passos: 2 } })), 'Editar passos')
+    assert.equal(rotuloPassosTour(tour({})), 'Gravar ou editar passos')
+    assert.equal(rotuloPassosTour(undefined), 'Gravar ou editar passos')
+  })
 })
 
 describe('pendências da Jornada', () => {

@@ -48,7 +48,20 @@ Em uma etapa do tipo **Tour guiado**, quem tem permissão para gerenciar Tours p
 - Jornada para **Todos os sistemas**: se houver mais de um sistema ativo, escolha **Sistema do novo Tour** antes de criar.
 - Se o botão estiver indisponível, leia o aviso abaixo dele. O sistema da jornada pode estar inativo, ou a lista de sistemas pode não ter carregado; nesse último caso, use **Tentar carregar os sistemas novamente**.
 
-Antes de disponibilizar a jornada, complete os passos do novo tour no editor de **Tours Guiados**.
+Enquanto o tour está sendo criado, os botões de mover e excluir ficam pausados. Se a tela avisar que o tour foi criado, mas não foi vinculado, abra a etapa desejada, clique em **Atualizar lista de tours** e selecione-o.
+
+Antes de disponibilizar a jornada, grave os passos do novo tour, como explicado abaixo.
+
+## Gravar os passos sem sair da jornada
+
+Com um tour selecionado na etapa, quem tem permissão para gerenciar Tours vê o botão **Gravar passos** (tour ainda vazio) ou **Editar passos** (tour que já tem passos). Se a lista de tours não carregou, o botão se chama **Gravar ou editar passos**.
+
+1. Clique no botão. O tour abre em uma nova aba e a jornada continua aberta, com o que você ainda não salvou.
+2. Na nova aba, faça a gravação, traga os passos com **Colar passos gravados** e **salve o tour**. A gravação sozinha não salva nada.
+3. Volte à aba da jornada e clique em **Atualizar lista de tours**. A lista de pendências é conferida de novo, sem recarregar a página.
+4. Quando terminar, salve a jornada.
+
+A lista não se atualiza sozinha. Se você publicou uma campanha em outra aba, use **Atualizar lista de campanhas** na etapa de campanha. Se a atualização falhar, a tela mantém o que já estava e você pode tentar de novo.
 
 ## Encontrar e organizar os itens no editor
 

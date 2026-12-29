@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, RefObject } from 'react'
-import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { get, post, put, HttpError } from '../../services/api'
 import type { Campanha, Jornada, Sistema, TipoEtapaJornada, TourGuiado } from '../../types'
 import { LoadingSpinner, EmptyState, ErrorState } from '../../components/ui/EmptyState'
@@ -17,7 +17,7 @@ import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
-import { assinaturaRascunho, impedeSalvar, itemDaMensagem, pendenciasJornada, resumoQualidadeTour, rotuloSalvar, sistemaDoTourExclusivo, type Pendencia, type SistemaTourExclusivo } from './jornadaForm.utils'
+import { assinaturaRascunho, impedeSalvar, itemDaMensagem, pendenciasJornada, podeVincularTourCriado, resumoQualidadeTour, rotuloPassosTour, rotuloSalvar, sistemaDoTourExclusivo, type Pendencia, type SistemaTourExclusivo } from './jornadaForm.utils'
 import { TestarJornadaModal } from './TestarJornadaModal'
 
 interface FormState {
@@ -195,6 +195,13 @@ function JornadaEditor() {
   const [testeAberto, setTesteAberto] = useState(false)
   const [criandoTourInline, setCriandoTourInline] = useState(false)
   const [erroTourInline, setErroTourInline] = useState<string | null>(null)
+  const [avisoTourCriado, setAvisoTourCriado] = useState<string | null>(null)
+  const [carregandoCatalogos, setCarregandoCatalogos] = useState(false)
+  const [avisoCatalogos, setAvisoCatalogos] = useState('')
+  // Leitura de catálogos em andamento: guarda síncrona contra clique repetido e resposta obsoleta.
+  const cargaCatalogosRef = useRef<AbortController | null>(null)
+  // A criação do Tour é assíncrona: o alvo é conferido contra a estrutura do momento da resposta.
+  const blocosRef = useRef<BlocoFormState[]>([])
   // Status como está no servidor: define o rótulo do botão principal.
   const [ativaSalva, setAtivaSalva] = useState(false)
   const [tentouSalvar, setTentouSalvar] = useState(false)
@@ -221,6 +228,7 @@ function JornadaEditor() {
     return () => { montadoRef.current = false }
   }, [])
 
+  blocosRef.current = blocos
   const pronto = !isEdit || idCarregado === id
   const sujo = pronto && assinaturaSalva !== null && assinaturaSalva !== assinaturaRascunho(form, blocos)
   const ocupado = submitting || criandoTourInline || recarregando
@@ -235,14 +243,55 @@ function JornadaEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEdit, location.state])
 
+  // Lê só os catálogos permitidos e nunca toca no rascunho. Com `manterAnterior`, uma falha preserva a lista da tela.
+  // Devolve false quando alguma leitura falha ou passa de 15 s.
+  const carregarCatalogos = async (manterAnterior: boolean): Promise<boolean> => {
+    cargaCatalogosRef.current?.abort()
+    const controller = new AbortController()
+    cargaCatalogosRef.current = controller
+    setCarregandoCatalogos(true)
+    const limite = window.setTimeout(() => controller.abort(), 15_000)
+    const vigente = () => cargaCatalogosRef.current === controller
+    const ler = async <T,>(permitido: boolean, caminho: string, aplicar: (lista: T | null) => void) => {
+      if (!permitido) { aplicar(null); return true }
+      try {
+        const lista = await get<T>(caminho, { signal: controller.signal })
+        if (vigente()) aplicar(lista)
+        return true
+      } catch {
+        if (vigente() && !manterAnterior) aplicar(null)
+        return false
+      }
+    }
+    const lidos = await Promise.all([
+      ler<TourGuiado[]>(podeVisualizarTours, '/tours', lista => setTours(lista && lista.filter(t => t.permite_jornada !== false))),
+      ler<Campanha[]>(podeVisualizarCampanhas, '/campanhas', setCampanhas),
+    ])
+    window.clearTimeout(limite)
+    if (vigente()) {
+      cargaCatalogosRef.current = null
+      setCarregandoCatalogos(false)
+    }
+    return lidos.every(Boolean)
+  }
+
   useEffect(() => {
-    if (podeVisualizarTours) {
-      get<TourGuiado[]>('/tours').then(lista => setTours(lista.filter(t => t.permite_jornada !== false))).catch(() => setTours(null))
-    } else setTours(null)
-    if (podeVisualizarCampanhas) {
-      get<Campanha[]>('/campanhas').then(setCampanhas).catch(() => setCampanhas(null))
-    } else setCampanhas(null)
+    void carregarCatalogos(false)
+    return () => {
+      cargaCatalogosRef.current?.abort()
+      cargaCatalogosRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [podeVisualizarCampanhas, podeVisualizarTours])
+
+  // Depois de gravar passos ou publicar uma campanha em outra aba.
+  const atualizarCatalogos = async () => {
+    if (emAcaoRef.current || cargaCatalogosRef.current) return
+    setAvisoCatalogos('')
+    const ok = await carregarCatalogos(true)
+    if (!montadoRef.current) return
+    setAvisoCatalogos(ok ? 'Listas atualizadas. Seu rascunho continua como estava.' : 'Não foi possível atualizar. Seu rascunho foi mantido; tente de novo.')
+  }
 
   // Catálogo de domínios pro campo de segmentação abaixo — Jornada não tem
   // sistema/tela (central aberta manualmente pelo usuário), então oferece a
@@ -349,6 +398,7 @@ function JornadaEditor() {
   // A prévia acompanha o pacote em edição; a segmentação não muda o que ela mostra.
   const marcarSelecao = (alvo: Selecionado) => {
     setSelecionado(alvo)
+    setAvisoCatalogos('')
     if (alvo.tipo !== 'segmentacao') setPreviewBlocoIndex(alvo.tipo === 'jornada' ? null : alvo.blocoIndex)
   }
   const selecionar = (alvo: Selecionado) => {
@@ -497,6 +547,7 @@ function JornadaEditor() {
       return
     }
     setTentouSalvar(false)
+    setAvisoTourCriado(null)
 
     emAcaoRef.current = true
     setSubmitting(true)
@@ -577,13 +628,16 @@ function JornadaEditor() {
     setTesteAberto(true)
   }
 
-  const criarTourInline = async (sistema: string, onCreated: (tour: TourGuiado) => void) => {
-    if (!podeGerenciarTours || emAcaoRef.current) return
+  const criarTourInline = async (sistema: string, blocoIndex: number, etapaIndex: number) => {
+    if (!podeGerenciarTours || emAcaoRef.current || cargaCatalogosRef.current) return
+    const noClique = blocos[blocoIndex]?.etapas[etapaIndex]
+    if (!noClique) return
     const titulo = window.prompt('Título do novo Tour para esta Jornada:', 'Novo tour de Jornada')?.trim()
     if (!titulo) return
     emAcaoRef.current = true
     setCriandoTourInline(true)
     setErroTourInline(null)
+    setAvisoTourCriado(null)
     try {
       const tour = await post<TourGuiado>('/tours', {
         titulo, descricao: null, sistema,
@@ -591,9 +645,14 @@ function JornadaEditor() {
         permite_autonomo: false, permite_jornada: true, publico_geral: true, gatilhos: [], frequencia: 'uma_vez_por_usuario',
         frequencia_intervalo_dias: null, passos: [], segmentacao_regras: null,
       })
+      if (!montadoRef.current) return
       // Catálogo desconhecido continua desconhecido: uma lista só com o novo tour acusaria as outras etapas.
       setTours(prev => prev && [...prev, tour])
-      onCreated(tour)
+      if (podeVincularTourCriado(blocosRef.current[blocoIndex]?.etapas[etapaIndex], noClique)) {
+        setEtapa(blocoIndex, etapaIndex, { tour_id: tour.id })
+      } else {
+        setAvisoTourCriado(`O Tour “${titulo}” foi criado como rascunho, mas não foi vinculado porque a etapa mudou durante a criação. Para usá-lo, abra a etapa de Tour guiado desejada, clique em “Atualizar lista de tours” e selecione-o.`)
+      }
     } catch (e) {
       setErroTourInline(e instanceof Error ? e.message : 'Não foi possível criar o Tour em rascunho.')
     } finally {
@@ -721,6 +780,7 @@ function JornadaEditor() {
                 onRemoveBloco={pedirRemocaoBloco}
                 onMoveEtapa={moveEtapa}
                 onRemoveEtapa={removeEtapa}
+                ordemTravada={criandoTourInline}
               />
             </div>
 
@@ -740,6 +800,7 @@ function JornadaEditor() {
                 <h3 ref={painelTituloRef} tabIndex={-1} className="mt-1 break-words text-title-md font-bold text-on-surface">{tituloPainel(selecaoAtual, blocos)}</h3>
               </div>
               <div className="p-4">
+                {avisoTourCriado && <p role="status" className="mb-4 break-words rounded-2xl bg-error-container p-3 text-body-md text-on-error-container">{avisoTourCriado}</p>}
                 {tentouSalvar && errosDoItem.length > 0 && (
                   <ul className="mb-4 space-y-1 rounded-2xl bg-error-container p-3 text-body-md text-on-error-container">
                     {errosDoItem.map(p => <li key={p.mensagem}>{p.mensagem}</li>)}
@@ -775,8 +836,13 @@ function JornadaEditor() {
                     onRecarregarSistemas={() => setTentativaSistemas(n => n + 1)}
                     onCriarTour={() => {
                       if (destinoNovoTour.tipo !== 'pronto') return
-                      criarTourInline(destinoNovoTour.identificador, tour => setEtapa(selecaoAtual.blocoIndex, selecaoAtual.etapaIndex, { tour_id: tour.id }))
+                      criarTourInline(destinoNovoTour.identificador, selecaoAtual.blocoIndex, selecaoAtual.etapaIndex)
                     }}
+                    podeVisualizarTours={podeVisualizarTours}
+                    podeVisualizarCampanhas={podeVisualizarCampanhas}
+                    carregandoCatalogos={carregandoCatalogos}
+                    avisoCatalogos={avisoCatalogos}
+                    onAtualizarCatalogos={atualizarCatalogos}
                     onPatch={patch => setEtapa(selecaoAtual.blocoIndex, selecaoAtual.etapaIndex, patch)}
                   />
                 )}
@@ -881,17 +947,17 @@ function tituloPainel(selecionado: Selecionado, blocos: BlocoFormState[]): strin
 
 const ACAO_ICONE = 'flex h-11 w-11 items-center justify-center rounded-full transition-colors disabled:opacity-30'
 
-function AcoesOrdem({ chave, alvo, nome, primeiro, ultimo, onMove, onRemove }: { chave: string; alvo: 'pacote' | 'etapa'; nome: string; primeiro: boolean; ultimo: boolean; onMove: (dir: -1 | 1) => void; onRemove: () => void }) {
+function AcoesOrdem({ chave, alvo, nome, primeiro, ultimo, travado, onMove, onRemove }: { chave: string; alvo: 'pacote' | 'etapa'; nome: string; primeiro: boolean; ultimo: boolean; travado: boolean;onMove: (dir: -1 | 1) => void; onRemove: () => void }) {
   return (
     <div className="flex items-center justify-end gap-1 border-t border-outline-variant/50 px-2 py-1">
       <Tooltip label="Mover para cima">
-        <button type="button" data-foco={`${chave}:cima`} onClick={() => onMove(-1)} disabled={primeiro} aria-label={`Mover ${nome} para cima`} className={`${ACAO_ICONE} text-on-surface-variant hover:bg-surface-container-low`}><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>arrow_upward</span></button>
+        <button type="button" data-foco={`${chave}:cima`} onClick={() => onMove(-1)} disabled={primeiro || travado} aria-label={`Mover ${nome} para cima`} className={`${ACAO_ICONE} text-on-surface-variant hover:bg-surface-container-low`}><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>arrow_upward</span></button>
       </Tooltip>
       <Tooltip label="Mover para baixo">
-        <button type="button" data-foco={`${chave}:baixo`} onClick={() => onMove(1)} disabled={ultimo} aria-label={`Mover ${nome} para baixo`} className={`${ACAO_ICONE} text-on-surface-variant hover:bg-surface-container-low`}><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>arrow_downward</span></button>
+        <button type="button" data-foco={`${chave}:baixo`} onClick={() => onMove(1)} disabled={ultimo || travado} aria-label={`Mover ${nome} para baixo`} className={`${ACAO_ICONE} text-on-surface-variant hover:bg-surface-container-low`}><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>arrow_downward</span></button>
       </Tooltip>
       <Tooltip label={`Remover ${alvo}`}>
-        <button type="button" onClick={onRemove} aria-label={`Remover ${nome}`} className={`${ACAO_ICONE} text-error hover:bg-error-container`}><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>delete</span></button>
+        <button type="button" onClick={onRemove} disabled={travado} aria-label={`Remover ${nome}`} className={`${ACAO_ICONE} text-error hover:bg-error-container`}><span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>delete</span></button>
       </Tooltip>
     </div>
   )
@@ -918,7 +984,7 @@ function bordaItem(selecionado: boolean): string {
 }
 
 // Única área onde a composição muda (adicionar, ordenar, remover); a prévia é só leitura.
-function EstruturaJornada({ tituloRef, titulo, blocos, selecionado, onSelecionar, onAddBloco, onAddEtapa, onMoveBloco, onRemoveBloco, onMoveEtapa, onRemoveEtapa }: {
+function EstruturaJornada({ tituloRef, titulo, blocos, selecionado, onSelecionar, onAddBloco, onAddEtapa, onMoveBloco, onRemoveBloco, onMoveEtapa, onRemoveEtapa, ordemTravada }: {
   tituloRef: RefObject<HTMLHeadingElement>
   titulo: string
   blocos: BlocoFormState[]
@@ -930,12 +996,14 @@ function EstruturaJornada({ tituloRef, titulo, blocos, selecionado, onSelecionar
   onRemoveBloco: (index: number) => void
   onMoveEtapa: (blocoIndex: number, etapaIndex: number, dir: -1 | 1) => void
   onRemoveEtapa: (blocoIndex: number, etapaIndex: number) => void
+  ordemTravada: boolean
 }) {
   const informacoes = selecionado.tipo === 'jornada' || selecionado.tipo === 'segmentacao'
   return (
     <div className="rounded-[28px] border border-outline-variant bg-surface p-4 shadow-sm">
       <h3 ref={tituloRef} tabIndex={-1} className="scroll-mt-20 text-title-md font-bold text-on-surface">Estrutura da jornada</h3>
       <p className="mt-1 text-body-md text-on-surface-variant">Pacotes agrupam etapas. A ordem daqui é a ordem da jornada.</p>
+      {ordemTravada && <p role="status" className="mt-2 text-label-md font-bold text-on-surface-variant">Criando o Tour: mover e excluir voltam em instantes.</p>}
 
       <div className={`mt-3 ${bordaItem(informacoes)}`}>
         <ItemEstrutura rotulo="Informações da jornada" titulo={titulo || 'Sem título'} detalhe="Título, sistema, regras e público" selecionado={informacoes} onClick={() => onSelecionar({ tipo: 'jornada' })} />
@@ -951,7 +1019,7 @@ function EstruturaJornada({ tituloRef, titulo, blocos, selecionado, onSelecionar
               <li key={bi} className="rounded-[20px] border border-outline-variant bg-surface-container-low/40 p-2">
                 <div className={bordaItem(pacoteSelecionado)}>
                   <ItemEstrutura chave={`b${bi}`} rotulo={`Pacote ${bi + 1}${bloco.ativo ? '' : ' · inativo'}`} titulo={bloco.titulo || 'Sem título'} selecionado={pacoteSelecionado} onClick={() => onSelecionar({ tipo: 'bloco', blocoIndex: bi })} />
-                  <AcoesOrdem chave={`b${bi}`} alvo="pacote" nome={`pacote ${bi + 1}`} primeiro={bi === 0} ultimo={bi === blocos.length - 1} onMove={dir => onMoveBloco(bi, dir)} onRemove={() => onRemoveBloco(bi)} />
+                  <AcoesOrdem chave={`b${bi}`} alvo="pacote" nome={`pacote ${bi + 1}`} primeiro={bi === 0} ultimo={bi === blocos.length - 1} travado={ordemTravada} onMove={dir => onMoveBloco(bi, dir)} onRemove={() => onRemoveBloco(bi)} />
                 </div>
 
                 <div className="mt-2 border-l-2 border-outline-variant pl-2">
@@ -964,7 +1032,7 @@ function EstruturaJornada({ tituloRef, titulo, blocos, selecionado, onSelecionar
                         return (
                           <li key={ei} className={bordaItem(etapaSelecionada)}>
                             <ItemEstrutura chave={`e${bi}-${ei}`} rotulo={`Etapa ${ei + 1} · ${tipoEtapaConfig(etapa.tipo).label}${etapa.ativo ? '' : ' · inativa'}`} titulo={etapa.titulo || 'Sem título'} selecionado={etapaSelecionada} onClick={() => onSelecionar({ tipo: 'etapa', blocoIndex: bi, etapaIndex: ei })} />
-                            <AcoesOrdem chave={`e${bi}-${ei}`} alvo="etapa" nome={`etapa ${ei + 1} do pacote ${bi + 1}`} primeiro={ei === 0} ultimo={ei === bloco.etapas.length - 1} onMove={dir => onMoveEtapa(bi, ei, dir)} onRemove={() => onRemoveEtapa(bi, ei)} />
+                            <AcoesOrdem chave={`e${bi}-${ei}`} alvo="etapa" nome={`etapa ${ei + 1} do pacote ${bi + 1}`} primeiro={ei === 0} ultimo={ei === bloco.etapas.length - 1} travado={ordemTravada} onMove={dir => onMoveEtapa(bi, ei, dir)} onRemove={() => onRemoveEtapa(bi, ei)} />
                           </li>
                         )
                       })}
@@ -1271,7 +1339,7 @@ function PainelBloco({ bloco, index, onPatch }: { bloco: BlocoFormState; index: 
   )
 }
 
-function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanhas: todasCampanhas, identificadorSistema, podeGerenciarTours, criandoTour, erroCriacaoTour, destinoNovoTour, estadoSistemas, sistemasParaEscolha, sistemaNovoTour, onSistemaNovoTour, onRecarregarSistemas, onCriarTour, onPatch }: { etapa: EtapaFormState; blocoIndex: number; etapaIndex: number; tours: TourGuiado[] | null; campanhas: Campanha[] | null; identificadorSistema: string | null; podeGerenciarTours: boolean; criandoTour: boolean; erroCriacaoTour: string | null; destinoNovoTour: SistemaTourExclusivo; estadoSistemas: 'carregando' | 'pronto' | 'erro'; sistemasParaEscolha: Sistema[] | null; sistemaNovoTour: string; onSistemaNovoTour: (id: string) => void; onRecarregarSistemas: () => void; onCriarTour: () => void; onPatch: (patch: Partial<EtapaFormState>) => void }) {
+function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanhas: todasCampanhas, identificadorSistema, podeGerenciarTours, criandoTour, erroCriacaoTour, destinoNovoTour, estadoSistemas, sistemasParaEscolha, sistemaNovoTour, onSistemaNovoTour, onRecarregarSistemas, onCriarTour, podeVisualizarTours, podeVisualizarCampanhas, carregandoCatalogos, avisoCatalogos, onAtualizarCatalogos, onPatch }: { etapa: EtapaFormState; blocoIndex: number; etapaIndex: number; tours: TourGuiado[] | null; campanhas: Campanha[] | null; identificadorSistema: string | null; podeGerenciarTours: boolean; criandoTour: boolean; erroCriacaoTour: string | null; destinoNovoTour: SistemaTourExclusivo; estadoSistemas: 'carregando' | 'pronto' | 'erro'; sistemasParaEscolha: Sistema[] | null; sistemaNovoTour: string; onSistemaNovoTour: (id: string) => void; onRecarregarSistemas: () => void; onCriarTour: () => void; podeVisualizarTours: boolean; podeVisualizarCampanhas: boolean; carregandoCatalogos: boolean; avisoCatalogos: string; onAtualizarCatalogos: () => void; onPatch: (patch: Partial<EtapaFormState>) => void }) {
   // F04: jornada de um sistema só oferece tours/campanhas desse sistema. A seleção atual incompatível continua visível
   // (não é apagada); o aviso orienta e o servidor recusa o salvamento. "Todos os sistemas" = referências livres.
   const compativel = (sistema: string) => !identificadorSistema || sistema === identificadorSistema
@@ -1285,6 +1353,19 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         ? `A seleção atual é de outro sistema e não pode ser salva nesta jornada (sistema: ${identificadorSistema}). Escolha uma opção compatível.`
         : identificadorSistema ? `Mostrando só conteúdos do sistema "${identificadorSistema}".` : 'Todos os sistemas: referências livres.'}
     </p>
+  )
+  const tourVinculado = todosTours?.find(t => t.id === etapa.tour_id)
+  // Fora de um catálogo lido com sucesso (excluído ou não liberado para jornadas), não há o que abrir.
+  const podeAbrirPassos = podeGerenciarTours && Boolean(etapa.tour_id) && (todosTours === null || Boolean(tourVinculado))
+  // aria-disabled (e não disabled) para o botão não perder o foco enquanto atualiza.
+  const atualizarLista = (nome: 'tours' | 'campanhas') => (
+    <div>
+      <button type="button" aria-disabled={carregandoCatalogos || criandoTour} onClick={onAtualizarCatalogos} className="inline-flex min-h-11 items-center gap-1.5 text-label-md font-bold text-primary hover:underline aria-disabled:opacity-50">
+        <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>refresh</span>
+        {carregandoCatalogos ? 'Atualizando...' : `Atualizar lista de ${nome}`}
+      </button>
+      <p role="status" className="break-words text-label-sm text-on-surface-variant">{avisoCatalogos}</p>
+    </div>
   )
   return (
     <div className="space-y-4">
@@ -1305,6 +1386,17 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         <div data-campo="etapa-ref">
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Tour guiado <span className="text-error">*</span></label>
            <Select ariaLabel="Tour guiado" size="sm" value={etapa.tour_id} onChange={v => onPatch({ tour_id: v })} placeholder="Selecione um tour existente" options={tours?.map(t => ({ value: t.id, label: `${t.titulo} · ${resumoQualidadeTour(t)}` })) ?? (etapa.tour_id ? [{ value: etapa.tour_id, label: 'Tour atual (catálogo indisponível)' }] : [])} />
+           {podeAbrirPassos && (
+             <div className="mt-3 rounded-2xl border border-outline-variant bg-surface-container-low/50 p-3">
+               <Link to={`/tours/${encodeURIComponent(etapa.tour_id)}/editar?gravar=1`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-primary bg-surface px-4 text-label-md font-bold text-primary hover:bg-primary/5">
+                 <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[16px]`}>open_in_new</span>
+                 {rotuloPassosTour(tourVinculado)}
+                 <span className="sr-only"> (abre em nova aba)</span>
+               </Link>
+               <p className="mt-2 text-label-sm text-on-surface-variant">O Tour abre em uma nova aba. Grave ou ajuste os passos e <strong>salve o Tour</strong> lá. Depois, volte aqui e atualize a lista. Sua jornada continua aberta nesta aba.</p>
+             </div>
+           )}
+           {podeVisualizarTours && atualizarLista('tours')}
            {podeGerenciarTours ? (
              <div className="mt-2">
                {sistemasParaEscolha && (
@@ -1313,7 +1405,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
                    <Select ariaLabel="Sistema do novo Tour" size="sm" value={sistemaNovoTour} onChange={onSistemaNovoTour} placeholder="Selecione um sistema" options={sistemasParaEscolha.map(s => ({ value: s.id, label: s.nome }))} />
                  </div>
                )}
-               <button type="button" disabled={criandoTour || destinoNovoTour.tipo !== 'pronto'} onClick={onCriarTour} className="min-h-11 text-label-md font-bold text-primary hover:underline disabled:opacity-50">{criandoTour ? 'Criando rascunho...' : '+ Criar Tour exclusivo desta Jornada'}</button>
+               <button type="button" disabled={criandoTour || carregandoCatalogos || destinoNovoTour.tipo !== 'pronto'} onClick={onCriarTour} className="min-h-11 text-label-md font-bold text-primary hover:underline disabled:opacity-50">{criandoTour ? 'Criando rascunho...' : '+ Criar Tour exclusivo desta Jornada'}</button>
                <p role="status" className={`break-words text-label-sm ${destinoNovoTour.tipo === 'indisponivel' && estadoSistemas !== 'carregando' ? 'text-error' : 'text-outline'}`}>
                  {estadoSistemas === 'carregando' ? 'Carregando sistemas...'
                    : destinoNovoTour.tipo === 'indisponivel' ? destinoNovoTour.motivo
@@ -1334,6 +1426,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
         <div data-campo="etapa-ref">
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Campanha <span className="text-error">*</span></label>
           <Select ariaLabel="Campanha" size="sm" value={etapa.campanha_id} onChange={v => onPatch({ campanha_id: v })} placeholder="Selecione uma campanha existente" options={campanhas?.map(c => ({ value: c.id, label: `${c.nome_interno} — ${c.titulo}${c.status === 'RASCUNHO' ? ' (rascunho)' : c.status === 'INATIVA' ? ' (inativa)' : ''}` })) ?? (etapa.campanha_id ? [{ value: etapa.campanha_id, label: 'Campanha atual (catálogo indisponível)' }] : [])} />
+          {podeVisualizarCampanhas && atualizarLista('campanhas')}
           {campanhas !== null && avisoSistema(campanhaIncompativel)}
           {campanhas === null && <p className="mt-1 text-label-sm text-outline">O catálogo de Campanhas não está disponível. A referência atual será preservada e validada pelo servidor.</p>}
           {campanhas?.length === 0 && <p className="mt-1 text-label-sm text-outline">Nenhuma campanha cadastrada ainda.</p>}
