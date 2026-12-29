@@ -183,9 +183,10 @@ export function motivoBloqueioAtivacao(tenant: TenantParaSituacao, agora: Date =
 // (mesmo padrão de "limite nulo = ilimitado" já usado em todos os campos
 // limite_* do Plano) — permite operar num tenant que ainda não tem plano
 // definido (ex.: recém-criado, aguardando contratação) ou cujo plano não
-// restringe aquele recurso.
+// restringe aquele recurso. Zero NÃO é ilimitado: significa nenhuma vaga (mesma
+// leitura de avaliarEncaixeLimitesDowngrade).
 function excedeuLimite(limite: number | null | undefined, total: number): boolean {
-  return Boolean(limite) && total >= (limite as number)
+  return limite != null && total >= limite
 }
 
 export function motivoLimiteAtivosAtingido(limite: number | null | undefined, total: number, rotulo: string): string | null {
@@ -219,7 +220,7 @@ export function motivoLimiteTrialAtingido(limite: number | null | undefined, tot
 // abaixo pra quando essa checagem entra em jogo na criação.
 // `db` (BUG-001) permite contar dentro de uma transação já aberta, em vez de pedir outra conexão ao pool.
 export async function checarLimiteCampanhasAtivas(tenantId: string, plano: Plano | null, excluirId?: string, db: Pick<Prisma.TransactionClient, 'campanha'> = prisma): Promise<string | null> {
-  if (!plano?.limite_campanhas_ativas) return null
+  if (plano?.limite_campanhas_ativas == null) return null
   const excluir = excluirId ? { id: { not: excluirId } } : {}
   if (plano.eh_plano_trial) {
     const total = await db.campanha.count({ where: { tenant_id: tenantId, ...excluir } })
@@ -232,7 +233,7 @@ export async function checarLimiteCampanhasAtivas(tenantId: string, plano: Plano
 }
 
 export async function checarLimiteToursAtivos(tenantId: string, plano: Plano | null, excluirId?: string): Promise<string | null> {
-  if (!plano?.limite_tours_ativos) return null
+  if (plano?.limite_tours_ativos == null) return null
   const excluir = excluirId ? { id: { not: excluirId } } : {}
   if (plano.eh_plano_trial) {
     const total = await prisma.tourGuiado.count({ where: { tenant_id: tenantId, ...excluir } })
@@ -246,7 +247,7 @@ export async function checarLimiteToursAtivos(tenantId: string, plano: Plano | n
 // checarLimiteToursAtivos acima, agora pra jornadas (antes só tinham o gate
 // booleano permite_jornadas, sem nenhuma contagem de ativas simultâneas).
 export async function checarLimiteJornadasAtivas(tenantId: string, plano: Plano | null, excluirId?: string, db: Pick<Prisma.TransactionClient, 'jornada'> = prisma): Promise<string | null> {
-  if (!plano?.limite_jornadas_ativas) return null
+  if (plano?.limite_jornadas_ativas == null) return null
   const excluir = excluirId ? { id: { not: excluirId } } : {}
   if (plano.eh_plano_trial) {
     const total = await db.jornada.count({ where: { tenant_id: tenantId, ...excluir } })
@@ -271,7 +272,7 @@ export function deveChecarLimiteCadastro(ativo: boolean, plano: Plano | null): b
 // — reativar um acesso já existente ou editar nome/role não passa por aqui,
 // só a criação de um AdminUser novo consome uma "vaga" do plano.
 export async function checarLimiteUsuariosAdmin(tenantId: string, plano: Plano | null): Promise<string | null> {
-  if (!plano?.limite_usuarios_admin) return null
+  if (plano?.limite_usuarios_admin == null) return null
   const total = await prisma.adminUser.count({ where: { tenant_id: tenantId, ativo: true } })
   if (total >= plano.limite_usuarios_admin) {
     return `Limite de ${plano.limite_usuarios_admin} usuário(s) admin do plano atingido.`
@@ -325,7 +326,7 @@ export async function checarLimiteAcessosComConvites(
   db: Prisma.TransactionClient | typeof prisma = prisma,
   excluirConviteId?: string
 ): Promise<string | null> {
-  if (!plano?.limite_usuarios_admin) return null
+  if (plano?.limite_usuarios_admin == null) return null
   const total = await contarUsoAcessos(tenantId, db, excluirConviteId)
   // Reaproveita motivoLimiteAtivosAtingido (decisão pura já testada em
   // tenantGuards.test.ts) — nunca uma segunda implementação da mesma
