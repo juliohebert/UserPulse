@@ -300,13 +300,60 @@ Branch `feat/motor01c2-alvo-seguro` sobre `3828bde` (#377). **Implementado sem e
 
 **Provas preparadas, não executadas nesta revisão:** `server/src/lib/tourAlvo.test.ts` e os cenários MOTOR-01C2 de `server/src/widgetMotorSemantica.test.ts` (ambos em `npm test`), casos de `tourForm.utils.test.ts`, e `server/scripts/prova-motor01c2.mjs` (Chrome headless, host fictício, loopback; fora do `npm test`).
 
+## Item de menu por `title` (MOTOR-01C3)
+
+Branch `fix/motor01c3-menu-navegacao` sobre `18d176f` (#378). **Versão revisada após bloqueio de segurança; sintaxe, testes, build e navegador não executados** nesta versão (o ambiente do executor recusa os comandos); sem integração nem publicação. A primeira versão passou `node --check` com o mentor e a fixture foi abortada (token na query em vez do fragmento). Origem: relato de homologação em ambiente de testes com menu lateral em `div[title]`, sem `role`, `data-cy`, `id` próprio ou `href`, em que quatro passos ficaram ambíguos. A causa foi deduzida por leitura, não reproduzida.
+
+API, schema e formato não mudaram (`seletor_tipo: css`, `politica_alvo: 1`, envelope v3). Só vale com `TOUR_ALVO_UNICO_ENABLED` ligado; desligado, a captura é a anterior.
+
+**Reconhecimento (todas as condições):**
+
+- `div`, `span`, `a` ou `button` com `title` formado inteiramente por `RECORDER_ROTULOS_NAVEGACAO`, lista fechada separada do vocabulário de atributos. Acentos do português são ignorados só na conferência; o seletor guarda o `title` original. Palavra nova exige revisão: nunca nome ou termo de saúde.
+- Item simples: até 8 descendentes (interior de `svg` não conta) e nenhum `title` diferente por dentro.
+- **Região comprovada:** ancestral (até 8 níveis) que é `nav`, `aside` ou role de navegação/menu/abas/árvore **e** tem ID técnico: palavras de `RECORDER_VOCABULARIO` ou de `module feature selector rail scroll group body row children inner`. Sem região, não há seletor por `title`; não existe reconhecimento por vizinhança.
+- Nunca dentro de `main`, formulário, tabela/grid, `ul`/`ol`/`li` ou role de lista, listbox/opção, diálogo, drawer, modal, tooltip, overlay de framework ou `contenteditable`. Menus em `ul`/`li` ou dentro de `main` ficam fora deste recurso.
+- `<div>`/`<span>` com rótulo aceito sem essa prova fica **bloqueado** (não cai em seletor por classe).
+
+Clique no ícone ou no texto interno grava o item, também em "Apontar novamente". Atributos aceitos antes (`data-cy`, `id`, `name`, `href`) continuam com prioridade.
+
+**Seletor:** cadeia de filhos diretos da região ao item, sem posição, texto ou classe, com `:has()` só no nível que tem cabeçalho (nunca `:has` global):
+
+```css
+aside#moduleSelector > div#moduleList > div[title="Relatórios"]
+aside#featurePanel > div#featureBody > div:has(> div[title="Dashboard"]) > div > div > div[title="Geral"]
+```
+
+Cabeçalho é um `title` que não é par do item (tag ou classe diferente; as classes só são comparadas, nunca gravadas). Bloqueiam o passo: cabeçalho anterior com título fora da lista; grupo que se repete sem ID nem cabeçalho; tag fora da lista no caminho; seletor que não encontra exatamente o elemento clicado. O servidor e o schema não limitam o tamanho de `seletor`; a profundidade (8) e o rótulo (50 caracteres) o mantêm curto. Se o host inserir ou retirar um contêiner no caminho, o alvo deixa de ser encontrado.
+
+**Player:** vale só para passo estrito `css` nesse formato exato (um seletor manual com o mesmo formato recebe as mesmas restrições; os demais, manuais ou legados, não mudam). Não conta o candidato que esteja num dos contextos proibidos acima, transparente, com `clip-path`, recortado a menos de 2 px ou à esquerda da tela. Item apenas rolado para fora de uma área com rolagem continua valendo. Duas cópias visíveis continuam ambíguas. A pessoa precisa abrir o grupo; nada é clicado por ela.
+
+**Limites:**
+
+- `:has()` exige Chrome/Edge 105, Safari 15.4 ou Firefox 121. Em navegador anterior o alvo não é identificado (não escolhe outro).
+- Depende de `title` e rótulos estáveis no mesmo idioma. Renomear ou usar palavra fora da lista bloqueia o passo.
+- Cabeçalho sem `title` não diferencia grupos. Se só um item igual estava montado na gravação e depois só o outro estiver, o outro é aceito.
+- Grupos de mesmo nome em módulos diferentes não são diferenciados quando o painel não expõe o módulo; o tour depende da ordem dos passos.
+- Botão ou aviso com `title` fora da lista antes dos itens, com classe diferente, bloqueia os itens seguintes.
+- Contêiner pequeno com `title` aceito e sem outro `title` por dentro ainda pode ser tomado como item.
+- Região com ID técnico não prova o conteúdo: dados renderizados em `div` sem semântica, exatamente na mesma cadeia e com o mesmo rótulo, seriam indistinguíveis do menu.
+- Recorte por `transform` sem contêiner que corte, máscara, outro elemento por cima ou item fora da tela à direita/abaixo não são detectados.
+- Fade do host por `opacity`, sem nova mutação, pode adiar o destaque até a próxima ação.
+
+**Limitação relacionada, não corrigida (MOTOR-01D2):** passo que navega, seguido de outro passo de navegação (a pessoa volta logo), nunca comprova a chegada, porque `tourChegadaComprovada` exige alvo no passo seguinte. No fluxo relatado, o tour para no passo "Geral", sem "Próximo". Proposta, sem aprovação: avaliar comprovar a chegada pelo passo de navegação quando a rota dele e a do seguinte forem verificáveis, incluindo o caso de a pessoa voltar antes da verificação (intervalo); exige provas próprias de que nada é concluído sozinho.
+
+**Prova preparada, não executada:** `web/scripts/motor01c3-browser.mjs` (Chrome headless, host fictício, token só no fragmento, gravação por clique, exportação e player). O cenário com item comprovável no destino percorre o tour até o fim; o cenário `LIMITAÇÃO D2` registra o bloqueio e **não** é prova de sucesso. O fluxo relatado completo (com o Voltar) continua não funcionando.
+
+```bash
+node web/scripts/motor01c3-browser.mjs   # na raiz; 0 passou, 1 falhou, 2 sem Chrome
+```
+
 ## Gravação e avanço de tour (MOTOR-01A)
 
 Implementação local, não publicada. API, schema e formato `userpulse.tour.v1` não mudaram; tours salvos não são migrados.
 
 **Gravador (passos novos):**
 
-- Título só pelo tipo do elemento ("Clique no botão", "Preencha o campo", "Abra o link"…). Texto visível, valor digitado, `aria-label`, `title` e placeholder nunca são copiados.
+- Título só pelo tipo do elemento ("Clique no botão", "Preencha o campo", "Abra o link"…). Texto visível, valor digitado, `aria-label`, `title` e placeholder nunca são copiados. **Única exceção:** o `title` de item de menu, nas condições do [MOTOR-01C3](#item-de-menu-por-title-motor-01c3).
 - De `data-cy`/`data-testid`/`data-test`/`data-qa`, `id`, `name`, `type`, classe e segmentos de `href` só entra valor formado inteiramente por palavras do vocabulário fechado `RECORDER_VOCABULARIO` (ações, componentes e poucos nomes de módulo), separadas por `-`, `_` ou camelCase, até 50 caracteres. Uma palavra fora da lista descarta o valor inteiro. Atributos de linha, célula, opção e item de lista fora de navegação/menu são ignorados. `href` com query, fragmento ou segmento recusado não é usado. `aria-label`/`title` também saíram de "Trocar elemento".
 - `url_contem` só recebe o caminho **inteiro** quando todos os segmentos são aceitos; nunca um prefixo (cortar ID ou nome ampliaria o gatilho). Caminho com ID/nome, e a raiz `/` (o gatilho `url` usa `indexOf`, casaria com tudo, inclusive rotas em `#/`), vêm vazios; o painel final pede revisar o destino no editor. Vazio não gera gatilho.
 - Alvo ambíguo **bloqueia** "Passos prontos" (antes "Gerar JSON"): seletor sem alvo único, achado só por estrutura em lista/tabela de dados, seletor genérico de lista (incl. `.cdk-overlay-container [role="option"]` e `[data-cy^=…]`, também em passo reaberto) e passo de "Criar próximo passo". Saídas: "Apontar novamente" em algo fixo (campo que abre a lista ou a área) ou remover e gravar de novo. Item sem identificador único dentro de lista continua bloqueado se regravado. Com a autorização expirada, o JSON só aparece depois de remover esses passos.
