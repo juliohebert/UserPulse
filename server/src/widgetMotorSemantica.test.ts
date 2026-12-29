@@ -476,3 +476,66 @@ describe('MOTOR-01B + 01C1: recaptura dentro da revisão recuperável', () => {
     }
   })
 })
+
+describe('MOTOR-01C4: select customizado e opção temporária', () => {
+  const select = (cy: string) => {
+    const miolo = h('div', { class: 'ant-select-selection__placeholder' })
+    const no = h('nz-select', { 'data-cy': cy, 'aria-label': 'Maria Souza', class: 'ant-select' },
+      [h('div', { class: 'ant-select-selection', tabindex: '0' }, [miolo])])
+    return { no, miolo }
+  }
+  const opcaoTemporaria = () => {
+    const opcao = h('li', { class: 'ant-select-dropdown-menu-item', title: 'PARTICULAR', 'data-value': 'PARTICULAR' })
+    return { opcao, overlay: h('div', { class: 'cdk-overlay-container' }, [h('ul', {}, [opcao])]) }
+  }
+
+  test('clique dentro de cada select grava o próprio controle, sem copiar o rótulo', async () => {
+    const profissional = select('agendamento-select-profissional')
+    const convenios = select('convenios-agendamento')
+    const w = await gravador([profissional.no, convenios.no], { alvo_unico: true })
+    for (const alvo of [profissional.miolo, convenios.miolo]) await w.disparar(alvo)
+
+    assert.deepEqual(w.passos().map(p => [p.seletor, p.modo_avanco_interacao, p.alvo_ambiguo]), [
+      ['agendamento-select-profissional', 'ao_clicar', undefined],
+      ['convenios-agendamento', 'ao_clicar', undefined],
+    ])
+    assert.doesNotMatch(JSON.stringify(w.passos()), /maria/i)
+  })
+
+  test('a opção bloqueia até sair, e o autor deixa o campo que a abriu no botão Próximo', async () => {
+    const convenios = select('convenios-agendamento')
+    const { opcao, overlay } = opcaoTemporaria()
+    const w = await gravador([convenios.no, overlay], { alvo_unico: true })
+    for (const alvo of [convenios.miolo, opcao]) await w.disparar(alvo)
+    assert.equal(w.passos()[1].alvo_ambiguo, w.passos()[1].seletor)
+
+    await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+    assert.match(w.html(), /data-rev-bloqueio/)
+    await w.acionar('userpulse-recorder-painel', '[data-rev-remover]', { 'data-rev-index': '1' })
+    w.editar('modo_avanco_interacao', 'manual')
+    w.editar('descricao', 'Escolha uma opção e clique em Próximo.')
+    await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
+    assert.equal(w.fase(), 'final')
+    assert.deepEqual(w.passos().map(p => [p.seletor, p.modo_avanco_interacao]), [['convenios-agendamento', 'manual']])
+    assert.doesNotMatch(JSON.stringify(w.passos()), /maria|particular/i)
+  })
+
+  test('data-cy repetido, mesmo com a cópia oculta, continua bloqueado', async () => {
+    const alvo = select('agendamento-select-profissional')
+    const copia = select('agendamento-select-profissional').no
+    const w = await gravador([alvo.no, h('div', { style: 'display:none' }, [copia])], { alvo_unico: true })
+    await w.disparar(alvo.miolo)
+    assert.equal(w.passos()[0].alvo_ambiguo, w.passos()[0].seletor)
+  })
+
+  test('nome, código ou dado de linha no data-cy continuam descartados', async () => {
+    const naTabela = select('convenio-select')
+    const casos = [select('profissional-maria'), select('convenio-unimed'), select('profissional-123'), naTabela]
+    for (const { no, miolo } of casos) {
+      const host = no === naTabela.no ? [h('tbody', {}, [h('tr', {}, [no])])] : [no]
+      const [passo] = await capturar(miolo, 'click', host)
+      assert.notEqual(passo.seletor_tipo, 'data_cy')
+      assert.doesNotMatch(JSON.stringify(passo), /maria|unimed|123|convenio-select/i)
+    }
+  })
+})
