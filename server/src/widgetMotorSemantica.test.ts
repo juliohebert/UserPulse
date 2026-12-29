@@ -157,8 +157,8 @@ async function gravador(host: No[], recursos: Record<string, unknown> = {}) {
     await rodarTimers()
   }
   const passos = (): any[] => JSON.parse(sessao.get('userpulse:recorder:v2') ?? '{"dados":{"passos":[]}}').dados.passos
-  const editar = (campo: string, valor: string) => {
-    const alvo: any = new No('select', { 'data-rev-campo': campo, 'data-rev-index': '0' })
+  const editar = (campo: string, valor: string, indice = '0') => {
+    const alvo: any = new No('select', { 'data-rev-campo': campo, 'data-rev-index': indice })
     alvo.value = valor
     doWidget('userpulse-recorder-painel').listeners.change({ type: 'change', target: alvo })
   }
@@ -518,6 +518,101 @@ describe('MOTOR-01C4: select customizado e opção temporária', () => {
     assert.equal(w.fase(), 'final')
     assert.deepEqual(w.passos().map(p => [p.seletor, p.modo_avanco_interacao]), [['convenios-agendamento', 'manual']])
     assert.doesNotMatch(JSON.stringify(w.passos()), /maria|particular/i)
+  })
+
+  const oferta = /data-rev-acao-rapida="orientar_escolha" data-rev-index="(\d+)"/
+  const orientar = { 'data-rev-acao-rapida': 'orientar_escolha', 'data-rev-index': '1' }
+
+  test('MOTOR-01C5: o autor confirma a orientação no campo, sem perder texto nem copiar a opção', async () => {
+    for (const escrita of ['', 'Texto do autor']) {
+      const convenios = select('convenios-agendamento')
+      const { opcao, overlay } = opcaoTemporaria()
+      const salvar = h('button', { 'data-cy': 'btn-salvar' })
+      const w = await gravador([convenios.no, overlay, salvar], { alvo_unico: true })
+      for (const alvo of [convenios.miolo, opcao, salvar]) await w.disparar(alvo)
+      await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+      if (escrita) {
+        w.editar('descricao', escrita)
+        w.editar('tooltip_posicao', 'right')
+      }
+      assert.equal(oferta.exec(w.html())?.[1], '1')
+      const [campo, , seguinte] = w.passos()
+
+      await w.acionar('userpulse-recorder-painel', '[data-rev-acao-rapida]', orientar)
+      assert.deepEqual(w.passos(), [{
+        ...campo, modo_avanco_interacao: 'manual', acao_ao_avancar: 'apenas_avancar',
+        descricao: escrita || 'Escolha uma opção e clique em Próximo.',
+        tooltip_posicao: escrita ? 'right' : 'top',
+      }, seguinte])
+      await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
+      assert.equal(w.fase(), 'final')
+      assert.doesNotMatch(JSON.stringify(w.passos()), /maria|particular/i)
+    }
+  })
+
+  test('MOTOR-01C5: sem campo de lista logo antes, na mesma tela, a opção continua bloqueada', async () => {
+    const semRelacao = async (antes: No, miolo: No, mudarTela = false) => {
+      const { opcao, overlay } = opcaoTemporaria()
+      const w = await gravador([antes, overlay], { alvo_unico: true })
+      await w.disparar(miolo)
+      if (mudarTela) w.location.href += '/outra'
+      await w.disparar(opcao)
+      await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+      assert.equal(w.passos().length, 2)
+      assert.doesNotMatch(w.html(), oferta)
+      assert.match(w.html(), /data-rev-bloqueio/)
+    }
+    const botao = h('button', { 'data-cy': 'btn-abrir' })
+    await semRelacao(botao, botao)
+    const campo = select('convenios-agendamento')
+    await semRelacao(campo.no, campo.miolo, true)
+  })
+
+  test('MOTOR-01C5: texto do autor na opção impede a remoção', async () => {
+    for (const [campoEditado, texto] of [['titulo', 'Texto do autor'], ['titulo', 'Preencha: preferência do usuário'], ['descricao', 'Texto do autor']]) {
+      const convenios = select('convenios-agendamento')
+      const { opcao, overlay } = opcaoTemporaria()
+      const w = await gravador([convenios.no, overlay], { alvo_unico: true })
+      for (const alvo of [convenios.miolo, opcao]) await w.disparar(alvo)
+      await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+      w.editar(campoEditado, texto, '1')
+      await w.acionar('userpulse-recorder-painel', '[data-rev-analisar]')
+      assert.doesNotMatch(w.html(), oferta)
+      assert.match(w.html(), /Este passo tem texto seu/)
+
+      const antes = w.passos()
+      await w.acionar('userpulse-recorder-painel', '[data-rev-acao-rapida]', orientar)
+      assert.deepEqual(w.passos(), antes)
+    }
+  })
+
+  test('MOTOR-01C5: uma opção não herda o campo da opção anterior', async () => {
+    const convenios = select('convenios-agendamento')
+    const primeira = opcaoTemporaria()
+    const segunda = opcaoTemporaria()
+    const w = await gravador([convenios.no, primeira.overlay, segunda.overlay], { alvo_unico: true })
+    for (const alvo of [convenios.miolo, primeira.opcao, segunda.opcao]) await w.disparar(alvo)
+    await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+
+    await w.acionar('userpulse-recorder-painel', '[data-rev-acao-rapida]', orientar)
+    assert.equal(w.passos().length, 2)
+    assert.doesNotMatch(w.html(), oferta)
+    assert.match(w.html(), /data-rev-bloqueio/)
+  })
+
+  test('MOTOR-01C5: reordenar não transfere a opção para outro campo', async () => {
+    const profissional = select('agendamento-select-profissional')
+    const convenios = select('convenios-agendamento')
+    const { opcao, overlay } = opcaoTemporaria()
+    const w = await gravador([profissional.no, convenios.no, overlay], { alvo_unico: true })
+    for (const alvo of [profissional.miolo, convenios.miolo, opcao]) await w.disparar(alvo)
+    await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+    assert.equal(oferta.exec(w.html())?.[1], '2')
+
+    await w.acionar('userpulse-recorder-painel', '[data-rev-subir]', { 'data-rev-index': '2' })
+    assert.doesNotMatch(w.html(), oferta)
+    await w.acionar('userpulse-recorder-painel', '[data-rev-acao-rapida]', orientar)
+    assert.equal(w.passos().length, 3)
   })
 
   test('data-cy repetido, mesmo com a cópia oculta, continua bloqueado', async () => {
