@@ -111,6 +111,8 @@ test('contratação e upgrade sem duplicidade, com recuperação segura', { time
   const env: NodeJS.ProcessEnv = {
     ...process.env, DATABASE_URL: url, PORT: '0', ADMIN_JWT_SECRET: 'segredo-ficticio-pgt03',
     ASAAS_ENV: 'sandbox', ASAAS_API_KEY: 'chave-ficticia', ASAAS_WEBHOOK_TOKEN: 'token-ficticio', ASAAS_TIMEOUT_MS: '1500',
+    // Sem e-mail nem alertas de trial (também impede que um .env local os ligue).
+    EMAIL_PROVIDER: '', TRIAL_ALERTAS_SCHEDULER: 'off',
     PGT03_ASAAS_SIMULADO: `http://127.0.0.1:${(simulador.address() as AddressInfo).port}`,
   }
   Object.assign(process.env, { DATABASE_URL: url, ADMIN_JWT_SECRET: env.ADMIN_JWT_SECRET })
@@ -129,6 +131,16 @@ test('contratação e upgrade sem duplicidade, com recuperação segura', { time
   const basico = await criarPlano('pgt03-basico', 100, 1)
   const maior = await criarPlano('pgt03-maior', 300, 2)
 
+  const comCookie = (cookie: string) => async (metodo: string, rota: string, corpo?: unknown, instancia = 0) => {
+    const r = await fetch(`${instancias[instancia].base}/api${rota}`, {
+      method: metodo, headers: { cookie, 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined,
+    })
+    const texto = await r.text()
+    let dados: any = null
+    try { dados = JSON.parse(texto) } catch { dados = texto }
+    return { status: r.status, dados, texto }
+  }
+
   let n = 0
   async function conta(extra: Record<string, unknown> = {}, role: 'ADMIN' | 'VIEWER' | 'SUPER_ADMIN' = 'ADMIN') {
     const k = ++n
@@ -142,15 +154,7 @@ test('contratação e upgrade sem duplicidade, com recuperação segura', { time
       data: { nome: 'Fictício', email: `u${k}@pgt03.invalid`, role, tenant_id: tenant.id, password_hash: 'x' },
     })
     const cookie = `${ADMIN_SESSION_COOKIE}=${signSessionToken({ sub: usuario.id, email: usuario.email, role })}`
-    const api = async (metodo: string, rota: string, corpo?: unknown, instancia = 0) => {
-      const r = await fetch(`${instancias[instancia].base}/api${rota}`, {
-        method: metodo, headers: { cookie, 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined,
-      })
-      const texto = await r.text()
-      let dados: any = null
-      try { dados = JSON.parse(texto) } catch { dados = texto }
-      return { status: r.status, dados, texto }
-    }
+    const api = comCookie(cookie)
     const banco = () => prisma.tenant.findUniqueOrThrow({ where: { id: tenant.id } })
     const cliente = () => asaas.clientes.filter(c => c.externalReference === tenant.id)
     const assinaturas = () => asaas.assinaturas.filter(a => cliente().some(c => c.id === a.customer))
@@ -188,6 +192,109 @@ test('contratação e upgrade sem duplicidade, com recuperação segura', { time
   const cenario = async (nome: string, fn: () => Promise<void>) => { limparFalhas(); await t.test(nome, fn); limparFalhas() }
 
   try {
+    await cenario('primeiro cliente pagante: cadastro, trial vencido, PIX e liberação só após a confirmação', async () => {
+      // O cadastro público exige exatamente um plano de trial no banco.
+      const trial = await prisma.plano.findFirst({ where: { eh_plano_trial: true } })
+        ?? await prisma.plano.create({ data: { nome: 'pgt03-trial', slug: 'pgt03-trial', eh_plano_trial: true, trial_dias: 14 } })
+
+      const cadastro = await fetch(`${instancias[0].base}/api/auth/cadastro`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nome: 'Pessoa Fictícia', empresa: 'PGT03 Primeiro Cliente',
+          email: 'primeiro@pgt03.invalid', senha: 'Senha-Ficticia-1',
+        }),
+      })
+      assert.equal(cadastro.status, 201)
+      const novo = (await cadastro.json()) as any
+      const tenantId: string = novo.tenant.id
+      assert.equal(novo.role, 'ADMIN')
+      assert.equal(novo.tenant.situacao_comercial, 'trial_ativo')
+      assert.equal(novo.tenant.plano.id, trial.id)
+      const api = comCookie(cadastro.headers.get('set-cookie')!.split(';')[0])
+      const banco = () => prisma.tenant.findUniqueOrThrow({ where: { id: tenantId } })
+      const produto = () => api('GET', '/campanhas')
+      assert.equal((await produto()).status, 200)
+
+      // Trial vence antes do pagamento: produto bloqueado, billing disponível.
+      await prisma.tenant.update({ where: { id: tenantId }, data: { trial_fim: new Date(Date.now() - 60_000) } })
+      const produtoBloqueado = async () => {
+        const r = await produto()
+        assert.equal(r.status, 403)
+        assert.equal(r.dados.codigo, 'TRIAL_EXPIRADO')
+      }
+      await produtoBloqueado()
+      assert.equal((await api('GET', '/auth/me')).dados.tenant.situacao_comercial, 'trial_vencido')
+      assert.equal((await api('GET', '/billing/situacao')).status, 200)
+      const planos = await api('GET', '/billing/planos-disponiveis')
+      assert.equal(planos.status, 200)
+      assert.equal(Number(planos.dados.find((p: any) => p.id === basico.id)?.valor), 100)
+      assert.ok(!planos.dados.some((p: any) => p.id === trial.id), 'trial não é contratável')
+
+      const dadosCobranca = await api('PUT', '/billing/dados-cobranca', {
+        billing_nome_responsavel: 'Pessoa Fictícia', billing_cpf_cnpj: '111.111.111-11',
+      })
+      assert.equal(dadosCobranca.status, 200)
+
+      const criada = await api('POST', '/billing/assinatura', contratar)
+      assert.equal(criada.status, 201)
+      assert.equal((await api('POST', '/billing/assinatura', contratar, 1)).status, 400, 'não contrata duas vezes')
+      const clientes = asaas.clientes.filter(c => c.externalReference === tenantId)
+      assert.equal(clientes.length, 1)
+      const assinaturas = () => asaas.assinaturas.filter(a => a.customer === clientes[0].id)
+      const cobrancas = () => asaas.cobrancas.filter(c => c.customer === clientes[0].id)
+      assert.equal(assinaturas().length, 1)
+      assert.equal(assinaturas()[0].billingType, 'PIX')
+      assert.equal(cobrancas().length, 1)
+      const [cobranca] = cobrancas()
+      assert.equal(cobranca.subscription, assinaturas()[0].id)
+      assert.equal(criada.dados.invoiceUrl, cobranca.invoiceUrl)
+
+      const semLiberacao = async () => {
+        const t = await banco()
+        assert.deepEqual(
+          [t.status, t.plano_id, t.plano_pendente_id, t.licenca_fim], ['TRIAL', trial.id, basico.id, null],
+        )
+        await produtoBloqueado()
+      }
+      await semLiberacao()
+
+      Object.assign(cobranca, { status: 'CONFIRMED', paymentDate: new Date().toISOString().slice(0, 10) })
+      const eventId = `pgt03_primeiro_${cobranca.id}`
+      const webhook = (token: string, instancia: number) => fetch(`${instancias[instancia].base}/api/webhooks/asaas`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'asaas-access-token': token },
+        body: JSON.stringify({ id: eventId, event: 'PAYMENT_CONFIRMED', payment: cobranca }),
+      })
+      assert.equal((await webhook('token-errado', 0)).status, 401)
+      await semLiberacao()
+
+      const confirmado = await webhook('token-ficticio', 0)
+      assert.equal(confirmado.status, 200)
+      assert.deepEqual(await confirmado.json(), { ok: true })
+      const ativo = await banco()
+      assert.deepEqual(
+        [ativo.status, ativo.plano_id, ativo.plano_pendente_id, Number(ativo.valor_assinatura_atual)],
+        ['ACTIVE', basico.id, null, 100],
+      )
+      assert.ok(ativo.licenca_fim && ativo.licenca_fim.getTime() > Date.now())
+
+      const repetido = await webhook('token-ficticio', 1)
+      assert.equal(repetido.status, 200)
+      assert.deepEqual(await repetido.json(), { ok: true, duplicado: true })
+      assert.deepEqual(await banco(), ativo, 'reentrega não altera o tenant')
+      assert.equal(await prisma.asaasWebhookEvent.count({ where: { asaas_event_id: eventId } }), 1)
+      assert.equal(assinaturas().length, 1)
+      assert.equal(cobrancas().length, 1)
+
+      const me = await api('GET', '/auth/me', undefined, 1)
+      assert.equal(me.status, 200)
+      assert.deepEqual(
+        [me.dados.tenant.status, me.dados.tenant.situacao_comercial, me.dados.tenant.plano.id],
+        ['ACTIVE', 'licenca_ativa', basico.id],
+      )
+      assert.equal(me.dados.tenant.licenca_fim, ativo.licenca_fim!.toISOString())
+      assert.equal((await produto()).status, 200)
+    })
+
     await cenario('contratação concorrente em dois processos cria uma única assinatura', async () => {
       const c = await conta()
       asaas.atrasoCriacaoMs = 400
