@@ -5,6 +5,7 @@ import { resolverTenantPublico } from '../../lib/tenantGuards'
 import { neutralizarUrlsCampanha, temCtaDeJornada, validarUrlExternaHttps } from '../../lib/validacao'
 import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
+import { passosExecutaveis, temNavegacao, tourEntregavel } from '../../lib/tourNavegacao'
 import {
   TIPO_FEEDBACK_JORNADA, VALORES_FEEDBACK_JORNADA, valorFeedbackDoContexto, registrarFeedbackJornada, usuarioIdFeedback,
   filtroEventosProgressoJornada, estadoFeedbackPorJornada,
@@ -58,13 +59,13 @@ export async function buscarJornadas(req: Request, res: Response) {
 }
 
 export type ConsultaJornadas = Partial<Record<
-  'usuario_id' | 'cliente_id' | 'unidade_id' | 'perfil' | 'usuario_tipo' | 'estado' | 'dominio' | 'sistema', unknown
+  'usuario_id' | 'cliente_id' | 'unidade_id' | 'perfil' | 'usuario_tipo' | 'estado' | 'dominio' | 'sistema' | 'cap', unknown
 >>
 
 // Jornadas elegíveis (sistema + segmentação) com o progresso do usuário, já sem tenant_id. `tenantId` vem SEMPRE resolvido
 // pelo servidor; reaproveitada pela abertura inicial da Central interna.
 export async function listarJornadasComProgresso(tenantId: string, consulta: ConsultaJornadas) {
-  const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema } = consulta
+  const { usuario_id, cliente_id, unidade_id, perfil, usuario_tipo, estado, dominio, sistema, cap } = consulta
 
   // UX-HELP-02: marca (nunca filtra) a jornada escondida da Central deste sistema. O legado, a retomada de tour e os
   // eventos usam a lista completa; só a apresentação da Central no widget a omite.
@@ -114,14 +115,23 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
     return centralOcultacoes?.length ? { ...jornada, oculta_na_central: true } : jornada
   })
 
-  const publicaveis = marcadas.map(j => ({
+  // MOTOR-01D2: decidido ANTES do corte de etapas. Tour com navegação que este widget não pode executar (sem a
+  // capacidade, rota não verificável, sequência inválida ou outro sistema) omite a jornada INTEIRA: cortar só a etapa
+  // falsearia o progresso. Tour sem navegação segue a regra anterior.
+  const entregaveis = marcadas.filter(j => j.blocos.every(b => !b.ativo || b.etapas.every(e => {
+    if (e.tipo !== 'tour' || !e.tour || !temNavegacao(e.tour.passos)) return true
+    const sistemaJornada = j.sistema_id ? sistemaInformado(sistema) : null
+    return referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && tourEntregavel(e.tour.passos, cap)
+  })))
+
+  const publicaveis = entregaveis.map(j => ({
     ...j,
     blocos: j.blocos.filter(b => b.ativo).map(b => ({
       ...b,
       etapas: b.etapas.filter(e => {
         // F04: em jornada escopada, referência que passou a ser de outro sistema deixa de ser executável.
         const sistemaJornada = j.sistema_id ? sistemaInformado(sistema) : null
-        if (e.tipo === 'tour') return Boolean(e.tour && referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && e.tour.passos.length > 0 && e.tour.passos.every(p => p.seletor.trim()))
+        if (e.tipo === 'tour') return Boolean(e.tour && referenciaCompativelComSistema(sistemaJornada, e.tour.sistema) && passosExecutaveis(e.tour.passos))
         if (e.tipo === 'campanha') return Boolean(e.campanha && referenciaCompativelComSistema(sistemaJornada, e.campanha.sistema) && campanhaPublicaExecutavel(e.campanha))
         return e.tipo === 'link' && Boolean(e.url?.trim())
         // SEC-CTA-01: depois da elegibilidade, a campanha sai sem URL inválida (vale para os dois retornos abaixo).

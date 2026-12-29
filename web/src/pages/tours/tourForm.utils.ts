@@ -1,4 +1,4 @@
-import type { GatilhoTour, RegraSegmentacaoTour } from '../../types'
+import type { GatilhoTour, NavegacaoPasso, RegraSegmentacaoTour } from '../../types'
 import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 
 // Texto digitado num campo de lista (segmentação): continua cru enquanto
@@ -16,10 +16,13 @@ interface PassoResumo {
   secao: string
   acao_ao_avancar: string
   modo_avanco_interacao: string
+  navegacao?: NavegacaoPasso | null
 }
 
 // O que falta no passo para o widget conseguir conduzir a pessoa.
-export function pendenciaPasso(p: PassoResumo): 'elemento' | 'confirmacao' | null {
+export function pendenciaPasso(p: PassoResumo): 'elemento' | 'confirmacao' | 'navegacao' | null {
+  // Na navegação o item destacado é opcional; sem rota verificável o tour não pode ser publicado.
+  if (p.navegacao) return p.navegacao.rota ? null : 'navegacao'
   if (!p.seletor.trim()) return 'elemento'
   const esperaOutro = p.modo_avanco_interacao === 'ao_aparecer_elemento' || p.modo_avanco_interacao === 'ao_sumir_elemento'
   return esperaOutro && !p.seletor_confirmacao.trim() ? 'confirmacao' : null
@@ -27,6 +30,11 @@ export function pendenciaPasso(p: PassoResumo): 'elemento' | 'confirmacao' | nul
 
 // Espelha o player (widget.js, tourExigeCliqueReal): ele nunca clica pela pessoa.
 export function descreverAvancoPasso(p: PassoResumo): string {
+  if (p.navegacao) {
+    return p.navegacao.rota
+      ? 'A pessoa abre a próxima tela; o tour continua quando ela aparecer.'
+      : 'Esta navegação não pode ser verificada. O tour não pode ser ativado nem usado em Jornada com ela.'
+  }
   const modo = p.modo_avanco_interacao || 'manual'
   if (modo === 'ao_alterar_valor') return 'O tour continua quando a pessoa preencher o campo destacado.'
   if (modo === 'ao_clicar' || (modo === 'manual' && p.acao_ao_avancar === 'clicar_elemento')) {
@@ -225,7 +233,11 @@ interface PassoTour {
   modo_avanco_interacao: string
   seletor_confirmacao: string
   secao: string
+  navegacao?: NavegacaoPasso | null
 }
+
+// MOTOR-01D2: a edição declara que este painel entende o passo de navegação (ver `atualizar` no servidor).
+export const caminhoEdicaoTour = (id: string) => `/tours/${id}?cap=nav1`
 
 // Corpo enviado em POST/PUT /tours: só o que é persistido.
 export function payloadTour<F extends FormTour>(form: F, passos: PassoTour[], regras: RegraSegmentacaoTour[]) {
@@ -252,6 +264,8 @@ export function payloadTour<F extends FormTour>(form: F, passos: PassoTour[], re
       modo_avanco_interacao: p.modo_avanco_interacao,
       seletor_confirmacao: p.seletor_confirmacao.trim() || null,
       secao: p.secao.trim() || null,
+      // MOTOR-01D2: sempre presente (null = passo comum). O servidor recusa a omissão sobre tour com navegação.
+      navegacao: p.navegacao ?? null,
     })),
   }
 }

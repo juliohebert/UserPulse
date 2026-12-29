@@ -29,7 +29,7 @@ class Alvo {
 }
 const botao = (cy: string) => new Alvo('BUTTON', { 'data-cy': cy })
 
-interface Opcoes { href?: string; sessao?: Map<string, string>; carga?: 'navigate' | 'reload'; passos?: unknown[]; alvos?: Alvo[] }
+interface Opcoes { href?: string; sessao?: Map<string, string>; carga?: 'navigate' | 'reload'; passos?: unknown[]; alvos?: Alvo[]; navegacao?: boolean }
 
 async function abrir(o: Opcoes = {}) {
   const retomando = Boolean(o.sessao)
@@ -83,7 +83,7 @@ async function abrir(o: Opcoes = {}) {
     navigator: { userAgent: 'node:test' },
     fetch: (endereco: string) => {
       const corpo = endereco.includes('/autorizacao/')
-        ? { modo: 'gravador', sistema: 'erp', expira_em: expira, rascunho: { titulo: 'R', descricao: '', prioridade: 0, passos: o.passos ?? [] }, sessao: { token: 's', expira_em: expira } }
+        ? { modo: 'gravador', ...(o.navegacao && { navegacao: true }), sistema: 'erp', expira_em: expira, rascunho: { titulo: 'R', descricao: '', prioridade: 0, passos: o.passos ?? [] }, sessao: { token: 's', expira_em: expira } }
         : endereco.includes('candidatas') ? [] : {}
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(corpo), text: () => Promise.resolve('') })
     },
@@ -170,6 +170,21 @@ describe('gravador: trechos da navegação', () => {
     await w.clicar('btn-fechar')
     assert.equal(w.secoes()[3], 'Trecho da navegação 3')
     assert.doesNotMatch(JSON.stringify(w.dados().passos), /http|agenda/)
+  })
+
+  test('com a navegação habilitada: trechos iguais; rota estática só no campo navegacao', async () => {
+    const w = await abrir({ navegacao: true })
+    await w.clicar('btn-novo')
+    await w.navegar('/app/agenda')
+    await w.clicar('btn-editar')
+    await w.navegar('/pacientes/123?cpf=999') // ID e query: rota nula, nada do endereço sai
+    await w.clicar('btn-fechar')
+
+    const passos = w.dados().passos
+    assert.deepEqual(w.secoes(), ['Trecho da navegação 1', 'Trecho da navegação 2', 'Trecho da navegação 3'])
+    assert.deepEqual(passos.map(p => p.navegacao ?? null), [{ v: 1, rota: '/app/agenda' }, { v: 1, rota: null }, null])
+    assert.doesNotMatch(JSON.stringify(passos.map(({ navegacao, ...resto }) => resto)), /http|agenda|pacientes|123|999/)
+    assert.doesNotMatch(w.sessao.get(CHAVE)!, /\/pacientes|\/123|cpf=/)
   })
 
   test('navegação sem passo nenhum não pula número', async () => {

@@ -41,7 +41,7 @@ const PAGINA = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <body style="margin:0;padding:24px;min-height:100vh;font-family:sans-serif"><div id="host"></div>
 <script>${HOST_SCRIPT}</script><script src="/widget.js"></script><script>${INIT}</script></body></html>`
 
-export async function subirHost(api) {
+export async function subirHost(api, pagina = PAGINA) {
   const widgetJs = readFileSync(fileURLToPath(new URL('../../public/widget.js', import.meta.url)))
   const pedidos = []
   const problemas = []
@@ -52,7 +52,7 @@ export async function subirHost(api) {
       if (req.url === '/widget.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(widgetJs) }
       if (req.url === '/favicon.ico') { res.writeHead(204); return res.end() }
       pedidos.push({ metodo: req.method, url: req.url, corpo, cabecalhos: JSON.stringify(req.headers) })
-      if (!req.url.startsWith('/api/')) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(PAGINA) }
+      if (!req.url.startsWith('/api/')) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(pagina) }
       let resposta
       try { resposta = api(req.method, new URL(req.url, 'http://x').pathname, corpo ? JSON.parse(corpo) : null) } catch (e) { problemas.push(e.message) }
       if (resposta === undefined) { problemas.push(`widget: rota não simulada ${req.method} ${req.url}`); res.writeHead(501); return res.end() }

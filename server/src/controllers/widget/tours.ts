@@ -4,6 +4,7 @@ import prisma from '../../lib/prisma'
 import { resolverTenantPublico } from '../../lib/tenantGuards'
 import { FREQUENCIAS_TOUR, validarContextoExecucaoTour, chaveEventoTour, contextoEventoTourCorresponde } from '../../lib/tourContracts'
 import { ocultarTenantId } from '../../lib/respostaPublica'
+import { tourEntregavel } from '../../lib/tourNavegacao'
 import { isAlwaysShowUser } from '../../lib/usuarioValidacao'
 import { contextoEventoJornadaCorresponde, filtroSistemaJornada, sincronizarConclusoesJornadaEmTransacao, sistemaEfetivoConclusao } from '../../lib/jornadaConclusao'
 
@@ -13,7 +14,7 @@ import { contextoEventoJornadaCorresponde, filtroSistemaJornada, sincronizarConc
 
 export async function buscarTour(req: Request, res: Response) {
   try {
-    const { public_key, slug } = req.query
+    const { public_key, slug, cap } = req.query
     if (!slug) return res.status(400).json({ erro: 'Informe slug.' })
 
     const resolucao = await resolverTenantPublico(public_key)
@@ -30,7 +31,7 @@ export async function buscarTour(req: Request, res: Response) {
       },
       include: { passos: { orderBy: { ordem: 'asc' } } },
     })
-    if (!tour) return res.status(404).json({ erro: 'Nenhum tour guiado ativo encontrado.' })
+    if (!tour || !tourEntregavel(tour.passos, cap)) return res.status(404).json({ erro: 'Nenhum tour guiado ativo encontrado.' })
     res.json(ocultarTenantId(tour))
   } catch (err) {
     console.error(err)
@@ -40,19 +41,20 @@ export async function buscarTour(req: Request, res: Response) {
 
 export async function buscarTourCandidatos(req: Request, res: Response) {
   try {
-    const { public_key, sistema, tela, usuario_id } = req.query
+    const { public_key, sistema, tela, usuario_id, cap } = req.query
     if (!sistema) return res.status(400).json({ erro: 'Informe sistema.' })
 
     const resolucao = await resolverTenantPublico(public_key)
     if (!resolucao.ok) return res.json([])
 
-    const tours = await prisma.tourGuiado.findMany({
+    const encontrados = await prisma.tourGuiado.findMany({
       // `gatilhos` pode conter vários destinos e é avaliado no widget. As
       // colunas de identificação ficam apenas como fallback para dados antigos.
       where: { tenant_id: resolucao.tenantId, ativo: true, permite_autonomo: true, sistema: String(sistema) },
       orderBy: [{ prioridade: 'desc' }, { criado_em: 'desc' }],
       include: { passos: { orderBy: { ordem: 'asc' } } },
     })
+    const tours = encontrados.filter(t => tourEntregavel(t.passos, cap))
 
     if (!usuario_id || tours.length === 0) {
       return res.json(ocultarTenantId(tours))

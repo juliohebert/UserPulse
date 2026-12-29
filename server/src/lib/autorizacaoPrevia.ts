@@ -39,6 +39,7 @@ const passoSchema = z.strictObject({
   modo_avanco_interacao: textoOpcional,
   seletor_confirmacao: textoOpcional,
   secao: textoOpcional,
+  navegacao: z.strictObject({ v: z.literal(1), rota: z.string().max(200).nullable() }).nullable().optional(),
 })
 
 const tituloRascunho = z.string().max(200)

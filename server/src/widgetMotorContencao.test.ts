@@ -72,7 +72,7 @@ const h = (tag: string, attrs: Record<string, string> = {}, filhos: No[] = [], t
 const todos = (no: No): No[] => [no, ...no.children.flatMap(todos)]
 
 // ─── Harness ───────────────────────────────────────────────────────────────
-interface Opcoes { host?: No[]; sessao?: Map<string, string>; href?: string; tour?: unknown; previa?: { modo: string; passos: unknown[] }; carga?: 'navigate' | 'reload' | 'back_forward' }
+interface Opcoes { host?: No[]; sessao?: Map<string, string>; href?: string; tour?: unknown; previa?: { modo: string; passos: unknown[]; navegacao?: boolean }; carga?: 'navigate' | 'reload' | 'back_forward' }
 
 function criar(opcoes: Opcoes = {}) {
   const body = h('body', {}, opcoes.host ?? [])
@@ -132,9 +132,9 @@ function criar(opcoes: Opcoes = {}) {
     fetch: (endereco: string, init?: { body?: string }) => {
       pedidos.push({ url: endereco, corpo: init?.body ? JSON.parse(init.body) : null })
       if (endereco.includes('/autorizacao/')) {
-        const { modo, passos } = opcoes.previa!
+        const { modo, passos, navegacao } = opcoes.previa!
         return responder({
-          modo, sistema: 'erp', expira_em: futuro(),
+          modo, sistema: 'erp', expira_em: futuro(), ...(navegacao && { navegacao: true }),
           rascunho: { titulo: 'Rascunho', descricao: '', prioridade: 0, tour_existente: false, passos },
           sessao: { token: 'sessao.sintetica', expira_em: futuro() },
         })
@@ -945,5 +945,197 @@ describe('player: último passo que navega', () => {
     await w.avancar(30_000)
     assert.match(w.html(), /data-up-tour-skip-passo/)
     assert.doesNotMatch(w.html(), /data-up-tour-finish/)
+  })
+})
+
+// ─── MOTOR-01D2: passo de navegação ─────────────────────────────────────────
+const nav = (rota: string | null = '/app/agenda') =>
+  ({ titulo: 'Ir', descricao: '', seletor_tipo: 'data_cy', seletor: '', navegacao: { v: 1, rota } })
+const comNav = (rota?: string | null) => tourDe(nav(rota), passo('confirmar'))
+const retomada = (sessao: Map<string, string>) => [...sessao.keys()].find(k => k.includes('tour_resume'))!
+
+describe('player: chegada só com rota exata e alvo único', () => {
+  test('rota parecida, com ID ou query não comprova; a exata avança sem clicar', async () => {
+    const alvo = confirmar()
+    const w = await tocando(comNav(), [alvo])
+    for (const destino of ['/app/agenda-x', '/app/agenda/7', '/app/agenda?x=1', '/outra/app/agenda']) {
+      await w.navegar('pushState', destino)
+      assert.equal(w.snapshot().indice, 0, destino)
+      assert.doesNotMatch(w.html(), /data-up-tour-next|data-up-tour-finish|data-up-tour-skip-passo/, destino)
+    }
+    await w.navegar('popstate', '/app/agenda')
+    assert.equal(w.snapshot().indice, 1)
+    assert.equal(alvo.cliquesSinteticos, 0)
+    assert.doesNotMatch(JSON.stringify(w.pedidos.map(p => p.corpo)), /\/app\//)
+  })
+
+  test('rota por hash: query no hash não comprova', async () => {
+    const w = await tocando(comNav('/app#/agenda'), [confirmar()])
+    await w.navegar('hashchange', '#/agenda?cliente=1')
+    assert.equal(w.snapshot().indice, 0)
+    await w.navegar('hashchange', '#/agenda')
+    assert.equal(w.snapshot().indice, 1)
+  })
+
+  test('alvo ausente ou duplicado não comprova; o único comprova', async () => {
+    for (const [host, indice] of [[[], 0], [[confirmar(), confirmar()], 0], [[confirmar()], 1]] as const) {
+      const w = await tocando(comNav(), [...host])
+      await w.navegar('pushState', '/app/agenda')
+      assert.equal(w.snapshot().indice, indice, String(host.length))
+    }
+  })
+
+  test('rota não verificável não oferece continuação nem conclui', async () => {
+    const w = await tocando(comNav(null), [confirmar()])
+    await w.navegar('pushState', '/app/agenda')
+    assert.doesNotMatch(w.html(), /data-up-tour-next|data-up-tour-finish|data-up-tour-skip-passo/)
+    await w.botaoDoTour('[data-up-tour-next]') // forjado
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 0)
+    assert.equal(w.eventos().includes('concluido'), false)
+  })
+
+  test('10 minutos vencem só o passo de navegação', async () => {
+    const w = await tocando(comNav(), [confirmar()])
+    w.saltar(600_000)
+    await w.avancar(500)
+    assert.match(w.html(), /data-up-tour-retry/)
+    await w.navegar('pushState', '/app/agenda')
+    assert.equal(w.snapshot().indice, 0)
+    assert.equal(w.eventos().includes('concluido'), false)
+
+    const comum = await tocando(simples(), [excluir(), confirmar()])
+    comum.saltar(700_000)
+    await comum.avancar(500)
+    assert.doesNotMatch(comum.html(), /data-up-tour-retry/)
+  })
+
+  test('reload e carga completa retomam; continuação vencida não', async () => {
+    const primeiro = await tocando(comNav(), [confirmar()])
+    const abrir = async (sessao: Map<string, string>, caminho: string, carga: Opcoes['carga']) => {
+      const w = criar({ host: [confirmar()], tour: comNav(), sessao, href: 'http://host' + caminho, carga })
+      await w.init()
+      await w.avancar(2000)
+      return w
+    }
+    assert.equal((await abrir(new Map(primeiro.sessao), '/app', 'reload')).snapshot().indice, 0)
+    assert.equal((await abrir(new Map(primeiro.sessao), '/app/agenda', 'navigate')).snapshot().indice, 1)
+
+    const vencida = new Map(primeiro.sessao)
+    const chave = retomada(vencida)
+    const dados = JSON.parse(vencida.get(chave)!)
+    vencida.set(chave, JSON.stringify({ ...dados, savedAt: dados.savedAt - 660_000, navDesde: dados.navDesde - 660_000 }))
+    assert.equal((await abrir(vencida, '/app/agenda', 'navigate')).snapshot().ativo, false)
+  })
+
+  test('outro usuário ou tenant não herda o passo; outra aba não é afetada', async () => {
+    const primeiro = await tocando(comNav(), [confirmar()])
+    for (const troca of [{ usuario_id: 'u2' }, { public_key: 'pk2' }]) {
+      const w = criar({ host: [confirmar()], tour: comNav(), sessao: new Map(primeiro.sessao), href: 'http://host/app/agenda' })
+      w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1', ...troca })
+      await w.avancar(2000)
+      assert.equal(w.snapshot().ativo, false, JSON.stringify(troca))
+    }
+    const outraAba = await tocando(comNav(), [confirmar()])
+    await primeiro.navegar('pushState', '/app/agenda')
+    assert.equal(primeiro.snapshot().indice, 1)
+    assert.equal(outraAba.snapshot().indice, 0)
+
+    outraAba.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u2' })
+    await outraAba.avancar(1000)
+    await outraAba.navegar('pushState', '/app/agenda')
+    assert.equal(outraAba.snapshot().ativo, false)
+  })
+
+  test('prévia simula a navegação sem nenhum evento', async () => {
+    const w = criar({ host: [confirmar()], previa: { modo: 'previa', passos: [{ ...nav(), ordem: 0 }, { ...passo('confirmar'), ordem: 1 }] } })
+    await w.init()
+    await w.avancar(1000)
+    if (w.html().includes('data-up-tour-intro-comecar')) await w.botaoDoTour('[data-up-tour-intro-comecar]')
+    await w.avancar(1000)
+    await w.botaoDoTour('[data-up-tour-next]')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    assert.deepEqual(w.eventos(), [])
+  })
+})
+
+describe('gravador: sugestão de navegação sem atribuir ao clique errado', () => {
+  const novo = () => h('button', { 'data-cy': 'btn-novo' })
+  const filtros = () => h('button', { 'data-cy': 'btn-filtros' })
+  const abrir = async (host: No[], opcoes: Partial<Opcoes> = {}) => {
+    const w = criar({ host, href: 'http://host/app#userpulse_autorizacao_tour=tk.sintetico', previa: { modo: 'gravador', passos: [], navegacao: true }, ...opcoes })
+    await w.init()
+    return w
+  }
+  const rotas = (w: Widget) => w.gravado().passos.map(p => [p.seletor, p.navegacao?.rota])
+
+  test('pushState logo após o clique fica no passo; cada clique recebe a sua tela', async () => {
+    const [a, b] = [novo(), filtros()]
+    const w = await abrir([a, b])
+    await w.disparar(a, 'click')
+    await w.navegar('pushState', '/app/agenda')
+    await w.disparar(b, 'click')
+    await w.navegar('pushState', '/app')
+    assert.deepEqual(rotas(w), [['btn-novo', '/app/agenda'], ['btn-filtros', '/app']])
+  })
+
+  test('voltar e avançar do navegador nunca entram no clique, nem logo depois dele', async () => {
+    const a = novo()
+    const w = await abrir([a])
+    await w.disparar(a, 'click')
+    await w.navegar('popstate', '/app/inicio')
+    assert.deepEqual(rotas(w), [['btn-novo', undefined], ['', '/app/inicio']])
+    assert.equal(w.gravado().passos[1].titulo, 'Mude de tela')
+    await w.navegar('popstate', '/app') // avançar em seguida: a mesma espera, não duas
+    assert.deepEqual(rotas(w), [['btn-novo', undefined], ['', '/app']])
+  })
+
+  test('clique não gravado ou antigo não recebe a navegação', async () => {
+    const [a, solto] = [novo(), h('div')]
+    const w = await abrir([a, solto])
+    await w.disparar(a, 'click')
+    await w.disparar(solto, 'click')
+    await w.navegar('pushState', '/app/agenda')
+    assert.deepEqual(rotas(w), [['btn-novo', undefined], ['', '/app/agenda']])
+
+    const antigo = novo()
+    const depois = await abrir([antigo])
+    await depois.disparar(antigo, 'click')
+    await depois.avancar(4000)
+    await depois.navegar('pushState', '/app/agenda')
+    assert.deepEqual(rotas(depois), [['btn-novo', undefined], ['', '/app/agenda']])
+  })
+
+  test('carga completa: por link fica no clique; voltar/avançar não', async () => {
+    for (const [carga, esperado] of [
+      ['navigate', [['btn-novo', '/app/agenda']]], ['back_forward', [['btn-novo', undefined], ['', '/app/agenda']]],
+    ] as const) {
+      const a = novo()
+      const antes = await abrir([a])
+      await antes.disparar(a, 'click')
+      antes.sair()
+      const depois = await abrir([], { sessao: new Map(antes.sessao), carga, href: 'http://host/app/agenda' })
+      await depois.avancar(1000)
+      assert.deepEqual(rotas(depois), esperado, carga)
+    }
+  })
+
+  test('endereço com nome ou ID vira rota nula, sem vazar', async () => {
+    const a = novo()
+    const w = await abrir([a])
+    await w.disparar(a, 'click')
+    await w.navegar('pushState', '/pacientes/maria-souza')
+    assert.deepEqual(w.gravado().passos[0].navegacao, { v: 1, rota: null })
+    assert.doesNotMatch(JSON.stringify([...w.sessao]), /maria|souza/i)
+  })
+
+  test('recurso desligado (servidor não anuncia): nenhum passo nem campo novo', async () => {
+    const a = novo()
+    const w = await abrir([a], { previa: { modo: 'gravador', passos: [] } })
+    await w.disparar(a, 'click')
+    await w.navegar('pushState', '/app/agenda')
+    await w.navegar('popstate', '/app')
+    assert.deepEqual(rotas(w), [['btn-novo', undefined]])
   })
 })

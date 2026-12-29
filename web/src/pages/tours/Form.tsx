@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
-import type { TourGuiado, TourGuiadoListaPaginada, RegraSegmentacaoTour, CampoSegmentacaoTour, Sistema, TelaCatalogo, GatilhoTour, FrequenciaTour, TourDependenciaJornada, AutorizacaoPreviaResposta } from '../../types'
+import type { TourGuiado, TourGuiadoListaPaginada, RegraSegmentacaoTour, CampoSegmentacaoTour, Sistema, TelaCatalogo, GatilhoTour, FrequenciaTour, TourDependenciaJornada, AutorizacaoPreviaResposta, NavegacaoPasso } from '../../types'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Select } from '../../components/ui/Select'
 import { CardHeader } from '../../components/ui/CardHeader'
@@ -24,7 +24,7 @@ import {
   assinaturaTour, descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido,
   payloadTour, pendenciaAposDestino, pendenciaAposTrocaDeSistema, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho,
   sistemaInicialDoNovoTour, temPassosPreenchidos, tipoSeletorInvalido, type PendenciaSistema,
-  descreverAvancoPasso, pendenciaPasso, proximoPassoTour,
+  descreverAvancoPasso, pendenciaPasso, proximoPassoTour, caminhoEdicaoTour,
 } from './tourForm.utils'
 import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
@@ -43,6 +43,8 @@ interface PassoState {
   // Agrupamento visual opcional do gravador de fluxo (widget.js) — o admin
   // não edita isso diretamente, só preserva o valor ao colar/salvar/reabrir.
   secao: string
+  // MOTOR-01D2: vem do gravador; o admin vê em palavras e pode remover, nunca edita a rota.
+  navegacao?: NavegacaoPasso | null
 }
 
 interface FormState {
@@ -229,6 +231,8 @@ function extrairPassosDoJson(texto: string): { passos: PassoState[] } | { erro: 
       modo_avanco_interacao: typeof passo.modo_avanco_interacao === 'string' ? passo.modo_avanco_interacao : 'manual',
       seletor_confirmacao: typeof passo.seletor_confirmacao === 'string' ? passo.seletor_confirmacao : '',
       secao: typeof passo.secao === 'string' ? passo.secao : '',
+      // O servidor revalida o contrato e a rota.
+      ...(passo.navegacao && typeof passo.navegacao === 'object' ? { navegacao: passo.navegacao as NavegacaoPasso } : {}),
     }
   })
   if (passos.some(p => !p.titulo.trim())) {
@@ -349,9 +353,12 @@ function destinoConfigurado(form: FormState): boolean {
 function montarChecklist(form: FormState, passos: PassoState[], origemDestino: string | null): ChecklistItem[] {
   const total = passos.length
   const semTitulo = passos.filter(p => !p.titulo.trim()).length
-  const comSeletor = passos.filter(p => p.seletor.trim()).length
-  const semSeletor = total - comSeletor
-  const algumIncompleto = passos.some(p => !p.titulo.trim() || !p.seletor.trim())
+  // MOTOR-01D2: passo de navegação não precisa de item da tela; a pendência dele é a rota não verificável.
+  const comuns = passos.filter(p => !p.navegacao)
+  const comSeletor = comuns.filter(p => p.seletor.trim()).length
+  const semSeletor = comuns.length - comSeletor
+  const semRota = passos.filter(p => p.navegacao && !p.navegacao.rota).length
+  const algumIncompleto = passos.some(p => !p.titulo.trim() || (p.navegacao ? !p.navegacao.rota : !p.seletor.trim()))
   const algumComCss = passos.some(p => p.seletor_tipo === 'css')
 
   const items: ChecklistItem[] = [
@@ -384,7 +391,7 @@ function montarChecklist(form: FormState, passos: PassoState[], origemDestino: s
       detalhe: semTitulo === 0 ? undefined : 'Título do passo é obrigatório para salvar o tour.',
     },
     {
-      label: `${comSeletor} de ${total} passo${total === 1 ? '' : 's'} com seletor definido`,
+      label: `${comSeletor} de ${comuns.length} passo${comuns.length === 1 ? '' : 's'} com seletor definido`,
       status: total === 0 ? 'neutro' : semSeletor === 0 ? 'ok' : 'aviso',
     },
     {
@@ -425,11 +432,19 @@ function montarChecklist(form: FormState, passos: PassoState[], origemDestino: s
     })
   }
 
+  if (semRota > 0) {
+    items.push({
+      label: 'Navegação que não pode ser verificada',
+      status: form.ativo ? 'critico' : 'aviso',
+      detalhe: 'Grave o trecho novamente ou remova a espera. Não é preciso informar nada técnico.',
+    })
+  }
+
   if (form.ativo && algumIncompleto) {
     items.push({
       label: 'Tour ativado com passo incompleto',
       status: 'critico',
-      detalhe: 'Existe passo sem título ou sem seletor. Complete os passos pendentes ou desative a exibição autônoma.',
+      detalhe: 'Existe passo sem título, sem o item da tela ou com navegação não verificável. Complete os passos pendentes ou desative a exibição autônoma.',
     })
   }
 
@@ -515,7 +530,7 @@ function InformacoesTour({ form, passos, segmentado }: { form: FormState; passos
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Tour</p><p className="mt-1 text-body-md font-bold text-on-surface">{form.titulo || 'Sem título'}</p><p className="text-[12px] text-on-surface-variant">{form.descricao || 'Sem descrição'}</p></div>
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Destino</p><p className="mt-1 text-body-md font-bold text-on-surface">{form.sistema || 'Sistema não informado'}</p><p className="text-[12px] text-on-surface-variant">{destino}</p></div>
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Distribuição</p><p className="mt-1 text-body-md font-bold text-on-surface">{distribuicao}</p><p className="text-[12px] text-on-surface-variant">Exibição autônoma {form.ativo ? 'ativa' : 'inativa'} ·{segmentado ? 'segmentado' : 'todos os contextos'}</p>{form.permite_autonomo && <p className="text-[12px] text-on-surface-variant">Gatilhos: {gatilhos || 'nenhum'}</p>}</div>
-      <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Passos</p><p className="mt-1 text-body-md font-bold text-on-surface">{passos.length} passo{passos.length === 1 ? '' : 's'}</p><p className="text-[12px] text-on-surface-variant">{passos.filter(p => p.seletor.trim()).length} com seletor configurado</p></div>
+      <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Passos</p><p className="mt-1 text-body-md font-bold text-on-surface">{passos.length} passo{passos.length === 1 ? '' : 's'}</p><p className="text-[12px] text-on-surface-variant">{passos.filter(p => !p.navegacao && p.seletor.trim()).length} com seletor configurado{passos.some(p => p.navegacao) ? ` · ${passos.filter(p => p.navegacao).length} de navegação` : ''}</p></div>
     </div>
   )
 }
@@ -611,7 +626,7 @@ function AlertasConfiguracaoPasso({ passo }: { passo: PassoState }) {
 }
 
 function PassosEditor({
-  passos, selecionado, onSelecionar, onAdicionar, onSetPasso, onMover, onDuplicar, onRemover, onReordenar,
+  passos, selecionado, onSelecionar, onAdicionar, onSetPasso, onRemoverNavegacao, onMover, onDuplicar, onRemover, onReordenar,
   passoRefs, passoDestacado, copiadoPasso, onCopiarSeletor, onCopiarComando, avancadoAberto, onAvancado,
 }: {
   passos: PassoState[]
@@ -619,6 +634,7 @@ function PassosEditor({
   onSelecionar: (index: number) => void
   onAdicionar: () => void
   onSetPasso: (index: number, key: keyof PassoState, value: string) => void
+  onRemoverNavegacao: (index: number) => void
   onMover: (index: number, dir: -1 | 1) => void
   onDuplicar: (index: number) => void
   onRemover: (index: number) => void
@@ -634,7 +650,7 @@ function PassosEditor({
   const [arrastado, setArrastado] = useState<number | null>(null)
   const indice = passos[selecionado] ? selecionado : 0
   const passo = passos[indice] ?? PASSO_VAZIO
-  const definir = (key: keyof PassoState) => (value: string) => onSetPasso(indice, key, value)
+  const definir = (key: Exclude<keyof PassoState, 'navegacao'>) => (value: string) => onSetPasso(indice, key, value)
   const pendencia = pendenciaPasso(passo)
   const alertas = alertasPasso(passo).length
 
@@ -670,7 +686,7 @@ function PassosEditor({
                   <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${i === indice ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface-variant'}`}>{i + 1}</span>
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate text-[12px] font-bold ${i === indice ? 'text-primary' : 'text-on-surface'}`}>{item.titulo.trim() || 'Sem título'}</span>
-                    <span className="mt-0.5 block truncate text-[10px] text-on-surface-variant">{falta === 'elemento' ? 'Falta identificar o item' : falta === 'confirmacao' ? 'Falta o item que aparece ou some' : 'Item da tela informado'}</span>
+                    <span className="mt-0.5 block truncate text-[10px] text-on-surface-variant">{falta === 'navegacao' ? 'Navegação não verificável' : item.navegacao ? 'Navegação para outra tela' : falta === 'elemento' ? 'Falta identificar o item' : falta === 'confirmacao' ? 'Falta o item que aparece ou some' : 'Item da tela informado'}</span>
                   </span>
                   <span className={`material-symbols-outlined text-[17px] ${incompleto ? 'text-[#e65100]' : 'text-tertiary'}`} title={incompleto ? 'Passo pendente' : 'Passo configurado'}>{incompleto ? 'warning' : 'check_circle'}</span>
                 </button>
@@ -720,10 +736,22 @@ function PassosEditor({
           <div className="rounded-xl bg-surface-container-low p-3 text-body-sm text-on-surface">
             <p className="font-bold">O que acontece neste passo</p>
             <p className="mt-1">{descreverAvancoPasso(passo)}</p>
+            {passo.navegacao && (
+              <div className="mt-2">
+                <p className="text-on-surface-variant">Etapa de navegação sugerida pela gravação. Depois dela precisa haver um passo na tela de destino.</p>
+                {passo.seletor.trim()
+                  ? <button type="button" onClick={() => onRemoverNavegacao(indice)} className="min-h-11 rounded-lg text-label-md font-bold text-primary">Não esperar a navegação</button>
+                  : <p className="text-on-surface-variant">Para não esperar a navegação, remova este passo.</p>}
+              </div>
+            )}
             <p className={`mt-1 flex items-start gap-1.5 ${pendencia ? 'text-[#e65100]' : 'text-on-surface-variant'}`}>
               <span aria-hidden="true" className="material-symbols-outlined shrink-0 overflow-hidden text-[16px]">{pendencia ? 'warning' : 'check_circle'}</span>
               <span>
-                {pendencia === 'elemento'
+                {pendencia === 'navegacao'
+                  ? 'Grave o trecho novamente ou remova a espera. Rascunho inativo pode ser salvo.'
+                  : passo.navegacao
+                  ? 'Depois de salvar, confira em “Testar tour”.'
+                  : pendencia === 'elemento'
                   ? 'Falta identificar o item da tela. Grave o fluxo no sistema ou informe o seletor em “Avançado”.'
                   : pendencia === 'confirmacao'
                     ? 'Falta indicar, em “Avançado”, qual item deve aparecer ou sumir.'
@@ -1000,6 +1028,7 @@ function TourEditor() {
             modo_avanco_interacao: p.modo_avanco_interacao || 'manual',
             seletor_confirmacao: p.seletor_confirmacao ?? '',
             secao: p.secao ?? '',
+            ...(p.navegacao ? { navegacao: p.navegacao } : {}),
           }
         } catch (erroPasso) {
           const motivo = erroPasso instanceof Error ? erroPasso.message : String(erroPasso)
@@ -1272,6 +1301,9 @@ function TourEditor() {
   const setPasso = (index: number, key: keyof PassoState, value: string) =>
     setPassos(prev => prev.map((p, i) => (i === index ? { ...p, [key]: value } : p)))
 
+  const removerNavegacao = (index: number) =>
+    setPassos(prev => prev.map((p, i) => (i === index ? { ...p, navegacao: undefined } : p)))
+
   const addPasso = () => {
     setPassoSelecionado(passos.length)
     setPassos(prev => [...prev, { ...PASSO_VAZIO }])
@@ -1295,6 +1327,7 @@ function TourEditor() {
         modo_avanco_interacao: original.modo_avanco_interacao,
         seletor_confirmacao: original.seletor_confirmacao,
         secao: original.secao,
+        ...(original.navegacao ? { navegacao: original.navegacao } : {}),
       }
       const next = [...prev]
       next.splice(index + 1, 0, copia)
@@ -1415,7 +1448,9 @@ function TourEditor() {
   // envelope "userpulse.tour.v1" aceito por "Colar passos gravados" abaixo,
   // pra poder reimportar (aqui ou em outro tour) sem reescrever nada à mão.
   const copiarPassosAtuaisGravador = async () => {
-    const texto = JSON.stringify({ formato: 'userpulse.tour.v1', tour: { passos: passosParaGravadorPayload() } }, null, 2)
+    const copiados = passosParaGravadorPayload()
+    const formato = copiados.some(p => p.navegacao) ? 'userpulse.tour.v2' : 'userpulse.tour.v1'
+    const texto = JSON.stringify({ formato, tour: { passos: copiados } }, null, 2)
     try {
       await navigator.clipboard.writeText(texto)
       setCopiadoPassosGravador(true)
@@ -1571,7 +1606,7 @@ function TourEditor() {
     try {
       const payload = montarPayloadTour(passos)
       const saved = isEdit
-        ? await put<TourGuiado>(`/tours/${id}`, { ...payload, atualizado_em: tokenEdicao ?? undefined })
+        ? await put<TourGuiado>(caminhoEdicaoTour(id!), { ...payload, atualizado_em: tokenEdicao ?? undefined })
         : await post<TourGuiado>('/tours', payload)
 
       if (!montadoRef.current) return // saiu durante o envio: não puxa de volta
@@ -1651,9 +1686,16 @@ function TourEditor() {
     // Seletor só é exigido para ativar a exibição autônoma — com ela
     // inativa, o tour pode ficar com seletores vazios enquanto os passos são
     // revisados e ainda assim ser salvo e usado numa Jornada.
-    if (form.ativo && passos.some(p => !p.seletor.trim())) {
-      mostrarCampoDoPasso(passos.findIndex(p => !p.seletor.trim()), 'seletor')
+    if (form.ativo && passos.some(p => !p.navegacao && !p.seletor.trim())) {
+      mostrarCampoDoPasso(passos.findIndex(p => !p.navegacao && !p.seletor.trim()), 'seletor')
       setError('Para ativar a exibição autônoma, todos os passos precisam do item da tela identificado (“Avançado” → Seletor).')
+      return
+    }
+    const semRota = passos.findIndex(p => p.navegacao && !p.navegacao.rota)
+    if (form.ativo && semRota >= 0) {
+      setPassoSelecionado(semRota)
+      focarEditorPassos()
+      setError(`Passo ${semRota + 1}: esta navegação não pode ser verificada. Grave o trecho novamente ou remova a espera.`)
       return
     }
     if (form.ativo && passos.some(p => MODOS_AVANCO_COM_CONFIRMACAO.includes(p.modo_avanco_interacao) && !p.seletor_confirmacao.trim())) {
@@ -2166,6 +2208,7 @@ function TourEditor() {
                 onSelecionar={setPassoSelecionado}
                 onAdicionar={addPasso}
                 onSetPasso={setPasso}
+                onRemoverNavegacao={removerNavegacao}
                 onMover={movePasso}
                 onDuplicar={duplicarPasso}
                 onRemover={removePasso}

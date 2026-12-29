@@ -196,7 +196,7 @@ function TestarNoSistemaCard({ tour, onEditar }: { tour: TourGuiado; onEditar: (
   const sistema = sistemaDoTour(sistemas ?? [], tour.sistema)
   const origens = sistema ? origensPermitidas(sistema) : []
   const passos = passosParaAutorizacao(tour.passos ?? [])
-  const semSeletor = passos.filter(p => !p.seletor.trim()).length
+  const semSeletor = passos.filter(p => !p.navegacao && !p.seletor.trim()).length
 
   const testar = async () => {
     setErro(null)
@@ -338,7 +338,9 @@ function ValidacaoPassosCard({ tour }: { tour: TourGuiado }) {
             </thead>
             <tbody className="divide-y divide-outline-variant/30">
               {passos.map((p, i) => {
-                const preenchido = Boolean(p.seletor.trim())
+                const temItem = Boolean(p.seletor.trim())
+                // MOTOR-01D2: na navegação o que se confere é a rota; o item da tela é opcional.
+                const preenchido = p.navegacao ? Boolean(p.navegacao.rota) : temItem
                 return (
                   <tr key={p.id ?? i} className="hover:bg-surface-container-low/50 transition-colors">
                     <td className="px-4 py-3 align-top whitespace-nowrap text-[13px] text-on-surface-variant">{i + 1}</td>
@@ -355,7 +357,7 @@ function ValidacaoPassosCard({ tour }: { tour: TourGuiado }) {
                       )}
                     </td>
                     <td className="px-4 py-3 align-top max-w-[200px]">
-                      {preenchido ? (
+                      {temItem ? (
                         <span className="text-[13px] font-mono text-on-surface truncate block" title={p.seletor}>{p.seletor}</span>
                       ) : (
                         <span className="text-[13px] text-outline italic">—</span>
@@ -366,13 +368,13 @@ function ValidacaoPassosCard({ tour }: { tour: TourGuiado }) {
                         preenchido ? 'bg-tertiary/10 text-tertiary' : 'bg-error/10 text-error'
                       }`}>
                         <span className="material-symbols-outlined text-[12px]">{preenchido ? 'check_circle' : 'error'}</span>
-                        {preenchido ? 'Preenchido' : 'Vazio'}
+                        {p.navegacao ? (preenchido ? 'Navegação' : 'Grave novamente') : preenchido ? 'Preenchido' : 'Vazio'}
                       </span>
                     </td>
                     <td className="px-4 py-3 align-top whitespace-nowrap">
                       <button
                         type="button"
-                        disabled={!preenchido}
+                        disabled={!temItem}
                         onClick={() => copiarComandoPasso(i, p.seletor_tipo, p.seletor)}
                         title="Copiar comando que só localiza e destaca o elemento"
                         className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-outline-variant text-[12px] font-bold text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-40"

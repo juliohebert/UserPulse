@@ -59,7 +59,7 @@ function respostaApi(url) {
     // O prazo da sessão é emitido uma vez e a retomada nunca o renova (contrato #347).
     cenario.sessaoFim ??= Date.now() + (ttlMs ?? 3_600_000)
     const fim = new Date(cenario.sessaoFim).toISOString()
-    if (url.endsWith('/retomar')) {
+    if (new URL(url, 'http://localhost').pathname.endsWith('/retomar')) {
       if (cenario.recusarRetomada || Date.now() >= cenario.sessaoFim) return null
       return { modo, sistema: 'erp', expira_em: fim }
     }
@@ -453,7 +453,7 @@ try {
   })
 
   // Expiração: o prazo vem do mock e a prova nunca escreve na sessionStorage.
-  const retomadas = () => cenario.pedidos.filter(p => p.url.endsWith('/autorizacao/tour/retomar')).length
+  const retomadas = () => cenario.pedidos.filter(p => new URL(p.url, 'http://localhost').pathname.endsWith('/autorizacao/tour/retomar')).length
   const temResultado = () => js(`!!document.querySelector('[data-up-rec-reabrir], [data-up-rec-json]')`)
   const concluirGravacao = async () => {
     await clicar('[data-up-rec-finish]')

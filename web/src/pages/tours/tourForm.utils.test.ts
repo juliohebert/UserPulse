@@ -5,8 +5,28 @@ import {
   descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido, pendenciaAposDestino,
   pendenciaAposTrocaDeSistema, payloadTour, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho, tipoSeletorInvalido,
   temPassosPreenchidos, sistemaInicialDoNovoTour, pendenciaPasso, descreverAvancoPasso, proximoPassoTour,
+  caminhoEdicaoTour,
 } from './tourForm.utils'
 import { validarGatilhosTour } from '../../../../server/src/lib/tourContracts'
+import { edicaoDeclaraNavegacao } from '../../../../server/src/lib/tourNavegacao'
+
+describe('edição declara o passo de navegação (MOTOR-01D2)', () => {
+  test('o PUT do editor é aceito pela regra do servidor, inclusive em passo sem navegação', () => {
+    const passo = {
+      titulo: 'A', descricao: '', seletor_tipo: 'data_cy', seletor: 'btn', tooltip_posicao: 'auto',
+      acao_ao_avancar: 'apenas_avancar', modo_avanco_interacao: 'manual', seletor_confirmacao: '', secao: '',
+    }
+    const form = {
+      descricao: '', modo_identificacao: 'sistema_tela', tela: 'home', data_cy: '', url_contem: '',
+      prioridade: '0', frequencia: 'sempre', frequencia_intervalo_dias: '',
+    }
+    const nav = { v: 1 as const, rota: '/app/agenda' }
+    const { passos } = payloadTour(form, [{ ...passo, navegacao: nav }, passo], [])
+    assert.deepEqual(passos.map(p => p.navegacao), [nav, null])
+    const cap = new URL(caminhoEdicaoTour('t1'), 'http://x').searchParams.get('cap')
+    assert.equal(edicaoDeclaraNavegacao(passos, cap), true)
+  })
+})
 
 describe('substituição por passos gravados', () => {
   const vazio = { titulo: '', descricao: '', seletor: '', seletor_confirmacao: '', secao: '' }
@@ -223,6 +243,12 @@ describe('orientação leiga do passo e do editor', () => {
       assert.equal(pendenciaPasso({ ...passo, modo_avanco_interacao: modo }), 'confirmacao')
       assert.equal(pendenciaPasso({ ...passo, modo_avanco_interacao: modo, seletor_confirmacao: 'x' }), null)
     }
+  })
+
+  test('navegação dispensa o item, mas sem rota verificável fica pendente', () => {
+    const semItem = { ...passo, seletor: '' }
+    assert.equal(pendenciaPasso({ ...semItem, navegacao: { v: 1, rota: '/app/agenda' } }), null)
+    assert.equal(pendenciaPasso({ ...semItem, navegacao: { v: 1, rota: null } }), 'navegacao')
   })
 
   test('avanço descreve a ação da pessoa', () => {
