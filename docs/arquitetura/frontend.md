@@ -166,6 +166,12 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - Fora do recorte: mensagens de escrita (salvar, duplicar, status, convites), consultas de ação (exportar, dependências, CSV) e demais telas, que ainda podem exibir `message` crua.
 - Integridade do modal de permissões (Usuários e Gestão SaaS, `utils/guardaAlvo.ts`): trocar de alvo, fechar (inclusive o modal de Acessos) ou desmontar cancela a leitura e descarta a resposta antiga. Só grava o formulário carregado do alvo corrente, um envio por vez; durante o envio não se fecha nem se troca de alvo. PUT/DELETE, payload e RBAC não mudaram. Limite: o envio não tem timeout nem tratamento de resultado incerto (demanda separada). Validação do mentor: 2.655 testes da suíte do servidor e 3.080 na suíte completa, tipos/build aprovados. Chrome autenticado em 390, 820 e 1366 px: 162 falhas simuladas nas nove telas (502 HTML, rede, 429, 403 HTML, 403 JSON e 404 JSON) com recuperação real, sem vazamento de HTML nem rolagem horizontal. As duas entradas de permissões passaram nas três larguras: resposta atrasada descartada, retry, trava durante salvamento e usuário anterior inalterado em PostgreSQL descartável.
 
+## Gestão SaaS: lista de clientes (SAAS-UX01)
+
+- `pages/admin/Tenants.tsx`: lista única em grid responsivo (sem tabela nem versão separada para celular). Resumo: cliente, situação derivada (com o status bruto quando trial/licença venceu), plano e prazos. Editar, Acessos e Cobrança ficam visíveis; slug, public key, criação, datas e Suspender/Reativar/Cancelar ficam no `<details>` da linha, com a mesma confirmação. Tenant interno segue só com Acessos.
+- Regra de exibição em `utils/clientes.ts` (testada): "Teste até"/"Licença até" seguem a situação e, como "Próxima cobrança", são os dados gravados, não previsão de fim do acesso (a listagem não conhece tolerância nem fim do cancelamento). Suspenso/cancelado não mostram datas no resumo; elas continuam nos detalhes. Filtros, handlers, API e permissões não mudaram.
+- Sem prova em navegador pelo executor.
+
 ## Sistemas: erros e recuperação (UXR-05)
 
 - Listagem: falha na primeira carga mostra `ErrorState` com "Tentar novamente"; falha em releitura mantém a lista e avisa. O retry só faz GET.

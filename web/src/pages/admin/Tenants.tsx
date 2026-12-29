@@ -20,6 +20,7 @@ import {
 } from '../../utils/permissoesUsuario'
 import { mensagemLeituraApi } from '../../utils/erroApi'
 import { criarGuardaAlvo } from '../../utils/guardaAlvo'
+import { classificarSituacao, prazosRelevantes, type Situacao } from '../../utils/clientes'
 
 const STATUS_OPCOES: { value: TenantStatus; label: string }[] = [
   { value: 'TRIAL', label: 'Teste grátis' },
@@ -29,45 +30,27 @@ const STATUS_OPCOES: { value: TenantStatus; label: string }[] = [
   { value: 'CANCELED', label: 'Cancelado' },
 ]
 
-const FILTRO_STATUS_OPCOES = [{ value: '', label: 'Todos' }, ...STATUS_OPCOES]
+const FILTRO_STATUS_OPCOES = [{ value: '', label: 'Todos os status' }, ...STATUS_OPCOES]
 
-type Situacao = 'trial_ativo' | 'trial_vencido' | 'licenca_ativa' | 'licenca_vencida' | 'suspenso' | 'cancelado'
 type FiltroSituacao = '' | Situacao
 
 const FILTRO_SITUACAO_OPCOES: { value: FiltroSituacao; label: string }[] = [
-  { value: '', label: 'Todos' },
-  { value: 'trial_ativo', label: 'Trial ativo' },
-  { value: 'trial_vencido', label: 'Trial vencido' },
+  { value: '', label: 'Todas as situações' },
+  { value: 'trial_ativo', label: 'Teste ativo' },
+  { value: 'trial_vencido', label: 'Teste vencido' },
   { value: 'licenca_ativa', label: 'Licença ativa' },
   { value: 'licenca_vencida', label: 'Licença vencida' },
   { value: 'suspenso', label: 'Suspenso' },
   { value: 'cancelado', label: 'Cancelado' },
 ]
 
-// Estado comercial derivado (status + datas) — complementar ao filtro de
-// Status (valor bruto do enum). TRIAL usa trial_fim; ACTIVE usa licenca_fim;
-// EXPIRED representa trial OU licença vencida (licenca_fim preenchido decide
-// qual); SUSPENDED/CANCELED vêm direto do status, sem olhar data nenhuma.
-// Datas ausentes nunca contam como "vencido" (sem trial_fim/licenca_fim
-// definido = ainda sem prazo pra vencer).
-function classificarSituacao(tenant: Pick<TenantAdminItem, 'status' | 'trial_fim' | 'licenca_fim'>): Situacao {
-  if (tenant.status === 'SUSPENDED') return 'suspenso'
-  if (tenant.status === 'CANCELED') return 'cancelado'
-
-  const venceu = (data: string | null) => data != null && new Date(data).getTime() < Date.now()
-
-  if (tenant.status === 'TRIAL') return venceu(tenant.trial_fim) ? 'trial_vencido' : 'trial_ativo'
-  if (tenant.status === 'ACTIVE') return venceu(tenant.licenca_fim) ? 'licenca_vencida' : 'licenca_ativa'
-  // EXPIRED
-  return tenant.licenca_fim ? 'licenca_vencida' : 'trial_vencido'
-}
-
-const STATUS_BADGE: Record<TenantStatus, { label: string; className: string }> = {
-  TRIAL: { label: 'Teste grátis', className: 'bg-primary/10 text-primary' },
-  ACTIVE: { label: 'Ativo', className: 'bg-tertiary/10 text-tertiary' },
-  EXPIRED: { label: 'Expirado', className: 'bg-error-container text-error' },
-  SUSPENDED: { label: 'Suspenso', className: 'bg-error-container text-error' },
-  CANCELED: { label: 'Cancelado', className: 'bg-outline-variant/30 text-outline' },
+const SITUACAO_CLASSE: Record<Situacao, string> = {
+  trial_ativo: 'bg-primary/10 text-primary',
+  trial_vencido: 'bg-error-container text-error',
+  licenca_ativa: 'bg-tertiary/10 text-tertiary',
+  licenca_vencida: 'bg-error-container text-error',
+  suspenso: 'bg-error-container text-error',
+  cancelado: 'bg-outline-variant/30 text-outline',
 }
 
 // Badge de status de cobrança (Fase 3, seção "Cobranças") — mapeia o status
@@ -184,11 +167,6 @@ const EVENTO_ASAAS_LABEL: Record<string, string> = {
 // como fallback (mesma UX que os badges já tinham antes desta tradução).
 function rotuloAsaas(mapa: Record<string, string>, codigo: string): string {
   return mapa[codigo] ?? codigo
-}
-
-function TenantStatusBadge({ status }: { status: TenantStatus }) {
-  const { label, className } = STATUS_BADGE[status]
-  return <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase whitespace-nowrap ${className}`}>{label}</span>
 }
 
 // Textos do ConfirmDialog (ver components/ui/ConfirmDialog.tsx) pras 3
@@ -1087,7 +1065,7 @@ export function AdminTenantsIndex() {
   // Filtro da tabela de Clientes continua com a lista inteira (inclui
   // inativos/interno) — um super admin pode querer localizar quem ainda
   // está num plano descontinuado, diferente do select de atribuição acima.
-  const filtroPlanoOpcoes = [{ value: '', label: 'Todos' }, ...planos.map(p => ({ value: p.id, label: p.nome }))]
+  const filtroPlanoOpcoes = [{ value: '', label: 'Todos os planos' }, ...planos.map(p => ({ value: p.id, label: p.nome }))]
 
   // Lista já vem inteira do backend (painel interno, poucos clientes) — os
   // filtros abaixo são só client-side, sem round-trip extra pro servidor.
@@ -1164,137 +1142,107 @@ export function AdminTenantsIndex() {
       {!loading && error && <ErrorState message={error} onRetry={load} />}
 
       {!loading && !error && (
-        <div className="rounded-2xl border border-outline-variant overflow-x-auto">
-          <table className="w-full min-w-[1200px] text-body-md">
-            <thead>
-              <tr className="border-b border-outline-variant bg-surface-container-low text-left text-[11px] uppercase tracking-wider text-outline">
-                <th className="px-4 py-3 font-semibold">Código</th>
-                <th className="px-4 py-3 font-semibold">Nome</th>
-                <th className="px-4 py-3 font-semibold">Slug</th>
-                <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold">Plano</th>
-                <th className="px-4 py-3 font-semibold">Trial até</th>
-                <th className="px-4 py-3 font-semibold">Licença até</th>
-                <th className="px-4 py-3 font-semibold">Próxima cobrança</th>
-                <th className="px-4 py-3 font-semibold">Public key</th>
-                <th className="px-4 py-3 font-semibold">Criado em</th>
-                <th className="px-4 py-3 font-semibold text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-outline-variant">
-              {clientesFiltrados.length === 0 && (
-                <tr>
-                  <td colSpan={11} className="px-4 py-10 text-center text-on-surface-variant">
-                    {tenants.length === 0
-                      ? 'Nenhum cliente cadastrado ainda.'
-                      : 'Nenhum cliente encontrado para esses filtros.'}
-                  </td>
-                </tr>
-              )}
-              {clientesFiltrados.map(tenant => (
-                <tr key={tenant.id} className="hover:bg-surface-container-lowest transition-colors">
-                  <td className="px-4 py-3 font-mono text-[13px] text-outline">#{tenant.codigo}</td>
-                  <td className="px-4 py-3 font-semibold text-on-surface">
-                    {tenant.nome}
-                    {tenant.onboarding_interno && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-[11px] font-bold text-primary">Interno</span>}
-                    <div className="text-[11px] text-on-surface-variant font-normal">{tenant._count.admins} admin(s)</div>
-                  </td>
-                  <td className="px-4 py-3 text-on-surface-variant">{tenant.slug}</td>
-                  <td className="px-4 py-3"><TenantStatusBadge status={tenant.status} /></td>
-                  <td className="px-4 py-3 text-on-surface-variant">{tenant.plano?.nome ?? '—'}</td>
-                  <td className="px-4 py-3 text-on-surface-variant">{tenant.trial_fim ? formatDate(tenant.trial_fim) : '—'}</td>
-                  <td className="px-4 py-3 text-on-surface-variant">{tenant.licenca_fim ? formatDate(tenant.licenca_fim) : '—'}</td>
-                  <td className="px-4 py-3 text-on-surface-variant">{tenant.proxima_cobranca ? formatDate(tenant.proxima_cobranca) : '—'}</td>
-                  <td className="px-4 py-3">
-                    <button
-                      onClick={() => copiarPublicKey(tenant.public_key)}
-                      title={tenant.public_key}
-                      className="flex items-center gap-1.5 font-mono text-[12px] text-outline hover:text-primary transition-colors"
-                    >
-                      {tenant.public_key.slice(0, 8)}…
-                      <span className="material-symbols-outlined text-[14px]">
-                        {copiado === tenant.public_key ? 'check' : 'content_copy'}
+        <ul className="rounded-2xl border border-outline-variant divide-y divide-outline-variant text-body-sm">
+          {clientesFiltrados.length === 0 && (
+            <li className="px-4 py-10 text-center text-on-surface-variant">
+              {tenants.length === 0
+                ? 'Nenhum cliente cadastrado ainda.'
+                : 'Nenhum cliente encontrado para esses filtros.'}
+            </li>
+          )}
+          {clientesFiltrados.map(tenant => {
+            const situacao = classificarSituacao(tenant)
+            const prazos = prazosRelevantes(tenant)
+            return (
+              <li key={tenant.id} className="px-4 py-2.5 space-y-1">
+                {/* Ações ao lado do resumo quando cabem; senão quebram para a linha de baixo. */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <div className="min-w-0 grow basis-[36rem] grid gap-2 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1.5fr] break-words">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-body-md text-on-surface">
+                        {tenant.nome}
+                        {tenant.onboarding_interno && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-[11px] font-bold text-primary">Interno</span>}
+                      </p>
+                      <p className="text-[12px] text-on-surface-variant">#{tenant.codigo} · {tenant._count.admins} admin(s)</p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[12px] text-outline">Situação</p>
+                      <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${SITUACAO_CLASSE[situacao]}`}>
+                        {FILTRO_SITUACAO_OPCOES.find(o => o.value === situacao)?.label}
                       </span>
-                    </button>
-                  </td>
-                  <td className="px-4 py-3 text-on-surface-variant whitespace-nowrap">{formatDateTime(tenant.criado_em)}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-0.5 flex-nowrap">
-                      {/* Tenant interno: sem edição comercial, cobrança Asaas nem mudança de status (só Acessos). */}
-                      {!tenant.onboarding_interno && (
-                      <Tooltip label="Editar">
-                        <button
-                          onClick={() => abrirEditar(tenant)}
-                          aria-label={`Editar ${tenant.nome}`}
-                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">edit</span>
-                        </button>
-                      </Tooltip>
+                      {(situacao === 'trial_vencido' || situacao === 'licenca_vencida') && (
+                        <p className="text-[12px] text-on-surface-variant">Status: {STATUS_OPCOES.find(o => o.value === tenant.status)?.label}</p>
                       )}
-                      <Tooltip label="Acessos">
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[12px] text-outline">Plano</p>
+                      <p className="text-on-surface">{tenant.plano?.nome ?? '—'}</p>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-[12px] text-outline">Prazos</p>
+                      {prazos.length === 0 && <p className="text-on-surface">—</p>}
+                      {prazos.map(p => (
+                        <p key={p.rotulo} className="text-on-surface-variant">{p.rotulo}: <span className="text-on-surface">{formatDate(p.data)}</span></p>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Tenant interno: sem edição comercial, cobrança Asaas nem mudança de status (só Acessos). */}
+                  <div className="flex flex-wrap gap-2 xl:min-w-[20rem] xl:justify-end">
+                    {!tenant.onboarding_interno && (
+                      <Button variant="ghost" className="max-sm:px-3" onClick={() => abrirEditar(tenant)} aria-label={`Editar ${tenant.nome}`}>Editar</Button>
+                    )}
+                    <Button variant="ghost" className="max-sm:px-3" onClick={() => abrirAcessos(tenant)} aria-label={`Gerenciar acessos de ${tenant.nome}`}>Acessos</Button>
+                    {!tenant.onboarding_interno && (
+                      <Button variant="ghost" className="max-sm:px-3" onClick={() => abrirAsaas(tenant)} aria-label={`Abrir cobrança Asaas de ${tenant.nome}`}>Cobrança</Button>
+                    )}
+                  </div>
+                </div>
+
+                <details>
+                  <summary className="cursor-pointer py-2 lg:py-1 text-label-md text-primary">
+                    {tenant.onboarding_interno ? 'Detalhes' : 'Detalhes e status'}
+                  </summary>
+                  <dl className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 break-all [&_dt]:text-[12px] [&_dt]:text-outline">
+                    <div className="min-w-0"><dt>Slug</dt><dd>{tenant.slug}</dd></div>
+                    <div className="min-w-0">
+                      <dt>Public key</dt>
+                      <dd>
                         <button
-                          onClick={() => abrirAcessos(tenant)}
-                          aria-label={`Gerenciar acessos de ${tenant.nome}`}
-                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
+                          onClick={() => copiarPublicKey(tenant.public_key)}
+                          aria-label={`Copiar public key de ${tenant.nome}`}
+                          className="flex min-h-10 max-w-full items-center gap-1.5 text-left font-mono text-[12px] hover:text-primary transition-colors"
                         >
-                          <span className="material-symbols-outlined text-[18px]">group</span>
+                          <span className="min-w-0">{tenant.public_key}</span>
+                          <span className="material-symbols-outlined shrink-0 text-[14px]" aria-hidden="true">
+                            {copiado === tenant.public_key ? 'check' : 'content_copy'}
+                          </span>
                         </button>
-                      </Tooltip>
-                      {!tenant.onboarding_interno && (<>
-                      <Tooltip label="Cobrança Asaas">
-                        <button
-                          onClick={() => abrirAsaas(tenant)}
-                          aria-label={`Abrir cobrança Asaas de ${tenant.nome}`}
-                          className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">payments</span>
-                        </button>
-                      </Tooltip>
+                      </dd>
+                    </div>
+                    <div className="min-w-0"><dt>Criado em</dt><dd>{formatDateTime(tenant.criado_em)}</dd></div>
+                    <div className="min-w-0"><dt>Teste até</dt><dd>{tenant.trial_fim ? formatDate(tenant.trial_fim) : '—'}</dd></div>
+                    <div className="min-w-0"><dt>Licença até</dt><dd>{tenant.licenca_fim ? formatDate(tenant.licenca_fim) : '—'}</dd></div>
+                    <div className="min-w-0"><dt>Próxima cobrança</dt><dd>{tenant.proxima_cobranca ? formatDate(tenant.proxima_cobranca) : '—'}</dd></div>
+                  </dl>
+                  {!tenant.onboarding_interno && (
+                    <div className="mt-3 flex flex-wrap gap-2">
                       {tenant.status !== 'SUSPENDED' && (
-                        <Tooltip label="Suspender">
-                          <button
-                            onClick={() => pedirMudarStatus(tenant, 'SUSPENDED')}
-                            disabled={mudandoStatus === tenant.id}
-                            aria-label={`Suspender ${tenant.nome}`}
-                            className="p-1.5 rounded-lg text-error hover:bg-error-container transition-colors disabled:opacity-50"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">pause_circle</span>
-                          </button>
-                        </Tooltip>
+                        <Button variant="ghost" onClick={() => pedirMudarStatus(tenant, 'SUSPENDED')} disabled={mudandoStatus === tenant.id} aria-label={`Suspender ${tenant.nome}`}>Suspender</Button>
                       )}
                       {(tenant.status === 'SUSPENDED' || tenant.status === 'EXPIRED') && (
-                        <Tooltip label="Reativar">
-                          <button
-                            onClick={() => pedirMudarStatus(tenant, 'ACTIVE')}
-                            disabled={mudandoStatus === tenant.id}
-                            aria-label={`Reativar ${tenant.nome}`}
-                            className="p-1.5 rounded-lg text-tertiary hover:bg-tertiary/10 transition-colors disabled:opacity-50"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">play_circle</span>
-                          </button>
-                        </Tooltip>
+                        <Button variant="ghost" onClick={() => pedirMudarStatus(tenant, 'ACTIVE')} disabled={mudandoStatus === tenant.id} aria-label={`Reativar ${tenant.nome}`}>Reativar</Button>
                       )}
                       {tenant.status !== 'CANCELED' && (
-                        <Tooltip label="Cancelar">
-                          <button
-                            onClick={() => pedirMudarStatus(tenant, 'CANCELED')}
-                            disabled={mudandoStatus === tenant.id}
-                            aria-label={`Cancelar ${tenant.nome}`}
-                            className="p-1.5 rounded-lg text-error hover:bg-error-container transition-colors disabled:opacity-50"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">cancel</span>
-                          </button>
-                        </Tooltip>
+                        <Button variant="danger" onClick={() => pedirMudarStatus(tenant, 'CANCELED')} disabled={mudandoStatus === tenant.id} aria-label={`Cancelar cliente ${tenant.nome}`}>Cancelar cliente</Button>
                       )}
-                      </>)}
                     </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  )}
+                </details>
+              </li>
+            )
+          })}
+        </ul>
       )}
 
       {/* Modal criar/editar tenant — largura maior (max-w-2xl, era max-w-lg) +
