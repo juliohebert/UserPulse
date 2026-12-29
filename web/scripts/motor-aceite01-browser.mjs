@@ -305,14 +305,12 @@ async function criarJornada(painel, tituloTour) {
   const campo = sufixo => `document.querySelector(${JSON.stringify(sufixo)})`
   await painel.esperar(`!!(${campo('[data-campo="titulo"]')})`, 'editor de jornada')
   await painel.digitar(campo('input[data-campo="titulo"]'), 'título da jornada', 'Primeiros passos')
-  // Adicionar um pacote apenas se ainda não houver; o pacote criado já inclui a primeira etapa vazia.
+  // Adicionar um pacote apenas se ainda não houver; ele nasce vazio e o tipo da etapa é escolhido.
   if (!await painel.js(`!!document.querySelector('button[data-foco="b0:item"]')`)) await painel.clicar('Adicionar pacote')
   await painel.clicarExpr(campo('button[data-foco="b0:item"]'), 'editar primeiro pacote')
   await painel.digitar(campo('input[data-campo="bloco-titulo"]'), 'título do pacote', 'Cadastro')
-  await painel.clicarExpr(campo('button[data-foco="e0-0:item"]'), 'editar primeira etapa')
+  await painel.clicarExpr(campo('button[data-escolha="tour"]'), 'escolher etapa de Tour guiado')
   await painel.digitar(campo('input[data-campo="etapa-titulo"]'), 'título da etapa', 'Aprender o cadastro')
-  await painel.clicar('Tipo da etapa', { seletor: 'button[aria-label="Tipo da etapa"]' })
-  await painel.clicar('Tour guiado', { seletor: 'div.fixed button', exato: true })
   await painel.clicar('Tour guiado', { seletor: 'button[aria-label="Tour guiado"]' })
   await painel.clicar(tituloTour, { seletor: 'div.fixed button' })
   await painel.clicar('Informações da jornada')

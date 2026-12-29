@@ -142,6 +142,14 @@ Só frontend, em `web/src/pages/jornadas/Form.tsx`; sem mudança de API, payload
 
 Sem helper de regra novo, portanto sem unitário novo. Revisão do mentor sobre a primeira versão (informada por ele): 3.226 testes, `tsc`, build e geração dos guias OK; Chrome em 390px com fontes externas bloqueadas apontou ícone de seta interceptando o botão vizinho e a Topbar sobre controles após rolagem. Os ajustes posteriores (ícones, rolagem, foco, 1680px e rótulos de inativo) não estavam validados naquela revisão; a validação mais recente é a do item JORN-UX-01C acima.
 
+## Pacote novo com escolha do tipo (JORN01D, não publicado)
+
+Só frontend (`pages/jornadas/Form.tsx`), sem mudança de API, payload, schema, widget, RBAC ou regra de publicação. “Adicionar pacote” cria o pacote **sem etapas** (antes vinha uma etapa “Link externo” vazia). O painel do pacote sem etapas pergunta “Como será a primeira etapa?” e oferece Tour guiado, Campanha e Link externo; o mesmo aparece se todas as etapas forem removidas. Os botões “Adicionar etapa” da estrutura seguem iguais. Pacotes e etapas existentes não mudam. Pacote sem etapa continua recusado ao salvar, inclusive como rascunho (tela e servidor).
+
+Provas preparadas: casos “JORN01D” em `web/scripts/jorn-ux01a-visual.mjs` (browser local, API simulada) e ajuste em `motor-aceite01-browser.mjs`. **Não executados**, assim como type-check, testes e build: a execução dependia de aprovação.
+
+Propostas para o PO (não implementadas): título de pacote e de etapa preenchido por padrão (hoje ambos são obrigatórios e nascem vazios); escolha do tipo já no estado vazio da jornada, sem o passo “Adicionar pacote”.
+
 ## Edição concorrente do Tour (CONS-02B)
 
 Vale para `PUT /api/tours/:id`. Sem migration; mesmo token (`atualizado_em`) e helper da Jornada.

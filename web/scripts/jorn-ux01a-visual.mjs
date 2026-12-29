@@ -156,6 +156,12 @@ async function atender({ request, requestId }, sessionId) {
   if (rota === 'POST /tours') {
     return json(sessionId, requestId, { ...JSON.parse(request.postData), id: 'tour-novo', _count: { passos: 0 } }, 201)
   }
+  if (rota === 'POST /jornadas') {
+    const corpo = JSON.parse(request.postData)
+    cenario.posts.push(corpo)
+    cenario.jornada = { ...jornada({}), ...corpo }
+    return json(sessionId, requestId, cenario.jornada, 201)
+  }
   if (rota === 'PUT /jornadas/jornada-ficticia') {
     const corpo = JSON.parse(request.postData)
     cenario.puts.push(corpo)
@@ -243,7 +249,7 @@ const tab = async voltar => {
 
 async function abrir({ nivel = 'GERENCIAR', largura = 1366, rota = '/jornadas/jornada-ficticia/editar', falhaCatalogos = false, ...dados } = {}) {
   if (pagina) await cdp('Target.closeTarget', { targetId: pagina.targetId })
-  cenario = { usuario: usuario(nivel), jornada: jornada(dados), falhaCatalogos, recusaPut: null, puts: [], chamadas: [] }
+  cenario = { usuario: usuario(nivel), jornada: jornada(dados), falhaCatalogos, recusaPut: null, puts: [], posts: [], chamadas: [] }
   const { targetId } = await cdp('Target.createTarget', { url: 'about:blank' })
   const { sessionId } = await cdp('Target.attachToTarget', { targetId, flatten: true })
   pagina = { targetId, sessionId }
@@ -256,7 +262,7 @@ async function abrir({ nivel = 'GERENCIAR', largura = 1366, rota = '/jornadas/jo
   }, sessionId)
   await cdp('Emulation.setDeviceMetricsOverride', { width: largura, height: 900, deviceScaleFactor: 1, mobile: largura < 700 }, sessionId)
   await cdp('Page.navigate', { url: `${origem}${rota}` }, sessionId)
-  if (nivel === 'GERENCIAR' && rota.endsWith('/editar')) await esperar(`!!(${TITULO_JORNADA})`, 'editor da Jornada')
+  if (nivel === 'GERENCIAR' && /\/(editar|novo)$/.test(rota)) await esperar(`!!(${TITULO_JORNADA})`, 'editor da Jornada')
 }
 
 const resultados = []
@@ -502,6 +508,106 @@ try {
     await digitar(TITULO_JORNADA, 'Outro titulo')
     await esperar(`document.querySelector('[data-barra-editor] [role=status]').textContent === ''`, 'Salvo some ao editar')
   })
+
+  // ---------- JORN01D: pacote novo vazio, com escolha explícita do tipo ----------
+  const novaJornada = async (largura = 1366) => {
+    await abrir({ largura, rota: '/jornadas/novo' })
+    await digitar(TITULO_JORNADA, 'Jornada nova ficticia')
+  }
+  const escolha = tipo => q(`button[data-escolha="${tipo}"]`)
+  const TITULO_PACOTE = q('input[data-campo="bloco-titulo"]')
+  const TITULO_ETAPA = q('input[data-campo="etapa-titulo"]')
+  const novoPacote = async titulo => {
+    await clicar(q('button[data-foco="add-pacote"]'), 'adicionar pacote')
+    await esperar(`!!(${escolha('tour')})`, 'escolha do tipo')
+    await digitar(TITULO_PACOTE, titulo)
+  }
+  const escolher = async (tipo, titulo) => {
+    await clicar(escolha(tipo), `escolher ${tipo}`)
+    await digitar(TITULO_ETAPA, titulo)
+  }
+  const selecionarNaLista = async (rotuloSelect, opcao) => {
+    await clicar(porRotulo(rotuloSelect), rotuloSelect)
+    await clicar(`[...document.querySelectorAll('div.fixed button')].find(b => b.textContent.includes(${JSON.stringify(opcao)}))`, opcao)
+  }
+  const preencher = {
+    tour: () => selecionarNaLista('Tour guiado', 'Tour com passos'),
+    campanha: () => selecionarNaLista('Campanha', 'camp-rascunho'),
+    link: () => digitar(URL_ETAPA, 'https://exemplo.invalid/guia'),
+  }
+  const criar = async () => {
+    await salvar()
+    await esperar(`location.pathname === '/jornadas/jornada-ficticia/editar'`, 'jornada criada')
+    assert.equal(cenario.posts.length, 1)
+    return cenario.posts[0]
+  }
+
+  for (const [tipo, ref] of [['tour', 'tour_id'], ['link', 'url'], ['campanha', 'campanha_id']]) {
+    await caso(`JORN01D: primeira jornada só com ${tipo}`, async () => {
+      await novaJornada()
+      await novoPacote('Primeiro pacote')
+      await contem('Nenhuma etapa neste pacote.')
+      await escolher(tipo, 'Primeira etapa')
+      await preencher[tipo]()
+      const corpo = await criar()
+      assert.equal(corpo.ativo, false)
+      assert.deepEqual(corpo.blocos.map(b => b.etapas.map(e => e.tipo)), [[tipo]])
+      assert.ok(corpo.blocos[0].etapas[0][ref])
+    })
+  }
+
+  await caso('JORN01D: pacote sem etapa não é enviado e mantém o rascunho', async () => {
+    await novaJornada()
+    await novoPacote('Pacote sem etapa')
+    await salvar()
+    await contem('adicione pelo menos uma etapa.')
+    assert.equal(await js(`(${TITULO_PACOTE}).value`), 'Pacote sem etapa')
+    assert.equal(cenario.posts.length, 0)
+  })
+
+  await caso('JORN01D: vários pacotes, reordenar e excluir sem perder rascunhos', async () => {
+    await novaJornada()
+    for (const [titulo, tipo] of [['Pacote A', 'tour'], ['Pacote B', 'link'], ['Pacote C', 'campanha']]) {
+      await novoPacote(titulo)
+      await escolher(tipo, `Etapa de ${titulo}`)
+      await preencher[tipo]()
+    }
+    await clicar(porRotulo('Mover pacote 3 para cima'), 'subir pacote C')
+    await clicar(porRotulo('Remover pacote 1'), 'excluir pacote A')
+    await clicar(botao('Excluir pacote'), 'confirmar exclusão')
+    await novoPacote('Pacote D')
+    await clicar(porRotulo('Remover pacote 3'), 'excluir pacote vazio sem confirmação')
+    assert.equal(await js(`!!document.querySelector('[role=alertdialog]')`), false)
+    const corpo = await criar()
+    assert.deepEqual(corpo.blocos.map(b => [b.titulo, b.etapas[0].titulo, b.etapas[0].tipo]), [
+      ['Pacote C', 'Etapa de Pacote C', 'campanha'], ['Pacote B', 'Etapa de Pacote B', 'link'],
+    ])
+    assert.equal(corpo.blocos[0].etapas[0].campanha_id, 'camp-rascunho')
+    assert.equal(corpo.blocos[1].etapas[0].url, 'https://exemplo.invalid/guia')
+  })
+
+  await caso('JORN01D: adicionar pacote na edição preserva os existentes e seus ids', async () => {
+    await abrir()
+    await novoPacote('Pacote novo')
+    await escolher('link', 'Etapa nova')
+    await preencher.link()
+    await salvar()
+    const blocos = cenario.puts.at(-1).blocos
+    assert.deepEqual(blocos.map(b => [b.id, b.etapas.map(e => e.id)]), [['bloco-1', ['etapa-1']], [undefined, [undefined]]])
+  })
+
+  for (const largura of [390, 768, 1366, 1680]) {
+    await caso(`JORN01D ${largura}px: escolha do tipo visível, sem rolagem lateral`, async () => {
+      await novaJornada(largura)
+      await clicar(q('button[data-foco="add-pacote"]'), 'adicionar pacote')
+      for (const tipo of ['tour', 'campanha', 'link']) {
+        await js(`(${escolha(tipo)}).scrollIntoView({ block: 'center' })`)
+        assert.ok(await alcancavel(escolha(tipo)), `escolha ${tipo} coberta ou cortada`)
+      }
+      assert.ok(await js(`document.documentElement.scrollWidth <= innerWidth`), 'rolagem horizontal')
+      await foto(`01d-${largura}-escolha`)
+    })
+  }
 } finally {
   chrome.removeAllListeners('exit')
   chrome.kill()
