@@ -316,7 +316,8 @@ try {
 
     await clicar('[data-rev-trocar]')
     await clicar('[data-cy="btn-selecionar"]')
-    await clicar('[data-esc-escolher]')
+    // MOTOR-01C1: controle fixo e comprovado é aplicado na hora, sem a escolha técnica.
+    assert.equal(await js(`!!document.querySelector('.up-rec-modal-escolha')`), false, 'recaptura sem modal técnico')
     await esperar(`document.querySelector('[data-rev-gerar]')?.disabled === false`, 'JSON liberado')
     await clicar('[data-rev-gerar]')
     await esperar(`!!document.querySelector('[data-up-rec-json]')`, 'JSON exportado')

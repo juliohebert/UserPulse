@@ -578,8 +578,7 @@ describe('gravador: alvo ambíguo não gera nem exporta JSON', () => {
     assert.equal(exportado(w), undefined)
 
     await acionar(w, PAINEL, '[data-rev-trocar]')
-    await w.disparar(campo, 'click')
-    await acionar(w, PAINEL, '[data-esc-escolher]')
+    await w.disparar(campo, 'click') // alvo comprovado: aplicado sem escolha de seletor
     assert.doesNotMatch(revisao(w), /data-rev-bloqueio|data-rev-gerar disabled/)
     await acionar(w, PAINEL, '[data-rev-gerar]')
     assert.equal(JSON.parse(exportado(w)!).tour.passos[0].seletor, 'btn-selecionar')
@@ -595,8 +594,10 @@ describe('gravador: alvo ambíguo não gera nem exporta JSON', () => {
     await finalizar(w)
 
     await acionar(w, PAINEL, '[data-rev-trocar]', 1)
-    await w.disparar(opcoes[1], 'click')
-    await acionar(w, PAINEL, '[data-esc-escolher]')
+    const antes = w.gravado().passos[1]
+    await w.disparar(opcoes[1], 'click') // alvo incerto: nada é aplicado e a troca continua aberta
+    await acionar(w, 'userpulse-recorder-troca-bar', '[data-troca-cancelar]')
+    assert.deepEqual(w.gravado().passos[1], antes)
     assert.match(revisao(w), /passo\(s\) 2:/)
 
     await acionar(w, PAINEL, '[data-rev-remover]', 1)

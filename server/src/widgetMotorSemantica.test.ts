@@ -1,0 +1,434 @@
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+
+// MOTOR-01C1 — semântica e contexto na captura do gravador. widget.js real via vm sobre um host fictício mínimo,
+// sem rede. Não prova layout, shadow DOM nem componentes reais de biblioteca (ver web/scripts/motor01c1-browser.mjs).
+const CODIGO = fs.readFileSync(path.resolve(__dirname, '../../web/public/widget.js'), 'utf8')
+
+class No {
+  nodeType = 1
+  tagName: string
+  children: No[] = []
+  parentElement: No | null = null
+  isConnected = true
+  constructor(tag: string, private attrs: Record<string, string> = {}, filhos: No[] = []) {
+    this.tagName = tag.toUpperCase()
+    for (const f of filhos) { f.parentElement = this; this.children.push(f) }
+  }
+  get id() { return this.attrs.id ?? '' }
+  get className() { return this.attrs.class ?? '' }
+  get isContentEditable() { return this.attrs.contenteditable === 'true' }
+  getAttribute(n: string) { return Object.prototype.hasOwnProperty.call(this.attrs, n) ? this.attrs[n] : null }
+  hasAttribute(n: string) { return this.getAttribute(n) !== null }
+  getBoundingClientRect() { return { top: 10, left: 10, width: 40, height: 20, bottom: 30, right: 50 } }
+  scrollIntoView() {}
+  private casa(seletor: string): boolean {
+    const m = /^([a-zA-Z][\w-]*)?((?:#[\w-]+|\.[\w-]+|\[[^\]]*\]|:nth-of-type\(\d+\))*)$/.exec(seletor)
+    if (!m || (m[1] && m[1].toUpperCase() !== this.tagName)) return false
+    return (m[2].match(/#[\w-]+|\.[\w-]+|\[[^\]]*\]|:nth-of-type\(\d+\)/g) ?? []).every(p => {
+      if (p[0] === '#') return this.id === p.slice(1)
+      if (p[0] === '.') return this.className.split(' ').includes(p.slice(1))
+      if (p[0] === ':') {
+        const irmaos = this.parentElement?.children.filter(c => c.tagName === this.tagName) ?? [this]
+        return irmaos.indexOf(this) + 1 === Number(/\d+/.exec(p)![0])
+      }
+      const a = /^\[([\w-]+)(?:="([^"]*)")?\]$/.exec(p)
+      return !!a && (a[2] === undefined ? this.hasAttribute(a[1]) : this.getAttribute(a[1]) === a[2])
+    })
+  }
+  matches(seletor: string): boolean {
+    return seletor.split(',').some(alternativa => {
+      const partes = alternativa.trim().split(/\s+/)
+      if (!this.casa(partes.pop()!)) return false
+      let no = this.parentElement
+      while (partes.length && no) { if (no.casa(partes[partes.length - 1])) partes.pop(); no = no.parentElement }
+      return partes.length === 0
+    })
+  }
+  closest(seletor: string): No | null {
+    let no: No | null = this
+    while (no && !no.matches(seletor)) no = no.parentElement
+    return no
+  }
+}
+const h = (tag: string, attrs: Record<string, string> = {}, filhos: No[] = []) => new No(tag, attrs, filhos)
+const todos = (no: No): No[] => [no, ...no.children.flatMap(todos)]
+
+async function gravador(host: No[]) {
+  const body = h('body', {}, host)
+  const sessao = new Map<string, string>()
+  const ouvintes: Record<string, Array<(e: any) => void>> = {}
+  const widgetEls: any[] = []
+  const timers = new Map<number, () => void>()
+  let sequencia = 0
+  const drenar = async () => { for (let i = 0; i < 8; i++) await new Promise<void>(r => setImmediate(r)) }
+  const rodarTimers = async () => {
+    await drenar()
+    for (const [id, cb] of [...timers]) { timers.delete(id); cb(); await drenar() }
+  }
+  const url = new URL('http://host/app#/x?userpulse_autorizacao_tour=tk.sintetico')
+  const location = { origin: url.origin, href: url.href, pathname: url.pathname, search: url.search, hash: url.hash }
+  const history = { state: null, back() {}, pushState() {}, replaceState() {} }
+  const storage = (dados: Map<string, string>) => ({
+    getItem: (k: string) => dados.get(k) ?? null, setItem: (k: string, v: string) => { dados.set(k, String(v)) },
+    removeItem: (k: string) => { dados.delete(k) },
+  })
+  const criarElemento = () => {
+    const listeners: Record<string, (e: any) => void> = {}
+    const el: any = {
+      id: '', className: '', innerHTML: '', textContent: '', offsetHeight: 200, offsetWidth: 300, listeners,
+      style: { setProperty() {}, removeProperty() {} },
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      addEventListener(t: string, fn: (e: any) => void) { listeners[t] = fn }, removeEventListener() {},
+      setAttribute() {}, getAttribute: () => null, appendChild() {}, focus() {}, contains: () => false, closest: () => null,
+      remove() { el.removido = true }, querySelector: () => null, querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 0, left: 0, width: 300, height: 200, bottom: 200, right: 300 }),
+    }
+    widgetEls.push(el)
+    return el
+  }
+  const doWidget = (id: string) => widgetEls.filter(e => e.id === id && !e.removido).at(-1) ?? null
+  const buscar = (s: string) => todos(body).filter(n => n.matches(s))
+  const futuro = new Date(Date.now() + 3_600_000).toISOString()
+  const semEfeito = () => {}
+  const sandbox: Record<string, any> = {
+    console: { log: semEfeito, warn: semEfeito, error: semEfeito, info: semEfeito, debug: semEfeito },
+    URL, URLSearchParams, history, Element: No,
+    MutationObserver: class { observe() {} disconnect() {} },
+    navigator: { userAgent: 'node:test' },
+    fetch: (endereco: string) => {
+      const corpo = endereco.includes('/autorizacao/')
+        ? {
+            modo: 'gravador', sistema: 'erp', expira_em: futuro,
+            rascunho: { titulo: 'Rascunho', descricao: '', prioridade: 0, tour_existente: false, passos: [] },
+            sessao: { token: 'sessao.sintetica', expira_em: futuro },
+          }
+        : endereco.includes('candidatas') ? [] : {}
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(corpo), text: () => Promise.resolve('') })
+    },
+    document: {
+      currentScript: { src: 'http://localhost/widget.js' }, title: '', readyState: 'complete',
+      body: Object.assign(body, { appendChild() {}, style: {} }),
+      head: { appendChild() {} },
+      documentElement: { style: { setProperty() {}, removeProperty() {} }, clientWidth: 1024, clientHeight: 768 },
+      createElement: criarElemento,
+      getElementById: (id: string) => doWidget(id) ?? buscar('[id="' + id + '"]')[0] ?? null,
+      querySelectorAll: buscar,
+      querySelector: (s: string) => buscar(s)[0] ?? null,
+      addEventListener(t: string, fn: (e: any) => void) { (ouvintes[t] ??= []).push(fn) },
+      removeEventListener(t: string, fn: (e: any) => void) { ouvintes[t] = (ouvintes[t] ?? []).filter(f => f !== fn) },
+    },
+  }
+  sandbox.window = {
+    location, history, sessionStorage: storage(sessao), localStorage: storage(new Map()), navigator: sandbox.navigator,
+    addEventListener() {}, removeEventListener() {}, open() {}, confirm: () => true, scrollTo() {},
+    innerWidth: 1024, innerHeight: 768, pageYOffset: 0,
+    // Só os timers curtos (debounce, aviso, detecção de lista): a expiração da autorização não pode disparar.
+    setTimeout: (cb: () => void, ms = 0) => {
+      const id = ++sequencia
+      if (ms <= 10_000) timers.set(id, cb)
+      return id
+    },
+    clearTimeout: (id: number) => { timers.delete(id) },
+    setInterval: () => ++sequencia, clearInterval() {},
+    requestAnimationFrame: (cb: () => void) => { cb(); return 0 },
+    performance: { getEntriesByType: () => [{ type: 'navigate' }] },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    CSS: { escape: (v: string) => v },
+  }
+  vm.createContext(sandbox)
+  vm.runInContext(CODIGO, sandbox, { filename: 'widget.js' })
+  sandbox.window.UserPulse.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1' })
+  for (let i = 0; i < 4; i++) await rodarTimers()
+
+  const disparar = async (alvo: No, tipo = 'click') => {
+    const evento = { type: tipo, target: alvo, isTrusted: true, preventDefault() {}, stopPropagation() {} }
+    for (const fn of [...(ouvintes[tipo] ?? [])]) fn(evento)
+    await rodarTimers()
+  }
+  const acionar = async (painel: string, seletor: string, attrs: Record<string, string> = {}) => {
+    const alvo: any = new No('button', { 'data-rev-index': '0', 'data-esc-index': '0', ...attrs })
+    alvo.closest = (s: string) => (s === seletor ? alvo : null)
+    doWidget(painel).listeners.click({ target: alvo, preventDefault() {}, stopPropagation() {} })
+    await rodarTimers()
+  }
+  const passos = (): any[] => JSON.parse(sessao.get('userpulse:recorder:v2') ?? '{"dados":{"passos":[]}}').dados.passos
+  const editar = (campo: string, valor: string) => {
+    const alvo: any = new No('select', { 'data-rev-campo': campo, 'data-rev-index': '0' })
+    alvo.value = valor
+    doWidget('userpulse-recorder-painel').listeners.change({ type: 'change', target: alvo })
+  }
+  const html = (): string => doWidget('userpulse-recorder-painel')?.innerHTML ?? ''
+  const fase = (): string => JSON.parse(sessao.get('userpulse:recorder:v2') ?? '{"dados":{}}').dados.fase
+  return { disparar, acionar, passos, editar, html, fase, location }
+}
+
+// Grava um passo no primeiro botão, abre a revisão e entra em "Apontar novamente".
+async function recapturando(host: No[]) {
+  const primeiro = h('button', { 'data-cy': 'btn-abrir' })
+  const w = await gravador([primeiro, ...host])
+  await w.disparar(primeiro)
+  await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+  await w.acionar('userpulse-recorder-painel', '[data-rev-trocar]')
+  return w
+}
+
+// <label> com a associação nativa (label.control) e o controle dentro.
+function rotulado(tipo: 'checkbox' | 'radio', checked = false) {
+  const controle = Object.assign(h('input', { type: tipo, name: 'status' }), { type: tipo, checked })
+  const texto = h('span')
+  const rotulo = Object.assign(h('label', {}, [controle, texto]), { control: controle })
+  return { controle, texto, rotulo }
+}
+
+async function capturar(no: No, tipo = 'click', host: No[] = [no]) {
+  const w = await gravador(host)
+  await w.disparar(no, tipo)
+  return w.passos()
+}
+
+describe('MOTOR-01C1: tag e role decidem antes do nome', () => {
+  test('botão de busca/dropdown vira clique; elemento sem semântica mantém a heurística', async () => {
+    for (const no of [
+      h('button', { 'data-cy': 'btn-search' }), h('button', { class: 'dropdown' }), h('a', { id: 'busca' }),
+      h('div', { role: 'button', 'data-cy': 'search' }),
+    ]) {
+      assert.equal((await capturar(no))[0].modo_avanco_interacao, 'ao_clicar')
+    }
+    assert.equal((await capturar(h('div', { 'data-cy': 'busca' })))[0].modo_avanco_interacao, 'ao_alterar_valor')
+  })
+
+  test('radio, switch, checkbox e summary são cliques; combobox mantém valor', async () => {
+    for (const [no, titulo, modo] of [
+      [h('div', { role: 'radio' }), 'Escolha uma opção', 'ao_clicar'],
+      [h('div', { role: 'switch' }), 'Marque ou desmarque a opção', 'ao_clicar'],
+      [h('div', { role: 'checkbox' }), 'Marque ou desmarque a opção', 'ao_clicar'],
+      [h('summary'), 'Clique no botão', 'ao_clicar'],
+      [h('div', { role: 'combobox' }), 'Escolha uma opção da lista', 'ao_alterar_valor'],
+    ] as const) {
+      const [passo] = await capturar(no)
+      assert.deepEqual([passo.titulo, passo.modo_avanco_interacao], [titulo, modo])
+    }
+  })
+
+  test('campos nativos seguem o evento; <input> botão é gravado no clique como manual', async () => {
+    for (const no of [h('input', { type: 'checkbox' }), h('input', { type: 'radio' }), h('select', { name: 'status' })]) {
+      assert.deepEqual(await capturar(no), [], 'clique em campo não grava')
+      assert.equal((await capturar(no, 'change'))[0].modo_avanco_interacao, 'ao_alterar_valor')
+    }
+    const [passo] = await capturar(h('input', { type: 'submit', 'data-cy': 'btn-salvar' }))
+    assert.deepEqual([passo.titulo, passo.modo_avanco_interacao, passo.seletor], ['Clique no botão', 'manual', 'btn-salvar'])
+  })
+})
+
+describe('MOTOR-01C1: dado sensível', () => {
+  test('botão que só cita e-mail é gravado, sem texto', async () => {
+    const [passo] = await capturar(h('button', { 'data-cy': 'btn-enviar-email', 'aria-label': 'Enviar e-mail para Maria' }))
+    assert.equal(passo.seletor, 'btn-enviar-email')
+    assert.doesNotMatch(JSON.stringify(passo), /maria/i)
+  })
+
+  test('campo de e-mail, endereço no botão e botão de senha continuam ignorados', async () => {
+    assert.deepEqual(await capturar(h('input', { name: 'email' }), 'change'), [])
+    assert.deepEqual(await capturar(h('button', { 'aria-label': 'Copiar email maria@exemplo.test' })), [])
+    assert.deepEqual(await capturar(h('button', { 'data-cy': 'btn-password' })), [])
+    assert.deepEqual(await capturar(h('div', { 'data-cy': 'email' })), [])
+  })
+})
+
+describe('MOTOR-01C1: controle em vez do ícone', () => {
+  const botaoComIcone = () => {
+    const icone = h('i', { 'aria-label': 'search' })
+    return { icone, botao: h('button', { 'data-cy': 'btn-salvar' }, [icone]) }
+  }
+
+  test('captura o botão, não o ícone filho', async () => {
+    const { icone, botao } = botaoComIcone()
+    assert.equal((await capturar(icone, 'click', [botao]))[0].seletor, 'btn-salvar')
+  })
+
+  test('apontar novamente no ícone grava o botão', async () => {
+    const { icone, botao } = botaoComIcone()
+    const w = await recapturando([botao])
+    await w.disparar(icone)
+    assert.equal(w.passos()[0].seletor, 'btn-salvar')
+  })
+})
+
+describe('MOTOR-01C1: recaptura sem escolha técnica', () => {
+  test('alvo comprovado é aplicado sem modal e preserva texto, posição e modos', async () => {
+    const destino = h('button', { 'data-cy': 'btn-salvar' })
+    const w = await recapturando([destino])
+    await w.acionar('userpulse-recorder-troca-bar', '[data-troca-cancelar]')
+    const escolhas = {
+      titulo: 'Meu título', descricao: 'Minha descrição', tooltip_posicao: 'bottom',
+      modo_avanco_interacao: 'manual', acao_ao_avancar: 'clicar_elemento',
+    }
+    for (const [campo, valor] of Object.entries(escolhas)) w.editar(campo, valor)
+    await w.acionar('userpulse-recorder-painel', '[data-rev-trocar]')
+    await w.disparar(destino)
+    assert.doesNotMatch(w.html(), /up-rec-modal-escolha/)
+    const passo = w.passos()[0]
+    assert.equal(passo.seletor, 'btn-salvar')
+    for (const [campo, valor] of Object.entries(escolhas)) assert.equal(passo[campo], valor, campo)
+  })
+
+  test('alvo incerto não é aplicado nem substituído pelo primeiro; um controle fixo resolve depois', async () => {
+    const repetidos = [h('button', { 'data-cy': 'btn-salvar' }), h('button', { 'data-cy': 'btn-salvar' })]
+    const opcao = h('div', { role: 'option' })
+    const solto = h('div')
+    const fixo = h('button', { 'data-cy': 'btn-selecionar' })
+    const w = await recapturando([...repetidos, h('div', { role: 'listbox' }, [opcao]), solto, fixo])
+    const antes = w.passos()[0]
+    for (const alvo of [repetidos[1], opcao, solto]) {
+      await w.disparar(alvo)
+      assert.deepEqual(w.passos()[0], antes)
+      assert.equal(w.html(), '', 'sem modal de escolha')
+    }
+    await w.disparar(fixo)
+    assert.equal(w.passos()[0].seletor, 'btn-selecionar')
+  })
+
+  test('revisão mostra o técnico fechado em Avançado', async () => {
+    const w = await recapturando([])
+    await w.acionar('userpulse-recorder-troca-bar', '[data-troca-cancelar]')
+    const [visivel, avancado] = w.html().split('<details class="up-rec-revisao-config">')
+    for (const marca of ['"titulo"', '"descricao"', 'data-rev-localizar', 'data-rev-trocar', 'data-rev-remover', 'data-rev-subir']) {
+      assert.ok(visivel.includes(marca), marca)
+    }
+    for (const marca of ['up-rec-revisao-codigo', 'tooltip_posicao', 'modo_avanco_interacao', 'acao_ao_avancar']) {
+      assert.ok(!visivel.includes(marca) && avancado.includes(marca), marca)
+    }
+  })
+})
+
+describe('MOTOR-01C1: rótulo e controle viram um passo só', () => {
+  test('clique no rótulo não grava; o change grava o controle', async () => {
+    for (const tipo of ['checkbox', 'radio'] as const) {
+      const { controle, texto, rotulo } = rotulado(tipo)
+      const w = await gravador([rotulo])
+      await w.disparar(texto)
+      assert.deepEqual(w.passos(), [])
+      await w.disparar(controle, 'change')
+      assert.deepEqual(w.passos().map(p => p.seletor), ['input[name="status"]'])
+    }
+  })
+
+  test('sem associação provada, ou radio já marcado, o clique no rótulo continua gravado', async () => {
+    const semControle = h('label', { 'data-cy': 'btn-opcao' })
+    assert.equal((await capturar(semControle)).length, 1)
+    const { rotulo } = rotulado('radio', true)
+    assert.equal((await capturar(rotulo)).length, 1)
+  })
+
+  test('apontar novamente no rótulo aponta o controle', async () => {
+    const { texto, rotulo } = rotulado('checkbox')
+    const w = await recapturando([rotulo])
+    await w.disparar(texto)
+    assert.equal(w.passos()[0].seletor, 'input[name="status"]')
+  })
+})
+
+describe('MOTOR-01C1: contexto fixo', () => {
+  test('dialog/form/nav nativos desambiguam sem posição', async () => {
+    for (const tag of ['dialog', 'form', 'nav']) {
+      const botao = h('button')
+      const [passo] = await capturar(botao, 'click', [h(tag, {}, [botao]), h('div', {}, [h('button')])])
+      assert.deepEqual([passo.seletor, passo.alvo_ambiguo], [`${tag} button`, undefined])
+    }
+  })
+
+  test('contexto repetido continua ambíguo, sem escolher o primeiro', async () => {
+    const botao = h('button')
+    const [passo] = await capturar(botao, 'click', [h('form', {}, [botao]), h('form', {}, [h('button')])])
+    assert.equal(passo.alvo_ambiguo, passo.seletor)
+  })
+
+  test('item sem identificador dentro de listbox é ambíguo mesmo sendo o único', async () => {
+    const item = h('button')
+    const [passo] = await capturar(item, 'click', [h('div', { role: 'listbox' }, [item])])
+    assert.equal(passo.alvo_ambiguo, passo.seletor)
+  })
+})
+
+describe('MOTOR-01B + 01C1: recaptura dentro da revisão recuperável', () => {
+  test('passo bloqueado orienta com os nomes atuais; apontar um controle fixo libera Passos prontos', async () => {
+    const opcao = h('div', { role: 'option' })
+    const fixo = h('button', { 'data-cy': 'btn-selecionar' })
+    const w = await gravador([h('div', { role: 'listbox' }, [opcao]), fixo])
+    await w.disparar(opcao)
+    await w.acionar('userpulse-recorder-bar', '[data-up-rec-finish]')
+    for (const texto of ['Ainda não dá para concluir', 'Apontar novamente', 'Voltar a gravar', 'Passos prontos']) {
+      assert.ok(w.html().includes(texto), texto)
+    }
+    assert.doesNotMatch(w.html(), /Gerar JSON|"Trocar"/)
+
+    await w.acionar('userpulse-recorder-painel', '[data-rev-trocar]')
+    await w.disparar(fixo)
+    assert.equal(w.passos()[0].seletor, 'btn-selecionar')
+    assert.doesNotMatch(w.html(), /data-rev-bloqueio/)
+    assert.equal(w.fase(), 'revisao')
+    await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
+    assert.equal(w.fase(), 'final')
+    assert.equal(w.passos()[0].seletor, 'btn-selecionar')
+  })
+
+  test('outro tipo de item: avisa, preserva as escolhas e só muda o modo quando o autor toca', async () => {
+    const campo = h('input', { name: 'status' })
+    const w = await recapturando([campo])
+    await w.acionar('userpulse-recorder-troca-bar', '[data-troca-cancelar]')
+    w.editar('titulo', 'Meu título')
+    w.editar('acao_ao_avancar', 'clicar_elemento')
+    assert.doesNotMatch(w.html(), /continua avançando por/)
+    await w.acionar('userpulse-recorder-painel', '[data-rev-trocar]')
+    await w.disparar(campo)
+
+    const antes = w.passos()[0]
+    assert.deepEqual(
+      [antes.seletor, antes.titulo, antes.acao_ao_avancar, antes.modo_avanco_interacao],
+      ['input[name="status"]', 'Meu título', 'clicar_elemento', 'ao_clicar'],
+    )
+    assert.match(w.html(), /data-rev-acao-rapida="ao_alterar_valor"/)
+    assert.match(w.html(), /continua avançando por/)
+
+    await w.acionar('userpulse-recorder-painel', '[data-rev-acao-rapida]', { 'data-rev-acao-rapida': 'ao_alterar_valor' })
+    assert.deepEqual(w.passos()[0], { ...antes, modo_avanco_interacao: 'ao_alterar_valor' })
+    assert.doesNotMatch(w.html(), /continua avançando por/)
+    await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
+    assert.doesNotMatch(w.html(), /modo_sugerido|alvo_ambiguo/, 'marcas internas fora do JSON')
+  })
+
+  test('mesmo tipo de item não gera aviso', async () => {
+    const destino = h('button', { 'data-cy': 'btn-salvar' })
+    const w = await recapturando([destino])
+    await w.disparar(destino)
+    assert.equal(w.passos()[0].seletor, 'btn-salvar')
+    assert.doesNotMatch(w.html(), /continua avançando por/)
+  })
+
+  test('apontar novamente em outro endereço atualiza a página de origem do passo', async () => {
+    const destino = h('button', { 'data-cy': 'btn-salvar' })
+    const w = await recapturando([destino])
+    const antes = w.passos()[0].pagina
+    w.location.href = 'http://host/app/outra'
+    await w.disparar(destino)
+    assert.equal(w.passos()[0].pagina, antes + 1)
+  })
+
+  test('data-testid e name em linha de tabela não são exportados nem aplicados na recaptura', async () => {
+    const linhaDeTabela = (no: No) => h('tbody', {}, [h('tr', {}, [no])])
+    for (const no of [h('button', { 'data-testid': 'btn-editar' }), h('input', { name: 'status' })]) {
+      const [passo] = await capturar(no, no.tagName === 'INPUT' ? 'change' : 'click', [linhaDeTabela(no)])
+      assert.equal(passo.alvo_ambiguo, passo.seletor)
+      assert.doesNotMatch(passo.seletor, /data-testid|name=/)
+
+      const w = await recapturando([linhaDeTabela(no)])
+      const antes = w.passos()[0]
+      await w.disparar(no)
+      assert.deepEqual(w.passos()[0], antes)
+    }
+  })
+})
