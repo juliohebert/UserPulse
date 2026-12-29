@@ -6,7 +6,6 @@ import type { ChamadoFila, PrioridadeChamado, StatusChamado } from '../../types'
 import { AdminSaasTabs } from '../../components/admin/AdminSaasTabs'
 import { Button } from '../../components/ui/Button'
 import { EmptyState, LoadingSpinner } from '../../components/ui/EmptyState'
-import { PageHeader } from '../../components/ui/PageHeader'
 import {
   avaliarFalhaEnvio, CATEGORIA_LABEL, comConsulta, corpoAtualizacao, PRIORIDADE_LABEL, STATUS_CHAMADO_LABEL,
 } from '../../utils/suporte'
@@ -42,10 +41,13 @@ function Lista() {
     setParams(comConsulta('', { status, prioridade, [nome]: valor }).slice(1), { replace: true })
 
   return (
-    <div className={PAGINA_CLS}>
+    <div className="px-4 lg:px-margin-desktop py-5">
       <AdminSaasTabs />
-      <PageHeader title="Chamados" description="Fila de suporte de todos os clientes, ordenada pela data de abertura (mais recentes primeiro)." />
-      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+      <div className="mb-4">
+        <h2 className="text-title-lg font-bold text-on-surface">Chamados</h2>
+        <p className="text-body-md text-on-surface-variant mt-0.5">Fila de suporte de todos os clientes, ordenada pela data de abertura (mais recentes primeiro).</p>
+      </div>
+      <div className="mb-4 grid gap-3 sm:max-w-xl sm:grid-cols-2">
         <label className="text-label-md font-bold text-on-surface">
           Status
           <select aria-label="Filtrar por status" className={CAMPO_CLS} value={status} onChange={e => filtrar('status', e.target.value)}>
@@ -68,27 +70,39 @@ function Lista() {
         </div>
       )}
       {lista.itens?.length === 0 && <EmptyState icon="inbox" title="Nenhum chamado" description="Nada encontrado com estes filtros." />}
-      <ul className="space-y-3">
-        {lista.itens?.map(c => (
-          <li key={c.id}>
-            <Link
-              to={`/admin/chamados/${c.id}`}
-              state={{ filtros: params.toString() }}
-              className={`${CARD_CLS} flex flex-col gap-2 hover:border-primary sm:flex-row sm:items-center sm:justify-between`}
-            >
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                <span className="block text-title-md font-bold text-on-surface">{c.assunto}</span>
-                <span className="block text-label-md text-on-surface-variant">{c.cliente.nome} (#{c.cliente.codigo}) · {c.autor.nome}</span>
-                <span className="block text-label-md text-on-surface-variant">
-                  {c.protocolo} · {CATEGORIA_LABEL[c.categoria]} · Prioridade {PRIORIDADE_LABEL[c.prioridade]} · Aberto em {dataHora(c.criado_em)}
+      {Boolean(lista.itens?.length) && (
+        <ul className="rounded-2xl border border-outline-variant divide-y divide-outline-variant overflow-hidden text-body-sm">
+          {lista.itens?.map(c => (
+            <li key={c.id}>
+              <Link
+                to={`/admin/chamados/${c.id}`}
+                state={{ filtros: params.toString() }}
+                className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 [overflow-wrap:anywhere] hover:bg-surface-container-low xl:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_13rem_9rem]"
+              >
+                <span className="min-w-0">
+                  <span className="block text-body-md font-bold text-on-surface">{c.assunto}</span>
+                  <span className="block text-label-md text-on-surface-variant">
+                    <span className="font-bold text-on-surface">{c.protocolo}</span> · {CATEGORIA_LABEL[c.categoria]} · Aberto em {dataHora(c.criado_em)}
+                  </span>
                 </span>
-                <span className="block text-label-md text-on-surface-variant">Última movimentação: {dataHora(c.atualizado_em)}</span>
-              </span>
-              <span className="shrink-0"><StatusChamadoBadge status={c.status} /></span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+                <span className="min-w-0">
+                  <span className="block font-semibold text-on-surface">{c.cliente.nome} (#{c.cliente.codigo})</span>
+                  <span className="block text-label-md text-on-surface-variant">{c.autor.nome}</span>
+                </span>
+                <span className="min-w-0">
+                  <StatusChamadoBadge status={c.status} />
+                  <span className="mt-1 block text-label-md text-on-surface">Prioridade {PRIORIDADE_LABEL[c.prioridade]}</span>
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[12px] text-outline">Última movimentação</span>
+                  <span className="block text-on-surface">{dataHora(c.atualizado_em)}</span>
+                  <span className="block text-label-md font-bold text-primary">Abrir chamado</span>
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
       {lista.carregando && <LoadingSpinner />}
       {lista.temMais && !lista.carregando && (
         <div className="mt-4 text-center"><Button variant="ghost" onClick={lista.mais} fullWidthMobile>Carregar mais</Button></div>
@@ -170,17 +184,20 @@ function Detalhe({ id }: { id: string }) {
       {!d.dados && d.carregando && <LoadingSpinner />}
       {d.dados && chamado && (
         <>
-          <PageHeader
-            className="[overflow-wrap:anywhere]"
-            title={chamado.assunto}
-            description={`${chamado.protocolo} · ${CATEGORIA_LABEL[chamado.categoria]} · aberto em ${dataHora(chamado.criado_em)} · Última movimentação: ${dataHora(chamado.atualizado_em)}`}
-            actions={<StatusChamadoBadge status={chamado.status} />}
-          />
           <div className={`${CARD_CLS} space-y-4`}>
-            <p className="text-body-md text-on-surface [overflow-wrap:anywhere]">
-              {chamado.cliente.nome} (#{chamado.cliente.codigo}) · {chamado.autor.nome} · {chamado.autor.email}
-              {!chamado.autor.ativo && ' · usuário desativado'}
-            </p>
+            <div className="[overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h2 className="min-w-0 text-title-lg font-bold text-on-surface">{chamado.assunto}</h2>
+                <StatusChamadoBadge status={chamado.status} />
+              </div>
+              <p className="mt-1 text-body-md font-semibold text-on-surface">
+                {chamado.cliente.nome} (#{chamado.cliente.codigo}) · {chamado.autor.nome} · {chamado.autor.email}
+                {!chamado.autor.ativo && ' · usuário desativado'}
+              </p>
+              <p className="text-label-md text-on-surface-variant">
+                {chamado.protocolo} · {CATEGORIA_LABEL[chamado.categoria]} · aberto em {dataHora(chamado.criado_em)} · Última movimentação: {dataHora(chamado.atualizado_em)}
+              </p>
+            </div>
             <Controles key={chamado.atualizado_em} chamado={chamado} bloqueado={sincronia.ocupado || sincronia.desatualizado || d.carregando} onSalvar={salvar} />
             {aviso && (aviso.erro ? <Aviso>{aviso.texto}</Aviso> : <p role="status" className="text-body-md text-on-surface-variant">{aviso.texto}</p>)}
             {sincronia.desatualizado && !sincronia.ocupado && <Aviso>Os dados não foram relidos. Use “Atualizar” antes de fazer alterações.</Aviso>}
