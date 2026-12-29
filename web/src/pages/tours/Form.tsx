@@ -12,7 +12,10 @@ import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { SeletorTelaCatalogo } from '../../components/catalogo/SeletorTelaCatalogo'
 import { TelaCatalogoModal, TELA_CATALOGO_EMPTY_FORM, normalizarPathUrl, pathUrlValido } from '../../components/catalogo/TelaCatalogoModal'
 import { comandoTestarSeletor } from '../../utils/tour'
-import { avisoGravadorAberto, avisoPreviaAberta, PASSOS_MAX, passosParaAutorizacao, prepararAberturaTour } from '../../utils/autorizacaoPrevia'
+import {
+  avisoGravadorAberto, avisoPreviaAberta, enderecosSugeridos, PASSOS_MAX, passosParaAutorizacao, prepararAberturaTour, sistemaDoTour, sugerirUrl, validarDestino,
+} from '../../utils/autorizacaoPrevia'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
@@ -20,7 +23,7 @@ import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import {
   assinaturaTour, descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido,
   payloadTour, pendenciaAposDestino, pendenciaAposTrocaDeSistema, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho,
-  tipoSeletorInvalido, type PendenciaSistema,
+  sistemaInicialDoNovoTour, temPassosPreenchidos, tipoSeletorInvalido, type PendenciaSistema,
 } from './tourForm.utils'
 import { formatarListaSegmentacao, parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import { podeGerenciarModulo } from '../../utils/permissions'
@@ -197,19 +200,21 @@ function resolverModoSegmentacaoTour(regras: RegraSegmentacaoTour[]): ModoSegmen
 // passos — nunca troca titulo/descricao/destino já preenchidos aqui no
 // formulário. Mesma tolerância de formato do ImportarTourModal (aceita tanto
 // o envelope { tour: {...} } quanto o objeto do tour direto).
+const NAO_SAO_PASSOS = 'O conteúdo colado não são passos gravados. Na aba do gravador, clique em “Copiar JSON” e cole novamente aqui.'
+
 function extrairPassosDoJson(texto: string): { passos: PassoState[] } | { erro: string } {
   let json: unknown
   try {
     json = JSON.parse(texto)
   } catch {
-    return { erro: 'JSON malformado. Confira se colou o conteúdo completo.' }
+    return { erro: NAO_SAO_PASSOS }
   }
-  if (!json || typeof json !== 'object') return { erro: 'JSON inválido.' }
+  if (!json || typeof json !== 'object') return { erro: NAO_SAO_PASSOS }
   const obj = json as Record<string, unknown>
   const tourObj = (obj.tour && typeof obj.tour === 'object') ? (obj.tour as Record<string, unknown>) : obj
   const passosBrutos = tourObj.passos
   if (!Array.isArray(passosBrutos) || passosBrutos.length === 0) {
-    return { erro: 'O JSON precisa ter ao menos um passo em "passos".' }
+    return { erro: NAO_SAO_PASSOS }
   }
   const passos: PassoState[] = passosBrutos.map((p): PassoState => {
     const passo = (p && typeof p === 'object') ? (p as Record<string, unknown>) : {}
@@ -226,7 +231,7 @@ function extrairPassosDoJson(texto: string): { passos: PassoState[] } | { erro: 
     }
   })
   if (passos.some(p => !p.titulo.trim())) {
-    return { erro: 'Existe passo sem título no JSON colado — revise na aba do gravador antes de colar aqui.' }
+    return { erro: 'Há um passo sem título na gravação. Volte à aba do gravador, dê um título a ele e copie novamente.' }
   }
   return { passos }
 }
@@ -830,8 +835,14 @@ function TourEditor() {
   const scrollParaPassoFeitoRef = useRef(false)
 
   // ─── Gravar/editar fluxo no sistema ────────────────────────────────────
-  const [fluxoSistemaAberto, setFluxoSistemaAberto] = useState(false)
-  const [urlInicialGravador, setUrlInicialGravador] = useState('')
+  // ?gravar=1: entrada vinda do Dashboard e da rota antiga /tours/gravador.
+  const [entradaGravador] = useState(() => new URLSearchParams(location.search).get('gravar') === '1')
+  const abrirNaGravacao = useRef(entradaGravador)
+  const [fluxoSistemaAberto, setFluxoSistemaAberto] = useState(abrirNaGravacao.current)
+  const [campoUrl, setCampoUrl] = useState({ url: '', sugerida: '' })
+  const urlInicialGravador = campoUrl.url
+  // Endereço digitado que ficou de outro sistema: mantido, com aviso, até a pessoa decidir.
+  const [urlMantida, setUrlMantida] = useState(false)
   const [erroGravador, setErroGravador] = useState<string | null>(null)
   const [avisoGravador, setAvisoGravador] = useState<string | null>(null)
   const [gravadorExcedeu, setGravadorExcedeu] = useState(false)
@@ -839,7 +850,13 @@ function TourEditor() {
   const [jsonColadoTexto, setJsonColadoTexto] = useState('')
   const [erroColar, setErroColar] = useState<string | null>(null)
   const [avisoColar, setAvisoColar] = useState<string | null>(null)
-  const [substituidoOk, setSubstituidoOk] = useState(false)
+  const [passosTrazidos, setPassosTrazidos] = useState<number | null>(null)
+  const [passosPendentes, setPassosPendentes] = useState<PassoState[] | null>(null)
+  const [colarManualAberto, setColarManualAberto] = useState(false)
+  const campoColarRef = useRef<HTMLTextAreaElement | null>(null)
+  // A leitura da área de transferência é assíncrona: a decisão de confirmar usa os passos do momento.
+  const passosRef = useRef(passos)
+  passosRef.current = passos
   // "Testar estes passos" (testarPassosColados) — preview sem persistência,
   // não mexe em erroColar (ações independentes).
   const [erroTestarPassos, setErroTestarPassos] = useState<string | null>(null)
@@ -867,7 +884,7 @@ function TourEditor() {
       setSistemasConfig(sistemas)
       setCatalogoTelas(telas)
       if (!isEdit) {
-        const sistemaPadrao = sistemas.find(sistema => sistema.padrao && sistema.ativo) ?? sistemas[0]
+        const sistemaPadrao = sistemaInicialDoNovoTour(sistemas, entradaGravador)
         if (sistemaPadrao) setForm(prev => prev.sistema.trim() ? prev : { ...prev, sistema: sistemaPadrao.identificador })
         setAssinaturaSalva(assinaturaTour({ ...EMPTY, sistema: sistemaPadrao?.identificador ?? '' }, [PASSO_VAZIO], []))
       }
@@ -876,7 +893,7 @@ function TourEditor() {
     }).finally(() => {
       if (!sinal.cancelado) setCarregandoCatalogo(false)
     })
-  }, [isEdit])
+  }, [isEdit, entradaGravador])
 
   useEffect(() => {
     const sinal = { cancelado: false }
@@ -974,6 +991,8 @@ function TourEditor() {
     setPassos(caiuEmPassoVazio ? [{ ...PASSO_VAZIO }] : passosTransformados)
     setPassoSelecionado(0)
     setPendenciaSistema(null)
+    setPassosPendentes(null)
+    setPassosTrazidos(null)
     setManterCorrecao(false)
     const regrasRecebidas = t.segmentacao_regras ?? []
     setRegrasSegmentacao(regrasRecebidas)
@@ -1030,7 +1049,7 @@ function TourEditor() {
   const pronto = !isEdit || idCarregado === id
   const sujo = pronto && assinaturaSalva !== null && assinaturaSalva !== assinaturaTour(form, passos, regrasSegmentacao)
   const ocupado = submitting || salvandoNovaTela || recarregando
-  const pedirSaida = useProtecaoSaida(sujo, ocupado)
+  const pedirSaida = useProtecaoSaida(sujo || jsonColadoTexto.trim() !== '', ocupado)
   const irPara = (destino: string) => pedirSaida(() => navigate(destino, retornoLista))
 
   // Conflito de versão: o rascunho (e o JSON colado) ficam; some o que daria a entender que foi salvo.
@@ -1057,7 +1076,6 @@ function TourEditor() {
       setJsonColadoTexto('')
       setErroColar(null)
       setAvisoColar(null)
-      setSubstituidoOk(false)
       setErroTestarPassos(null)
       setAvisoTeste(null)
       setVersaoRecarregada(true)
@@ -1331,54 +1349,106 @@ function TourEditor() {
     })
   }
 
+  // Entrada por ?gravar=1: o painel já nasce aberto; só rola até ele quando o formulário aparece.
+  const formularioVisivel = pronto && !loadingTour && !carregandoLimite && !carregandoCatalogo
+  useEffect(() => {
+    if (!formularioVisivel || !abrirNaGravacao.current) return
+    abrirNaGravacao.current = false
+    abrirPainelGravador()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formularioVisivel])
+
+  // Endereço inicial a partir do cadastro do sistema ativo; o que a pessoa digitou fica.
+  const sistemaDaGravacao = sistemaDoTour(sistemasConfig, form.sistema)
+  const enderecos = sistemaDaGravacao ? enderecosSugeridos(sistemaDaGravacao) : []
+  const chaveEnderecos = enderecos.join(' ')
+  useEffect(() => {
+    const proximo = sugerirUrl(campoUrl, enderecos)
+    setCampoUrl(proximo)
+    setUrlMantida(
+      !!sistemaDaGravacao && !!proximo.url.trim() && proximo.url !== proximo.sugerida
+        && 'erro' in validarDestino(proximo.url, sistemaDaGravacao),
+    )
+    // `enderecos` é um array novo a cada render; a chave representa o conteúdo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sistemaDaGravacao?.id, chaveEnderecos])
+
+  // Área manual aberta (clipboard negado ou conteúdo recusado): o foco vai para o campo.
+  useEffect(() => {
+    if (colarManualAberto) campoColarRef.current?.focus()
+  }, [colarManualAberto, avisoColar, erroColar])
+
   // Alternativa segura quando os passos excedem o limite da autorização: os
   // passos atuais nunca são alterados por essa ação, só copiados — mesmo
   // envelope "userpulse.tour.v1" aceito por "Colar passos gravados" abaixo,
   // pra poder reimportar (aqui ou em outro tour) sem reescrever nada à mão.
-  const copiarPassosAtuaisGravador = () => {
-    const payload = { formato: 'userpulse.tour.v1', tour: { passos: passosParaGravadorPayload() } }
-    navigator.clipboard.writeText(JSON.stringify(payload, null, 2)).catch(() => {})
-    setCopiadoPassosGravador(true)
-    window.setTimeout(() => setCopiadoPassosGravador(false), 2000)
+  const copiarPassosAtuaisGravador = async () => {
+    const texto = JSON.stringify({ formato: 'userpulse.tour.v1', tour: { passos: passosParaGravadorPayload() } }, null, 2)
+    try {
+      await navigator.clipboard.writeText(texto)
+      setCopiadoPassosGravador(true)
+      window.setTimeout(() => setCopiadoPassosGravador(false), 2000)
+    } catch {
+      setJsonColadoTexto(texto)
+      setAvisoColar('Não foi possível copiar automaticamente. Os passos atuais estão no campo abaixo: selecione todo o texto e copie.')
+      setColarManualAberto(true)
+    }
   }
 
-  // "Colar da área de transferência": só lê o clipboard e preenche o
-  // textarea — nunca substitui os passos sozinho. Mesmo padrão do "Colar
-  // JSON" em ImportarTourModal (web/src/pages/tours/Index.tsx).
-  const colarJsonGravador = async () => {
+  // Substitui só a lista local de passos — nunca chama o backend. A pessoa revisa e só persiste ao salvar.
+  const aplicarPassosGravados = (novos: PassoState[]) => {
+    setPassos(novos)
+    setPassoSelecionado(0)
+    setPassosPendentes(null)
+    setJsonColadoTexto('')
     setErroColar(null)
     setAvisoColar(null)
-    if (!navigator.clipboard || !navigator.clipboard.readText) {
-      setAvisoColar('Não foi possível acessar a área de transferência. Use Ctrl+V para colar manualmente no campo abaixo.')
-      return
-    }
-    try {
-      const conteudo = await navigator.clipboard.readText()
-      if (!conteudo.trim()) {
-        setAvisoColar('A área de transferência está vazia.')
-        return
-      }
-      setJsonColadoTexto(conteudo)
-    } catch {
-      setAvisoColar('Não foi possível acessar a área de transferência. Use Ctrl+V para colar manualmente no campo abaixo.')
-    }
+    setErroTestarPassos(null)
+    setAvisoTeste(null)
+    setColarManualAberto(false)
+    setPassosTrazidos(novos.length)
   }
 
-  // Substitui só a lista local de passos (setPassos) — nunca chama o
-  // backend. O usuário revisa normalmente na seção "Passos do tour" abaixo e
-  // só persiste ao clicar em "Salvar" no topo da página.
-  const substituirPassosDoJson = () => {
+  // Só o passo vazio inicial é trocado direto; qualquer conteúdo existente pede confirmação.
+  const usarPassosGravados = (texto: string): 'aplicado' | 'pendente' | 'recusado' => {
     setErroColar(null)
-    setSubstituidoOk(false)
-    const resultado = extrairPassosDoJson(jsonColadoTexto)
+    setAvisoColar(null)
+    setPassosTrazidos(null)
+    const resultado = extrairPassosDoJson(texto)
     if ('erro' in resultado) {
       setErroColar(resultado.erro)
+      setColarManualAberto(true)
+      return 'recusado'
+    }
+    if (temPassosPreenchidos(passosRef.current)) {
+      setPassosPendentes(resultado.passos)
+      return 'pendente'
+    }
+    aplicarPassosGravados(resultado.passos)
+    return 'aplicado'
+  }
+
+  // Um clique: lê a área de transferência e usa os passos. Conteúdo que não são passos não vai para o campo.
+  const colarPassosGravados = async () => {
+    setErroColar(null)
+    setAvisoColar(null)
+    setPassosTrazidos(null)
+    let conteudo: string
+    try {
+      conteudo = await navigator.clipboard.readText()
+    } catch {
+      setAvisoColar('O navegador não liberou a área de transferência. Cole no campo abaixo com Ctrl+V (ou Cmd+V) e clique em “Usar passos colados”.')
+      setColarManualAberto(true)
       return
     }
-    setPassos(resultado.passos)
-    setJsonColadoTexto('')
-    setSubstituidoOk(true)
-    window.setTimeout(() => setSubstituidoOk(false), 3000)
+    if (!montadoRef.current) return
+    if (!conteudo.trim()) {
+      setAvisoColar('A área de transferência está vazia. Na aba do gravador, clique em “Copiar JSON” e tente novamente.')
+      setColarManualAberto(true)
+      return
+    }
+    // Se a substituição for cancelada, o texto continua no campo para testar.
+    if (usarPassosGravados(conteudo) === 'pendente') setJsonColadoTexto(conteudo)
   }
 
   // "Testar estes passos" — prévia do JSON colado, sem salvar nada e sem
@@ -1456,6 +1526,7 @@ function TourEditor() {
     setSubmitting(true)
     setError(null)
     setSuccess(false)
+    setPassosTrazidos(null)
     setVersaoRecarregada(false)
     try {
       const payload = montarPayloadTour(passos)
@@ -1651,7 +1722,7 @@ function TourEditor() {
                 type="button"
                 onClick={abrirPainelGravador}
                 disabled={ocupado}
-                variant="ghost"
+                variant={fluxoSistemaAberto ? 'ghost' : 'primary'}
                 iconLeft={<span className="material-symbols-outlined text-[18px]">videocam</span>}
               >
                 {isEdit ? 'Editar fluxo' : 'Gravar fluxo'}
@@ -1806,34 +1877,72 @@ function TourEditor() {
                   )}
                 />
                 <div className="max-w-2xl space-y-4">
+                  {sistemasConfig.length > 1 && (
+                    <div>
+                      <label htmlFor="tour-gravador-sistema" className="mb-1.5 block text-label-md text-on-surface-variant">Sistema onde gravar</label>
+                      <Select
+                        id="tour-gravador-sistema"
+                        ariaLabel="Sistema onde gravar"
+                        value={sistemaDaGravacao?.identificador ?? ''}
+                        onChange={alterarSistema}
+                        placeholder="Escolha o sistema"
+                        options={sistemasConfig.map(sistema => ({ value: sistema.identificador, label: sistema.nome }))}
+                      />
+                      <p className="mt-1 text-[11px] text-on-surface-variant">É o mesmo sistema do tour, da seção Geral.</p>
+                    </div>
+                  )}
+                  {!sistemaDaGravacao && (sistemasConfig.length > 1 && !form.sistema.trim() ? (
+                    <p className="text-body-md text-on-surface">Escolha o sistema antes de iniciar a gravação.</p>
+                  ) : (
+                    <p className="text-body-md text-error">Escolha um sistema ativo para este tour. Sistemas são cadastrados em Configurações → Sistemas.</p>
+                  ))}
+
                   <div>
-                    <label className="mb-1.5 block text-label-md text-on-surface-variant">URL inicial</label>
+                    <label htmlFor="tour-gravador-url" className="mb-1.5 block text-label-md text-on-surface-variant">Página onde o fluxo começa</label>
+                    {urlMantida && (
+                      <p role="status" className="mb-2 text-body-sm text-on-surface">
+                        Mantivemos o endereço que você digitou, mas ele não pertence ao sistema escolhido. Corrija-o ou escolha um endereço cadastrado.
+                      </p>
+                    )}
+                    {(enderecos.length > 1 || (urlMantida && enderecos.length === 1)) && (
+                      <div role="group" aria-label="Endereços cadastrados neste sistema" className="mb-2 flex flex-wrap items-center gap-2">
+                        <span className="w-full text-[11px] text-on-surface-variant">Endereços cadastrados neste sistema:</span>
+                        {enderecos.map(endereco => (
+                          <button
+                            key={endereco}
+                            type="button"
+                            aria-pressed={urlInicialGravador === endereco}
+                            onClick={() => { setCampoUrl({ url: endereco, sugerida: endereco }); setUrlMantida(false) }}
+                            className={`min-h-10 max-w-full break-all rounded-full border px-3 py-1 text-left text-[12px] font-semibold ${urlInicialGravador === endereco ? 'border-primary bg-primary/10 text-primary' : 'border-outline-variant bg-white text-on-surface'}`}
+                          >
+                            {endereco}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <input
+                      id="tour-gravador-url"
                       value={urlInicialGravador}
-                      onChange={e => setUrlInicialGravador(e.target.value)}
+                      onChange={e => { setCampoUrl(atual => ({ ...atual, url: e.target.value })); setUrlMantida(false) }}
                       placeholder="https://meusistema.com/app/agenda"
                       className={`${field} font-mono text-[13px]`}
                     />
                     <p className="mt-1 text-[11px] text-on-surface-variant">
-                      A página real onde o fluxo começa (precisa já ter o widget UserPulse instalado).
+                      Quando o sistema tem um só endereço cadastrado, ele já vem preenchido. Ajuste se o fluxo começar em outra página dele.
                     </p>
                   </div>
 
-                  <div className="flex items-start gap-2 rounded-xl bg-surface-container-low p-3 text-[11px] text-on-surface-variant">
-                    <span className="material-symbols-outlined mt-0.5 shrink-0 text-[15px]">info</span>
-                    {isEdit ? (
-                      <span>
-                        Os {passos.length} passo{passos.length === 1 ? '' : 's'} deste tour são enviados ao gravador para
-                        editar, remover ou completar. Ao finalizar, copie o JSON gerado, cole abaixo e clique em
-                        &quot;Substituir passos&quot; para trazê-los de volta ao formulário. Nada é salvo até você usar
-                        &quot;Revisar e salvar&quot; e confirmar.
-                      </span>
-                    ) : (
-                      <span>
-                        A gravação abre em uma nova aba. Ao finalizar, copie o JSON gerado, volte para esta tela, cole
-                        abaixo e clique em &quot;Substituir passos&quot;. Depois revise as configurações e crie o tour normalmente.
-                      </span>
-                    )}
+                  <div className="rounded-xl bg-surface-container-low p-3 text-body-sm text-on-surface-variant">
+                    <ol className="list-inside list-decimal space-y-1">
+                      <li>Clique em <strong>{isEdit ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}</strong>: o seu sistema abre em uma nova aba.</li>
+                      <li>{isEdit ? `Ajuste lá os ${passos.length} passo${passos.length === 1 ? '' : 's'} deste tour` : 'Faça o caminho que quer ensinar'} e finalize a gravação.</li>
+                      <li>Na aba do gravador, clique em <strong>Gerar JSON</strong> e depois no botão de <strong>copiar</strong> (não use “Copiar e abrir importação”).</li>
+                      <li>Volte a esta aba, clique em <strong>Colar passos gravados</strong>, revise{isEdit ? '' : ', dê um nome ao tour'} e salve.</li>
+                    </ol>
+                    <p className="mt-2 text-[11px]">
+                      Valores digitados e capturas de tela não são gravados. Revise títulos e descrições: podem trazer textos da sua tela.
+                      Nada é salvo nem publicado até você confirmar.
+                    </p>
                   </div>
 
                   {gravadorExcedeu && (
@@ -1847,7 +1956,7 @@ function TourEditor() {
                         </p>
                         <p>
                           Você pode editar os passos existentes diretamente na lista &quot;Passos do tour&quot; logo abaixo (não
-                          precisa do gravador pra isso), copiá-los agora como JSON antes de gravar um fluxo novo, ou
+                          precisa do gravador pra isso), copiá-los agora antes de gravar um fluxo novo, ou
                           abrir o gravador mesmo assim sabendo que ele vai começar vazio.
                         </p>
                         <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -1859,7 +1968,7 @@ function TourEditor() {
                             <span className="material-symbols-outlined text-[15px]">
                               {copiadoPassosGravador ? 'check' : 'content_copy'}
                             </span>
-                            {copiadoPassosGravador ? 'Copiado!' : 'Copiar passos atuais (JSON)'}
+                            {copiadoPassosGravador ? 'Copiado!' : 'Copiar passos atuais'}
                           </button>
                           <button
                             type="button"
@@ -1899,40 +2008,62 @@ function TourEditor() {
                     {autorizando ? 'Autorizando…' : isEdit ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}
                   </button>
 
+                  <details className="rounded-xl border border-outline-variant p-3 text-body-sm text-on-surface-variant">
+                    <summary className="cursor-pointer font-bold text-on-surface">A aba não abriu ou a barra “Gravando Tour” não apareceu?</summary>
+                    <ul className="mt-2 list-inside list-disc space-y-1">
+                      <li>Permita pop-ups para o UserPulse e clique de novo no botão de gravação.</li>
+                      <li>Se o sistema pedir login, entre nele e depois abra a gravação outra vez por aqui.</li>
+                      <li>A página precisa ter o widget UserPulse ligado à mesma conta e ao mesmo sistema. Peça a conferência a quem cuida da integração.</li>
+                      <li>Não reutilize a aba ou o link antigo: cada clique aqui cria uma nova autorização.</li>
+                    </ul>
+                  </details>
+
                   <div className="border-t border-outline-variant/40 pt-3">
-                    <label className="mb-1.5 block text-label-md text-on-surface-variant">
-                      Colar passos gravados (substitui a lista de passos abaixo)
-                    </label>
-                    <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={colarPassosGravados}
+                        iconLeft={<span className="material-symbols-outlined text-[18px]">content_paste_go</span>}
+                      >
+                        Colar passos gravados
+                      </Button>
                       <button
                         type="button"
-                        onClick={colarJsonGravador}
-                        className="flex items-center gap-1 rounded-lg border border-outline-variant bg-surface-bright px-3 py-1.5 text-label-sm font-bold text-on-surface transition-colors hover:bg-surface-container-low"
+                        aria-expanded={colarManualAberto}
+                        aria-controls="tour-colar-manual"
+                        onClick={() => setColarManualAberto(aberto => !aberto)}
+                        className="min-h-10 text-label-sm font-semibold text-primary hover:underline"
                       >
-                        <span className="material-symbols-outlined text-[15px]">content_paste_go</span>
-                        Colar da área de transferência
+                        Colar manualmente ou testar antes
                       </button>
-                      {substituidoOk && (
-                        <span className="flex items-center gap-1 text-label-sm font-semibold text-tertiary">
-                          <span className="material-symbols-outlined text-[15px]">check_circle</span>
-                          Passos substituídos abaixo, ainda não salvos.
-                        </span>
-                      )}
                     </div>
-                    {avisoColar && <p className="mb-2 text-[11px] text-on-surface-variant">{avisoColar}</p>}
-                    <textarea
-                      value={jsonColadoTexto}
-                      onChange={e => setJsonColadoTexto(e.target.value)}
-                      rows={6}
-                      placeholder='{"formato":"userpulse.tour.v1","tour":{"passos":[...]}}'
-                      className={`${field} resize-none font-mono text-[12px]`}
-                    />
+                    {passosTrazidos !== null && (
+                      <p role="status" className="mt-2 flex items-start gap-1 text-label-sm font-semibold text-tertiary">
+                        <span className="material-symbols-outlined text-[15px]">check_circle</span>
+                        {passosTrazidos} passo{passosTrazidos === 1 ? '' : 's'} no formulário, ainda não salvo{passosTrazidos === 1 ? '' : 's'}. Confira abaixo antes de salvar.
+                      </p>
+                    )}
+                    {avisoColar && <p role="alert" className="mt-2 text-body-sm text-on-surface-variant">{avisoColar}</p>}
                     {erroColar && (
-                      <div className="mt-2 flex items-center gap-2 rounded-xl bg-error-container p-3 text-body-sm text-on-error-container">
+                      <div role="alert" className="mt-2 flex items-center gap-2 rounded-xl bg-error-container p-3 text-body-sm text-on-error-container">
                         <span className="material-symbols-outlined text-[16px]">error</span>
                         {erroColar}
                       </div>
                     )}
+                    <div id="tour-colar-manual" hidden={!colarManualAberto}>
+                    <label htmlFor="tour-colar-campo" className="mb-1.5 mt-3 block text-label-md text-on-surface-variant">
+                      Passos copiados do gravador
+                    </label>
+                    <textarea
+                      id="tour-colar-campo"
+                      ref={campoColarRef}
+                      value={jsonColadoTexto}
+                      onChange={e => setJsonColadoTexto(e.target.value)}
+                      rows={6}
+                      placeholder="Cole aqui o que você copiou na aba do gravador"
+                      className={`${field} !h-auto resize-none py-2 font-mono text-[12px]`}
+                    />
                     {erroTestarPassos && (
                       <div className="mt-2 flex items-center gap-2 rounded-xl bg-error-container p-3 text-body-sm text-on-error-container">
                         <span className="material-symbols-outlined text-[16px]">error</span>
@@ -1958,12 +2089,13 @@ function TourEditor() {
                       </button>
                       <button
                         type="button"
-                        onClick={substituirPassosDoJson}
+                        onClick={() => usarPassosGravados(jsonColadoTexto)}
                         disabled={!jsonColadoTexto.trim()}
                         className="rounded-xl bg-primary px-4 py-2 text-label-md font-bold text-on-primary shadow-md transition-all hover:opacity-90 disabled:opacity-50"
                       >
-                        Substituir passos
+                        Usar passos colados
                       </button>
+                    </div>
                     </div>
                   </div>
                 </div>
@@ -2405,6 +2537,17 @@ function TourEditor() {
           ])}
           </fieldset>
           </form>
+        )}
+        {passosPendentes && (
+          <ConfirmDialog
+            title="Substituir os passos atuais?"
+            description={`Os passos deste formulário (${passos.length}) serão trocados pelos passos gravados (${passosPendentes.length}). Nada é salvo até você revisar e confirmar.`}
+            confirmLabel="Substituir"
+            cancelLabel="Manter atuais"
+            variant="warning"
+            onCancel={() => { setPassosPendentes(null); setColarManualAberto(true) }}
+            onConfirm={() => aplicarPassosGravados(passosPendentes)}
+          />
         )}
         {modalNovaTelaAberto && (
           <TelaCatalogoModal

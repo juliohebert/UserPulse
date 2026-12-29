@@ -4,7 +4,7 @@ import { HttpError } from '../services/api'
 import type { AutorizacaoPreviaResposta } from '../types'
 import {
   criarAbridorAutorizado, ERRO_POPUP, mensagemErroAutorizacao, montarPedidoTour, montarUrlAutorizada, prepararAberturaTour,
-  validarDestino, origensPermitidas, passosParaAutorizacao, sistemaDoTour, urlCadastrada, type AbaDestino, type PassoRascunho,
+  validarDestino, origensPermitidas, passosParaAutorizacao, sistemaDoTour, urlCadastrada, enderecosSugeridos, sugerirUrl, type AbaDestino, type PassoRascunho,
 } from './autorizacaoPrevia'
 
 const P = 'userpulse_autorizacao_tour'
@@ -94,6 +94,28 @@ describe('teste de Tour salvo (prévia)', () => {
     for (const url_base of [null, 'texto', 'http://app.cliente.test']) {
       assert.equal(urlCadastrada({ url_base, dominios: [] }), '', String(url_base))
     }
+  })
+
+  test('endereço da gravação: URL base e demais domínios, sem repetir nem inventar rota', () => {
+    assert.deepEqual(enderecosSugeridos(sistema), ['https://app.cliente.test/base', 'https://outro.cliente.test'])
+    assert.deepEqual(enderecosSugeridos({ url_base: 'https://app.cliente.test/base', dominios: ['app.cliente.test'] }), ['https://app.cliente.test/base'])
+    assert.deepEqual(enderecosSugeridos({ url_base: null, dominios: ['a.cliente.test'] }), ['https://a.cliente.test'])
+    assert.deepEqual(enderecosSugeridos({ url_base: 'http://app.cliente.test', dominios: [] }), [])
+  })
+
+  test('preenche só com endereço único; com vários, a escolha é da pessoa', () => {
+    const vazio = { url: '', sugerida: '' }
+    assert.deepEqual(sugerirUrl(vazio, ['https://a.test']), { url: 'https://a.test', sugerida: 'https://a.test' })
+    assert.deepEqual(sugerirUrl(vazio, ['https://a.test', 'https://b.test']), vazio)
+  })
+
+  test('troca de sistema atualiza a sugestão e nunca o que foi digitado', () => {
+    const automatica = { url: 'https://a.test', sugerida: 'https://a.test' }
+    assert.equal(sugerirUrl(automatica, ['https://b.test']).url, 'https://b.test')
+    assert.equal(sugerirUrl(automatica, ['https://b.test', 'https://c.test']).url, '')
+    assert.equal(sugerirUrl(automatica, ['https://a.test', 'https://c.test']), automatica)
+    const digitada = { url: 'https://a.test/minha-rota', sugerida: 'https://a.test' }
+    assert.equal(sugerirUrl(digitada, ['https://b.test']), digitada)
   })
 
   test('orienta apenas as origens que a validação aceita', () => {

@@ -453,7 +453,7 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
     else navigate(rota);
   };
   const novaCampanha = () => abrirCriacao("/campanhas/nova", "campanha");
-  const gravarFluxo = () => abrirCriacao("/tours/gravador", "tour");
+  const gravarFluxo = () => abrirCriacao("/tours/novo?gravar=1", "tour");
   const novoTour = () => abrirCriacao("/tours/novo", "tour");
 
   // Modal de boas-vindas do trial — só quando o tenant está em trial ATIVO (situacao_comercial vem do backend) e o

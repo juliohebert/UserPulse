@@ -1,4 +1,4 @@
-import { Navigate, Routes, Route } from 'react-router-dom'
+import { Navigate, Routes, Route, useLocation } from 'react-router-dom'
 import { lazy, Suspense, type ReactNode } from 'react'
 import { Layout } from './components/layout/Layout'
 import { RequireAuth } from './components/auth/RequireAuth'
@@ -24,7 +24,6 @@ import { TourForm } from './pages/tours/Form'
 import { TourPreview } from './pages/tours/Preview'
 import { TourDashboard } from './pages/tours/Dashboard'
 import { TourGuide } from './pages/tours/Guide'
-import { TourGravador } from './pages/tours/Gravador'
 import { JornadasIndex } from './pages/jornadas/Index'
 import { JornadaForm } from './pages/jornadas/Form'
 import { AparenciaWidgetPage } from './pages/AparenciaWidget'
@@ -85,6 +84,12 @@ function ConexoesMcpLazy() {
       <ConexoesMcpPage />
     </Suspense>
   )
+}
+
+// A antiga tela do gravador virou o painel do editor; o link continua válido.
+function GravadorNoEditor() {
+  const { state } = useLocation()
+  return <Navigate replace to="/tours/novo?gravar=1" state={state} />
 }
 
 function CampanhaFormLazy() {
@@ -170,7 +175,7 @@ export default function App() {
               <Route path="tours/guia" element={<TourGuide />} />
             </Route>
             <Route element={<RequireAcessoModulo modulo="TOURS" nivel="GERENCIAR" />}>
-              <Route path="tours/gravador" element={<TourGravador />} />
+              <Route path="tours/gravador" element={<GravadorNoEditor />} />
               <Route path="tours/novo" element={<TourForm />} />
               <Route path="tours/:id/editar" element={<TourForm />} />
             </Route>

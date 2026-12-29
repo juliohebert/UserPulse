@@ -7,6 +7,7 @@ import { Pagination } from '../../components/ui/Pagination'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
+import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { useAuth } from '../../hooks/useAuth'
 import { useMemoriaLista } from '../../hooks/useMemoriaLista'
@@ -175,6 +176,8 @@ export function ToursIndex() {
   const [consultandoImpactoId, setConsultandoImpactoId] = useState<string | null>(null)
   const [modalImportarAberto, setModalImportarAberto] = useState(false)
   const [importarViaGravador, setImportarViaGravador] = useState(false)
+  // Veio do gravador sem permissão de importar: orienta a colar no editor.
+  const [orientarColagem, setOrientarColagem] = useState(false)
   const [mensagem, setMensagem] = useState<{ tipo: 'sucesso' | 'erro'; texto: string } | null>(null)
   const navigate = useNavigate()
   // Toda saída da listagem leva a referência dela, para o fluxo poder voltar ao mesmo estado.
@@ -205,6 +208,7 @@ export function ToursIndex() {
     setDependenciasRemocao([])
     setModalImportarAberto(false)
     setImportarViaGravador(false)
+    setOrientarColagem(false)
   }
 
   // Chamado no início de cada ação assíncrona, para conferir depois se o resultado ainda vale.
@@ -273,10 +277,13 @@ export function ToursIndex() {
     }
     if (!importarPendenteRef.current) return
     importarPendenteRef.current = false
-    if (!podeExcluirOuImportar) return
+    if (!podeExcluirOuImportar) {
+      if (podeEscrever) setOrientarColagem(true)
+      return
+    }
     setModalImportarAberto(true)
     setImportarViaGravador(true)
-  }, [searchParams, setSearchParams, location.state, location.key, podeExcluirOuImportar])
+  }, [searchParams, setSearchParams, location.state, location.key, podeExcluirOuImportar, podeEscrever])
 
   // Única fonte de carga. Mudança de consulta, recarga ou escopo aborta a
   // anterior (inclusive a que ainda espera o debounce).
@@ -490,6 +497,25 @@ export function ToursIndex() {
           }`}>
             <span className="material-symbols-outlined text-[18px]">{mensagem.tipo === 'sucesso' ? 'check_circle' : 'error'}</span>
             {mensagem.texto}
+          </div>
+        )}
+
+        {orientarColagem && podeEscrever && (
+          <div role="status" className="mb-4 rounded-2xl border border-primary/30 bg-primary/5 p-4 text-body-md text-on-surface">
+            <p className="font-bold">Terminou de gravar?</p>
+            <p className="mt-1">Volte à aba do editor onde você começou e clique em “Colar passos gravados”. Seu rascunho está lá.</p>
+            <p className="mt-1">Se fechou aquela aba, abra um novo tour e cole o que foi copiado.</p>
+            <Button
+              type="button"
+              variant="ghost"
+              className="mt-3"
+              onClick={() => {
+                if (limiteTours.atingido) { setMensagem({ tipo: 'erro', texto: limiteTours.mensagem! }); return }
+                abrir('/tours/novo?gravar=1')
+              }}
+            >
+              Abrir novo tour para colar
+            </Button>
           </div>
         )}
 
@@ -1096,7 +1122,7 @@ function ImportarTourModal({ onClose, onImportar, avisoColar = false }: {
             <div className="p-2.5 bg-tertiary/10 text-tertiary rounded-lg text-label-sm flex items-center justify-between gap-2 flex-wrap">
               <span className="flex items-center gap-2">
                 <span className="material-symbols-outlined text-[16px]">content_paste</span>
-                JSON copiado. Cole o conteúdo abaixo para importar o tour gravado.
+                Cole abaixo para criar um tour. Se começou pelo editor, volte àquela aba e use “Colar passos gravados”.
               </span>
               <button
                 type="button"

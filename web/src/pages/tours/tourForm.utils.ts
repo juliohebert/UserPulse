@@ -45,6 +45,21 @@ export function intervaloInvalido(frequencia: string, intervalo: string): boolea
   return frequencia === 'intervalo_dias' && !(Number.isInteger(Number(intervalo)) && Number(intervalo) > 0)
 }
 
+// Sistema pré-selecionado num tour novo. Pelo atalho de gravação, havendo mais de um ativo, a escolha é da pessoa.
+export function sistemaInicialDoNovoTour<T extends { ativo: boolean; padrao: boolean }>(
+  sistemas: T[], atalhoGravacao: boolean,
+): T | undefined {
+  if (atalhoGravacao && sistemas.filter(s => s.ativo).length > 1) return undefined
+  return sistemas.find(s => s.padrao && s.ativo) ?? sistemas[0]
+}
+
+// Há algo que a substituição pelos passos gravados apagaria? Só o passo vazio inicial não conta.
+export function temPassosPreenchidos(
+  passos: Array<{ titulo: string; descricao: string; seletor: string; seletor_confirmacao: string; secao: string }>,
+): boolean {
+  return passos.length > 1 || passos.some(p => [p.titulo, p.descricao, p.seletor, p.seletor_confirmacao, p.secao].some(v => v.trim()))
+}
+
 interface Destino {
   modo_identificacao: string
   tela: string
