@@ -408,6 +408,20 @@ describe('gravador', () => {
     assert.equal(w.painel(), null)
     assert.equal(w.gravador().totalPassos, 0)
   })
+
+  test('prazo salvo que vence durante a revalidação não restaura, mesmo com resposta aceita', async () => {
+    const atual = JSON.parse((await gravando()).sessao.get(GRAVADOR_KEY)!)
+    atual.expira_em = new Date(Date.now() + 200).toISOString()
+    const w = criarWidget({ sessao: new Map([[GRAVADOR_KEY, JSON.stringify(atual)]]) })
+    await w.init()
+    await new Promise(resolve => setTimeout(resolve, 300))
+    w.autorizacoes()[0].responder(200, { modo: 'gravador', sistema: 'erp', expira_em: futuro() })
+    await w.drenar()
+    assert.equal(w.gravador().ativo, false)
+    assert.equal(w.gravador().totalPassos, 0)
+    assert.equal(w.sessao.has(GRAVADOR_KEY), false)
+    assert.equal(w.painel(), null)
+  })
 })
 
 describe('prévia de Jornada', () => {

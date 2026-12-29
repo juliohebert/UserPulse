@@ -84,7 +84,7 @@ Recusa única: 404 `{ codigo: "AUTORIZACAO_INVALIDA" }`. Toda resposta usa `no-s
 - Do link até recarregar a página (ou trocar `public_key`, `sistema`, usuário identificado, ou logout via `init()`): sem campanhas, réguas, tours ou jornadas reais e sem eventos, feedback, visualização ou marcas de "já visto". Vale também para validação em voo, recusa, falha e depois de encerrar a prévia ou a gravação.
 - Reload durante a validação ou a prévia: `userpulse:previa_marca:v1` (sem credencial) mantém a aba suspensa até `expira_em` e pede novo link. A prévia não é retomada.
 - Prévia não clica, não observa o elemento do host, não chama `history.back()`, não abre links nem envia formulários; "Próximo"/"Voltar" simulam o avanço, com aviso quando o passo exige interação. Na Jornada, etapa `indisponivel_no_destino` fica desabilitada.
-- Gravador: a captura do usuário real continua ativa. `userpulse:recorder:v2` (sessionStorage) guarda captura, sessão, `public_key`, `sistema`, usuário, origem e expiração; caminhos visitados não são salvos (só a contagem). Retoma após reload só com `autorizacao/tour/retomar` aceito; 4xx (exceto 429) apaga, rede/429/5xx preserva para novo reload. Cancelar, gerar o JSON, expirar ou trocar de escopo apaga.
+- Gravador: a captura do usuário real continua ativa. `userpulse:recorder:v2` (sessionStorage) guarda captura, sessão, `public_key`, `sistema`, usuário, origem e expiração; caminhos visitados não são salvos (só a contagem). Retoma após reload só com `autorizacao/tour/retomar` aceito; 4xx (exceto 429) apaga, rede/429/5xx preserva para novo reload. Cancelar/Descartar (com confirmação), expirar, trocar de escopo ou abrir link novo apaga; concluir, copiar, baixar e fechar **não** apagam (ver MOTOR-01B).
 - Há um aviso 5 minutos antes de a sessão expirar. Na expiração **por tempo**, captura, prévia e armazenamento encerram e os passos já capturados ficam só em memória, na mesma aba, para copiar ou baixar o JSON (sem "abrir importação"). Recarregar, fechar o painel, gerar link novo ou `init()` com outro `public_key`/`sistema`/usuário (inclusive logout) descarta. Recusa na retomada nunca oferece exportação. Logout do host que não chame `init()` não é detectável.
 - Troca de escopo também fecha o painel final já gerado.
 
@@ -148,6 +148,21 @@ Identidade no runtime = `public_key` (ou o fallback sem chave), `sistema` e `usu
 
 Regressões em `server/src/widgetIsolamentoContexto.test.ts` (runtime em `vm`, sem DOM, rede ou banco reais).
 
+## Gravação pronta e recaptura (MOTOR-01B)
+
+Implementação local, não publicada. Mesma chave `userpulse:recorder:v2`, mesma aba e origem, mesmo token e expiração: nada de `localStorage`, servidor, `opener` ou `postMessage`, e nenhuma request por passo.
+
+- `dados.fase`: `captura`, `revisao` (após "Finalizar"), `final` (após "Passos prontos") ou `recolhido` (resultado fechado). `dados.pausadoAntesRevisao` restaura a pausa em "Voltar a gravar". Sessão salva sem `fase` vale como `captura`.
+- Fora de `captura` não há listener de captura nem poll de URL. Reload revalida em `autorizacao/tour/retomar` (como antes) e reabre a mesma fase, com as edições.
+- "Fechar" no resultado deixa a barra "Passos prontos" com "Reabrir revisão" e "Descartar" (confirmação). O resultado principal é "Copiar passos"; o texto JSON e "Baixar arquivo" ficam em "Avançado".
+- Expiração por tempo mantém a regra SEC-PREVIEW-01: apaga a sessão salva e os passos ficam só em memória. Com o timer atrasado (aba suspensa), persistir e `pagehide` conferem o prazo em memória e apagam em vez de regravar; prazo salvo que vence durante a revalidação não restaura. O `sessionStorage` nunca autoriza sozinho: toda retomada passa pelo servidor.
+- Um campo gera um passo. Desfazer, remover ou trocar o alvo liberam o campo; o regravado entra no fim da lista.
+- Proveniência: `dados.pagina` e `passos[].pagina` são um contador local (fora do JSON exportado; nenhuma URL ou hash é salvo). Sobe a cada endereço diferente (captura de passo, poll ou `pagehide`) e a cada carga que não seja reload do endereço em que o documento foi carregado. Só são religados a campos visíveis os passos com o número atual; passo de outra página, herdado do tour ou voltando a uma página anterior não é religado e pode repetir (removível na revisão). Na dúvida, repete em vez de bloquear.
+- Limite: telas diferentes de uma SPA **no mesmo endereço** são indistinguíveis; após reload, um campo de mesmo seletor na tela inicial é tratado como o já gravado.
+- Debounce de `input` pendente é invalidado ao finalizar, pausar, abrir revisão/troca/prévia, descartar ou mudar de contexto; texto digitado menos de 500 ms antes, sem `change` (ex.: `contenteditable`), não vira passo.
+- Escopo salvo: `public_key`, `sistema`, origem, `usuario` e expiração. O primeiro `init()` anônimo não apaga nem retoma gravação identificada; quem se identifica depois passa a ser o dono salvo. A retomada nunca estende `expira_em`.
+- Cópia: Clipboard API; ausente ou recusada, abre "Avançado", seleciona o texto e tenta `execCommand`; se falhar, o botão orienta Ctrl+C.
+
 ## Gravação e avanço de tour (MOTOR-01A)
 
 Implementação local, não publicada. API, schema e formato `userpulse.tour.v1` não mudaram; tours salvos não são migrados.
@@ -157,7 +172,7 @@ Implementação local, não publicada. API, schema e formato `userpulse.tour.v1`
 - Título só pelo tipo do elemento ("Clique no botão", "Preencha o campo", "Abra o link"…). Texto visível, valor digitado, `aria-label`, `title` e placeholder nunca são copiados.
 - De `data-cy`/`data-testid`/`data-test`/`data-qa`, `id`, `name`, `type`, classe e segmentos de `href` só entra valor formado inteiramente por palavras do vocabulário fechado `RECORDER_VOCABULARIO` (ações, componentes e poucos nomes de módulo), separadas por `-`, `_` ou camelCase, até 50 caracteres. Uma palavra fora da lista descarta o valor inteiro. Atributos de linha, célula, opção e item de lista fora de navegação/menu são ignorados. `href` com query, fragmento ou segmento recusado não é usado. `aria-label`/`title` também saíram de "Trocar elemento".
 - `url_contem` só recebe o caminho **inteiro** quando todos os segmentos são aceitos; nunca um prefixo (cortar ID ou nome ampliaria o gatilho). Caminho com ID/nome, e a raiz `/` (o gatilho `url` usa `indexOf`, casaria com tudo, inclusive rotas em `#/`), vêm vazios; o painel final pede revisar o destino no editor. Vazio não gera gatilho.
-- Alvo ambíguo **bloqueia** "Gerar JSON": seletor sem alvo único, achado só por estrutura em lista/tabela de dados, seletor genérico de lista (incl. `.cdk-overlay-container [role="option"]` e `[data-cy^=…]`, também em passo reaberto) e passo de "Criar próximo passo". Saídas: "Trocar" por algo fixo (campo que abre a lista ou a área) ou remover e gravar de novo. Item sem identificador único dentro de lista continua bloqueado se regravado. Com a autorização expirada, o JSON só aparece depois de remover esses passos.
+- Alvo ambíguo **bloqueia** "Passos prontos" (antes "Gerar JSON"): seletor sem alvo único, achado só por estrutura em lista/tabela de dados, seletor genérico de lista (incl. `.cdk-overlay-container [role="option"]` e `[data-cy^=…]`, também em passo reaberto) e passo de "Criar próximo passo". Saídas: "Trocar" por algo fixo (campo que abre a lista ou a área) ou remover e gravar de novo. Item sem identificador único dentro de lista continua bloqueado se regravado. Com a autorização expirada, o JSON só aparece depois de remover esses passos.
 
 **Limites da contenção (não é detector de dado pessoal):** a garantia cobre apenas o que o gravador copia de atributos e caminho. Não cobre nomes de tags (inclusive elementos customizados), seletores de passos já salvos, textos digitados pelo admin na revisão, nem `usuario_id` e identificadores que o host passa no `init`. Palavra nova no vocabulário exige revisão: nunca nome, sobrenome, apelido ou termo de saúde.
 

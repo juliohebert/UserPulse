@@ -8572,6 +8572,15 @@
   var recorderState = {
     ativo: false,
     pausado: false,
+    // MOTOR-01B: 'captura' | 'revisao' | 'final' | 'recolhido'. Fora de 'captura' não há listener de captura; os passos
+    // seguem na sessionStorage até descarte, expiração ou troca de contexto.
+    fase: 'captura',
+    // Proveniência local: número que muda a cada endereço ou carga nova (nunca a URL em si, que não é salva).
+    // paginaHref fica só em memória, para perceber a mudança.
+    pagina: 0,
+    paginaHref: '',
+    // Muda a cada parada, pausa ou troca de modo: invalida o debounce de input que estava pendente.
+    geracaoCaptura: 0,
     passos: [],
     navegacoes: [],
     meta: null,
@@ -9106,7 +9115,8 @@
   // contagem). A retomada sempre revalida no servidor (ver previaRetomar).
   function recorderPersistir() {
     try {
-      if (!recorderState.ativo || !previaState.sessao || !previaState.escopo) {
+      // Vencida pelo prazo em memória (o timer pode atrasar: aba em segundo plano, máquina suspensa): nunca regrava.
+      if (!recorderState.ativo || !previaState.sessao || !previaState.escopo || !(Date.parse(previaState.sessao.expira_em) > Date.now())) {
         window.sessionStorage.removeItem(RECORDER_STORAGE_KEY);
         return;
       }
@@ -9120,6 +9130,9 @@
         origem: window.location.origin,
         dados: {
           pausado: recorderState.pausado,
+          fase: recorderState.fase,
+          pagina: recorderState.pagina,
+          pausadoAntesRevisao: recorderState.pausadoAntesRevisao,
           meta: recorderState.meta,
           contexto: recorderState.contexto,
           passos: recorderState.passos,
@@ -9725,6 +9738,50 @@
     return numeros;
   }
 
+  // Um campo vira um passo só. O vínculo aponta para o OBJETO do passo: desfazer, remover (em qualquer tela) ou
+  // trocar o alvo liberam o campo para ser gravado de novo, sem contabilidade por índice.
+  function recorderMarcarCampo(el, passo) {
+    recorderState.elParaIndice.set(el, { passo: passo, seletor: passo.seletor });
+  }
+
+  function recorderCampoJaGravado(el) {
+    var marca = recorderState.elParaIndice.get(el);
+    return Boolean(marca) && marca.passo.seletor === marca.seletor && recorderState.passos.indexOf(marca.passo) !== -1;
+  }
+
+  function recorderMarcarPagina() {
+    if (window.location.href === recorderState.paginaHref) return;
+    recorderState.paginaHref = window.location.href;
+    recorderState.pagina++;
+  }
+
+  // Cobre a mudança de endereço que o poll não vê (pausa, revisão ou menos de um intervalo antes de recarregar).
+  function recorderAoSairDaPagina() {
+    if (!recorderState.ativo) return;
+    recorderMarcarPagina();
+    recorderPersistir();
+  }
+
+  // Só é "a mesma página" num reload que ainda está no endereço em que o documento foi carregado.
+  function recorderCargaMesmaPagina() {
+    try {
+      var navegacao = window.performance.getEntriesByType('navigation')[0];
+      return Boolean(navegacao) && navegacao.type === 'reload' && navegacao.name === window.location.href;
+    } catch (_e) { return false; }
+  }
+
+  // Religa os campos visíveis SÓ aos passos gravados nesta mesma página (mesmo número de proveniência). Passo de outra
+  // página, ou herdado do tour, nunca é religado: seletor igual pode ser outro campo.
+  function recorderReconstruirCampos() {
+    try {
+      recorderState.passos.forEach(function (p) {
+        if (p.pagina !== recorderState.pagina || recorderAlvoAmbiguo(p)) return;
+        var el = selecionarElementoPasso(p);
+        if (el && isEditableTarget(el)) recorderMarcarCampo(el, p);
+      });
+    } catch (_e) { /* sem suporte: no pior caso o campo gera um passo repetido, removível na revisão */ }
+  }
+
   function recorderRegistrarPasso(el, modo) {
     var sel = recorderGerarSeletor(el);
     var passo = {
@@ -9750,8 +9807,10 @@
     };
     // Só do gravador (fora do JSON): vale enquanto o seletor não for trocado.
     if (sel.ambiguo) passo.alvo_ambiguo = sel.seletor;
+    recorderMarcarPagina();
+    passo.pagina = recorderState.pagina; // idem: fora do JSON
     recorderState.passos.push(passo);
-    recorderState.elParaIndice.set(el, recorderState.passos.length - 1);
+    recorderMarcarCampo(el, passo);
     recorderAtualizarBarra();
     recorderPersistir();
     // Passo acabou de ser capturado num input/select/elemento clicável —
@@ -9837,6 +9896,7 @@
     var passo = recorderState.passos[indice];
     if (!passo) return;
     recorderState.pausado = true;
+    recorderInvalidarPendentes();
 
     var existente = document.getElementById(RECORDER_MINI_REVISAO_ID);
     if (existente) existente.remove();
@@ -10397,6 +10457,7 @@
     var bar = document.getElementById(RECORDER_BAR_ID);
     if (bar) bar.style.display = 'none';
     recorderFecharPainelLateral();
+    recorderInvalidarPendentes();
     recorderState.previewIndices = indicesReais;
     iniciarTour(tourPreview, pularIntro, true, modoUsuarioFinal);
   }
@@ -10745,17 +10806,18 @@
         window.clearTimeout(recorderState.inputTimers.get(el));
         recorderState.inputTimers.delete(el);
       }
-      if (!recorderState.elParaIndice.has(el)) recorderRegistrarPasso(el, recorderInferirModo(el));
+      if (!recorderCampoJaGravado(el)) recorderRegistrarPasso(el, recorderInferirModo(el));
       return;
     }
 
     if (recorderState.inputTimers.has(el)) window.clearTimeout(recorderState.inputTimers.get(el));
+    var geracao = recorderState.geracaoCaptura;
     var timer = window.setTimeout(function () {
+      // Parada, pausa ou descarte no meio do debounce: não vale nem se a captura já voltou.
+      if (geracao !== recorderState.geracaoCaptura) return;
       recorderState.inputTimers.delete(el);
-      // Reconfere ativo/pausado: o timer é assíncrono e a gravação pode ter
-      // sido finalizada/cancelada/pausada enquanto o usuário ainda digitava.
       if (!recorderState.ativo || recorderState.pausado) return;
-      if (!recorderState.elParaIndice.has(el)) recorderRegistrarPasso(el, recorderInferirModo(el));
+      if (!recorderCampoJaGravado(el)) recorderRegistrarPasso(el, recorderInferirModo(el));
     }, RECORDER_INPUT_DEBOUNCE_MS);
     recorderState.inputTimers.set(el, timer);
   }
@@ -10774,7 +10836,13 @@
     recorderRenderPainelLateral(); // sem efeito se revisarTempoReal estiver desligado
   }
 
+  function recorderInvalidarPendentes() {
+    recorderState.geracaoCaptura++;
+    recorderState.inputTimers = new WeakMap();
+  }
+
   function recorderPausarOuContinuar() {
+    recorderInvalidarPendentes();
     recorderState.pausado = !recorderState.pausado;
     recorderAtualizarBarra();
     recorderPersistir();
@@ -10828,6 +10896,7 @@
       if (!recorderState.ativo || recorderState.pausado) return;
       if (window.location.href !== recorderState.ultimaUrl) {
         recorderState.ultimaUrl = window.location.href;
+        recorderMarcarPagina();
         recorderState.navegacoes.push(window.location.pathname);
         recorderPersistir();
       }
@@ -10866,6 +10935,7 @@
   }
 
   function recorderPararCaptura() {
+    recorderInvalidarPendentes();
     document.removeEventListener('click', recorderCapturarClique, true);
     document.removeEventListener('input', recorderCapturarValor, true);
     document.removeEventListener('change', recorderCapturarValor, true);
@@ -10876,12 +10946,8 @@
     recorderPararDeteccaoListaDinamica();
   }
 
-  // Botão "Finalizar" da barra: NÃO gera o JSON de imediato — abre o painel de
-  // revisão pra editar/reordenar/remover passos antes. A gravação continua
-  // "ativa" (sessionStorage intacto) nesse meio-tempo; só é limpa de fato em
-  // recorderGerarJsonFinal(). Pausa a captura enquanto revisa (além disso,
-  // cliques/edições dentro do próprio painel já são ignorados por
-  // recorderElementoNaBarra, que também cobre o RECORDER_PAINEL_ID).
+  // Botão "Finalizar" da barra: abre o painel de revisão pra editar/reordenar/remover passos. A captura para
+  // (sem listeners), mas os passos seguem na sessionStorage até o descarte, a expiração ou a troca de contexto.
   function recorderFinalizar() {
     if (recorderState.passos.length === 0) {
       recorderMostrarAvisoBarra('Nenhum passo foi capturado ainda. Interaja com a tela antes de finalizar a gravação.');
@@ -10889,6 +10955,8 @@
     }
     recorderState.pausadoAntesRevisao = recorderState.pausado;
     recorderState.pausado = true;
+    recorderState.fase = 'revisao';
+    recorderPararCaptura();
     recorderPersistir();
     var bar = document.getElementById(RECORDER_BAR_ID);
     if (bar) bar.remove();
@@ -10913,6 +10981,7 @@
     recorderUnbindDestaqueReposicao();
     recorderState.ativo = false;
     recorderState.expirado = false;
+    recorderState.fase = 'captura';
     recorderState.passos = [];
     recorderState.navegacoes = [];
     recorderPararCaptura();
@@ -11232,7 +11301,7 @@
       '<h3 class="up-rec-modal-title">Revisar passos</h3>',
       '<span class="up-rec-revisao-contagem">' + passos.length + ' passo' + (passos.length === 1 ? '' : 's') + '</span>',
       '</div>',
-      '<p class="up-rec-modal-sub">Ajuste título, descrição e comportamento de cada passo antes de gerar o JSON.</p>',
+      '<p class="up-rec-modal-sub">Ajuste título, descrição e comportamento de cada passo antes de concluir.</p>',
       '</div>',
       (vazio ? '' : [
         '<div class="up-rec-revisao-toolbar">',
@@ -11240,42 +11309,74 @@
         '</div>',
       ].join('')),
       '<div class="up-rec-revisao-lista">',
-      (vazio ? '<p class="up-rec-modal-sub">Capture pelo menos um passo para gerar o JSON.</p>' : itens),
+      (vazio ? '<p class="up-rec-modal-sub">Grave pelo menos um passo para concluir.</p>' : itens),
       '</div>',
-      (ambiguos.length ? '<ul class="up-rec-revisao-alertas" data-rev-bloqueio><li>Ainda não dá para gerar o JSON. Revise o(s) passo(s) ' + ambiguos.join(', ') + ': use "Trocar" ou "Remover". Para gravar de novo, remova e toque em "Fechar".</li></ul>' : ''),
+      (ambiguos.length ? '<ul class="up-rec-revisao-alertas" data-rev-bloqueio><li>Ainda não dá para concluir. Revise o(s) passo(s) ' + ambiguos.join(', ') + ': use "Trocar" ou "Remover". Para gravar de novo, remova e toque em "Voltar a gravar".</li></ul>' : ''),
       '<div class="up-rec-modal-actions">',
-      '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-rev-fechar>Fechar</button>',
-      '<button type="button" class="up-rec-btn up-rec-btn-primary" data-rev-gerar' + (vazio ? ' disabled title="Capture pelo menos um passo para gerar o JSON."' : (ambiguos.length ? ' disabled title="Há passo sem alvo seguro."' : '')) + '>Gerar JSON</button>',
+      '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-rev-fechar>Voltar a gravar</button>',
+      '<button type="button" class="up-rec-btn up-rec-btn-primary" data-rev-gerar' + (vazio ? ' disabled title="Grave pelo menos um passo para concluir."' : (ambiguos.length ? ' disabled title="Há passo sem alvo seguro."' : '')) + '>Passos prontos</button>',
       '</div>',
       '</div>',
     ].join('');
   }
 
-  // Fecha o painel de revisão SEM finalizar — não é destrutivo: restaura o
-  // estado de pausa anterior, mantém passos/sessionStorage intactos e volta a
-  // mostrar a barra flutuante, pra não deixar o usuário "preso" caso tenha
-  // clicado em Finalizar querendo só dar uma olhada. Cancelar a gravação
-  // inteira continua sendo só o botão "Cancelar" da barra.
+  // "Voltar a gravar": sai da revisão sem perder nada, restaura a pausa anterior e religa a captura.
   function recorderFecharRevisao() {
     var painel = document.getElementById(RECORDER_PAINEL_ID);
     if (painel) painel.remove();
+    recorderState.fase = 'captura';
     recorderState.pausado = Boolean(recorderState.pausadoAntesRevisao);
+    recorderPararCaptura(); // evita poll de URL em dobro
+    recorderIniciarCaptura();
     recorderPersistir();
     recorderRenderBarra();
     if (recorderState.revisarTempoReal) recorderRenderPainelLateral(); // reabre o painel lateral, se ainda ligado
   }
 
-  // Botão "Gerar JSON" da revisão — esse sim finaliza de verdade: para a
-  // captura, limpa o sessionStorage (a sessão só é limpa aqui ou ao
-  // Cancelar) e mostra o painel com o JSON pronto pra copiar/baixar, já
-  // refletindo qualquer edição feita na revisão.
+  // "Passos prontos": encerra a captura e mostra o resultado. Nada é apagado aqui: a pessoa ainda precisa levar os
+  // passos ao painel, e pode copiar de novo, fechar e reabrir ou recarregar.
   function recorderGerarJsonFinal() {
     var painel = document.getElementById(RECORDER_PAINEL_ID);
     if (painel) painel.remove();
-    recorderState.ativo = false;
+    recorderState.fase = 'final';
     recorderPararCaptura();
-    recorderLimparPersistencia();
+    recorderPersistir();
     recorderRenderPainelFinal();
+  }
+
+  // Resultado fechado: barra com as duas saídas explícitas, reabrir ou descartar (com confirmação).
+  function recorderRenderBarraPronta() {
+    var anterior = document.getElementById(RECORDER_BAR_ID);
+    if (anterior) anterior.remove();
+    var bar = document.createElement('div');
+    bar.id = RECORDER_BAR_ID;
+    bar.className = 'up-rec-bar up-rec-bar-principal';
+    bar.innerHTML = [
+      '<div class="up-rec-bar-linha up-rec-bar-linha-status">',
+      '<span class="up-rec-label">Passos prontos — ' + recorderState.passos.length + ' passo(s)</span>',
+      '</div>',
+      '<div class="up-rec-bar-linha up-rec-bar-linha-acoes">',
+      '<button type="button" class="up-rec-btn-bar up-rec-btn-bar-danger" data-up-rec-descartar>' + icon('close') + '<span>Descartar</span></button>',
+      '<button type="button" class="up-rec-btn up-rec-btn-primary" data-up-rec-reabrir><span>Reabrir revisão</span></button>',
+      '</div>',
+    ].join('');
+    document.body.appendChild(bar);
+    bar.addEventListener('click', function (event) {
+      var alvo = event.target;
+      if (!(alvo instanceof Element)) return;
+      if (!recorderExportacaoValida()) { recorderDescartar(); return; }
+      if (alvo.closest('[data-up-rec-descartar]')) {
+        if (window.confirm('Descartar os passos gravados? Não dá para recuperar depois.')) recorderDescartar();
+        return;
+      }
+      if (!alvo.closest('[data-up-rec-reabrir]')) return;
+      bar.remove();
+      recorderState.fase = 'revisao';
+      recorderState.pausado = true;
+      recorderState.pausadoAntesRevisao = false;
+      recorderPersistir();
+      recorderRenderRevisao();
+    });
   }
 
   function recorderRevisaoOnInput(event) {
@@ -11584,6 +11685,7 @@
     recorderState.trocaOrigem = origem === 'painel-lateral' ? 'painel-lateral' : 'revisao';
     recorderState.pausadoAntesTroca = recorderState.pausado;
     recorderState.pausado = true;
+    recorderInvalidarPendentes();
     var painel = document.getElementById(RECORDER_PAINEL_ID);
     if (painel) painel.remove();
 
@@ -11949,21 +12051,21 @@
     return {
       titulo: paraTourExistente
         ? 'Passos prontos para atualizar o Tour — ' + totalPassos + ' passo(s)'
-        : 'Tour gravado — ' + totalPassos + ' passo(s)',
+        : 'Passos prontos — ' + totalPassos + ' passo(s)',
       subtitulo: paraTourExistente
-        ? 'Este JSON serve para ATUALIZAR o Tour existente no UserPulse — ele não cria um Tour novo.'
-        : 'Revise os passos, copie ou baixe o JSON e importe pela tela de Tours Guiados (Importar JSON).',
+        ? 'Estes passos servem para ATUALIZAR o Tour existente no UserPulse — eles não criam um Tour novo.'
+        : 'Copie os passos e leve para a tela de Tours Guiados no UserPulse.',
       instrucaoAtualizarHtml: paraTourExistente
         ? '<p class="up-rec-modal-sub">Depois de copiar, volte para a aba do UserPulse, cole em "Colar passos gravados", clique em "Substituir passos" e depois em "Revisar e salvar".</p>'
         : '',
-      textoBotaoCopiar: paraTourExistente ? 'Copiar JSON para atualizar Tour existente' : 'Copiar JSON',
-      classeBotaoCopiar: paraTourExistente ? 'up-rec-btn up-rec-btn-primary' : 'up-rec-btn up-rec-btn-secondary',
+      textoBotaoCopiar: paraTourExistente ? 'Copiar passos para atualizar o Tour' : 'Copiar passos',
+      classeBotaoCopiar: 'up-rec-btn up-rec-btn-primary',
       // "Copiar e abrir importação" leva pra tela que CRIA um Tour novo — não
       // faz sentido oferecer isso quando o objetivo é atualizar um já
       // existente, então some do painel nesse contexto (em vez de só mudar o
       // texto, pra não sugerir criar um Tour novo por engano).
       mostrarBotaoImportar: !paraTourExistente,
-      classeBotaoFechar: paraTourExistente ? 'up-rec-btn up-rec-btn-secondary' : 'up-rec-btn up-rec-btn-primary',
+      classeBotaoFechar: 'up-rec-btn up-rec-btn-secondary',
     };
   }
 
@@ -11975,7 +12077,7 @@
     root.className = 'up-rec-overlay';
     root.innerHTML = [
       '<div class="up-rec-modal">',
-      '<h3 class="up-rec-modal-title">JSON não liberado</h3>',
+      '<h3 class="up-rec-modal-title">Passos ainda não liberados</h3>',
       '<p class="up-rec-modal-sub">A gravação expirou e o(s) passo(s) ' + ambiguos.join(', ') + ' podem apontar para o item errado. Remova-os para copiar os demais, ou descarte e grave de novo.</p>',
       '<div class="up-rec-modal-actions">',
       '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-up-rec-descartar>Descartar gravação</button>',
@@ -12015,7 +12117,7 @@
     var textoBotaoCopiar = textos.textoBotaoCopiar;
     var expirado = recorderState.expirado === true;
     if (expirado) {
-      textos.subtitulo = 'Autorização expirada: a captura parou. Copie ou baixe o JSON agora; ao recarregar ou sair, os passos serão descartados.';
+      textos.subtitulo = 'Autorização expirada: a captura parou. Copie os passos agora; ao recarregar ou sair, os passos serão descartados.';
       textos.mostrarBotaoImportar = false; // abriria outra página
     }
     var botaoImportarHtml = textos.mostrarBotaoImportar
@@ -12040,10 +12142,12 @@
       textos.instrucaoAtualizarHtml,
       avisoNavegacao,
       avisoDestino,
+      '<details data-up-rec-avancado><summary class="up-rec-modal-sub">Avançado</summary>',
       '<textarea class="up-rec-textarea" readonly data-up-rec-json>' + escapeHtml(texto) + '</textarea>',
+      '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-up-rec-baixar>Baixar arquivo</button>',
+      '</details>',
       '<div class="up-rec-modal-actions">',
       '<button type="button" class="' + textos.classeBotaoCopiar + '" data-up-rec-copiar>' + textoBotaoCopiar + '</button>',
-      '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-up-rec-baixar>Baixar JSON</button>',
       botaoImportarHtml,
       '<button type="button" class="' + textos.classeBotaoFechar + '" data-up-rec-fechar>Fechar</button>',
       '</div>',
@@ -12054,13 +12158,38 @@
     root.addEventListener('click', function (event) {
       var alvo = event.target;
       if (!(alvo instanceof Element)) return;
-      if (expirado && !recorderExportacaoValida()) { recorderDescartar(); return; }
+      if (!recorderExportacaoValida()) { recorderDescartar(); return; }
+
+      // Clipboard API primeiro; ausente ou recusada, abre "Avançado" (campo recolhido não seleciona), seleciona o texto e
+      // tenta o execCommand. Se nada copiar, o texto fica aberto e selecionado para copiar à mão.
+      var copiarTexto = function (aoCopiar, aoFalhar) {
+        var manual = function () {
+          if (document.getElementById(RECORDER_PAINEL_ID) !== root) return; // painel fechado ou descartado no meio
+          var copiou = false;
+          try {
+            var avancado = root.querySelector('[data-up-rec-avancado]');
+            if (avancado) avancado.open = true;
+            var campo = root.querySelector('[data-up-rec-json]');
+            if (campo) { campo.focus(); campo.select(); }
+            copiou = document.execCommand('copy');
+          } catch (_e) {}
+          if (copiou) aoCopiar(); else aoFalhar();
+        };
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(texto).then(aoCopiar).catch(manual);
+            return;
+          }
+        } catch (_e) {}
+        manual();
+      };
 
       var botaoCopiar = alvo.closest('[data-up-rec-copiar]');
       if (botaoCopiar) {
         // Feedback só aparece se a cópia de fato aconteceu: espera a Promise
         // do clipboard.writeText resolver, ou confere o retorno de
         // execCommand no fallback — nunca mostra "Copiado!" otimisticamente.
+        var avisarFalha = function () { botaoCopiar.textContent = 'Texto selecionado: use Ctrl+C'; };
         var mostrarFeedback = function () {
           if (copiarTimer) window.clearTimeout(copiarTimer);
           botaoCopiar.textContent = 'Copiado!';
@@ -12069,15 +12198,7 @@
             botaoCopiar.textContent = textoBotaoCopiar;
           }, RECORDER_COPIAR_FEEDBACK_MS);
         };
-        try {
-          var textarea = root.querySelector('[data-up-rec-json]');
-          if (textarea && textarea.select) textarea.select();
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(texto).then(mostrarFeedback).catch(function () {});
-          } else if (document.execCommand('copy')) {
-            mostrarFeedback();
-          }
-        } catch (_e) {}
+        copiarTexto(mostrarFeedback, avisarFalha);
         return;
       }
 
@@ -12117,15 +12238,7 @@
             botaoImportar.textContent = 'Copiar e abrir importação';
           }, RECORDER_COPIAR_FEEDBACK_MS);
         };
-        try {
-          var textareaImp = root.querySelector('[data-up-rec-json]');
-          if (textareaImp && textareaImp.select) textareaImp.select();
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(texto).then(mostrarFeedbackImportar).catch(function () {});
-          } else if (document.execCommand('copy')) {
-            mostrarFeedbackImportar();
-          }
-        } catch (_e) {}
+        copiarTexto(mostrarFeedbackImportar, function () { botaoImportar.textContent = 'Texto selecionado: use Ctrl+C'; });
         try { window.open(scriptOrigin + '/tours?importarJson=1', '_blank', 'noopener'); } catch (_e) {}
         return;
       }
@@ -12136,6 +12249,9 @@
           return;
         }
         root.remove();
+        recorderState.fase = 'recolhido';
+        recorderPersistir();
+        recorderRenderBarraPronta();
         return;
       }
     });
@@ -12226,7 +12342,10 @@
   function recorderRetomarDeSessao(dados) {
     ensureStyles();
     recorderState.ativo = true;
-    recorderState.pausado = Boolean(dados.pausado);
+    recorderState.fase = dados.fase === 'revisao' || dados.fase === 'final' || dados.fase === 'recolhido' ? dados.fase : 'captura';
+    recorderState.pausado = recorderState.fase !== 'captura' || Boolean(dados.pausado);
+    recorderState.pausadoAntesRevisao = Boolean(dados.pausadoAntesRevisao);
+    recorderState.expirado = false;
     recorderState.passos = Array.isArray(dados.passos) ? dados.passos : [];
     recorderState.navegacoes = new Array(Number(dados.total_navegacoes) || 0).fill('');
     recorderState.meta = dados.meta || { titulo: '', descricao: '', sistema: '', prioridade: 0, url_contem: recorderUrlContemSegura(window.location.pathname) };
@@ -12237,15 +12356,27 @@
     recorderState.ultimoElTimestamp = 0;
     recorderState.inputTimers = new WeakMap();
     recorderState.elParaIndice = new WeakMap();
+    recorderState.pagina = Number(dados.pagina) || 0;
+    recorderState.paginaHref = recorderCargaMesmaPagina() ? window.location.href : '';
+    recorderMarcarPagina(); // carga por link, voltar ou endereço diferente = página nova
+    window.addEventListener('pagehide', recorderAoSairDaPagina);
 
     // Página nova desde a última gravação — registra como navegação, se ainda
     // não for a última conhecida (evita duplicar se retomar mais de uma vez
     // sem sair da mesma página, ex.: init() chamado de novo pelo host).
     var pathAtual = window.location.pathname;
-    if (recorderState.navegacoes[recorderState.navegacoes.length - 1] !== pathAtual) {
+    if (recorderState.fase === 'captura' && recorderState.navegacoes[recorderState.navegacoes.length - 1] !== pathAtual) {
       recorderState.navegacoes.push(pathAtual);
     }
 
+    recorderReconstruirCampos();
+    if (recorderState.fase !== 'captura') {
+      recorderPersistir();
+      if (recorderState.fase === 'revisao') recorderRenderRevisao();
+      else if (recorderState.fase === 'final') recorderRenderPainelFinal();
+      else recorderRenderBarraPronta();
+      return;
+    }
     recorderIniciarCaptura();
     recorderPersistir();
     recorderRenderBarra();
@@ -12286,6 +12417,7 @@
     ensureStyles();
     recorderState.ativo = true;
     recorderState.expirado = false;
+    recorderState.fase = 'captura';
     recorderState.pausado = false;
     recorderState.passos = passos;
     recorderState.navegacoes = [];
@@ -12293,6 +12425,10 @@
     recorderState.ultimoElTimestamp = 0;
     recorderState.inputTimers = new WeakMap();
     recorderState.elParaIndice = new WeakMap();
+    recorderState.pagina = 0;
+    recorderState.paginaHref = '';
+    recorderMarcarPagina();
+    window.addEventListener('pagehide', recorderAoSairDaPagina);
     recorderState.meta = {
       titulo: rascunho.titulo || '',
       descricao: rascunho.descricao || '',
@@ -12425,8 +12561,8 @@
     falhaRetomada: 'Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.',
     contexto: 'Esta página não informou public_key e sistema: a prévia não pode ser validada.',
     recarregada: 'Prévia encerrada pelo recarregamento. Gere um novo link no painel UserPulse.',
-    expirando: 'A gravação expira em 5 minutos. Finalize e copie o JSON.',
-    expirada: 'A autorização de gravação expirou e a captura parou. Copie ou baixe o JSON antes de recarregar ou sair.',
+    expirando: 'A gravação expira em 5 minutos. Finalize e copie os passos.',
+    expirada: 'A autorização de gravação expirou e a captura parou. Copie os passos antes de recarregar ou sair.',
     expiradaVazia: 'A autorização de gravação expirou. Gere um novo link no painel UserPulse.',
   };
   // modo: null (normal) | 'pendente' | 'previa' | 'jornada' | 'gravador' | 'bloqueada'. geracao invalida respostas atrasadas.
@@ -12542,7 +12678,8 @@
       return true;
     }
     if (previaState.lancamento) { previaResgatar(config); return true; }
-    if (recorderState.ativo) return true;
+    // Regrava já: quem se identificou depois (1º init anônimo) passa a ser o dono salvo, mesmo com o resultado parado.
+    if (recorderState.ativo) { recorderPersistir(); return true; }
     var salvo = recorderCarregarPersistido(config);
     if (salvo) { previaRetomar(config, salvo); return true; }
     if (previaState.modo === null) {
@@ -12668,6 +12805,8 @@
     previaState.escopo.usuario = config.usuario_id || '';
     previaPost('tour/retomar', config, salvo.sessao).then(function (r) {
       if (r.obsoleta) return;
+      // Prazo salvo venceu enquanto o servidor respondia: não restaura, nem para copiar.
+      if (!(Date.parse(salvo.expira_em) > Date.now())) { recorderLimparPersistencia(); previaBloquear('recusado'); return; }
       if (previaRespostaValida(r.dados) && r.dados.modo === 'gravador') {
         previaState.modo = 'gravador';
         previaDefinirSessao(salvo.sessao, new Date(Math.min(Date.parse(salvo.expira_em), Date.parse(r.dados.expira_em))).toISOString());

@@ -37,7 +37,7 @@
 <li><a href="#o-que-o-gravador-preenche-e-o-que-voce-revisa">O que o gravador preenche e o que você revisa</a></li>
 <li><a href="#como-o-tour-avanca-para-quem-usa">Como o tour avança para quem usa</a></li>
 <li><a href="#retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</a></li>
-<li><a href="#revisar-gerar-o-json-e-salvar-no-painel">Revisar, gerar o JSON e salvar no painel</a></li>
+<li><a href="#revisar-copiar-os-passos-e-salvar-no-painel">Revisar, copiar os passos e salvar no painel</a></li>
 <li><a href="#testar-um-tour-salvo-no-sistema-real">Testar um tour salvo no sistema real</a></li>
 <li><a href="#testar-passos-colados-antes-de-salvar">Testar passos colados antes de salvar</a></li>
 <li><a href="#se-a-gravacao-ou-o-teste-nao-abrir">Se a gravação ou o teste não abrir</a></li>
@@ -100,26 +100,29 @@
 <li>Clique em <strong>Iniciar gravação no sistema</strong> ou <strong>Editar fluxo no sistema</strong>, conforme o caso.</li>
 <li>Aguarde a nova aba e a barra <strong>Gravando Tour</strong>. No tour existente, os passos atuais também são levados ao gravador, se estiverem dentro do limite indicado pela tela.</li>
 <li>Faça a sequência de cliques e preenchimentos que deseja ensinar. Use <strong>Pausar</strong> para deixar de capturar por um momento e <strong>Continuar</strong> para voltar. Use <strong>Desfazer último passo</strong> se capturar algo por engano.</li>
-<li>Ao terminar, clique em <strong>Finalizar</strong> na barra ou <strong>Finalizar e revisar</strong> no painel lateral. Isso abre <strong>Revisar passos</strong>; ainda não gera o arquivo final.</li>
+<li>Ao terminar, clique em <strong>Finalizar</strong> na barra ou <strong>Finalizar e revisar</strong> no painel lateral. Isso abre <strong>Revisar passos</strong> e a captura para.</li>
 </ol>
 <p><strong>Gravar é diferente de visualizar uma prévia:</strong> na gravação, você está interagindo com a aplicação e seus próprios cliques podem realizar ações normais nela. Prepare o exemplo com sua equipe antes de começar. A gravação não é contabilizada pelo UserPulse como uso real do tour.</p>
 <p>O atalho <strong>Gravar fluxo</strong> da tela inicial, disponível conforme seu acesso, abre um tour novo já com a área de gravação. É o mesmo caminho descrito acima. Se houver mais de um sistema ativo, escolha o sistema antes de iniciar. O nome do tour só é exigido ao salvar, e nada é salvo sozinho.</p>
 <h2 id="o-que-o-gravador-preenche-e-o-que-voce-revisa">O que o gravador preenche e o que você revisa</h2>
 <p>Para proteger os dados da sua aplicação, o gravador não copia textos da tela, nomes nem o que foi digitado. Os títulos vêm genéricos, como <strong>Clique no botão</strong> ou <strong>Preencha o campo</strong>: escreva o título definitivo na revisão, sem dados de pessoas. Ele só aproveita identificadores da tela formados por palavras comuns de interface; os demais ficam de fora. O endereço inicial fica em branco quando tem número, nome ou é a página principal: antes de ativar, revise o destino no editor.</p>
-<p>Se aparecer <strong>“Alvo não identificado com segurança”</strong>, o botão <strong>Gerar JSON</strong> fica bloqueado, porque o tour poderia apontar para o item errado. Use <strong>Trocar</strong> e escolha algo que não muda, como o campo que abre a lista ou a área inteira; ou use <strong>Remover</strong> e, se quiser, <strong>Fechar</strong> a revisão para gravar de novo. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso.</p>
+<p>Se aparecer <strong>“Alvo não identificado com segurança”</strong>, o botão <strong>Passos prontos</strong> fica bloqueado, porque o tour poderia apontar para o item errado. Use <strong>Trocar</strong> e escolha algo que não muda, como o campo que abre a lista ou a área inteira; ou use <strong>Remover</strong> e, se quiser, <strong>Voltar a gravar</strong>. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso.</p>
 <h2 id="como-o-tour-avanca-para-quem-usa">Como o tour avança para quem usa</h2>
 <p>O tour nunca clica na aplicação pela pessoa. No passo configurado para clicar no elemento destacado, é ela quem clica; <strong>Pular passo</strong> segue o tour sem executar a ação. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.</p>
 <h2 id="retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</h2>
 <p>O link de abertura vale por <strong>10 minutos</strong>; o painel mostra até que horário ele é válido. Depois de abrir o gravador, a sessão de captura vale por <strong>2 horas</strong>, com aviso <strong>5 minutos antes</strong> do término. Retomar não reinicia esse prazo.</p>
 <p>Se a página recarregar durante a gravação, o UserPulse tenta retomar na mesma aba, com a mesma pessoa, sistema e site, enquanto a sessão estiver válida. Aguarde a barra voltar antes de continuar. Se aparecer <strong>“Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.”</strong>, recarregue para uma nova tentativa.</p>
-<p>Se o prazo terminar e houver passos capturados, a captura para e aparece a opção de copiar ou baixar o JSON. Faça isso <strong>na própria aba, antes de recarregar, fechar ou sair</strong>. Depois de sair, não conte com a recuperação desses passos. Se a autorização for recusada, volte ao painel para iniciar uma nova gravação.</p>
-<h2 id="revisar-gerar-o-json-e-salvar-no-painel">Revisar, gerar o JSON e salvar no painel</h2>
-<p>JSON é o formato do arquivo que leva os passos de volta ao painel. Você pode usar os botões para copiar e colar, sem editar o arquivo manualmente.</p>
+<p>Se o prazo terminar e houver passos capturados, a captura para e aparece a opção de copiar os passos. Faça isso <strong>na própria aba, antes de recarregar, fechar ou sair</strong>. Depois de sair, não conte com a recuperação desses passos. Se a autorização for recusada, volte ao painel para iniciar uma nova gravação.</p>
+<h2 id="revisar-copiar-os-passos-e-salvar-no-painel">Revisar, copiar os passos e salvar no painel</h2>
 <ol>
 <li>Em <strong>Revisar passos</strong>, confira títulos, descrições, ordem e forma de avanço. Ajuste ou remova os passos que não devem fazer parte do tour.</li>
-<li>Se quiser voltar à captura, clique em <strong>Fechar</strong>. A barra retorna; se estiver pausada, use <strong>Continuar</strong>. Isso não é o mesmo que <strong>Cancelar</strong>, que pede confirmação para descartar a gravação.</li>
-<li>Quando estiver pronto, clique em <strong>Gerar JSON</strong>. Essa ação encerra a captura e apresenta o resultado; <strong>não salva o tour no painel</strong>.</li>
-<li>Use <strong>Copiar JSON</strong> ou, na edição, <strong>Copiar JSON para atualizar Tour existente</strong>. Você também pode usar <strong>Baixar JSON</strong> para guardar o arquivo.</li>
+<li>Se faltou algum passo, clique em <strong>Voltar a gravar</strong>. A barra retorna; se estiver pausada, use <strong>Continuar</strong>. Um passo removido pode ser gravado de novo e entra no fim da lista.</li>
+<li>Quando estiver pronto, clique em <strong>Passos prontos</strong>. Essa ação encerra a captura e apresenta o resultado; <strong>não salva o tour no painel</strong>.</li>
+<li>Clique em <strong>Copiar passos</strong> (na edição, <strong>Copiar passos para atualizar o Tour</strong>). Dá para copiar quantas vezes precisar. Em <strong>Avançado</strong> ficam o texto técnico e <strong>Baixar arquivo</strong>.</li>
+</ol>
+<p>Se você clicar em <strong>Fechar</strong> no resultado, a barra <strong>Passos prontos</strong> oferece <strong>Reabrir revisão</strong> ou <strong>Descartar</strong>, que pede confirmação. Recarregar a página na mesma aba também recupera os passos, enquanto a sessão de 2 horas estiver válida e a pessoa, o sistema e o site forem os mesmos. Fechar a aba, abrir um novo link de gravação ou o fim do prazo descartam: copie antes. Se o navegador recusar a cópia, o texto aparece selecionado em <strong>Avançado</strong>: use <strong>Ctrl+C</strong> (ou <strong>Cmd+C</strong>). Depois de mudar de página ou recarregar, confira na revisão se algum campo ficou repetido e remova o que sobrar.</p>
+<p>Depois de copiar:</p>
+<ol>
 <li>Volte à aba do editor e clique em <strong>Colar passos gravados</strong>. Se o formulário já tiver passos, confirme em <strong>Substituir</strong> ou escolha <strong>Manter atuais</strong>.</li>
 <li>Se o navegador não liberar a área de transferência, a tela abre um campo: cole com <strong>Ctrl+V</strong> (ou <strong>Cmd+V</strong>) e clique em <strong>Usar passos colados</strong>.</li>
 <li>Confira a lista no formulário e use <strong>Revisar e criar → Criar tour</strong>, para um tour novo, ou <strong>Revisar e salvar → Confirmar salvamento</strong>, para o existente. Aguarde a confirmação de salvamento.</li>

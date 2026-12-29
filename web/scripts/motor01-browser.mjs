@@ -43,7 +43,8 @@ const SCRIPT_HOST = `
     if (rota === 'push') history.pushState(null, '', '/app/destino')
     if (rota === 'replace') history.replaceState(null, '', '/app/inicio?filtro=ativo')
   })
-  window.UserPulse.init({ public_key: 'pk-ficticia', sistema: 'erp', tela: 'home', usuario_id: 'u-ficticio' })
+  const anonimo = new URLSearchParams(location.search).has('anonimo') // 1º init sem usuário
+  window.UserPulse.init({ public_key: 'pk-ficticia', sistema: 'erp', tela: 'home', usuario_id: anonimo ? undefined : 'u-ficticio' })
 `
 
 const pagina = () => `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Ficha de Maria Souza (fictícia)</title></head>
@@ -51,13 +52,21 @@ const pagina = () => `<!doctype html><html lang="pt-BR"><head><meta charset="utf
 
 const futuro = () => new Date(Date.now() + 3_600_000).toISOString()
 
+// null = recusa (404), como o servidor faz com sessão vencida ou não autorizada.
 function respostaApi(url) {
   if (url.includes('/autorizacao/')) {
-    const { modo, passos } = cenario.previa
+    const { modo, passos, ttlMs } = cenario.previa
+    // O prazo da sessão é emitido uma vez e a retomada nunca o renova (contrato #347).
+    cenario.sessaoFim ??= Date.now() + (ttlMs ?? 3_600_000)
+    const fim = new Date(cenario.sessaoFim).toISOString()
+    if (url.endsWith('/retomar')) {
+      if (cenario.recusarRetomada || Date.now() >= cenario.sessaoFim) return null
+      return { modo, sistema: 'erp', expira_em: fim }
+    }
     return {
       modo, sistema: 'erp', expira_em: futuro(),
       rascunho: { titulo: 'Rascunho', descricao: '', prioridade: 0, tour_existente: false, passos },
-      sessao: { token: 'sessao.ficticia', expira_em: futuro() },
+      sessao: { token: 'sessao.ficticia', expira_em: fim },
     }
   }
   if (url.startsWith('/api/widget/tour?')) return cenario.tour
@@ -72,8 +81,9 @@ const servidor = createServer((req, res) => {
     if (req.url === '/widget.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(widgetJs) }
     if (req.url.startsWith('/api/')) {
       cenario.pedidos.push({ url: req.url, corpo })
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      return res.end(JSON.stringify(respostaApi(req.url)))
+      const resposta = respostaApi(req.url)
+      res.writeHead(resposta === null ? 404 : 200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify(resposta ?? {}))
     }
     if (req.url === '/favicon.ico') { res.writeHead(204); return res.end() }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
@@ -314,6 +324,217 @@ try {
     assert.doesNotMatch(json, /maria|souza|cdk-overlay/i)
     assert.equal(JSON.parse(json).tour.passos[0].seletor, 'btn-selecionar')
   })
+
+  // ---------- MOTOR-01B ----------
+  const CHAVE = 'userpulse:recorder:v2'
+  const dados = () => js(`JSON.parse(sessionStorage.getItem('${CHAVE}') || 'null')?.dados ?? null`)
+  const gravados = async () => (await dados())?.passos.map(p => p.seletor)
+  const exportados = async () => JSON.parse(await js(`document.querySelector('[data-up-rec-json]').value`)).tour.passos.map(p => p.seletor)
+  const recarregar = async seletor => {
+    await cdp('Page.reload', {}, aba.sessionId)
+    await pausa(300)
+    await esperar(`!!window.UserPulse?._internal && !!document.querySelector('${seletor}')`, `após reload: ${seletor}`)
+  }
+  const HTML_FORM = linha(60, '<button data-cy="btn-salvar">Salvar</button>') +
+    linha(130, '<input name="nome" data-cy="campo-nome">') + linha(200, '<input data-cy="campo-busca">') +
+    linha(270, '<div contenteditable="true" data-cy="campo-texto" style="width:200px;border:1px solid">x</div>')
+  const SEGREDO = 'Maria Souza segredo'
+  const preencher = async seletor => { await clicar(seletor); await digitar(SEGREDO); await pausa(900) }
+  const semPII = async () => {
+    const tudo = await js(`JSON.stringify([{ ...sessionStorage }, { ...localStorage }, [...document.body.children].filter(e => /^userpulse/.test(e.id)).map(e => e.outerHTML)])`)
+    assert.doesNotMatch(tudo + JSON.stringify(cenario.pedidos) + cenario.logs.join(), /maria|souza|segredo/i)
+  }
+  async function abrirGravador({ ttlMs, caminho } = {}) {
+    await abrir({ html: HTML_FORM, previa: { modo: 'gravador', passos: [], ttlMs }, caminho })
+    await esperar(`!!document.querySelector('[data-up-rec-finish]')`, 'barra do gravador')
+    await clicar('[data-cy="btn-salvar"]')
+    await preencher('[data-cy="campo-nome"]')
+    assert.deepEqual(await gravados(), ['btn-salvar', 'campo-nome'])
+  }
+
+  await caso('gravador: desfazer e remover liberam o campo, inclusive após reload na captura', async () => {
+    await abrirGravador()
+    await clicar('[data-up-rec-undo]')
+    await preencher('[data-cy="campo-nome"]')
+    assert.deepEqual(await gravados(), ['btn-salvar', 'campo-nome'], 'regravado após desfazer')
+
+    await recarregar('[data-up-rec-finish]')
+    await preencher('[data-cy="campo-nome"]')
+    assert.deepEqual(await gravados(), ['btn-salvar', 'campo-nome'], 'sem duplicar após reload')
+
+    await preencher('[data-cy="campo-busca"]')
+    await clicar('[data-up-rec-finish]')
+    await clicar('[data-rev-remover][data-rev-index="1"]')
+    await clicar('[data-rev-fechar]')
+    await preencher('[data-cy="campo-nome"]')
+    assert.deepEqual(await gravados(), ['btn-salvar', 'campo-busca', 'campo-nome'], 'removido volta no fim')
+    await semPII()
+  })
+
+  await caso('gravador: resultado sobrevive a fechar, reabrir e recarregar; descarte pede confirmação', async () => {
+    await abrirGravador()
+    await clicar('[data-up-rec-finish]')
+    await clicar('[data-rev-subir][data-rev-index="1"]')
+    await recarregar('[data-rev-gerar]')
+    const pedidos = () => cenario.pedidos.filter(p => !p.url.includes('/autorizacao/')).length
+    const antes = pedidos()
+    await clicar('[data-rev-gerar]')
+    assert.deepEqual(await exportados(), ['campo-nome', 'btn-salvar'])
+
+    await recarregar('[data-up-rec-copiar]')
+    assert.deepEqual(await exportados(), ['campo-nome', 'btn-salvar'])
+    await clicar('[data-up-rec-fechar]')
+    // Só agora, sem o overlay: clique e digitação reais no host não viram passo.
+    await clicar('[data-cy="btn-salvar"]')
+    await preencher('[data-cy="campo-busca"]')
+    assert.equal((await gravados()).length, 2, 'resultado fechado não captura')
+    await recarregar('[data-up-rec-reabrir]')
+    assert.equal(await js(`!!document.querySelector('[data-up-rec-json]')`), false)
+    await clicar('[data-up-rec-reabrir]')
+    await clicar('[data-rev-gerar]')
+    await clicar('[data-up-rec-fechar]')
+
+    await js(`(() => { window.confirm = () => false })()`)
+    await clicar('[data-up-rec-descartar]')
+    assert.equal((await gravados()).length, 2, 'descarte cancelado')
+    assert.equal(pedidos(), antes, 'nenhuma request por passo ou por tela')
+    await semPII()
+    await js(`(() => { window.confirm = () => true })()`)
+    await clicar('[data-up-rec-descartar]')
+    assert.equal(await dados(), null)
+    await cdp('Page.reload', {}, aba.sessionId)
+    await pausa(1500)
+    assert.equal(await js(`!!document.querySelector('[data-up-rec-reabrir], [data-up-rec-json]')`), false)
+  })
+
+  await caso('gravador: mesmo seletor em outra página (carga completa e SPA) pode ser gravado', async () => {
+    await abrirGravador()
+    await js(`location.assign('/app/destino')`) // navegação da própria prova, não do widget
+    await pausa(800)
+    await esperar(`location.pathname === '/app/destino' && !!document.querySelector('[data-up-rec-finish]')`, 'segunda página')
+    await preencher('[data-cy="campo-nome"]')
+    assert.deepEqual(await gravados(), ['btn-salvar', 'campo-nome', 'campo-nome'])
+    await recarregar('[data-up-rec-finish]')
+    await preencher('[data-cy="campo-nome"]')
+    assert.equal((await gravados()).length, 3, 'mesma página após reload não duplica')
+
+    await js(`history.pushState(null, '', '/app/outra')`)
+    await recarregar('[data-up-rec-finish]') // antes de o poll rodar: quem marca é o pagehide
+    await preencher('[data-cy="campo-nome"]')
+    assert.equal((await gravados()).length, 4, 'endereço novo + reload não religa passo anterior')
+    assert.doesNotMatch(JSON.stringify(await dados()), /\/app\/(destino|outra)/, 'endereço visitado não é salvo')
+  })
+
+  await caso('gravador: revisão rápida não cria passo fantasma; link novo começa sem os passos anteriores', async () => {
+    await abrirGravador()
+    await clicar('[data-cy="campo-texto"]')
+    await digitar('Maria')
+    await clicar('[data-up-rec-finish]')
+    await clicar('[data-rev-fechar]')
+    await pausa(1200)
+    assert.deepEqual(await gravados(), ['btn-salvar', 'campo-nome'])
+
+    await cdp('Page.navigate', { url: origem + '/app/destino#/x?userpulse_autorizacao_tour=tk.novo' }, aba.sessionId)
+    await pausa(800)
+    await esperar(`!!document.querySelector('[data-up-rec-finish]')`, 'gravação nova')
+    assert.deepEqual(await gravados(), [])
+  })
+
+  await caso('gravador: cópia recusada pelo navegador abre "Avançado" e seleciona o texto', async () => {
+    await abrirGravador()
+    await clicar('[data-up-rec-finish]')
+    await clicar('[data-rev-gerar]')
+    await js(`(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('recusado')) } }) })()`)
+    await clicar('[data-up-rec-copiar]')
+    assert.equal(await js(`document.querySelector('[data-up-rec-avancado]').open`), true)
+    assert.ok(await js(`document.querySelector('[data-up-rec-json]').selectionEnd > 0`), 'texto selecionado')
+    assert.match(await js(`document.querySelector('[data-up-rec-copiar]').textContent`), /Copiado|Ctrl\+C/)
+  })
+
+  // Expiração: o prazo vem do mock e a prova nunca escreve na sessionStorage.
+  const retomadas = () => cenario.pedidos.filter(p => p.url.endsWith('/autorizacao/tour/retomar')).length
+  const temResultado = () => js(`!!document.querySelector('[data-up-rec-reabrir], [data-up-rec-json]')`)
+  const concluirGravacao = async () => {
+    await clicar('[data-up-rec-finish]')
+    await clicar('[data-rev-gerar]')
+    assert.ok(await dados(), 'pré-condição: resultado salvo')
+  }
+  const recarregarSemResultado = async () => {
+    await cdp('Page.reload', {}, aba.sessionId)
+    await pausa(1500)
+    await esperar(`!!window.UserPulse?._internal`, 'widget após reload')
+    assert.equal(await dados(), null)
+    assert.equal(await temResultado(), false)
+  }
+
+  await caso('gravador: prazo curto vence antes de sair; reload não restaura', async () => {
+    await abrirGravador({ ttlMs: 15_000 })
+    await concluirGravacao()
+    await pausa(Math.max(0, cenario.sessaoFim - Date.now()) + 800)
+    assert.equal(await dados(), null, 'expirou na aba')
+    await recarregarSemResultado()
+    assert.equal(retomadas(), 0, 'nada a revalidar')
+  })
+
+  await caso('gravador: prazo vencido com timer atrasado não é regravado ao sair', async () => {
+    await abrirGravador()
+    await concluirGravacao()
+    // Adianta só o relógio deste documento (timers não disparam, como aba suspensa); o pagehide roda no reload.
+    await js(`(() => { const agora = Date.now.bind(Date); Date.now = () => agora() + 2 * 3600e3 })()`)
+    await recarregarSemResultado()
+    assert.equal(retomadas(), 0, 'nada a revalidar')
+  })
+
+  await caso('gravador: revalidação recusada apaga e não restaura', async () => {
+    await abrirGravador()
+    await concluirGravacao()
+    cenario.recusarRetomada = true
+    await recarregarSemResultado()
+    assert.equal(retomadas(), 1)
+  })
+
+  await caso('gravador: 1º init anônimo; quem se identifica com o resultado pronto vira o dono', async () => {
+    const identificar = usuario => js(`window.UserPulse.init({ public_key: 'pk-ficticia', sistema: 'erp', tela: 'home', usuario_id: '${usuario}' })`)
+    const dono = () => js(`JSON.parse(sessionStorage.getItem('${CHAVE}') || 'null')?.usuario ?? null`)
+    const recarregarAnonimo = async () => {
+      await cdp('Page.reload', {}, aba.sessionId)
+      await pausa(1500)
+      await esperar(`!!window.UserPulse?._internal`, 'widget após reload')
+      assert.equal(await temResultado(), false, 'sem identificação não restaura')
+      assert.equal(await dono(), 'u-ficticio', 'e não apaga')
+    }
+    await abrirGravador({ caminho: '/app/inicio?anonimo=1' })
+    await concluirGravacao()
+    assert.equal(await dono(), '')
+    await identificar('u-ficticio')
+    await pausa(500)
+    assert.equal(await dono(), 'u-ficticio')
+
+    await recarregarAnonimo()
+    await identificar('u-ficticio')
+    await esperar(`!!document.querySelector('[data-up-rec-json]')`, 'mesmo usuário restaura')
+
+    await recarregarAnonimo()
+    await identificar('outro')
+    await pausa(800)
+    assert.equal(await dados(), null)
+    assert.equal(await temResultado(), false)
+  })
+
+  for (const [rotulo, trocar] of [
+    ['outro usuário', `window.UserPulse.init({ public_key: 'pk-ficticia', sistema: 'erp', tela: 'home', usuario_id: 'outro' })`],
+    ['outro sistema', `window.UserPulse.init({ public_key: 'pk-ficticia', sistema: 'crm', tela: 'home', usuario_id: 'u-ficticio' })`],
+  ]) {
+    await caso(`gravador: resultado não é restaurado com ${rotulo}`, async () => {
+      await abrirGravador()
+      await clicar('[data-up-rec-finish]')
+      await clicar('[data-rev-gerar]')
+      await js(trocar)
+      await pausa(1500)
+      assert.equal(await dados(), null)
+      assert.equal(await js(`!!document.querySelector('[data-up-rec-reabrir], [data-up-rec-json]')`), false)
+    })
+  }
 
   await caso('último passo manual que navega mantém "Concluir", sem concluir sozinho', async () => {
     await abrir({ html: htmlSimples(BOTAO()), tour: tourDe(passo('alvo')) })

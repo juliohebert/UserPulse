@@ -86,8 +86,10 @@ function criar(opcoes: Opcoes = {}) {
   const logs: string[] = []
   const registrar = (...args: unknown[]) => { logs.push(args.map(a => JSON.stringify(a)).join(' ')) }
   const timers = new Map<number, { cb: () => void; em: number; intervalo?: number }>()
+  let confirma = true
 
   const url = new URL(opcoes.href ?? 'http://host/app' + (opcoes.previa ? '#/x?userpulse_autorizacao_tour=tk.sintetico' : ''))
+  const urlDaCarga = url.href
   const location = {
     origin: url.origin,
     get href() { return url.href }, get pathname() { return url.pathname },
@@ -156,13 +158,13 @@ function criar(opcoes: Opcoes = {}) {
   sandbox.window = {
     location, history, sessionStorage: storage(sessao), localStorage: storage(new Map()), navigator: sandbox.navigator,
     addEventListener(t: string, fn: () => void) { (daJanela[t] ??= []).push(fn) }, removeEventListener() {},
-    open() {}, confirm: () => true, scrollTo() {}, innerWidth: 1024, innerHeight: 768, pageYOffset: 0,
+    open() {}, confirm: () => confirma, scrollTo() {}, innerWidth: 1024, innerHeight: 768, pageYOffset: 0,
     setTimeout: (cb: () => void, ms = 0) => { timers.set(++sequencia, { cb, em: agora + ms }); return sequencia },
     clearTimeout: (id: number) => { timers.delete(id) },
     setInterval: (cb: () => void, ms = 1) => { timers.set(++sequencia, { cb, em: agora + ms, intervalo: ms }); return sequencia },
     clearInterval: (id: number) => { timers.delete(id) },
     requestAnimationFrame: (cb: () => void) => { cb(); return 0 },
-    performance: { getEntriesByType: () => [{ type: opcoes.carga ?? 'navigate' }] },
+    performance: { getEntriesByType: () => [{ type: opcoes.carga ?? 'navigate', name: urlDaCarga }] },
     getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
     CSS: { escape: (v: string) => v },
   }
@@ -202,6 +204,12 @@ function criar(opcoes: Opcoes = {}) {
 
   return {
     up, sessao, pedidos, body, avancar, disparar, botaoDoTour,
+    confirmar: (resposta: boolean) => { confirma = resposta },
+    // SPA troca o endereço e a aba sai antes de o poll do gravador rodar.
+    trocarEnderecoESair: (destino: string) => { ir(destino); for (const fn of daJanela.pagehide ?? []) fn() },
+    sair: () => { for (const fn of daJanela.pagehide ?? []) fn() },
+    // Passa o tempo SEM rodar timers, como numa aba suspensa.
+    saltar: (ms: number) => { agora += ms },
     // Tudo que o gravador persiste ou mostra: armazenamento, console, UI própria e requisições.
     vazamentos: () => JSON.stringify([[...sessao], logs, widgetEls.map(e => [e.innerHTML, e.textContent]), pedidos]),
     async init() { up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1' }); await avancar(1000) },
@@ -626,10 +634,289 @@ describe('gravador: alvo ambíguo não gera nem exporta JSON', () => {
     await w.disparar(opcoes[0], 'click')
     await w.avancar(3_700_000)
 
-    assert.match(revisao(w), /JSON não liberado/)
+    assert.match(revisao(w), /Passos ainda não liberados/)
     assert.equal(exportado(w), undefined)
     await acionar(w, PAINEL, '[data-up-rec-remover-ambiguos]')
     assert.deepEqual(JSON.parse(exportado(w)!).tour.passos.map((p: any) => p.seletor), ['btn-selecionar'])
+  })
+})
+
+// ─── MOTOR-01B: gravação pronta persiste; recaptura sem perder trabalho ─────
+const CHAVE = 'userpulse:recorder:v2'
+const salvo = (w: Widget) => JSON.parse(w.sessao.get(CHAVE)!)
+const concluir = async (w: Widget) => { await finalizar(w); await acionar(w, PAINEL, '[data-rev-gerar]') }
+const seletores = (w: Widget): string[] => w.gravado().passos.map(p => p.seletor)
+const titulos = (w: Widget): string[] => JSON.parse(exportado(w)!).tour.passos.map((p: any) => p.titulo)
+const botaoSalvar = () => h('button', { 'data-cy': 'btn-salvar' })
+const campoNome = () => h('input', { name: 'nome' })
+const recarregar = async (anterior: Widget, host: No[], carga: Opcoes['carga'] = 'reload') => {
+  // href sem token: recarregar não traz link novo, só a sessão salva na aba.
+  const w = criar({ host, sessao: new Map(anterior.sessao), carga, href: 'http://host/app', previa: { modo: 'gravador', passos: [] } })
+  await w.init()
+  await w.avancar(1000)
+  return w
+}
+async function gravarDois() {
+  const botao = botaoSalvar()
+  const campo = campoNome()
+  const w = await gravador([botao, campo])
+  await w.disparar(botao, 'click')
+  await w.avancar(1000)
+  await w.disparar(campo, 'change')
+  return { w, botao, campo }
+}
+function editarTitulo(w: Widget, indice: number, valor: string) {
+  const alvo: any = new No('input', { 'data-rev-campo': 'titulo', 'data-rev-index': String(indice) })
+  ;(w.painel(PAINEL) as any).listeners.input({ target: Object.assign(alvo, { value: valor }) })
+}
+
+describe('gravador: resultado sobrevive a fechar e recarregar', () => {
+  test('revisão e resultado não capturam, não apagam e não pedem nada por passo', async () => {
+    const { w, botao, campo } = await gravarDois()
+    const pedidos = w.pedidos.length
+
+    await finalizar(w)
+    await w.disparar(botao, 'click')
+    assert.equal(salvo(w).dados.fase, 'revisao')
+    await acionar(w, PAINEL, '[data-rev-gerar]')
+    await w.disparar(botao, 'click')
+    await w.disparar(campo, 'change')
+
+    assert.equal(salvo(w).dados.fase, 'final')
+    assert.deepEqual(seletores(w), ['btn-salvar', 'input[name="nome"]'])
+    assert.equal(titulos(w).length, 2)
+    assert.equal(w.pedidos.length, pedidos)
+    assert.equal(botao.cliquesSinteticos, 0)
+  })
+
+  test('fechar oferece reabrir; edição feita na revisão reaberta vai para o resultado, sem duplicar', async () => {
+    const { w } = await gravarDois()
+    await concluir(w)
+    await acionar(w, PAINEL, '[data-up-rec-fechar]')
+    assert.equal(salvo(w).dados.fase, 'recolhido')
+    assert.match((w.painel(BARRA) as any).innerHTML, /Reabrir revisão/)
+
+    await acionar(w, BARRA, '[data-up-rec-reabrir]')
+    editarTitulo(w, 0, 'Salvar o cadastro')
+    await acionar(w, PAINEL, '[data-rev-gerar]')
+    assert.deepEqual(titulos(w), ['Salvar o cadastro', 'Preencha o campo'])
+  })
+
+  test('reload na captura, na revisão, no resultado e recolhido recupera a mesma fase e a edição', async () => {
+    const { w } = await gravarDois()
+    const captura = await recarregar(w, [botaoSalvar(), campoNome()])
+    assert.match((captura.painel(BARRA) as any).innerHTML, /data-up-rec-finish/)
+    assert.equal(captura.gravado().passos.length, 2)
+
+    await finalizar(w)
+    editarTitulo(w, 0, 'Editado')
+    const emRevisao = await recarregar(w, [botaoSalvar()])
+    assert.match(revisao(emRevisao), /Revisar passos/)
+    assert.match(revisao(emRevisao), /Editado/)
+
+    await acionar(w, PAINEL, '[data-rev-gerar]')
+    const emResultado = await recarregar(w, [])
+    assert.deepEqual(titulos(emResultado), ['Editado', 'Preencha o campo'])
+
+    await acionar(w, PAINEL, '[data-up-rec-fechar]')
+    const recolhido = await recarregar(w, [])
+    assert.match((recolhido.painel(BARRA) as any).innerHTML, /Reabrir revisão/)
+    assert.equal(recolhido.painel(PAINEL), null)
+    assert.equal(salvo(recolhido).expira_em, salvo(w).expira_em, 'o prazo nunca aumenta')
+  })
+
+  test('descarte cancelado mantém; confirmado apaga e não volta no reload', async () => {
+    const { w } = await gravarDois()
+    await concluir(w)
+    await acionar(w, PAINEL, '[data-up-rec-fechar]')
+
+    w.confirmar(false)
+    await acionar(w, BARRA, '[data-up-rec-descartar]')
+    assert.equal(w.gravado().passos.length, 2)
+    w.confirmar(true)
+    await acionar(w, BARRA, '[data-up-rec-descartar]')
+    assert.equal(w.sessao.has(CHAVE), false)
+    assert.equal(w.painel(BARRA), null)
+
+    const depois = await recarregar(w, [])
+    assert.equal(depois.painel(BARRA), null)
+    assert.equal(depois.painel(PAINEL), null)
+  })
+
+  test('resultado expirado, de outro usuário ou sistema não é restaurado', async () => {
+    const { w } = await gravarDois()
+    await concluir(w)
+    const base = salvo(w)
+    for (const troca of [{ usuario: 'u2' }, { sistema: 'crm' }, { public_key: 'pk2' }, { origem: 'http://outro' }, { expira_em: new Date(Date.now() - 1000).toISOString() }]) {
+      const outro = criar({ host: [], sessao: new Map([[CHAVE, JSON.stringify({ ...base, ...troca })]]), href: 'http://host/app' })
+      await outro.init()
+      await outro.avancar(1000)
+      assert.equal(outro.painel(PAINEL), null, JSON.stringify(troca))
+      assert.equal(outro.sessao.has(CHAVE), false, JSON.stringify(troca))
+      assert.equal(outro.pedidos.some(p => p.url.includes('/autorizacao/')), false, JSON.stringify(troca))
+    }
+  })
+
+  test('expirar com o resultado aberto tira os passos da sessionStorage', async () => {
+    const { w } = await gravarDois()
+    await concluir(w)
+    await w.avancar(3_700_000)
+    assert.equal(w.sessao.has(CHAVE), false)
+    assert.match(revisao(w), /Autorização expirada/)
+  })
+
+  test('prazo vencido com o timer atrasado: sair não regrava e o reload não restaura', async () => {
+    const { w } = await gravarDois()
+    await concluir(w)
+    assert.equal(w.sessao.has(CHAVE), true)
+    w.saltar(3_700_000)
+    w.sair()
+    assert.equal(w.sessao.has(CHAVE), false)
+
+    const depois = await recarregar(w, [])
+    assert.equal(depois.painel(PAINEL), null)
+    assert.equal(depois.pedidos.some(p => p.url.includes('/autorizacao/')), false)
+  })
+})
+
+describe('gravador: desfazer e remover liberam o campo', () => {
+  async function doisCampos() {
+    const nome = campoNome()
+    const busca = h('input', { name: 'busca' })
+    const w = await gravador([nome, busca])
+    await w.disparar(nome, 'change')
+    await w.disparar(busca, 'change')
+    return { w, nome, busca }
+  }
+
+  test('o mesmo campo não duplica; desfeito, volta a ser gravado no fim', async () => {
+    const { w, nome, busca } = await doisCampos()
+    await w.disparar(busca, 'change')
+    assert.equal(w.gravado().passos.length, 2)
+    await acionar(w, BARRA, '[data-up-rec-undo]')
+    await w.disparar(busca, 'input')
+    await w.disparar(busca, 'change')
+    await w.disparar(nome, 'change')
+    assert.deepEqual(seletores(w), ['input[name="nome"]', 'input[name="busca"]'])
+  })
+
+  test('removido na revisão, "Voltar a gravar" permite regravar, preservando a ordem', async () => {
+    const { w, nome } = await doisCampos()
+    await finalizar(w)
+    await acionar(w, PAINEL, '[data-rev-remover]', 0)
+    await acionar(w, PAINEL, '[data-rev-fechar]')
+    await w.disparar(nome, 'change')
+    assert.deepEqual(seletores(w), ['input[name="busca"]', 'input[name="nome"]'])
+  })
+
+  test('depois de recarregar a mesma página, o campo já gravado não duplica e o removido regrava', async () => {
+    const { w } = await doisCampos()
+    const nome = campoNome()
+    const depois = await recarregar(w, [nome, h('input', { name: 'busca' })])
+    await depois.disparar(nome, 'change')
+    assert.equal(depois.gravado().passos.length, 2)
+    await acionar(depois, BARRA, '[data-up-rec-undo]')
+    await acionar(depois, BARRA, '[data-up-rec-undo]')
+    await depois.disparar(nome, 'change')
+    assert.deepEqual(seletores(depois), ['input[name="nome"]'])
+  })
+
+  test('em outra página, um campo de mesmo seletor continua podendo ser gravado', async () => {
+    const { w } = await doisCampos()
+    const nome = campoNome()
+    const depois = await recarregar(w, [nome], 'navigate')
+    await depois.disparar(nome, 'change')
+    assert.equal(depois.gravado().passos.length, 3)
+  })
+
+  test('troca de endereço na SPA + reload não religa passo da página anterior; o da página nova religa', async () => {
+    const { w } = await doisCampos()
+    w.trocarEnderecoESair('/outra')
+    const nome = campoNome()
+    const outra = await recarregar(w, [nome])
+    await outra.disparar(nome, 'change')
+    assert.equal(outra.gravado().passos.length, 3)
+
+    outra.sair()
+    const mesmo = campoNome()
+    const depois = await recarregar(outra, [mesmo])
+    await depois.disparar(mesmo, 'change')
+    assert.equal(depois.gravado().passos.length, 3)
+  })
+
+  test('passo herdado do tour nunca é religado e a proveniência não sai no JSON nem guarda endereço', async () => {
+    const w = criar({ host: [], previa: { modo: 'gravador', passos: [{ titulo: 'Nome', seletor_tipo: 'css', seletor: 'input[name="nome"]' }] } })
+    await w.init()
+    const nome = campoNome()
+    const depois = await recarregar(w, [nome])
+    await depois.disparar(nome, 'change')
+    assert.equal(depois.gravado().passos.length, 2)
+    assert.doesNotMatch(JSON.stringify(depois.gravado()), /http:|paginaHref/)
+    await concluir(depois)
+    assert.doesNotMatch(exportado(depois)!, /"pagina"/)
+  })
+})
+
+describe('gravador: debounce pendente não vira passo fantasma', () => {
+  async function digitando() {
+    const botao = botaoSalvar()
+    const editor = h('div', { contenteditable: 'true', 'data-cy': 'campo-nome' })
+    const w = await gravador([botao, editor])
+    await w.disparar(botao, 'click')
+    await w.avancar(1000)
+    await w.disparar(editor, 'input')
+    return { w, editor }
+  }
+
+  test('finalizar e voltar rápido descarta o pendente; digitar de novo grava', async () => {
+    const { w, editor } = await digitando()
+    await finalizar(w)
+    await acionar(w, PAINEL, '[data-rev-fechar]')
+    await w.avancar(2000)
+    assert.equal(w.gravado().passos.length, 1)
+    await w.disparar(editor, 'input')
+    await w.avancar(2000)
+    assert.equal(w.gravado().passos.length, 2)
+  })
+
+  test('pausar e continuar rápido descarta o pendente', async () => {
+    const { w } = await digitando()
+    await acionar(w, BARRA, '[data-up-rec-pause]')
+    await acionar(w, BARRA, '[data-up-rec-pause]')
+    await w.avancar(2000)
+    assert.equal(w.gravado().passos.length, 1)
+  })
+
+  test('descarte e troca de usuário não deixam passo nem armazenamento', async () => {
+    for (const encerrar of [
+      (w: Widget) => acionar(w, BARRA, '[data-up-rec-cancel]'),
+      async (w: Widget) => { w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u2' }); await w.avancar(100) },
+    ]) {
+      const { w } = await digitando()
+      await encerrar(w)
+      await w.avancar(2000)
+      assert.equal(w.sessao.has(CHAVE), false)
+    }
+  })
+})
+
+describe('gravador: dono da gravação', () => {
+  test('1º init anônimo + identificação com o resultado pronto: outro usuário não restaura', async () => {
+    const botao = botaoSalvar()
+    const w = criar({ host: [botao], previa: { modo: 'gravador', passos: [] } })
+    w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home' })
+    await w.avancar(1000)
+    await w.disparar(botao, 'click')
+    await concluir(w)
+    assert.equal(salvo(w).usuario, '')
+    await w.init() // u1
+    assert.equal(salvo(w).usuario, 'u1')
+
+    const outro = criar({ host: [], sessao: new Map(w.sessao), href: 'http://host/app' })
+    outro.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u2' })
+    await outro.avancar(1000)
+    assert.equal(outro.sessao.has(CHAVE), false)
+    assert.equal(outro.painel(PAINEL), null)
   })
 })
 

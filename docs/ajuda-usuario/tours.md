@@ -74,7 +74,7 @@ Não ative apresentação automática apenas para tornar um tour utilizável em 
 4. Clique em **Iniciar gravação no sistema** ou **Editar fluxo no sistema**, conforme o caso.
 5. Aguarde a nova aba e a barra **Gravando Tour**. No tour existente, os passos atuais também são levados ao gravador, se estiverem dentro do limite indicado pela tela.
 6. Faça a sequência de cliques e preenchimentos que deseja ensinar. Use **Pausar** para deixar de capturar por um momento e **Continuar** para voltar. Use **Desfazer último passo** se capturar algo por engano.
-7. Ao terminar, clique em **Finalizar** na barra ou **Finalizar e revisar** no painel lateral. Isso abre **Revisar passos**; ainda não gera o arquivo final.
+7. Ao terminar, clique em **Finalizar** na barra ou **Finalizar e revisar** no painel lateral. Isso abre **Revisar passos** e a captura para.
 
 **Gravar é diferente de visualizar uma prévia:** na gravação, você está interagindo com a aplicação e seus próprios cliques podem realizar ações normais nela. Prepare o exemplo com sua equipe antes de começar. A gravação não é contabilizada pelo UserPulse como uso real do tour.
 
@@ -84,7 +84,7 @@ O atalho **Gravar fluxo** da tela inicial, disponível conforme seu acesso, abre
 
 Para proteger os dados da sua aplicação, o gravador não copia textos da tela, nomes nem o que foi digitado. Os títulos vêm genéricos, como **Clique no botão** ou **Preencha o campo**: escreva o título definitivo na revisão, sem dados de pessoas. Ele só aproveita identificadores da tela formados por palavras comuns de interface; os demais ficam de fora. O endereço inicial fica em branco quando tem número, nome ou é a página principal: antes de ativar, revise o destino no editor.
 
-Se aparecer **“Alvo não identificado com segurança”**, o botão **Gerar JSON** fica bloqueado, porque o tour poderia apontar para o item errado. Use **Trocar** e escolha algo que não muda, como o campo que abre a lista ou a área inteira; ou use **Remover** e, se quiser, **Fechar** a revisão para gravar de novo. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso.
+Se aparecer **“Alvo não identificado com segurança”**, o botão **Passos prontos** fica bloqueado, porque o tour poderia apontar para o item errado. Use **Trocar** e escolha algo que não muda, como o campo que abre a lista ou a área inteira; ou use **Remover** e, se quiser, **Voltar a gravar**. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso.
 
 ## Como o tour avança para quem usa
 
@@ -96,16 +96,19 @@ O link de abertura vale por **10 minutos**; o painel mostra até que horário el
 
 Se a página recarregar durante a gravação, o UserPulse tenta retomar na mesma aba, com a mesma pessoa, sistema e site, enquanto a sessão estiver válida. Aguarde a barra voltar antes de continuar. Se aparecer **“Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.”**, recarregue para uma nova tentativa.
 
-Se o prazo terminar e houver passos capturados, a captura para e aparece a opção de copiar ou baixar o JSON. Faça isso **na própria aba, antes de recarregar, fechar ou sair**. Depois de sair, não conte com a recuperação desses passos. Se a autorização for recusada, volte ao painel para iniciar uma nova gravação.
+Se o prazo terminar e houver passos capturados, a captura para e aparece a opção de copiar os passos. Faça isso **na própria aba, antes de recarregar, fechar ou sair**. Depois de sair, não conte com a recuperação desses passos. Se a autorização for recusada, volte ao painel para iniciar uma nova gravação.
 
-## Revisar, gerar o JSON e salvar no painel
-
-JSON é o formato do arquivo que leva os passos de volta ao painel. Você pode usar os botões para copiar e colar, sem editar o arquivo manualmente.
+## Revisar, copiar os passos e salvar no painel
 
 1. Em **Revisar passos**, confira títulos, descrições, ordem e forma de avanço. Ajuste ou remova os passos que não devem fazer parte do tour.
-2. Se quiser voltar à captura, clique em **Fechar**. A barra retorna; se estiver pausada, use **Continuar**. Isso não é o mesmo que **Cancelar**, que pede confirmação para descartar a gravação.
-3. Quando estiver pronto, clique em **Gerar JSON**. Essa ação encerra a captura e apresenta o resultado; **não salva o tour no painel**.
-4. Use **Copiar JSON** ou, na edição, **Copiar JSON para atualizar Tour existente**. Você também pode usar **Baixar JSON** para guardar o arquivo.
+2. Se faltou algum passo, clique em **Voltar a gravar**. A barra retorna; se estiver pausada, use **Continuar**. Um passo removido pode ser gravado de novo e entra no fim da lista.
+3. Quando estiver pronto, clique em **Passos prontos**. Essa ação encerra a captura e apresenta o resultado; **não salva o tour no painel**.
+4. Clique em **Copiar passos** (na edição, **Copiar passos para atualizar o Tour**). Dá para copiar quantas vezes precisar. Em **Avançado** ficam o texto técnico e **Baixar arquivo**.
+
+Se você clicar em **Fechar** no resultado, a barra **Passos prontos** oferece **Reabrir revisão** ou **Descartar**, que pede confirmação. Recarregar a página na mesma aba também recupera os passos, enquanto a sessão de 2 horas estiver válida e a pessoa, o sistema e o site forem os mesmos. Fechar a aba, abrir um novo link de gravação ou o fim do prazo descartam: copie antes. Se o navegador recusar a cópia, o texto aparece selecionado em **Avançado**: use **Ctrl+C** (ou **Cmd+C**). Depois de mudar de página ou recarregar, confira na revisão se algum campo ficou repetido e remova o que sobrar.
+
+Depois de copiar:
+
 5. Volte à aba do editor e clique em **Colar passos gravados**. Se o formulário já tiver passos, confirme em **Substituir** ou escolha **Manter atuais**.
 6. Se o navegador não liberar a área de transferência, a tela abre um campo: cole com **Ctrl+V** (ou **Cmd+V**) e clique em **Usar passos colados**.
 7. Confira a lista no formulário e use **Revisar e criar → Criar tour**, para um tour novo, ou **Revisar e salvar → Confirmar salvamento**, para o existente. Aguarde a confirmação de salvamento.
