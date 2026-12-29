@@ -10,6 +10,7 @@ import {
 } from '../../lib/autorizacaoPrevia'
 import { INCLUDE_PREVIEW_JORNADA } from './jornadas'
 import { navegacaoHabilitada, widgetCompativel } from '../../lib/tourNavegacao'
+import { alvoEntregavel, alvoUnicoHabilitado } from '../../lib/tourAlvo'
 
 // SEC-PREVIEW-01A — resgate PÚBLICO das autorizações. Sem cookie: token + public_key + header Origin, com usuário,
 // RBAC, situação comercial, sistema e origem relidos do banco. Somente leitura; toda recusa tem a MESMA resposta.
@@ -44,7 +45,7 @@ async function revalidar(req: Request, publicKey: string, claims: Vinculo, uso: 
 function rota<C extends Vinculo>(
   verificar: (token: string) => C | null,
   uso: UsoAutorizacao,
-  responder: (res: Response, claims: C, sistema: { identificador: string }, cap: unknown) => unknown,
+  responder: (res: Response, claims: C, sistema: { identificador: string }, cap: unknown, alvo: unknown) => unknown,
 ) {
   return async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store')
@@ -56,7 +57,7 @@ function rota<C extends Vinculo>(
       const sistema = await revalidar(req, corpo.data.public_key, claims, uso)
       if (!sistema) return recusar(res)
       // `cap` vai na query: o corpo tem schema estrito, e um servidor anterior ignora a query.
-      await responder(res, claims, sistema, req.query?.cap)
+      await responder(res, claims, sistema, req.query?.cap, req.query?.alvo)
     } catch (err) {
       console.error('Erro ao resgatar autorização de prévia:', err instanceof Error ? err.name : typeof err)
       res.status(500).json({ erro: 'Erro ao validar a autorização.' })
@@ -66,9 +67,9 @@ function rota<C extends Vinculo>(
 
 const iso = (exp: number) => new Date(exp * 1000).toISOString()
 
-export const resgatarTour = rota(verificarTour, 'tour', (res, claims, sistema, cap) => {
-  // MOTOR-01D2: widget sem a capacidade não recebe rascunho com navegação.
-  if (!widgetCompativel(claims.rascunho.passos, cap)) return recusar(res)
+export const resgatarTour = rota(verificarTour, 'tour', (res, claims, sistema, cap, alvo) => {
+  // MOTOR-01D2/01C2: widget sem a capacidade não recebe rascunho com navegação nem com política de alvo.
+  if (!widgetCompativel(claims.rascunho.passos, cap) || !alvoEntregavel(claims.rascunho.passos, alvo)) return recusar(res)
   const { tenant_id, public_key, admin_user_id, sistema_id, origin, modo, rascunho } = claims
   res.json({
     modo,
@@ -81,14 +82,17 @@ export const resgatarTour = rota(verificarTour, 'tour', (res, claims, sistema, c
   })
 })
 
-// O gravador só sugere navegação quando este servidor aceita gravá-la.
-const recursosDoGravador = (modo: string) => (modo === 'gravador' && navegacaoHabilitada() ? { navegacao: true } : {})
+// O gravador só sugere navegação e só grava alvo único quando este servidor aceita gravá-los.
+const recursosDoGravador = (modo: string) => (modo !== 'gravador' ? {} : {
+  ...(navegacaoHabilitada() && { navegacao: true }),
+  ...(alvoUnicoHabilitado() && { alvo_unico: true }),
+})
 
 export const retomarGravador = rota(verificarGravadorSessao, 'tour', (res, claims, sistema) => {
   res.json({ modo: claims.modo, sistema: sistema.identificador, expira_em: iso(claims.exp), ...recursosDoGravador(claims.modo) })
 })
 
-export const resgatarJornada = rota(verificarJornada, 'jornada', async (res, claims, sistema, cap) => {
+export const resgatarJornada = rota(verificarJornada, 'jornada', async (res, claims, sistema, cap, alvo) => {
   const jornada = await prisma.jornada.findFirst({
     where: { id: claims.jornada_id, tenant_id: claims.tenant_id },
     include: INCLUDE_PREVIEW_JORNADA,
@@ -97,7 +101,7 @@ export const resgatarJornada = rota(verificarJornada, 'jornada', async (res, cla
   if (!jornada || (jornada.sistema_id && jornada.sistema_id !== claims.sistema_id)) return recusar(res)
   const doDestino = (r: { tenant_id: string; sistema: string } | null) =>
     Boolean(r && r.tenant_id === claims.tenant_id && r.sistema === sistema.identificador)
-  if (!jornada.blocos.every(b => b.etapas.every(e => !e.tour || !doDestino(e.tour) || widgetCompativel(e.tour.passos, cap)))) return recusar(res)
+  if (!jornada.blocos.every(b => b.etapas.every(e => !e.tour || !doDestino(e.tour) || (widgetCompativel(e.tour.passos, cap) && alvoEntregavel(e.tour.passos, alvo))))) return recusar(res)
   // Conteúdo de outro sistema não sai na prévia (nem o id): a etapa permanece, marcada como indisponível.
   const blocos = jornada.blocos.map(b => ({
     ...b,

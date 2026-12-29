@@ -1311,6 +1311,8 @@ model TourPasso {
   secao                 String?
   // MOTOR-01D2: { v: 1, rota: string | null }. Só rota estática segura (lib/tourNavegacao.ts); rota null = manual.
   navegacao             Json?
+  // MOTOR-01C2: NULL = legado (primeiro candidato visível); 1 = alvo único (lib/tourAlvo.ts).
+  politica_alvo         Int?
   criado_em             DateTime @default(now())
   atualizado_em         DateTime @updatedAt
 

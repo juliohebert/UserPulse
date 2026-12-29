@@ -135,6 +135,7 @@ async function atender({ request, requestId }, sessionId) {
   if (rota === 'GET /auth/me') return json(sessionId, requestId, USUARIO)
   if (rota === 'GET /sistemas') return json(sessionId, requestId, [ALFA])
   if (rota === 'GET /catalogo-telas') return json(sessionId, requestId, [])
+  if (rota === 'GET /tours/recursos') return json(sessionId, requestId, { alvo_unico: false })
   if (rota === 'GET /tours') return json(sessionId, requestId, {
     items: [], total: 0, page: 1, per_page: 1, total_pages: 0,
     resumo: { total: 0, ativos: 0, inativos: 0, somente_jornada: 0, total_passos: 0 }, sistemas: [],

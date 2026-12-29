@@ -29,6 +29,10 @@ Antes de solicitar publicação, relatar arquivos, verificações realmente exec
 
 Não publicado. `TOUR_NAVEGACAO_ENABLED` desligada por padrão. Ordem: migration, servidor, widget/painel; flag só após provas. Voltar ao servidor anterior só sem nenhuma navegação gravada; depois disso, desligar a flag e manter o servidor novo. Detalhes em [contratos](../integracoes/contratos-widget.md#passo-de-navegação-motor-01d2).
 
+## Alvo único em tour (MOTOR-01C2)
+
+Não publicado. `TOUR_ALVO_UNICO_ENABLED` desligada por padrão. Ordem: migration, servidor, widget/painel; flag só após provas. Depois de persistir a política, **sem rollback de servidor**: desligar a flag e manter o servidor novo. Detalhes em [contratos](../integracoes/contratos-widget.md#alvo-único-do-passo-motor-01c2).
+
 ## Domínio próprio (DOM-01)
 
 Autorizado pelo PO: `userpulse.com.br` no mesmo serviço Render Free, sem custo novo, mantendo `userpulse-866c.onrender.com` para painel, widget e MCP OAuth existentes. **O código não comprova domínio, DNS ou TLS configurados.**

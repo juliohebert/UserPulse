@@ -5836,6 +5836,13 @@
     // renderizado ainda (ou o último render foi de outro estado: intro,
     // aguardando, não encontrado, concluído) — força renderTour() completo.
     vigiaRootIndice: -1,
+    // MOTOR-01C2: alvoIncerto = 'ambiguo' | 'ausente' | 'trocado' | null; passoAgido = passo em cujo alvo a pessoa agiu.
+    alvoIncerto: null,
+    passoAgido: null,
+    // Nó destacado no passo estrito: outro nó com o mesmo seletor só vale com "Tentar novamente".
+    alvoFixado: null,
+    vigiaThrottleTimer: null,
+    vigiaUltimoRecomputo: 0,
     reposTimer: null,
     ativo: false,
     interacaoCleanup: null,
@@ -5898,6 +5905,7 @@
     var params = new URLSearchParams();
     params.set('slug', slug);
     params.set('cap', CAPACIDADE_NAVEGACAO);
+    params.set('alvo', CAPACIDADE_ALVO);
     appendPublicKey(params);
     return fetchApi(apiUrl('/api/widget/tour?' + params.toString()), {
       headers: { Accept: 'application/json' },
@@ -5932,6 +5940,7 @@
     var params = new URLSearchParams();
     params.set('sistema', sistema);
     params.set('cap', CAPACIDADE_NAVEGACAO);
+    params.set('alvo', CAPACIDADE_ALVO);
     return fetchApi(apiUrl('/api/widget/central?' + params.toString()), opcoesDecisaoCentral()).then(function (response) {
       if (!response.ok) return centralStatusNegado(response.status) ? { aparencia: { negado: true } } : null;
       return response.json();
@@ -6110,6 +6119,7 @@
     appendContexto(params, contexto);
     appendPublicKey(params);
     params.set('cap', CAPACIDADE_NAVEGACAO);
+    params.set('alvo', CAPACIDADE_ALVO);
     return fetchApi(apiUrl('/api/widget/tour/candidatas?' + params.toString()), {
       headers: { Accept: 'application/json' },
     }).then(function (response) {
@@ -6266,8 +6276,50 @@
     return null;
   }
 
+  // MOTOR-01C2: passo.politica_alvo = 1 exige alvo ÚNICO visível — nunca o primeiro, nunca por posição. Qualquer
+  // outro valor não nulo (versão futura) falha fechado. Sem o campo = legado, comportamento inalterado.
+  var POLITICA_ALVO_UNICO = 1;
+  var CAPACIDADE_ALVO = '1';
+
+  function tourAlvoEstrito(passo) {
+    return Boolean(passo) && passo.politica_alvo !== undefined && passo.politica_alvo !== null;
+  }
+
+  // Todos os candidatos visíveis/interativos do seletor do passo (usado só onde a ambiguidade importa).
+  function tourCandidatosVisiveis(passo) {
+    try {
+      var tipo = passo.seletor_tipo;
+      var seletor = passo.seletor;
+      if (tipo === 'id') seletor = '[id="' + tourNormalizarId(passo.seletor).replace(/"/g, '\\"') + '"]';
+      else if (tipo !== 'css' && tipo !== 'area') {
+        seletor = '[data-cy="' + tourNormalizarDataCy(passo.seletor).replace(/"/g, '\\"') + '"]';
+      }
+      return Array.prototype.filter.call(document.querySelectorAll(seletor), tourElementoVisivelEInterativo);
+    } catch (_e) {
+      return [];
+    }
+  }
+
+  // Não escolhe entre candidatos: zero ou mais de um visível/interativo não identifica nada.
+  function tourAlvoUnico(passo) {
+    var visiveis = tourCandidatosVisiveis(passo);
+    return visiveis.length === 1 ? visiveis[0] : null;
+  }
+
+  // MOTOR-01C2: "único agora" não prova identidade. Depois de destacado, só o MESMO nó volta a valer sozinho.
+  function tourAlvoTrocado(passo, el) {
+    var fixado = tourState.alvoFixado;
+    return Boolean(el && tourAlvoEstrito(passo) && fixado && fixado.passo === passo && fixado.el !== el);
+  }
+
+  function tourAlvoDoPasso(passo) {
+    var el = selecionarElementoPasso(passo);
+    return tourAlvoTrocado(passo, el) ? null : el;
+  }
+
   function selecionarElementoPasso(passo) {
     try {
+      if (tourAlvoEstrito(passo)) return passo.politica_alvo === POLITICA_ALVO_UNICO ? tourAlvoUnico(passo) : null;
       var el;
       // 'area' (destaque de grupo/container, ex.: a barra de filtros inteira)
       // usa exatamente a mesma busca de 'css': o seletor identifica o
@@ -6322,6 +6374,7 @@
           : [];
       }
       if (!candidatos || candidatos.length === 0) return 'nao_encontrado_no_dom';
+      if (tourAlvoEstrito(passo) && tourCandidatosVisiveis(passo).length > 1) return 'ambiguo';
       for (var i = 0; i < candidatos.length; i++) {
         if (tourElementoVisivelEInterativo(candidatos[i])) return 'encontrado_e_visivel';
       }
@@ -6355,7 +6408,7 @@
   // pra tourState.buscaExtraTimers — limparBuscaTimer() cancela todos.
   function tourAgendarRecheckCurto(passo, cb) {
     function checar() {
-      var achado = selecionarElementoPasso(passo);
+      var achado = tourAlvoDoPasso(passo);
       if (achado) { limparBuscaTimer(); cb(achado); }
     }
     if (window.requestAnimationFrame) {
@@ -6421,7 +6474,7 @@
   }
 
   function localizarComRetry(passo, tentativa, cb) {
-    var el = selecionarElementoPasso(passo);
+    var el = tourAlvoDoPasso(passo);
     if (el) { limparBuscaTimer(); cb(el); return; }
     if (tentativa >= TOUR_RETRY_MAX) { limparBuscaTimer(); cb(null); return; }
     // Primeira tentativa falhou — troca o tooltip do passo anterior (que ainda
@@ -6454,7 +6507,7 @@
           // (re)desenhando (ex.: o estado "Aguardando" renderizado acima) —
           // nunca uma mudança real no host, então não vale reavaliar nada.
           if (tourMutacoesSaoSoDoOverlay(mutations)) return;
-          var achado = selecionarElementoPasso(passo);
+          var achado = tourAlvoDoPasso(passo);
           if (achado) { limparBuscaTimer(); cb(achado); return; }
           // Mutação aconteceu mas o elemento ainda não passa no check de
           // visibilidade (rect zerado) — comum quando o item entra no DOM
@@ -6483,7 +6536,7 @@
     // justificativa do observer único acima).
     if (!tourState.buscaInteracaoHandler) {
       var handlerBuscaInteracao = function () {
-        var achado = selecionarElementoPasso(passo);
+        var achado = tourAlvoDoPasso(passo);
         if (achado) { limparBuscaTimer(); cb(achado); return; }
         // Ainda não achou no instante do evento — o valor acabou de mudar,
         // então a lista dinâmica (se depender de debounce da própria tela)
@@ -6572,6 +6625,10 @@
       try { if (window.cancelAnimationFrame) window.cancelAnimationFrame(tourState.vigiaFrameId); } catch (_e) {}
       tourState.vigiaFrameId = null;
     }
+    if (tourState.vigiaThrottleTimer) {
+      window.clearTimeout(tourState.vigiaThrottleTimer);
+      tourState.vigiaThrottleTimer = null;
+    }
     tourState.vigiaUltimoRect = null;
   }
 
@@ -6579,6 +6636,7 @@
   // abaixo disso é ruído de subpixel/arredondamento entre leituras
   // consecutivas de getBoundingClientRect(), não vale redesenhar por isso.
   var TOUR_RECT_EPSILON_PX = 1;
+  var TOUR_VIGIA_ESTRITA_MS = 200;
 
   function tourRectMudouSignificativamente(a, b) {
     if (!a || !b) return true;
@@ -6645,16 +6703,41 @@
     return true;
   }
 
+  // MOTOR-01C2: no passo estrito, o elemento só vale enquanto ainda é o único candidato.
+  function tourAlvoConfirmado(passo, el) {
+    return !tourAlvoEstrito(passo) || tourAlvoDoPasso(passo) === el;
+  }
+
+  // Próximo/Concluir sem alvo confirmado. Depois da ação real da pessoa o alvo pode sumir ou se repetir (modal, menu,
+  // botão que fecha a tela): é consequência esperada e não bloqueia.
+  function tourAvancoSemAlvo() {
+    var passo = tourState.tour && tourState.tour.passos[tourState.indice];
+    if (!tourAlvoEstrito(passo) || tourNavegacao(passo) || tourState.passoAgido === passo) return false;
+    return !(tourState.elementoAtual && tourAlvoConfirmado(passo, tourState.elementoAtual));
+  }
+
   function tourRecomputarPosicaoAtual() {
     if (!tourState.ativo || tourState.naoEncontrado || !tourState.tour || !tourState.elementoAtual) return;
     var passo = tourState.tour.passos[tourState.indice];
     if (!passo) return;
-    var revalidado = selecionarElementoPasso(passo);
+    var revalidado = tourAlvoDoPasso(passo);
     // Alvo não achado neste ciclo (pode ser uma mutação totalmente alheia ao
     // passo, ou um instante intermediário do reflow) — não derruba o passo
     // por isso; localizarComRetry/irParaPasso já é o único fluxo responsável
     // por decidir "elemento não encontrado" de verdade, na troca de passo.
-    if (!revalidado) return;
+    // MOTOR-01C2: passo estrito retira o destaque na hora e volta sozinho quando houver de novo um só candidato. Os
+    // listeners ficam (cada um revalida no próprio evento); com avanço já aceito, nada muda.
+    if (!revalidado) {
+      if (!tourAlvoEstrito(passo) || tourNavegacao(passo) || tourState.interacaoTimer) return;
+      var quantos = tourCandidatosVisiveis(passo).length;
+      var motivo = quantos > 1 ? 'ambiguo' : (quantos === 1 ? 'trocado' : 'ausente');
+      if (tourState.alvoIncerto === motivo) return;
+      tourState.alvoIncerto = motivo;
+      tourState.vigiaUltimoRect = null;
+      renderTour();
+      return;
+    }
+    tourState.alvoIncerto = null;
     var trocouElemento = revalidado !== tourState.elementoAtual;
     if (trocouElemento) {
       // Navegação não tem listener no alvo; limpar aqui mataria o vigia de chegada.
@@ -6690,10 +6773,22 @@
   // só, nunca empilham. Sem requestAnimationFrame disponível, recalcula na
   // hora (mesmo fallback síncrono usado em outros pontos da vigilância).
   function tourAgendarRecomputoVigia() {
-    if (tourState.vigiaFrameId != null) return;
-    if (!window.requestAnimationFrame) { tourRecomputarPosicaoAtual(); return; }
+    if (tourState.vigiaFrameId != null || tourState.vigiaThrottleTimer) return;
+    // MOTOR-01C2: a vigília do passo estrito dura o passo inteiro — no máximo uma consulta a cada intervalo.
+    if (tourState.tour && tourAlvoEstrito(tourState.tour.passos[tourState.indice])) {
+      var espera = TOUR_VIGIA_ESTRITA_MS - (Date.now() - tourState.vigiaUltimoRecomputo);
+      if (espera > 0) {
+        tourState.vigiaThrottleTimer = window.setTimeout(function () {
+          tourState.vigiaThrottleTimer = null;
+          tourAgendarRecomputoVigia();
+        }, espera);
+        return;
+      }
+    }
+    if (!window.requestAnimationFrame) { tourState.vigiaUltimoRecomputo = Date.now(); tourRecomputarPosicaoAtual(); return; }
     tourState.vigiaFrameId = window.requestAnimationFrame(function () {
       tourState.vigiaFrameId = null;
+      tourState.vigiaUltimoRecomputo = Date.now();
       tourRecomputarPosicaoAtual();
     });
   }
@@ -6805,6 +6900,9 @@
       tourState.vigiaInteracaoHandler = null;
     }
 
+    // MOTOR-01C2: no passo estrito a duplicidade pode surgir a qualquer momento; a vigília dura o passo inteiro
+    // (recálculo espaçado por TOUR_VIGIA_ESTRITA_MS, encerrada na troca de passo).
+    if (tourState.tour && tourAlvoEstrito(tourState.tour.passos[tourState.indice])) return;
     tourState.vigiaJanelaTimer = window.setTimeout(function () {
       tourState.vigiaJanelaTimer = null;
       tourLimparVigiaPosicionamento();
@@ -6936,21 +7034,40 @@
     var passo = tourState.tour.passos[tourState.indice];
     var total = tourState.tour.passos.length;
     var rotuloEncerrar = tourRotuloEncerrar();
+    var estrito = tourAlvoEstrito(passo);
+    var candidatos = estrito ? tourCandidatosVisiveis(passo) : [];
+    var ambiguo = candidatos.length > 1;
+    var trocado = candidatos.length === 1 && tourAlvoTrocado(passo, candidatos[0]);
+    var agido = estrito && tourState.passoAgido === passo;
+    var ultimoPasso = tourState.indice === total - 1;
+    var naPrevia = tourState.preview && recorderState.ativo && !tourState.previewModoUsuarioFinal;
     // Último passo que já tinha sido exibido (ex.: o clique real levou a outra página): segue o "Concluir" manual.
-    var podeConcluir = tourState.indice === total - 1 && tourState.passoExibido === passo;
+    // MOTOR-01C2: no estrito, só depois da ação real no item; ter sido exibido não basta.
+    var podeConcluir = ultimoPasso && (estrito ? agido : tourState.passoExibido === passo);
+    var podeSeguir = !ultimoPasso && agido;
     return [
       '<div class="up-tour-tooltip up-tour-tooltip-central" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)">',
       '<button type="button" class="up-tour-close" data-up-tour-skip="true" aria-label="' + rotuloEncerrar + '">' + icon('close') + '</button>',
       '<p class="up-tour-progress">Passo ' + (tourState.indice + 1) + ' de ' + total + '</p>',
-      '<p class="up-tour-title">' + (podeConcluir ? 'Último passo' : 'Elemento não encontrado') + '</p>',
+      '<p class="up-tour-title">' + (podeConcluir ? 'Último passo' : (podeSeguir ? 'Siga em frente' : (estrito ? 'Não deu para identificar o item' : 'Elemento não encontrado'))) + '</p>',
       passo.titulo ? '<p class="up-tour-desc" style="font-weight:700;color:#0b1c30">' + escapeHtml(passo.titulo) + '</p>' : '',
       passo.descricao ? '<p class="up-tour-desc">' + escapeHtml(passo.descricao) + '</p>' : '',
-      '<div class="up-tour-warning">' + icon('close') + '<span>' + (podeConcluir
-        ? 'O destaque deste passo não está mais na tela. Se você já fez o que ele pedia, toque em Concluir.'
-        : 'Elemento não encontrado nesta tela. Ele pode estar oculto, ter mudado ou estar em outra página.') + '</span></div>',
+      '<div class="up-tour-warning" role="status">' + icon('close') + '<span>' + (podeConcluir || podeSeguir
+        ? 'O destaque deste passo não está mais na tela. Se você já fez o que ele pedia, toque em ' + (podeSeguir ? 'Próximo.' : 'Concluir.')
+        : trocado
+          ? 'O item deste passo mudou na tela. Confira se é o mesmo e toque em Tentar novamente.'
+        : (ambiguo
+          ? 'Há mais de um item igual nesta tela e o tour não escolhe por você. Feche o que estiver aberto por cima e toque em Tentar novamente.'
+          : (estrito
+            ? 'O item deste passo não está à vista. Abra a tela, o menu ou a janela onde ele aparece e toque em Tentar novamente.'
+            : 'Elemento não encontrado nesta tela. Ele pode estar oculto, ter mudado ou estar em outra página.'))) + '</span></div>',
+      (estrito && naPrevia
+        ? '<p class="up-tour-desc">Para apontar de novo, toque em “Trocar elemento deste passo” e clique no item certo.</p>'
+        : ''),
       '<div class="up-tour-footer up-tour-footer-stack">',
       (podeConcluir ? '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-finish="true">Concluir</button>' : ''),
-      '<button type="button" class="up-tour-btn up-tour-btn-' + (podeConcluir ? 'secondary' : 'primary') + '" data-up-tour-retry="true">Tentar novamente</button>',
+      (podeSeguir ? '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">Próximo</button>' : ''),
+      '<button type="button" class="up-tour-btn up-tour-btn-' + (podeConcluir || podeSeguir ? 'secondary' : 'primary') + '" data-up-tour-retry="true">Tentar novamente</button>',
       '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-back="true"' + (tourState.indice === 0 ? ' disabled' : '') + '>Voltar</button>',
       // Só na prévia do gravador (tourState.preview) e fora do modo "usuário
       // final" (tourState.previewModoUsuarioFinal) — no tour real não faz
@@ -6963,7 +7080,8 @@
       (tourState.preview && recorderState.ativo && !tourState.previewModoUsuarioFinal
         ? '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-trocar-passo="true">Trocar elemento deste passo</button>'
         : ''),
-      (podeConcluir ? '' : '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular este passo</button>'),
+      // MOTOR-01C2: passo estrito não oferece Pular (fechar, voltar ou tentar de novo).
+      (podeConcluir || estrito ? '' : '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular este passo</button>'),
       '<button type="button" class="up-tour-btn up-tour-btn-text" data-up-tour-skip="true">' + rotuloEncerrar + '</button>',
       '</div>',
       '</div>',
@@ -7015,14 +7133,15 @@
     var passo = tourState.tour.passos[tourState.indice];
     if (tourNavegacao(passo)) return tourFooterNavegacao(passo, ultimo);
     var exigeClique = !ultimo && tourExigeCliqueReal(tourState.tour.passos[tourState.indice], tourState.elementoAtual);
+    var semAlvo = tourAvancoSemAlvo(); // MOTOR-01C2: procurando ou incerto — sem Próximo/Concluir
     return [
       '<div class="up-tour-footer">',
       '<button type="button" class="up-tour-btn up-tour-btn-text" data-up-tour-skip="true">Pular</button>',
       '<div class="up-tour-nav">',
       '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-back="true"' + (tourState.indice === 0 ? ' disabled' : '') + '>Voltar</button>',
-      ultimo
+      semAlvo ? '' : ultimo
         ? '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-finish="true">Concluir</button>'
-        : (exigeClique
+        : exigeClique && tourAlvoEstrito(passo) ? '' : (exigeClique
           ? '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular passo</button>'
           : '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">Próximo</button>'),
       '</div>',
@@ -7195,14 +7314,15 @@
       return;
     }
 
-    if (tourState.naoEncontrado) {
+    if (tourState.naoEncontrado || (tourState.alvoIncerto && tourState.passoAgido !== tourState.tour.passos[tourState.indice])) {
       root.innerHTML = renderTourNaoEncontrado();
       document.body.appendChild(root);
       bindTourEvents();
       return;
     }
 
-    if (!tourState.elementoAtual) {
+    // MOTOR-01C2: alvo incerto depois da ação da pessoa — sem destaque, mas sem aviso de erro.
+    if (!tourState.elementoAtual || tourState.alvoIncerto) {
       root.innerHTML = renderTourAguardando();
       document.body.appendChild(root);
       bindTourEvents();
@@ -7258,6 +7378,13 @@
     window.requestAnimationFrame(function () {
       if (!tourState.ativo || tourState.naoEncontrado || !tourState.elementoAtual) return;
       var passo = tourState.tour && tourState.tour.passos[tourState.indice];
+      // MOTOR-01C2: redimensionar pode revelar um segundo candidato sem mutação no DOM.
+      // Acompanha o nó já destacado a cada frame; a consulta do seletor é espaçada.
+      if (tourAlvoEstrito(passo)) {
+        if (!tourState.alvoIncerto) tourAtualizarPosicaoDOM(tourState.elementoAtual.getBoundingClientRect(), passo);
+        tourAgendarRecomputoVigia();
+        return;
+      }
       // Mesma lógica de tourRecomputarPosicaoAtual: scroll/resize só reposiciona
       // o spotlight/tooltip já em tela, sem recriar DOM nem reiniciar a
       // animação de entrada — só cai no renderTour() completo se o passo não
@@ -7308,7 +7435,11 @@
       if (!(target instanceof Element)) return;
       if (target.closest('[data-up-tour-back]')) { event.preventDefault(); tourVoltar(); return; }
       if (target.closest('[data-up-tour-next]')) { event.preventDefault(); tourProximo(); return; }
-      if (target.closest('[data-up-tour-finish]')) { event.preventDefault(); tourConcluir(); return; }
+      if (target.closest('[data-up-tour-finish]')) {
+        event.preventDefault();
+        if (tourAvancoSemAlvo()) { tourRecomputarPosicaoAtual(); return; }
+        tourConcluir(); return;
+      }
       if (target.closest('[data-up-tour-skip]')) { event.preventDefault(); tourPular(); return; }
       if (target.closest('[data-up-tour-skip-passo]')) { event.preventDefault(); tourPularPasso(); return; }
       if (target.closest('[data-up-tour-retry]')) { event.preventDefault(); tourTentarNovamente(); return; }
@@ -7393,22 +7524,6 @@
 
   function tourComNavegacao() {
     return Boolean(tourState.tour && tourState.tour.passos && tourState.tour.passos.some(tourNavegacao));
-  }
-
-  // Comprovação não escolhe entre candidatos: zero ou mais de um visível/interativo não prova a chegada.
-  function tourAlvoUnico(passo) {
-    try {
-      var tipo = passo.seletor_tipo;
-      var seletor = passo.seletor;
-      if (tipo === 'id') seletor = '[id="' + tourNormalizarId(passo.seletor).replace(/"/g, '\\"') + '"]';
-      else if (tipo !== 'css' && tipo !== 'area') {
-        seletor = '[data-cy="' + tourNormalizarDataCy(passo.seletor).replace(/"/g, '\\"') + '"]';
-      }
-      var visiveis = Array.prototype.filter.call(document.querySelectorAll(seletor), tourElementoVisivelEInterativo);
-      return visiveis.length === 1 ? visiveis[0] : null;
-    } catch (_e) {
-      return null;
-    }
   }
 
   function tourChegadaComprovada(indice) {
@@ -7930,10 +8045,19 @@
     if (tourState.preview) return; // prévia avança só pelos botões do próprio tour
     var modo = passo.modo_avanco_interacao || 'manual';
 
+    // MOTOR-01C2: revalida no instante da ação. No passo estrito os listeners vão em captura, antes de o host reagir
+    // ao próprio clique (desabilitar o botão, abrir uma cópia). O host nunca é bloqueado.
+    var emCaptura = tourAlvoEstrito(passo);
+    var aceitar = function () {
+      if (!tourAlvoConfirmado(passo, el)) { tourRecomputarPosicaoAtual(); return false; }
+      tourState.passoAgido = passo;
+      return true;
+    };
+
     if (tourExigeCliqueReal(passo, el)) {
-      var handlerCliqueReal = function (event) { if (!tourCliqueDeScript(event)) agendarAvancoInteracao(el); };
-      el.addEventListener('click', handlerCliqueReal);
-      tourState.interacaoCleanup = function () { el.removeEventListener('click', handlerCliqueReal); };
+      var handlerCliqueReal = function (event) { if (!tourCliqueDeScript(event) && aceitar()) agendarAvancoInteracao(el); };
+      el.addEventListener('click', handlerCliqueReal, emCaptura);
+      tourState.interacaoCleanup = function () { el.removeEventListener('click', handlerCliqueReal, emCaptura); };
       return;
     }
 
@@ -7941,11 +8065,11 @@
       if (isEditableTarget(el) || isComboboxTarget(el)) return; // não faz sentido nesses elementos — ver ao_alterar_valor
       var handlerClique = function (event) {
         if (tourCliqueDeScript(event) || isEditableTarget(event.target) || isComboboxTarget(event.target)) return;
-        agendarAvancoInteracao(el);
+        if (aceitar()) agendarAvancoInteracao(el);
       };
-      el.addEventListener('click', handlerClique);
+      el.addEventListener('click', handlerClique, emCaptura);
       tourState.interacaoCleanup = function () {
-        el.removeEventListener('click', handlerClique);
+        el.removeEventListener('click', handlerClique, emCaptura);
       };
       return;
     }
@@ -7955,6 +8079,7 @@
       // quando já há valor preenchido, para não disparar a cada tecla digitada
       // antes do usuário terminar.
       var handlerValor = function (event) {
+        if (!aceitar()) return;
         if (event.type === 'change') { agendarAvancoInteracao(el); return; }
         // "input" dispara a cada tecla — reagenda (debounce) pra só avançar
         // quando o usuário parar de digitar com o campo preenchido. Se o campo
@@ -7968,11 +8093,11 @@
           tourState.interacaoTimer = null;
         }
       };
-      el.addEventListener('input', handlerValor);
-      el.addEventListener('change', handlerValor);
+      el.addEventListener('input', handlerValor, emCaptura);
+      el.addEventListener('change', handlerValor, emCaptura);
       tourState.interacaoCleanup = function () {
-        el.removeEventListener('input', handlerValor);
-        el.removeEventListener('change', handlerValor);
+        el.removeEventListener('input', handlerValor, emCaptura);
+        el.removeEventListener('change', handlerValor, emCaptura);
       };
       return;
     }
@@ -7983,6 +8108,7 @@
     var agiu = false;
     var handlerGesto = function (event) {
       if (event.type === 'click' && tourCliqueDeScript(event)) return;
+      if (!aceitar()) return;
       agiu = true;
       tourState.agiuNoPasso = true;
       if (event.type === 'click' && !isEditableTarget(event.target) && !isComboboxTarget(event.target)) tourRegistrarIntencao();
@@ -7997,12 +8123,12 @@
     var poll = null;
     // click em captura: lê a URL antes de o host navegar no próprio elemento.
     el.addEventListener('click', handlerGesto, true);
-    el.addEventListener('change', handlerGesto);
+    el.addEventListener('change', handlerGesto, emCaptura);
     if (document.addEventListener) document.addEventListener('click', handlerOutroClique, true);
     tourState.interacaoCleanup = function () {
       if (document.removeEventListener) document.removeEventListener('click', handlerOutroClique, true);
       el.removeEventListener('click', handlerGesto, true);
-      el.removeEventListener('change', handlerGesto);
+      el.removeEventListener('change', handlerGesto, emCaptura);
       if (poll) window.clearInterval(poll);
     };
 
@@ -8045,6 +8171,10 @@
     tourState.naoEncontrado = false;
     tourState.elementoAtual = null;
     tourState.agiuNoPasso = false;
+    tourState.alvoIncerto = null;
+    // "Já agiu" sobrevive à reexibição do MESMO passo (ex.: troca de rota causada pelo clique), não a outro passo.
+    if (tourState.passoAgido !== (tourState.tour.passos || [])[indice]) tourState.passoAgido = null;
+    if (tourState.alvoFixado && tourState.alvoFixado.passo !== (tourState.tour.passos || [])[indice]) tourState.alvoFixado = null;
     // Registra em que URL este passo está sendo buscado AGORA — usado só por
     // tourVoltar() num passo futuro, pra saber se precisa navegar de volta
     // pra cá. Sobrescreve sempre (não só na primeira vez): se o passo for
@@ -8093,6 +8223,7 @@
         }
         tourState.elementoAtual = el;
         tourState.passoExibido = passo;
+        if (tourAlvoEstrito(passo)) tourState.alvoFixado = { passo: passo, el: el };
         bindInteracao(el, passo);
         if (!semEvento) registrarEventoTour('passo_visualizado', indice);
         // Reload/navegação sem ação do usuário retoma ESTE passo, nunca o próximo (MOTOR-01A). O avanço só é
@@ -8127,6 +8258,9 @@
 
     // Passo atual sem elemento localizado ("Elemento não encontrado") — avança direto.
     if (!tourState.naoEncontrado && tourExigeCliqueReal(tourState.tour.passos[tourState.indice], tourState.elementoAtual)) return;
+
+    // MOTOR-01C2: alvo sumiu ou se repetiu desde o último render.
+    if (tourAvancoSemAlvo()) { tourRecomputarPosicaoAtual(); return; }
 
     // Navegação só segue com chegada comprovada (a prévia simula).
     var passoAtual = tourState.tour.passos[tourState.indice];
@@ -8231,6 +8365,9 @@
   // como tourPular() faz. Não passa por tourProximo() porque não há elemento
   // real nesse estado para os fluxos de acao_ao_avancar/clique sintético.
   function tourPularPasso() {
+    // MOTOR-01C2: passo estrito sem ação comprovada não se pula — a jornada seguiria como se tivesse sido feito.
+    var atual = tourState.tour && tourState.tour.passos[tourState.indice];
+    if (atual && tourAlvoEstrito(atual) && tourState.passoAgido !== atual) return;
     // Sem tour carregado (fallback de "não foi possível retomar", exibido
     // quando fetchTourComRetry esgota o prazo em tourRetomarSeHouver) não há
     // passo nenhum pra pular ou concluir — só encerra.
@@ -8248,6 +8385,7 @@
   // navegação manual do usuário até a tela certa etc.).
   function tourTentarNovamente() {
     if (tourState.tour && tourNavegacao(tourState.tour.passos[tourState.indice])) delete tourState.navDesde[tourState.indice];
+    tourState.alvoFixado = null; // MOTOR-01C2: consentimento explícito para o item que está na tela agora
     irParaPasso(tourState.indice);
   }
 
@@ -8470,6 +8608,8 @@
     // seguinte começar do zero — nunca faz sentido carregar URLs de passos
     // de uma sessão pra outra.
     tourState.urlPorPasso = {};
+    tourState.alvoFixado = null;
+    tourState.passoAgido = null;
     tourState.navDesde = {};
     tourState.navExpirado = false;
     tourState.navComprovada = false;
@@ -8782,6 +8922,7 @@
     paginaHref: '',
     // MOTOR-01D2: tela atual (só em memória) e último passo gravado por clique, para sugerir navegação.
     navegacaoHabilitada: false, // vem do servidor; servidor antigo ou flag desligada = não sugere
+    alvoUnico: false, // MOTOR-01C2: idem; desligado, a captura segue como antes
     rotaBase: '',
     cliquePasso: null,
     cliqueEm: 0,
@@ -9432,6 +9573,11 @@
     try { return Boolean(el.parentElement && el.parentElement.closest && el.parentElement.closest('[role="listbox"]')); } catch (_e) { return true; }
   }
 
+  // MOTOR-01C2: posição entre irmãos muda quando o host reordena ou remove: seria única e errada. Alvo novo não a usa.
+  function recorderSeletorPosicional(seletor) {
+    return /:nth-(of-type|child)\(/.test(String(seletor));
+  }
+
   // MOTOR-01A: de atributo do host só entra no passo valor formado INTEIRAMENTE por palavras deste vocabulário fechado
   // (separadas por -, _ ou camelCase). Texto visível, valor, aria-label, title e placeholder nunca são copiados;
   // atributos de linha/opção de dados são ignorados. Não é detector de dado pessoal: o que não está na lista não é
@@ -9562,7 +9708,16 @@
       if (resultado) {
         var css = resultado.seletor_tipo === 'data_cy' ? '[data-cy="' + recorderCssEscapeAtributo(resultado.seletor) + '"]'
           : (resultado.seletor_tipo === 'id' ? '#' + recorderCssEscapeSimples(resultado.seletor) : resultado.seletor);
-        if (recorderValidarSeletorCss(css) > 1) resultado.ambiguo = true;
+        if (recorderValidarSeletorCss(css) > 1) {
+          // MOTOR-01C2: atributo repetido (ex.: "salvar" na página e no modal) se resolve sozinho pelo container
+          // estável, quando ele deixa um único match que é o item clicado. Sem isso o passo pede recaptura.
+          var container = !recorderState.alvoUnico || recorderEmContextoDeDados(el) || recorderDentroDeListbox(el) ? null : recorderAncoraAncestral(el);
+          var composto = container ? container + ' ' + css : '';
+          if (composto && recorderValidarSeletorCss(composto) === 1 && document.querySelector(composto) === el) {
+            return { seletor_tipo: 'css', seletor: composto };
+          }
+          resultado.ambiguo = true;
+        }
         return resultado;
       }
 
@@ -9584,7 +9739,7 @@
         }
       }
       // Posição dentro de lista/tabela de dados não identifica o registro: pede recaptura mesmo sendo única agora.
-      return { seletor_tipo: 'css', seletor: estrutural, fragil: true, ambiguo: quantidade !== 1 || recorderEmContextoDeDados(el) || recorderDentroDeListbox(el) };
+      return { seletor_tipo: 'css', seletor: estrutural, fragil: true, ambiguo: quantidade !== 1 || recorderEmContextoDeDados(el) || recorderDentroDeListbox(el) || (recorderState.alvoUnico && recorderSeletorPosicional(estrutural)) };
     } catch (_e) {
       return { seletor_tipo: 'css', seletor: el.tagName ? el.tagName.toLowerCase() : '*', fragil: true, ambiguo: true };
     }
@@ -10139,6 +10294,7 @@
       descricao: recorderSugerirDescricao(el, 'elemento'),
       seletor_tipo: sel.seletor_tipo,
       seletor: sel.seletor,
+      politica_alvo: recorderState.alvoUnico ? POLITICA_ALVO_UNICO : undefined,
       tooltip_posicao: 'auto',
       // Item de lista/dropdown/autocomplete: clicar no elemento destacado é
       // o único jeito de avançar por ele de verdade (não há "Próximo"
@@ -10797,6 +10953,7 @@
       modo_avanco_interacao: p.modo_avanco_interacao,
       seletor_confirmacao: p.seletor_confirmacao,
       navegacao: p.navegacao || null,
+      politica_alvo: p.politica_alvo,
     };
   }
 
@@ -11026,6 +11183,7 @@
         descricao: '',
         seletor_tipo: sugNovo.seletor_tipo,
         seletor: sugNovo.seletor,
+        politica_alvo: recorderState.alvoUnico ? POLITICA_ALVO_UNICO : undefined,
         tooltip_posicao: 'auto',
         // O item real só existe depois da lista abrir — este passo avança
         // quando o usuário clica nele; o player nunca clica por ele.
@@ -11288,8 +11446,10 @@
   function recorderMontarJson() {
     var meta = recorderState.meta;
     var exportaveis = recorderPassosExportaveis();
-    return {
-      formato: exportaveis.some(function (e) { return e.navegacao; }) ? 'userpulse.tour.v2' : 'userpulse.tour.v1',
+    // MOTOR-01C2: com alvo único o envelope é v3 e usa `passos_v3`: painel antigo recusa em vez de descartar.
+    var estrito = exportaveis.some(function (e) { return tourAlvoEstrito(e.passo); });
+    var json = {
+      formato: estrito ? 'userpulse.tour.v3' : (exportaveis.some(function (e) { return e.navegacao; }) ? 'userpulse.tour.v2' : 'userpulse.tour.v1'),
       exportado_em: new Date().toISOString(),
       tour: {
         titulo: meta.titulo || 'Tour gravado',
@@ -11314,10 +11474,13 @@
             secao: (p.secao && String(p.secao).trim()) || null,
           };
           if (exportavel.navegacao) saida.navegacao = exportavel.navegacao;
+          if (tourAlvoEstrito(p)) saida.politica_alvo = p.politica_alvo;
           return saida;
         }),
       },
     };
+    if (estrito) { json.tour.passos_v3 = json.tour.passos; delete json.tour.passos; }
+    return json;
   }
 
   function recorderPararCaptura() {
@@ -11421,7 +11584,9 @@
     // chamada aqui só para leitura.
     var elementoAtual = null;
     try { elementoAtual = selecionarElementoPasso(p); } catch (_e) { elementoAtual = null; }
-    if (!elementoAtual && !(p.navegacao && !p.seletor)) {
+    if (!elementoAtual && !(p.navegacao && !p.seletor) && tourAlvoEstrito(p) && tourCandidatosVisiveis(p).length > 1) {
+      alertas.push('Há mais de um item igual nesta tela, e o tour não vai escolher por você. Toque em "Apontar novamente" e clique no item certo.');
+    } else if (!elementoAtual && !(p.navegacao && !p.seletor)) {
       alertas.push(recorderSeletorPareceItemListaDinamica(p)
         ? RECORDER_MSG_ELEMENTO_TEMPORARIO_LISTA + ' Você ainda pode editar este passo normalmente.'
         : 'Elemento não encontrado na tela atual — pode estar oculto, ter sido removido ou você pode estar em outra página. Você ainda pode editar este passo normalmente.');
@@ -12482,7 +12647,8 @@
       var alvoFinal = candidato.categoria === 'area' ? document.querySelector(candidato.seletor) : el;
       var porPosicao = candidato.seletor_tipo !== 'data_cy' && !/^(id|name|tag\+name)$/.test(candidato.rotulo);
       var inseguro = quantidade !== 1 || !alvoFinal || recorderEmContextoDeDados(alvoFinal)
-        || (porPosicao && recorderDentroDeListbox(alvoFinal));
+        || (porPosicao && recorderDentroDeListbox(alvoFinal))
+        || ((recorderState.alvoUnico || tourAlvoEstrito(passo)) && recorderSeletorPosicional(candidato.seletor));
       recorderGravarNovoSeletor(passo, el, candidato, inseguro ? candidato.seletor : null, candidato.categoria);
     }
     recorderFinalizarTrocaElemento();
@@ -12492,6 +12658,8 @@
   function recorderGravarNovoSeletor(passo, el, novo, alvoAmbiguo, categoria) {
     passo.seletor_tipo = novo.seletor_tipo;
     passo.seletor = novo.seletor;
+    // MOTOR-01C2: apontar de novo é o caminho de um passo legado adotar a regra (com o recurso ligado).
+    if (recorderState.alvoUnico) passo.politica_alvo = POLITICA_ALVO_UNICO;
     passo.alvo_ambiguo = alvoAmbiguo;
     // O alvo agora é desta página: sem isso o reload religaria o campo pela página antiga. Fora do JSON, como o modo
     // comum do novo item (só para avisar na revisão; área escolhida à mão não tem um).
@@ -12585,7 +12753,7 @@
     // restante do fluxo (Copiar JSON, Baixar JSON, Fechar) continuam
     // idênticos.
     var paraTourExistente = recorderState.contexto === 'editar_tour_existente';
-    var textos = recorderTextosPainelFinal(paraTourExistente, json.tour.passos.length);
+    var textos = recorderTextosPainelFinal(paraTourExistente, (json.tour.passos_v3 || json.tour.passos).length);
     var textoBotaoCopiar = textos.textoBotaoCopiar;
     var expirado = recorderState.expirado === true;
     if (expirado) {
@@ -12898,6 +13066,7 @@
       seletor_confirmacao: typeof p.seletor_confirmacao === 'string' ? p.seletor_confirmacao : null,
       secao: typeof p.secao === 'string' ? p.secao : '',
       navegacao: p.navegacao && typeof p.navegacao === 'object' ? p.navegacao : null,
+      politica_alvo: p.politica_alvo,
     };
   }
 
@@ -13192,7 +13361,7 @@
   function previaPost(caminho, config, token) {
     var geracao = previaState.geracao;
     // `cap` na query: o corpo tem schema estrito no servidor (um servidor anterior apenas ignora a query).
-    return fetch(apiUrl('/api/widget/autorizacao/' + caminho + '?cap=' + CAPACIDADE_NAVEGACAO), {
+    return fetch(apiUrl('/api/widget/autorizacao/' + caminho + '?cap=' + CAPACIDADE_NAVEGACAO + '&alvo=' + CAPACIDADE_ALVO), {
       method: 'POST',
       cache: 'no-store',
       credentials: 'omit',
@@ -13248,6 +13417,7 @@
     previaApagar(PREVIA_MARCA_KEY); // a sessão persistida do gravador passa a ser a marca
     previaDefinirSessao(dados.sessao.token, dados.sessao.expira_em);
     recorderState.navegacaoHabilitada = dados.navegacao === true;
+    recorderState.alvoUnico = dados.alvo_unico === true;
     recorderIniciarDoRascunho(rascunho, previaPassos(rascunho), dados.sistema);
   }
 
@@ -13306,6 +13476,7 @@
         previaState.modo = 'gravador';
         previaDefinirSessao(salvo.sessao, new Date(Math.min(Date.parse(salvo.expira_em), Date.parse(r.dados.expira_em))).toISOString());
         recorderState.navegacaoHabilitada = r.dados.navegacao === true;
+        recorderState.alvoUnico = r.dados.alvo_unico === true;
         recorderRetomarDeSessao(salvo.dados);
         return;
       }
@@ -13324,6 +13495,7 @@
     appendContexto(params, contexto);
     appendPublicKey(params);
     params.set('cap', CAPACIDADE_NAVEGACAO);
+    params.set('alvo', CAPACIDADE_ALVO);
     var opcoes = { headers: { Accept: 'application/json' } };
     if (signal) opcoes.signal = signal; // clique da Central nova e retomada de tour de jornada
     return fetchApi(apiUrl('/api/widget/jornadas?' + params.toString()), opcoes).then(function (response) {

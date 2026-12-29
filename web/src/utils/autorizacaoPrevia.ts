@@ -73,6 +73,7 @@ export interface PassoRascunho {
   seletor_confirmacao: string | null
   secao: string | null
   navegacao?: NavegacaoPasso | null
+  politica_alvo?: 1 | null
 }
 
 export interface DadosPedidoTour {
@@ -104,6 +105,7 @@ export function montarPedidoTour(dados: DadosPedidoTour): { corpo: (origin: stri
     seletor_confirmacao: p.seletor_confirmacao,
     secao: p.secao,
     ...(p.navegacao && { navegacao: p.navegacao }),
+    ...(p.politica_alvo && { politica_alvo: p.politica_alvo }),
   }))
   return {
     corpo: origin => ({
@@ -134,6 +136,7 @@ export function passosParaAutorizacao(lista: PassoRascunho[]): PassoRascunho[] {
       seletor_confirmacao: p.seletor_confirmacao || null,
       secao: p.secao || null,
       ...(p.navegacao && { navegacao: p.navegacao }),
+      ...(p.politica_alvo && { politica_alvo: p.politica_alvo }),
     }))
 }
 

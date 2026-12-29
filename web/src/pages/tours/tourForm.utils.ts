@@ -234,10 +234,19 @@ interface PassoTour {
   seletor_confirmacao: string
   secao: string
   navegacao?: NavegacaoPasso | null
+  politica_alvo?: 1 | null
 }
 
-// MOTOR-01D2: a edição declara que este painel entende o passo de navegação (ver `atualizar` no servidor).
-export const caminhoEdicaoTour = (id: string) => `/tours/${id}?cap=nav1`
+// MOTOR-01D2/01C2: a edição declara que este painel entende navegação e alvo único (ver `atualizar` no servidor).
+export const caminhoEdicaoTour = (id: string) => `/tours/${id}?cap=nav1&alvo=1`
+
+// Passos colados/copiados. Com alvo único o envelope é v3 e usa `passos_v3`: painel antigo recusa em vez de descartar.
+export function envelopePassos(passos: Array<{ navegacao?: unknown; politica_alvo?: unknown }>) {
+  if (passos.some(p => p.politica_alvo)) return { formato: 'userpulse.tour.v3', tour: { passos_v3: passos } }
+  return { formato: passos.some(p => p.navegacao) ? 'userpulse.tour.v2' : 'userpulse.tour.v1', tour: { passos } }
+}
+
+export const passosDoEnvelope = (tour: Record<string, unknown>): unknown => tour.passos_v3 ?? tour.passos
 
 // Corpo enviado em POST/PUT /tours: só o que é persistido.
 export function payloadTour<F extends FormTour>(form: F, passos: PassoTour[], regras: RegraSegmentacaoTour[]) {
@@ -266,6 +275,8 @@ export function payloadTour<F extends FormTour>(form: F, passos: PassoTour[], re
       secao: p.secao.trim() || null,
       // MOTOR-01D2: sempre presente (null = passo comum). O servidor recusa a omissão sobre tour com navegação.
       navegacao: p.navegacao ?? null,
+      // MOTOR-01C2: sempre presente (null = legado). O servidor recusa a omissão sobre tour com alvo único.
+      politica_alvo: p.politica_alvo ?? null,
     })),
   }
 }

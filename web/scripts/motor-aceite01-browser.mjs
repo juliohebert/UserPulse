@@ -17,6 +17,7 @@ if (!existsSync(viteJs) || !existsSync(reactJs)) naoExecutado(`dependências aus
 
 const saida = mkdtempSync(join(tmpdir(), 'motor-aceite01-'))
 const SENTINELA = 'Zuleica Sentinela 98765-4321'
+const ALVO_UNICO = process.env.ACEITE_ALVO_UNICO === '1'
 const PROIBIDO = /zuleica|sentinela|98765|maria|souza/i
 
 // ---------- Vite + validadores reais do servidor (Prisma e guardas substituídos: nada toca banco nem .env) ----------
@@ -51,10 +52,10 @@ function apiWidget(metodo, rota, corpo) {
     return {
       modo, sistema: 'a-app', expira_em: futuro(),
       rascunho: { titulo, descricao, prioridade, tour_existente, passos },
-      ...(modo === 'gravador' && { sessao: { token: 'sessao.ficticia', expira_em: futuro() }, navegacao: true }),
+      ...(modo === 'gravador' && { sessao: { token: 'sessao.ficticia', expira_em: futuro() }, navegacao: true, alvo_unico: ALVO_UNICO }),
     }
   }
-  if (rota === '/api/widget/autorizacao/tour/retomar') return { modo: 'gravador', sistema: 'a-app', expira_em: futuro(), navegacao: true }
+  if (rota === '/api/widget/autorizacao/tour/retomar') return { modo: 'gravador', sistema: 'a-app', expira_em: futuro(), navegacao: true, alvo_unico: ALVO_UNICO }
   // Formato e filtro de elegibilidade de controllers/widget/jornadas.ts (só jornada ativa; tour com passos e seletores).
   if (rota === '/api/widget/jornadas') {
     return banco.jornadas.filter(j => j.ativo).map(j => ({
@@ -82,6 +83,7 @@ function apiPainel(metodo, rota, corpo) {
   if (['GET /catalogo-telas', 'GET /campanhas', 'GET /billing/planos-disponiveis'].includes(rotaId)) return []
   if (rotaId === 'GET /notificacoes/contagem') return { nao_lidas: 0 }
   if (rotaId === 'GET /jornadas') return banco.jornadas
+  if (rotaId === 'GET /tours/recursos') return { alvo_unico: ALVO_UNICO }
   if (rotaId === 'GET /tours') return banco.tours
   if (/^GET \/tours\?/.test(rotaId)) return { items: banco.tours, total: banco.tours.length, page: 1, pageSize: 10, sistemas: [] }
   if (rotaId === 'POST /tours/autorizacao') {
@@ -285,6 +287,11 @@ async function criarTour(painel, abas, { titulo, voltar, revisar }) {
   // Controle positivo: o valor existe na tela. O que se prova é que ele não sai dela.
   assert.equal(await gravador.js(`(${cy('campo-nome')})?.value ?? ''`), '', 'após reload/volta o campo está vazio')
   const copiado = await revisarECopiar(gravador, { revisar })
+  const envelope = JSON.parse(copiado)
+  if (ALVO_UNICO) {
+    assert.equal(envelope.formato, 'userpulse.tour.v3')
+    assert.ok(envelope.tour.passos_v3.every(p => p.seletor ? p.politica_alvo === 1 : Boolean(p.navegacao?.rota)))
+  }
   assert.doesNotMatch(armazenado, PROIBIDO, 'valor digitado ou nome do host no armazenamento')
   assert.doesNotMatch(copiado, PROIBIDO, 'valor digitado ou nome do host no JSON copiado')
   await cdp('Target.closeTarget', { targetId: gravador.targetId })
@@ -298,6 +305,7 @@ async function criarTour(painel, abas, { titulo, voltar, revisar }) {
   await painel.clicar('Revisar e criar')
   await painel.clicar('Criar tour', { exato: true })
   await painel.esperar(`location.pathname === '/tours/tour-${banco.tours.length || 1}/editar'`, 'tour salvo')
+  if (ALVO_UNICO) assert.ok(banco.tours.at(-1).passos.every(p => p.seletor ? p.politica_alvo === 1 : Boolean(p.navegacao?.rota)), 'política perdida ao salvar')
   return { gravados, tour: banco.tours.at(-1) }
 }
 

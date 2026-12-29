@@ -5,10 +5,36 @@ import {
   descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido, pendenciaAposDestino,
   pendenciaAposTrocaDeSistema, payloadTour, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho, tipoSeletorInvalido,
   temPassosPreenchidos, sistemaInicialDoNovoTour, pendenciaPasso, descreverAvancoPasso, proximoPassoTour,
-  caminhoEdicaoTour,
+  caminhoEdicaoTour, envelopePassos, passosDoEnvelope,
 } from './tourForm.utils'
 import { validarGatilhosTour } from '../../../../server/src/lib/tourContracts'
 import { edicaoDeclaraNavegacao } from '../../../../server/src/lib/tourNavegacao'
+import { edicaoDeclaraAlvo } from '../../../../server/src/lib/tourAlvo'
+
+describe('alvo único no editor (MOTOR-01C2)', () => {
+  test('o PUT declara a capacidade e envia a política em todo passo', () => {
+    const passo = {
+      titulo: 'A', descricao: '', seletor_tipo: 'data_cy', seletor: 'btn', tooltip_posicao: 'auto',
+      acao_ao_avancar: 'apenas_avancar', modo_avanco_interacao: 'manual', seletor_confirmacao: '', secao: '',
+    }
+    const form = {
+      descricao: '', modo_identificacao: 'sistema_tela', tela: 'home', data_cy: '', url_contem: '',
+      prioridade: '0', frequencia: 'sempre', frequencia_intervalo_dias: '',
+    }
+    const { passos } = payloadTour(form, [{ ...passo, politica_alvo: 1 as const }, passo], [])
+    assert.deepEqual(passos.map(p => p.politica_alvo), [1, null])
+    assert.equal(edicaoDeclaraAlvo(passos, new URL(caminhoEdicaoTour('t1'), 'http://x').searchParams.get('alvo')), true)
+  })
+
+  test('copiar e colar: com política vai em passos_v3, que um leitor de `passos` não aceita', () => {
+    const v3 = envelopePassos([{ politica_alvo: 1 }, {}])
+    assert.equal(v3.formato, 'userpulse.tour.v3')
+    assert.equal((v3.tour as { passos?: unknown }).passos, undefined)
+    assert.equal((passosDoEnvelope(v3.tour) as unknown[]).length, 2)
+    assert.equal(envelopePassos([{}]).formato, 'userpulse.tour.v1')
+    assert.equal(envelopePassos([{ navegacao: {} }]).formato, 'userpulse.tour.v2')
+  })
+})
 
 describe('edição declara o passo de navegação (MOTOR-01D2)', () => {
   test('o PUT do editor é aceito pela regra do servidor, inclusive em passo sem navegação', () => {

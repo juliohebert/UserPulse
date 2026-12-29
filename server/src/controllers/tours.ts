@@ -6,6 +6,10 @@ import {
   MENSAGEM_NAVEGACAO_DESABILITADA, navegacaoHabilitada, temNavegacao, type NavegacaoPasso,
 } from '../lib/tourNavegacao'
 import {
+  alvoUnicoHabilitado, edicaoDeclaraAlvo, introduzAlvoUnico, lerPoliticaAlvo, MENSAGEM_ALVO_DESABILITADO,
+  MENSAGEM_ALVO_EDITOR_DESATUALIZADO, MENSAGEM_ALVO_REBAIXADO, politicaAlvoPersistida, rebaixaAlvo, temAlvoUnico,
+} from '../lib/tourAlvo'
+import {
   checarLimiteToursAtivos,
   deveChecarLimiteCadastro,
   motivoBloqueioAtivacao,
@@ -107,6 +111,8 @@ export interface PassoInput {
   secao?: string
   // MOTOR-01D2: validado por lerNavegacao; ausente/null = passo comum.
   navegacao?: unknown
+  // MOTOR-01C2: ausente/null = legado; sobre tour com passo estrito o PUT exige o campo (ver lib/tourAlvo.ts).
+  politica_alvo?: unknown
 }
 
 function gerarSlugBase(titulo: string): string {
@@ -159,6 +165,7 @@ export function validarPassos(passos: unknown, exigirSeletor: boolean): { erro: 
     if (!p.titulo?.trim()) return { erro: `Passo ${i + 1}: título é obrigatório.`, lista: [] }
     const navegacao = lerNavegacao(p.navegacao)
     if (navegacao === undefined) return { erro: `Passo ${i + 1}: navegação inválida. Grave o trecho novamente.`, lista: [] }
+    if (lerPoliticaAlvo(p.politica_alvo) === undefined) return { erro: `Passo ${i + 1}: não foi possível identificar o item deste passo. Grave-o novamente.`, lista: [] }
     if (exigirSeletor && navegacao && navegacao.rota === null) {
       return { erro: `Passo ${i + 1}: esta navegação não pode ser verificada. Grave o trecho novamente ou remova a espera.`, lista: [] }
     }
@@ -204,6 +211,7 @@ export function normalizarPassoTour(p: PassoInput, i: number) {
     secao: p.secao?.trim() || null,
     // Coluna Json anulável: ausente fica NULL no banco (e fora do rascunho assinado).
     ...navegacaoPersistida(p.navegacao),
+    ...politicaAlvoPersistida(p.politica_alvo),
   }
 }
 
@@ -440,6 +448,7 @@ export async function criar(req: Request, res: Response) {
     const { erro: erroPassos, lista: listaPassos } = validarPassos(passos, ativoBool)
     if (erroPassos) return res.status(400).json({ erro: erroPassos })
     if (!navegacaoHabilitada() && temNavegacao(listaPassos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
+    if (!alvoUnicoHabilitado() && temAlvoUnico(listaPassos)) return res.status(403).json({ erro: MENSAGEM_ALVO_DESABILITADO })
 
     const { erro: erroSegmentacao, lista: listaSegmentacao } = validarSegmentacaoRegras(segmentacao_regras)
     if (erroSegmentacao) return res.status(400).json({ erro: erroSegmentacao })
@@ -512,6 +521,9 @@ export async function atualizar(req: Request, res: Response) {
     if (passos !== undefined && temNavegacao(existente.passos ?? []) && !edicaoDeclaraNavegacao(passos, req.query?.cap)) {
       return res.status(409).json({ codigo: 'EDITOR_DESATUALIZADO', erro: MENSAGEM_EDITOR_DESATUALIZADO })
     }
+    if (passos !== undefined && temAlvoUnico(existente.passos ?? []) && !edicaoDeclaraAlvo(passos, req.query?.alvo)) {
+      return res.status(409).json({ codigo: 'EDITOR_DESATUALIZADO', erro: MENSAGEM_ALVO_EDITOR_DESATUALIZADO })
+    }
 
     if (permite_jornada === false && existente.permite_jornada) {
       const dependencias = await prisma.etapaJornada.count({ where: { tour_id: id, bloco: { jornada: { tenant_id: tenantId } } } })
@@ -570,6 +582,12 @@ export async function atualizar(req: Request, res: Response) {
     if (passos !== undefined) {
       const { erro: erroPassos, lista } = validarPassos(passos, ativoEfetivo)
       if (erroPassos) return res.status(400).json({ erro: erroPassos })
+      if (rebaixaAlvo(lista, existente.passos ?? [])) {
+        return res.status(409).json({ codigo: 'ALVO_REBAIXADO', erro: MENSAGEM_ALVO_REBAIXADO })
+      }
+      if (!alvoUnicoHabilitado() && introduzAlvoUnico(lista, existente.passos ?? [])) {
+        return res.status(403).json({ erro: MENSAGEM_ALVO_DESABILITADO })
+      }
       listaPassos = lista
     } else if (ativoEfetivo) {
       // Ativando sem reenviar os passos (ex.: toggle rápido na listagem) —
@@ -735,6 +753,7 @@ export async function duplicar(req: Request, res: Response) {
     })
     if (!original) return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
     if (!navegacaoHabilitada() && temNavegacao(original.passos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
+    if (!alvoUnicoHabilitado() && temAlvoUnico(original.passos)) return res.status(403).json({ erro: MENSAGEM_ALVO_DESABILITADO })
 
     const tituloCopia = `Cópia de ${original.titulo}`
     const slug = await slugUnico(tenantId, gerarSlugBase(tituloCopia))
@@ -775,6 +794,7 @@ export async function duplicar(req: Request, res: Response) {
             seletor_confirmacao: p.seletor_confirmacao,
             secao: p.secao,
             ...navegacaoPersistida(p.navegacao),
+            ...politicaAlvoPersistida(p.politica_alvo),
           })),
         },
       },
@@ -788,6 +808,11 @@ export async function duplicar(req: Request, res: Response) {
   }
 }
 
+/** Configuração autorizada do editor: o que este ambiente aceita gravar. */
+export function recursos(_req: Request, res: Response) {
+  res.json({ alvo_unico: alvoUnicoHabilitado() })
+}
+
 export async function exportar(req: Request, res: Response) {
   try {
     const id = req.params.id as string
@@ -797,11 +822,15 @@ export async function exportar(req: Request, res: Response) {
     })
     if (!tour) return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
 
+    // v3 (alvo único) leva os passos em `passos_v3`: importador e editor antigos, que leem `passos`, recusam em vez
+    // de descartar a política em silêncio.
+    const estrito = temAlvoUnico(tour.passos)
+
     // Sem id, ativo, eventos ou datas internas — só o suficiente para recriar
     // o tour em outro lugar. slug vai só como referência (importar() ignora).
     res.json({
       // v2 só quando há navegação: importador antigo recusa em vez de descartar o campo em silêncio.
-      formato: temNavegacao(tour.passos) ? 'userpulse.tour.v2' : 'userpulse.tour.v1',
+      formato: estrito ? 'userpulse.tour.v3' : temNavegacao(tour.passos) ? 'userpulse.tour.v2' : 'userpulse.tour.v1',
       exportado_em: new Date().toISOString(),
       tour: {
         slug: tour.slug,
@@ -820,7 +849,7 @@ export async function exportar(req: Request, res: Response) {
         frequencia: tour.frequencia,
         frequencia_intervalo_dias: tour.frequencia_intervalo_dias,
         segmentacao_regras: tour.segmentacao_regras,
-        passos: tour.passos.map(p => ({
+        [estrito ? 'passos_v3' : 'passos']: tour.passos.map(p => ({
           titulo: p.titulo,
           descricao: p.descricao,
           seletor_tipo: p.seletor_tipo,
@@ -831,6 +860,7 @@ export async function exportar(req: Request, res: Response) {
           seletor_confirmacao: p.seletor_confirmacao,
           secao: p.secao,
           ...navegacaoPersistida(p.navegacao),
+          ...politicaAlvoPersistida(p.politica_alvo),
         })),
       },
     })
@@ -862,13 +892,14 @@ export async function importar(req: Request, res: Response) {
     // Aceita tanto o envelope completo ({ formato, tour }) quanto o objeto do
     // tour colado direto, sem envelope.
     const body = req.body ?? {}
-    if (body.formato !== undefined && body.formato !== 'userpulse.tour.v1' && body.formato !== 'userpulse.tour.v2') {
+    if (body.formato !== undefined && !['userpulse.tour.v1', 'userpulse.tour.v2', 'userpulse.tour.v3'].includes(body.formato)) {
       return res.status(400).json({ erro: `Formato não suportado: "${body.formato}".` })
     }
     const dados = (body.tour && typeof body.tour === 'object') ? body.tour : body
 
-    const { titulo, descricao, sistema, modo_identificacao, tela, data_cy, url_contem, prioridade, passos, segmentacao_regras,
+    const { titulo, descricao, sistema, modo_identificacao, tela, data_cy, url_contem, prioridade, segmentacao_regras,
       permite_autonomo, permite_jornada, publico_geral, gatilhos, frequencia, frequencia_intervalo_dias } = dados
+    const passos = dados.passos_v3 ?? dados.passos
 
     if (!titulo?.trim() || !sistema?.trim()) {
       return res.status(400).json({ erro: 'titulo e sistema são obrigatórios no JSON importado.' })
@@ -892,6 +923,7 @@ export async function importar(req: Request, res: Response) {
     const { erro: erroPassos, lista: listaPassos } = validarPassos(passos, false)
     if (erroPassos) return res.status(400).json({ erro: erroPassos })
     if (!navegacaoHabilitada() && temNavegacao(listaPassos)) return res.status(403).json({ erro: MENSAGEM_NAVEGACAO_DESABILITADA })
+    if (!alvoUnicoHabilitado() && temAlvoUnico(listaPassos)) return res.status(403).json({ erro: MENSAGEM_ALVO_DESABILITADO })
 
     // Campo opcional — JSON exportado antes desta feature existir não tem
     // segmentacao_regras, e isso é válido (nasce sem segmentação).
