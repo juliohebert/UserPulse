@@ -14,7 +14,7 @@ export type NavegacaoPasso =
 
 export const VOCABULARIO_ROTA = new Set((
   'abrir acao acoes action add adicionar agenda agendamento agendamentos ajuda anterior app apply aplicar arquivo ' +
-  'aside avancar back baixar busca buscar button btn cadastrar cadastro cadastros calendar calendario campo cancel ' +
+  'aside atendimento avancar back baixar busca buscar button btn cadastrar cadastro cadastros calendar calendario campo cancel ' +
   'cancelar card cartao check checkbox clear cliente clientes close combobox concluir config configuracao ' +
   'configuracoes confirm confirmar content continuar criar dashboard data date delete dialog download drawer ' +
   'dropdown edit editar email entrar enviar excluir export exportar fechar file filter filtrar filtro filtros ' +

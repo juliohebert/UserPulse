@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
+import { lerNavegacao } from './lib/tourNavegacao'
 
 // MOTOR-01D1 — navegação durante a gravação: trechos, aviso na barra e destino inicial em rota por hash.
 // widget.js real via vm sobre um NAVEGADOR FICTÍCIO (endereço, poll, pagehide, reload). Sem rede, DOM real ou layout.
@@ -185,6 +186,18 @@ describe('gravador: trechos da navegação', () => {
     assert.deepEqual(passos.map(p => p.navegacao ?? null), [{ v: 1, rota: '/app/agenda' }, { v: 1, rota: null }, null])
     assert.doesNotMatch(JSON.stringify(passos.map(({ navegacao, ...resto }) => resto)), /http|agenda|pacientes|123|999/)
     assert.doesNotMatch(w.sessao.get(CHAVE)!, /\/pacientes|\/123|cpf=/)
+  })
+
+  test('rota com o módulo atendimento é capturada e aceita pelo servidor; nome no caminho não', async () => {
+    const w = await abrir({ href: 'http://host/app/home', navegacao: true })
+    await w.clicar('btn-novo')
+    await w.navegar('/app/atendimento/agendamentos')
+    await w.clicar('btn-editar')
+    await w.navegar('/app/atendimento/maria')
+
+    const navegacoes = w.dados().passos.map(p => p.navegacao)
+    assert.deepEqual(navegacoes, [{ v: 1, rota: '/app/atendimento/agendamentos' }, { v: 1, rota: null }])
+    assert.deepEqual(navegacoes.map(lerNavegacao), navegacoes)
   })
 
   test('navegação sem passo nenhum não pula número', async () => {

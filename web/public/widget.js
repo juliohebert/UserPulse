@@ -9869,7 +9869,7 @@
   // gravado, mesmo parecendo técnico. Nunca incluir nome, sobrenome, apelido ou termo de saúde.
   var RECORDER_VOCABULARIO = Object.create(null);
   ('abrir acao acoes action add adicionar agenda agendamento agendamentos ajuda anterior app apply aplicar arquivo ' +
-  'aside avancar back baixar busca buscar button btn cadastrar cadastro cadastros calendar calendario campo cancel ' +
+  'aside atendimento avancar back baixar busca buscar button btn cadastrar cadastro cadastros calendar calendario campo cancel ' +
   'cancelar card cartao check checkbox clear cliente clientes close combobox concluir config configuracao ' +
   'configuracoes confirm confirmar content continuar criar dashboard data date delete dialog download drawer ' +
   'dropdown edit editar email entrar enviar excluir export exportar fechar file filter filtrar filtro filtros ' +
@@ -12288,7 +12288,7 @@
       campo.acao_ao_avancar = 'apenas_avancar';
       // Abaixo do campo o balão cobre a lista aberta.
       if (!campo.tooltip_posicao || campo.tooltip_posicao === 'auto') campo.tooltip_posicao = 'top';
-      if (!String(campo.descricao || '').trim()) campo.descricao = 'Escolha uma opção e clique em Próximo.';
+      if (!String(campo.descricao || '').trim()) campo.descricao = 'Escolha uma opção e continue.';
       recorderState.passos.splice(indice, 1);
       recorderPersistir();
       recorderRenderRevisao();
