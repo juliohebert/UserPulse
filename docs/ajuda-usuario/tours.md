@@ -28,14 +28,16 @@ O painel pede uma autorização ao abrir cada nova aba. Aguarde **Autorizando…
 2. O editor abre na seção **Geral**. Preencha **Nome do Tour** e **Descrição**. No celular e no tablet, essa seção aparece antes dos passos ao criar um tour.
 3. Em **Destino do tour**, selecione **Sistema**. Para uso independente de uma jornada, configure também como identificar a tela inicial: **Tela informada pelo sistema**, **Elemento da tela** ou **Caminho da URL**.
 4. Na área **Passos**, selecione um passo ou use **Adicionar passo**.
-5. Preencha **Título do passo**, **Descrição**, **Tipo de seletor** e **Seletor**. O seletor é a identificação do ponto da tela que será destacado; confirme esse valor com a equipe técnica.
-6. Confira **Posição do tooltip** — a posição da caixa de orientação — e **Como avançar este passo?**. A opção **Avançar pelo botão Próximo** permite uma sequência conduzida pela pessoa.
+5. Preencha **Título do passo** e **Descrição**. Em **O que acontece neste passo**, confira como a pessoa avança e se falta identificar o item da tela. A gravação preenche essa identificação para você.
+6. Abra **Avançado: ajustes técnicos** só se precisar mudar o **Seletor** (o ponto da tela que será destacado; confirme o valor com a equipe técnica), a **Posição do tooltip** ou **Como avançar este passo?**. A opção **Avançar pelo botão Próximo** permite uma sequência conduzida pela pessoa. Se algo nesses campos impedir salvar, a tela abre a área e leva você até ele.
 7. Organize a ordem dos passos.
 8. Em **Exibição e distribuição**, escolha primeiro onde o tour será usado e, se for fora de uma jornada, defina a ativação e os gatilhos. Veja a seção seguinte.
 9. Revise **Segmentação**, se precisar limitar o público. Separe os valores por vírgula; cada valor pode ter mais de uma palavra.
 10. Clique em **Revisar e criar**, confira o resumo e conclua em **Criar tour**.
 
 Ao editar, as ações correspondentes são **Revisar e salvar** e **Confirmar salvamento**.
+
+No topo do editor, **Próximo passo** indica o que fazer em seguida e se há **Alterações não salvas**. É só uma orientação: nada é salvo nem publicado sozinho.
 
 ## Uso autônomo e uso em jornada
 

@@ -4,7 +4,7 @@ import { parseListaSegmentacao } from '../campanhas/campanhaForm.utils'
 import {
   descreverUsoIndependente, destinoHerdado, errosGatilhos, inicioPorIntegracao, intervaloInvalido, pendenciaAposDestino,
   pendenciaAposTrocaDeSistema, payloadTour, sincronizarTextoLista, sugerirGatilho, tipoSeletorGatilho, tipoSeletorInvalido,
-  temPassosPreenchidos, sistemaInicialDoNovoTour,
+  temPassosPreenchidos, sistemaInicialDoNovoTour, pendenciaPasso, descreverAvancoPasso, proximoPassoTour,
 } from './tourForm.utils'
 import { validarGatilhosTour } from '../../../../server/src/lib/tourContracts'
 
@@ -207,5 +207,41 @@ describe('uso independente e comando de integração', () => {
     assert.match(descreverUsoIndependente({ ...ativo, gatilhos: [{ tipo: 'manual' }] }), /nunca sozinho/)
     assert.match(descreverUsoIndependente({ ...ativo, gatilhos: [{ tipo: 'manual' }, { tipo: 'entrada_tela' }] }), /pode abrir sozinho/)
     assert.match(descreverUsoIndependente({ ...ativo, ativo: false, gatilhos: [] }), /^Inativa/)
+  })
+})
+
+describe('orientação leiga do passo e do editor', () => {
+  const passo = {
+    titulo: 'Clique no botão', descricao: '', seletor: 'salvar', seletor_confirmacao: '', secao: '',
+    acao_ao_avancar: 'apenas_avancar', modo_avanco_interacao: 'manual',
+  }
+
+  test('pendência: item da tela antes da confirmação, que só vale nos modos que a usam', () => {
+    assert.equal(pendenciaPasso(passo), null)
+    assert.equal(pendenciaPasso({ ...passo, seletor: ' ', modo_avanco_interacao: 'ao_sumir_elemento' }), 'elemento')
+    for (const modo of ['ao_aparecer_elemento', 'ao_sumir_elemento']) {
+      assert.equal(pendenciaPasso({ ...passo, modo_avanco_interacao: modo }), 'confirmacao')
+      assert.equal(pendenciaPasso({ ...passo, modo_avanco_interacao: modo, seletor_confirmacao: 'x' }), null)
+    }
+  })
+
+  test('avanço descreve a ação da pessoa', () => {
+    assert.match(descreverAvancoPasso(passo), /clica em Próximo/)
+    assert.match(descreverAvancoPasso({ ...passo, acao_ao_avancar: 'clicar_elemento' }), /pessoa clica no item/)
+    assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_clicar' }), /pessoa clica no item/)
+    assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_alterar_valor' }), /preencher/)
+    assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_aparecer_elemento' }), /aparecer/)
+    assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_sumir_elemento' }), /sumir/)
+  })
+
+  test('próximo passo segue a ordem: gravar, títulos, nome, criar ou salvar, testar', () => {
+    const vazio = { ...passo, titulo: '', seletor: '' }
+    const base = { titulo: 'Agenda', passos: [passo], isEdit: true, sujo: false }
+    assert.match(proximoPassoTour({ ...base, titulo: '', passos: [vazio] }), /Grave/)
+    assert.match(proximoPassoTour({ ...base, titulo: '', passos: [passo, vazio] }), /título a cada passo/)
+    assert.match(proximoPassoTour({ ...base, titulo: ' ' }), /nome ao tour/)
+    assert.match(proximoPassoTour({ ...base, isEdit: false, sujo: true }), /Revisar e criar/)
+    assert.match(proximoPassoTour({ ...base, sujo: true }), /Revisar e salvar/)
+    assert.match(proximoPassoTour(base), /Testar tour/)
   })
 })

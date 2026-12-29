@@ -193,7 +193,7 @@ export function avisoPreviaAberta(expiraEm: string): string {
 
 export function avisoGravadorAberto(expiraEm: string): string {
   return `Gravador aberto em nova aba (link válido até ${horaValidade(expiraEm)}). A gravação vale por 2 horas, com aviso 5 minutos antes; ` +
-    'ao expirar, copie ou baixe o JSON na própria aba antes de recarregar ou sair. Nada é registrado como uso real.'
+    'ao expirar, copie ou baixe os passos na própria aba antes de recarregar ou sair. Nada é registrado como uso real.'
 }
 
 const RECUSA: Record<number, string> = {
