@@ -106,6 +106,9 @@ const ACAO_CFG: Record<TipoAcaoPlano, { titulo: string; descricao: string; confi
 const field =
   'w-full h-11 rounded-lg border border-[#ced0d4] bg-white px-3 text-body-md text-on-surface placeholder:text-outline outline-none transition-colors focus:border-2 focus:border-primary'
 
+const label = 'block text-label-md text-on-surface-variant mb-1.5'
+const grupo = 'rounded-xl border border-outline-variant/60 px-4'
+
 function formatarLimite(valor: number | null): string {
   return valor == null ? 'Ilimitado' : String(valor)
 }
@@ -226,6 +229,13 @@ export function AdminPlanosIndex() {
     }
   }
 
+  const toggle = (campo: 'ativo' | 'permite_tours' | 'permite_jornadas' | 'permite_white_label', rotulo: string) => (
+    <div className="flex items-center gap-3">
+      <ToggleSwitch checked={form[campo]} onChange={v => set(campo, v)} ariaLabel={rotulo} />
+      <span onClick={() => set(campo, !form[campo])} className="text-body-md text-on-surface cursor-pointer select-none">{rotulo}</span>
+    </div>
+  )
+
   // Só abre o ConfirmDialog — a chamada de fato fica em confirmarAcaoPlano.
   const pedirAcaoPlano = (plano: PlanoAdmin, tipo: TipoAcaoPlano) => {
     setConfirmAcao({ plano, tipo })
@@ -313,6 +323,7 @@ export function AdminPlanosIndex() {
             <button
               key={opcao.key}
               onClick={() => setFiltro(opcao.key)}
+              aria-pressed={filtro === opcao.key}
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-label-md font-bold transition-all ${
                 filtro === opcao.key ? 'bg-surface-bright text-on-surface shadow-sm' : 'text-on-surface-variant hover:text-on-surface'
               }`}
@@ -339,89 +350,78 @@ export function AdminPlanosIndex() {
       )}
 
       {!loading && !error && planosFiltrados.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <ul className="rounded-2xl border border-outline-variant divide-y divide-outline-variant text-body-sm">
           {planosFiltrados.map(plano => (
-            <div key={plano.id} className="rounded-2xl border border-outline-variant p-4 bg-surface">
-              <div className="flex items-start justify-between gap-2 mb-2">
-                <div>
-                  <p className="text-body-md font-bold text-on-surface">{plano.nome}</p>
-                  <p className="text-[11px] text-outline">{plano.slug}</p>
+            <li key={plano.id} className="px-4 py-2.5 space-y-1">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="min-w-0 grow basis-[32rem] grid grid-cols-3 sm:grid-cols-[2fr_1fr_1fr_0.8fr] gap-2 break-words">
+                  <div className="min-w-0 col-span-3 sm:col-span-1">
+                    <p className="font-semibold text-body-md text-on-surface">
+                      {plano.nome}
+                      {plano.interno && <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-[11px] font-bold text-primary">Plano interno</span>}
+                    </p>
+                    <p className="text-[12px] text-on-surface-variant">{plano.slug}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[12px] text-outline">Preço</p>
+                    <p className="font-semibold text-on-surface">
+                      {formatarPreco(plano.preco_mensal)}
+                      {plano.preco_mensal != null && <span className="font-normal text-on-surface-variant">/mês</span>}
+                    </p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[12px] text-outline">Estado</p>
+                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase ${plano.ativo ? 'bg-tertiary/10 text-tertiary' : 'bg-outline-variant/30 text-outline'}`}>
+                      {plano.ativo ? 'Ativo' : 'Inativo'}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[12px] text-outline">Nível</p>
+                    <p className="text-on-surface">{plano.nivel ?? '—'}</p>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {plano.interno && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-primary/10 text-primary">Plano interno</span>
-                  )}
-                  {!plano.ativo && !plano.interno && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-outline-variant/30 text-outline">Inativo</span>
-                  )}
-                  <Tooltip label="Editar">
-                    <button onClick={() => abrirEditar(plano)} aria-label={`Editar ${plano.nome}`} className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
-                      <span className="material-symbols-outlined text-[18px]">edit</span>
-                    </button>
-                  </Tooltip>
-                </div>
-              </div>
-              {plano.descricao && <p className="text-[12px] text-on-surface-variant mb-3">{plano.descricao}</p>}
-              <p className="text-title-md font-bold text-primary mb-3">{formatarPreco(plano.preco_mensal)}<span className="text-[11px] text-on-surface-variant font-normal">/mês</span></p>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px] text-on-surface-variant mb-3">
-                <span>Campanhas ativas: <strong className="text-on-surface">{formatarLimite(plano.limite_campanhas_ativas)}</strong></span>
-                <span>Tours: <strong className="text-on-surface">{formatarLimite(plano.limite_tours_ativos)}</strong></span>
-                {/* Rótulo comercial "Volume mensal de uso" — campo técnico
-                    continua limite_eventos_mes (payload/schema/backend
-                    inalterados, só o texto exibido mudou). */}
-                <span>Volume mensal de uso: <strong className="text-on-surface">{formatarLimite(plano.limite_eventos_mes)}</strong></span>
-                <span>Admins: <strong className="text-on-surface">{formatarLimite(plano.limite_usuarios_admin)}</strong></span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${plano.permite_tours ? 'bg-tertiary/10 text-tertiary' : 'bg-outline-variant/30 text-outline'}`}>Tours</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${plano.permite_jornadas ? 'bg-tertiary/10 text-tertiary' : 'bg-outline-variant/30 text-outline'}`}>Jornadas</span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${plano.permite_white_label ? 'bg-tertiary/10 text-tertiary' : 'bg-outline-variant/30 text-outline'}`}>White label</span>
-              </div>
-              {/* Inativar/Reativar/Remover — nunca pro plano interno (ver
-                  comentário no schema.prisma: Interno (Quark) é permanente,
-                  tratado à parte de qualquer plano comercial). */}
-              {!plano.interno && (
-                <div className="flex items-center gap-1 mt-3 pt-3 border-t border-outline-variant/40">
-                  {plano.ativo ? (
-                    <button
-                      onClick={() => pedirAcaoPlano(plano, 'inativar')}
-                      title="Inativar plano"
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">pause_circle</span>
-                      Inativar
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => pedirAcaoPlano(plano, 'reativar')}
-                      title="Reativar plano"
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-tertiary hover:bg-tertiary/10 transition-colors"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">play_circle</span>
-                      Reativar
-                    </button>
+
+                {/* Inativar/Reativar/Remover — nunca pro plano interno (ver
+                    comentário no schema.prisma: Interno (Quark) é permanente,
+                    tratado à parte de qualquer plano comercial). */}
+                <div className="flex flex-wrap gap-2 lg:min-w-[22rem] lg:justify-end">
+                  <Button variant="ghost" className="max-sm:px-3" onClick={() => abrirEditar(plano)} aria-label={`Editar ${plano.nome}`}>Editar</Button>
+                  {!plano.interno && (
+                    <Button variant="ghost" className="max-sm:px-3" onClick={() => pedirAcaoPlano(plano, plano.ativo ? 'inativar' : 'reativar')} aria-label={`${plano.ativo ? 'Inativar' : 'Reativar'} ${plano.nome}`}>
+                      {plano.ativo ? 'Inativar' : 'Reativar'}
+                    </Button>
                   )}
                   {podeRemover(plano) && (
-                    <button
-                      onClick={() => pedirAcaoPlano(plano, 'remover')}
-                      title="Remover plano"
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-semibold text-error hover:bg-error-container transition-colors ml-auto"
-                    >
-                      <span className="material-symbols-outlined text-[16px]">delete</span>
-                      Remover
-                    </button>
+                    <Button variant="danger" className="max-sm:px-3" onClick={() => pedirAcaoPlano(plano, 'remover')} aria-label={`Remover ${plano.nome}`}>Remover</Button>
                   )}
                 </div>
-              )}
-            </div>
+              </div>
+
+              <details>
+                <summary className="cursor-pointer py-2 lg:py-1 text-label-md text-primary">Limites e recursos</summary>
+                {plano.descricao && <p className="mt-2 break-words text-on-surface-variant">{plano.descricao}</p>}
+                <dl className="mt-2 grid grid-cols-2 lg:grid-cols-4 gap-3 [&_dt]:text-[12px] [&_dt]:text-outline">
+                  <div><dt>Campanhas ativas</dt><dd>{formatarLimite(plano.limite_campanhas_ativas)}</dd></div>
+                  <div><dt>Tours</dt><dd>{formatarLimite(plano.limite_tours_ativos)}</dd></div>
+                  {/* Rótulo comercial "Volume mensal de uso" — campo técnico
+                      continua limite_eventos_mes (payload/schema/backend
+                      inalterados, só o texto exibido mudou). */}
+                  <div><dt>Volume mensal de uso</dt><dd>{formatarLimite(plano.limite_eventos_mes)}</dd></div>
+                  <div><dt>Usuários admin</dt><dd>{formatarLimite(plano.limite_usuarios_admin)}</dd></div>
+                  <div><dt>Tours guiados</dt><dd>{plano.permite_tours ? 'Incluído' : 'Não incluído'}</dd></div>
+                  <div><dt>Jornadas</dt><dd>{plano.permite_jornadas ? 'Incluído' : 'Não incluído'}</dd></div>
+                  <div><dt>White label</dt><dd>{plano.permite_white_label ? 'Incluído' : 'Não incluído'}</dd></div>
+                </dl>
+              </details>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       {showForm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-          <div className="bg-surface rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-outline-variant">
+          <div className="bg-surface rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
               <h3 className="text-title-md font-bold text-on-surface">{editando ? 'Editar Plano' : 'Novo Plano'}</h3>
               <Tooltip label="Fechar">
                 <button onClick={fecharForm} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
@@ -430,141 +430,155 @@ export function AdminPlanosIndex() {
               </Tooltip>
             </div>
 
-            <form onSubmit={salvar} className="px-5 py-4 space-y-4">
-              {formError && <div className="p-3 bg-error-container text-on-error-container rounded-xl text-body-md">{formError}</div>}
-
-              <div>
-                <label className="block text-label-md text-on-surface-variant mb-1.5">Nome <span className="text-error">*</span></label>
-                <input
-                  required
-                  value={form.nome}
-                  onChange={e => {
-                    const nome = e.target.value
-                    setForm(prev => ({ ...prev, nome, slug: editando ? prev.slug : gerarSlug(nome) }))
-                  }}
-                  placeholder="Ex: Plano Pro"
-                  className={field}
-                />
-              </div>
-              <div>
-                <label className="block text-label-md text-on-surface-variant mb-1.5">Slug <span className="text-error">*</span></label>
-                <input required value={form.slug} onChange={e => set('slug', e.target.value)} placeholder="Ex: pro" className={field} />
-              </div>
-              <div>
-                <label className="block text-label-md text-on-surface-variant mb-1.5">Descrição</label>
-                <textarea value={form.descricao} onChange={e => set('descricao', e.target.value)} rows={2} className={field} />
-              </div>
-              <div>
-                <label className="block text-label-md text-on-surface-variant mb-1.5">Preço mensal (R$)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.preco_mensal}
-                  onChange={e => set('preco_mensal', e.target.value)}
-                  placeholder="Vazio = sem preço definido"
-                  className={field}
-                />
-              </div>
-              <div>
-                <label className="block text-label-md text-on-surface-variant mb-1.5">
-                  Nível do plano {!form.interno && <span className="text-error">*</span>}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  required={!form.interno}
-                  value={form.nivel}
-                  onChange={e => set('nivel', e.target.value)}
-                  placeholder={form.interno ? 'Não se aplica a plano interno' : 'Ex: 0, 1, 2…'}
-                  disabled={form.interno}
-                  className={field}
-                />
-                <p className="text-[11px] text-on-surface-variant mt-1">
-                  Define a ordem do plano para upgrades e downgrades. Quanto maior o nível, superior é o plano.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                {([
-                  ['limite_campanhas_ativas', 'Limite campanhas ativas'],
-                  ['limite_tours_ativos', 'Limite tours'],
-                  ['limite_eventos_mes', 'Limite de volume mensal de uso'],
-                  ['limite_usuarios_admin', 'Limite usuários admin'],
-                ] as const).map(([campo, label]) => (
-                  <div key={campo}>
-                    <label className="block text-label-md text-on-surface-variant mb-1.5">{label}</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={form[campo]}
-                      onChange={e => set(campo, e.target.value)}
-                      placeholder="Ilimitado"
-                      className={field}
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-2 pt-1">
-                {([
-                  ['permite_tours', 'Permite Tours guiados'],
-                  ['permite_jornadas', 'Permite Jornadas'],
-                  ['permite_white_label', 'Permite White label'],
-                  ['ativo', 'Plano ativo'],
-                ] as const).map(([campo, label]) => (
-                  <div key={campo} className="flex items-center gap-3">
-                    <ToggleSwitch checked={form[campo]} onChange={v => set(campo, v)} />
-                    <label onClick={() => set(campo, !form[campo])} className="text-body-md text-on-surface cursor-pointer select-none">
-                      {label}
-                    </label>
-                  </div>
-                ))}
-              </div>
-
-              <div className="rounded-xl border border-outline-variant/60 p-4 space-y-3">
-                <h4 className="text-[11px] font-bold uppercase tracking-wider text-outline">Assinatura Asaas (sandbox)</h4>
-                <p className="text-[12px] text-on-surface-variant">
-                  Usado só ao criar uma assinatura Asaas pra um cliente neste plano (ver Gestão SaaS &gt; Clientes &gt; Cobrança Asaas). Sem valor definido, não é possível criar a assinatura.
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-label-md text-on-surface-variant mb-1.5">Valor da assinatura (R$)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={form.asaas_subscription_value}
-                      onChange={e => set('asaas_subscription_value', e.target.value)}
-                      placeholder="Vazio = não configurado"
-                      className={field}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-label-md text-on-surface-variant mb-1.5">Ciclo de cobrança</label>
-                    <Select value={form.asaas_billing_cycle} options={CICLO_ASAAS_OPCOES} onChange={v => set('asaas_billing_cycle', v)} />
-                  </div>
-                </div>
+            <form onSubmit={salvar} className="flex flex-col min-h-0 flex-1">
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3 space-y-3">
                 <div>
-                  <label className="block text-label-md text-on-surface-variant mb-1.5">Referência externa (externalReference)</label>
+                  <label htmlFor="plano-nome" className={label}>Nome <span className="text-error">*</span></label>
                   <input
-                    value={form.asaas_external_reference}
-                    onChange={e => set('asaas_external_reference', e.target.value)}
-                    placeholder="Opcional"
+                    id="plano-nome"
+                    required
+                    value={form.nome}
+                    onChange={e => {
+                      const nome = e.target.value
+                      setForm(prev => ({ ...prev, nome, slug: editando ? prev.slug : gerarSlug(nome) }))
+                    }}
+                    placeholder="Ex: Plano Pro"
                     className={field}
                   />
                 </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="plano-preco" className={label}>Preço mensal (R$)</label>
+                    <input
+                      id="plano-preco"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.preco_mensal}
+                      onChange={e => set('preco_mensal', e.target.value)}
+                      placeholder="Vazio = sem preço definido"
+                      className={field}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="plano-nivel" className={label}>
+                      Nível do plano {!form.interno && <span className="text-error">*</span>}
+                    </label>
+                    <input
+                      id="plano-nivel"
+                      type="number"
+                      min={0}
+                      step={1}
+                      required={!form.interno}
+                      value={form.nivel}
+                      onChange={e => set('nivel', e.target.value)}
+                      placeholder={form.interno ? 'Não se aplica a plano interno' : 'Ex: 0, 1, 2…'}
+                      disabled={form.interno}
+                      className={field}
+                    />
+                  </div>
+                </div>
+                <p className="text-[11px] text-on-surface-variant">
+                  O nível define a ordem para upgrades e downgrades. Quanto maior, superior é o plano.
+                </p>
+                {toggle('ativo', 'Plano ativo')}
+
+                {/* onInvalid abre o bloco se um campo recolhido travar o envio. */}
+                <details open={!!editando} onInvalid={e => { e.currentTarget.open = true }} className={grupo}>
+                  <summary className="cursor-pointer py-3 text-label-md text-primary">Slug e descrição</summary>
+                  <div className="space-y-3 pb-4">
+                    <div>
+                      <label htmlFor="plano-slug" className={label}>Slug <span className="text-error">*</span></label>
+                      <input id="plano-slug" required value={form.slug} onChange={e => set('slug', e.target.value)} placeholder="Ex: pro" className={field} />
+                    </div>
+                    <div>
+                      <label htmlFor="plano-descricao" className={label}>Descrição</label>
+                      <textarea id="plano-descricao" value={form.descricao} onChange={e => set('descricao', e.target.value)} rows={2} className={field} />
+                    </div>
+                  </div>
+                </details>
+
+                <fieldset className={`${grupo} pb-3`}>
+                  <legend className="px-1 text-label-md text-on-surface">Limites e recursos</legend>
+                  <p className="text-[12px] text-on-surface-variant mb-2">Limite vazio = ilimitado.</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {([
+                      ['limite_campanhas_ativas', 'Campanhas ativas'],
+                      ['limite_tours_ativos', 'Tours'],
+                      ['limite_eventos_mes', 'Volume mensal de uso'],
+                      ['limite_usuarios_admin', 'Usuários admin'],
+                    ] as const).map(([campo, rotulo]) => (
+                      <div key={campo}>
+                        <label htmlFor={`plano-${campo}`} className={label}>{rotulo}</label>
+                        <input
+                          id={`plano-${campo}`}
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={form[campo]}
+                          onChange={e => set(campo, e.target.value)}
+                          placeholder="Ilimitado"
+                          className={field}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-2">
+                    {toggle('permite_tours', 'Permite Tours guiados')}
+                    {toggle('permite_jornadas', 'Permite Jornadas')}
+                    {toggle('permite_white_label', 'Permite White label')}
+                  </div>
+                </fieldset>
+
+                <details open={!!editando} onInvalid={e => { e.currentTarget.open = true }} className={grupo}>
+                  <summary className="cursor-pointer py-3 text-label-md text-primary">Assinatura Asaas (sandbox, opcional)</summary>
+                  <div className="space-y-3 pb-4">
+                    <p className="text-[12px] text-on-surface-variant">
+                      Usado só ao criar uma assinatura Asaas pra um cliente neste plano (ver Gestão SaaS &gt; Clientes &gt; Cobrança Asaas). Sem valor definido, não é possível criar a assinatura.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="plano-asaas-valor" className={label}>Valor da assinatura (R$)</label>
+                        <input
+                          id="plano-asaas-valor"
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={form.asaas_subscription_value}
+                          onChange={e => set('asaas_subscription_value', e.target.value)}
+                          placeholder="Vazio = não configurado"
+                          className={field}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="plano-asaas-ciclo" className={label}>Ciclo de cobrança</label>
+                        <Select id="plano-asaas-ciclo" value={form.asaas_billing_cycle} options={CICLO_ASAAS_OPCOES} onChange={v => set('asaas_billing_cycle', v)} />
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="plano-asaas-referencia" className={label}>Referência externa (externalReference)</label>
+                      <input
+                        id="plano-asaas-referencia"
+                        value={form.asaas_external_reference}
+                        onChange={e => set('asaas_external_reference', e.target.value)}
+                        placeholder="Opcional"
+                        className={field}
+                      />
+                    </div>
+                  </div>
+                </details>
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" onClick={fecharForm} variant="ghost">
-                  Cancelar
-                </Button>
-                <Button type="submit" disabled={saving} size="md">
-                  {saving ? 'Salvando…' : editando ? 'Salvar' : 'Criar'}
-                </Button>
+              <div className="shrink-0 px-5 py-4 border-t border-outline-variant space-y-3">
+                {formError && <div role="alert" className="max-h-24 overflow-y-auto p-3 bg-error-container text-on-error-container rounded-xl text-body-md">{formError}</div>}
+                <div className="flex justify-end gap-2">
+                  <Button type="button" onClick={fecharForm} variant="ghost">
+                    Cancelar
+                  </Button>
+                  <Button type="submit" disabled={saving} size="md">
+                    {saving ? 'Salvando…' : editando ? 'Salvar' : 'Criar'}
+                  </Button>
+                </div>
               </div>
             </form>
           </div>
