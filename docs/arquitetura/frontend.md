@@ -172,6 +172,11 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - Regra de exibição em `utils/clientes.ts` (testada): "Teste até"/"Licença até" seguem a situação e, como "Próxima cobrança", são os dados gravados, não previsão de fim do acesso (a listagem não conhece tolerância nem fim do cancelamento). Suspenso/cancelado não mostram datas no resumo; elas continuam nos detalhes. Filtros, handlers, API e permissões não mudaram.
 - Sem prova em navegador pelo executor.
 
+## Gestão SaaS: cadastro de cliente (SAAS-UX02)
+
+- Modal Novo/Editar (`pages/admin/Tenants.tsx`): dados; plano, status, "Teste até" e "Licença até"; administrador inicial (só na criação); e um `<details>` com as demais datas e a observação (fechado na criação, aberto na edição).
+- Campos obrigatórios e as duas datas finais ficam fora do `<details>`: o backend aceita data final vazia, e sem ela o acesso não vence pela data.
+
 ## Sistemas: erros e recuperação (UXR-05)
 
 - Listagem: falha na primeira carga mostra `ErrorState` com "Tentar novamente"; falha em releitura mantém a lista e avisa. O retry só faz GET.
