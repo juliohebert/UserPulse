@@ -171,6 +171,7 @@ Ajuda interna e notificações reutilizam a sessão com limpeza/invalidação po
 - `pages/admin/Tenants.tsx`: lista única em grid responsivo (sem tabela nem versão separada para celular). Resumo: cliente, situação derivada (com o status bruto quando trial/licença venceu), plano e prazos. Editar, Acessos e Cobrança ficam visíveis; slug, public key, criação, datas e Suspender/Reativar/Cancelar ficam no `<details>` da linha, com a mesma confirmação. Tenant interno segue só com Acessos.
 - Regra de exibição em `utils/clientes.ts` (testada): "Teste até"/"Licença até" seguem a situação e, como "Próxima cobrança", são os dados gravados, não previsão de fim do acesso (a listagem não conhece tolerância nem fim do cancelamento). Suspenso/cancelado não mostram datas no resumo; elas continuam nos detalhes. Filtros, handlers, API e permissões não mudaram.
 - Sem prova em navegador pelo executor.
+- Modal Acessos (SAAS-UX03): identidade e status em cima, com quebra de nomes/e-mails longos; ações com rótulo (Editar, Redefinir senha, Permissões, Ativar/Desativar) abaixo. Senhas temporárias (criar e redefinir) são `type=password` com `autoComplete=new-password`. Handlers, payload, confirmações e permissões não mudaram. Sem prova em navegador pelo executor.
 
 ## Gestão SaaS: cadastro de cliente (SAAS-UX02)
 

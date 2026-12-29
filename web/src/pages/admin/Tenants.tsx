@@ -5,7 +5,6 @@ import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/Empt
 import { Select } from '../../components/ui/Select'
 import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
-import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { ConfirmDialog, type ConfirmDialogVariant } from '../../components/ui/ConfirmDialog'
 import { AdminSaasTabs } from '../../components/admin/AdminSaasTabs'
 import { PermissoesUsuarioModal } from '../../components/admin/PermissoesUsuarioModal'
@@ -343,6 +342,8 @@ export function AdminTenantsIndex() {
   // Mini-modal de reset de senha, empilhado por cima do modal de Acessos.
   const [resetandoSenhaDe, setResetandoSenhaDe] = useState<AdminDoTenant | null>(null)
   const [novaSenha, setNovaSenha] = useState('')
+  const [mostrarSenhaAcesso, setMostrarSenhaAcesso] = useState(false)
+  const [mostrarSenhaReset, setMostrarSenhaReset] = useState(false)
   const [resetSaving, setResetSaving] = useState(false)
   const [resetError, setResetError] = useState<string | null>(null)
   const [resetSucesso, setResetSucesso] = useState<string | null>(null)
@@ -623,6 +624,7 @@ export function AdminTenantsIndex() {
   }
 
   const abrirNovoAcesso = () => {
+    setMostrarSenhaAcesso(false)
     setEditandoAcesso(null)
     setAcessoForm(EMPTY_ACESSO_FORM)
     setAcessoFormError(null)
@@ -637,6 +639,7 @@ export function AdminTenantsIndex() {
   }
 
   const fecharFormAcesso = () => {
+    setMostrarSenhaAcesso(false)
     setMostrarFormAcesso(false)
     setEditandoAcesso(null)
     setAcessoFormError(null)
@@ -645,6 +648,7 @@ export function AdminTenantsIndex() {
   const salvarAcesso = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!acessosModalTenant) return
+    setMostrarSenhaAcesso(false)
     setSalvandoAcesso(true)
     setAcessoFormError(null)
     try {
@@ -710,6 +714,7 @@ export function AdminTenantsIndex() {
   }
 
   const abrirResetSenha = (acesso: AdminDoTenant) => {
+    setMostrarSenhaReset(false)
     setResetandoSenhaDe(acesso)
     setNovaSenha('')
     setResetError(null)
@@ -717,6 +722,7 @@ export function AdminTenantsIndex() {
   }
 
   const fecharResetSenha = () => {
+    setMostrarSenhaReset(false)
     setResetandoSenhaDe(null)
     setResetError(null)
     setResetSucesso(null)
@@ -724,6 +730,7 @@ export function AdminTenantsIndex() {
 
   const resetarSenha = async (e: React.FormEvent) => {
     e.preventDefault()
+    setMostrarSenhaReset(false)
     if (!acessosModalTenant || !resetandoSenhaDe) return
     if (novaSenha.length < 8) {
       setResetError('A senha precisa ter pelo menos 8 caracteres.')
@@ -1445,7 +1452,7 @@ export function AdminTenantsIndex() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
           <div className="bg-surface rounded-2xl shadow-xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
-              <h3 className="text-title-md font-bold text-on-surface">Acessos — {acessosModalTenant.nome}</h3>
+              <h3 className="min-w-0 break-words text-title-md font-bold text-on-surface">Acessos — {acessosModalTenant.nome}</h3>
               <Tooltip label="Fechar">
                 <button onClick={fecharAcessos} disabled={permissoesSaving} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors disabled:opacity-50">
                   <span className="material-symbols-outlined text-[20px]">close</span>
@@ -1472,8 +1479,9 @@ export function AdminTenantsIndex() {
 
                   <div className={editandoAcesso ? '' : 'grid grid-cols-1 sm:grid-cols-2 gap-3'}>
                     <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Nome <span className="text-error">*</span></label>
+                      <label htmlFor="acesso-nome" className="block text-label-md text-on-surface-variant mb-1.5">Nome <span className="text-error">*</span></label>
                       <input
+                        id="acesso-nome"
                         required
                         value={acessoForm.nome}
                         onChange={e => setAcessoForm(prev => ({ ...prev, nome: e.target.value }))}
@@ -1482,8 +1490,9 @@ export function AdminTenantsIndex() {
                     </div>
                     {!editandoAcesso && (
                       <div>
-                        <label className="block text-label-md text-on-surface-variant mb-1.5">E-mail <span className="text-error">*</span></label>
+                        <label htmlFor="acesso-email" className="block text-label-md text-on-surface-variant mb-1.5">E-mail <span className="text-error">*</span></label>
                         <input
+                          id="acesso-email"
                           required
                           type="email"
                           value={acessoForm.email}
@@ -1497,20 +1506,36 @@ export function AdminTenantsIndex() {
                   <div className={editandoAcesso ? '' : 'grid grid-cols-1 sm:grid-cols-2 gap-3'}>
                     {!editandoAcesso && (
                       <div>
-                        <label className="block text-label-md text-on-surface-variant mb-1.5">Senha temporária <span className="text-error">*</span></label>
-                        <input
-                          required
-                          minLength={8}
-                          value={acessoForm.senha}
-                          onChange={e => setAcessoForm(prev => ({ ...prev, senha: e.target.value }))}
-                          placeholder="Mínimo 8 caracteres"
-                          className={field}
-                        />
+                        <label htmlFor="acesso-senha" className="block text-label-md text-on-surface-variant mb-1.5">Senha temporária <span className="text-error">*</span></label>
+                        <div className="relative">
+                          <input
+                            id="acesso-senha"
+                            type={mostrarSenhaAcesso ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            required
+                            minLength={8}
+                            value={acessoForm.senha}
+                            onChange={e => setAcessoForm(prev => ({ ...prev, senha: e.target.value }))}
+                            placeholder="Mínimo 8 caracteres"
+                            spellCheck={false}
+                            className={`${field} pr-10`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setMostrarSenhaAcesso(v => !v)}
+                            aria-label={mostrarSenhaAcesso ? 'Ocultar senha' : 'Mostrar senha'}
+                            title={mostrarSenhaAcesso ? 'Ocultar senha' : 'Mostrar senha'}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-outline hover:text-on-surface-variant"
+                          >
+                            <span aria-hidden="true" className="material-symbols-outlined text-[20px]">{mostrarSenhaAcesso ? 'visibility_off' : 'visibility'}</span>
+                          </button>
+                        </div>
                       </div>
                     )}
                     <div>
-                      <label className="block text-label-md text-on-surface-variant mb-1.5">Papel</label>
+                      <label htmlFor="acesso-papel" className="block text-label-md text-on-surface-variant mb-1.5">Papel</label>
                       <Select
+                        id="acesso-papel"
                         value={acessoForm.role}
                         options={ROLE_ACESSO_OPCOES}
                         onChange={v => setAcessoForm(prev => ({ ...prev, role: v as AdminRole }))}
@@ -1518,10 +1543,6 @@ export function AdminTenantsIndex() {
                     </div>
                   </div>
 
-                  {/* Descrição do papel selecionado — hoje só informativa (ver
-                      comentário de ROLE_DESCRICAO acima): nenhum papel restringe
-                      escrita de verdade ainda, isso só orienta o super admin na
-                      hora de escolher. */}
                   <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-surface-container-low border border-outline-variant/60">
                     <span className="material-symbols-outlined text-[16px] text-outline shrink-0 mt-0.5">info</span>
                     <p className="text-[12px] text-on-surface-variant">{ROLE_DESCRICAO[acessoForm.role as RoleAcessoCliente]}</p>
@@ -1533,7 +1554,7 @@ export function AdminTenantsIndex() {
                     </p>
                   )}
 
-                  <div className="flex justify-end gap-2 pt-1">
+                  <div className="flex flex-wrap justify-end gap-2 pt-1">
                     <Button type="button" onClick={fecharFormAcesso} variant="ghost">
                       Cancelar
                     </Button>
@@ -1551,19 +1572,12 @@ export function AdminTenantsIndex() {
               )}
 
               {!acessosLoading && acessos.length > 0 && (
-                // overflow-hidden foi trocado por arredondar só a primeira/
-                // última linha (mesmo efeito visual do card) — com
-                // overflow-hidden, o tooltip do TooltipIconButton
-                // ("Personalizar permissões", ver ação abaixo) ficava
-                // cortado por este container sempre que a linha estava
-                // perto do topo da lista, já que o balão do tooltip
-                // aparece ACIMA do ícone (position: absolute, bottom-full).
-                <div className="rounded-xl border border-outline-variant divide-y divide-outline-variant [&>*:first-child]:rounded-t-xl [&>*:last-child]:rounded-b-xl">
+                <div className="rounded-xl border border-outline-variant divide-y divide-outline-variant">
                   {acessos.map(acesso => (
-                    <div key={acesso.id} className="flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-surface-container-lowest transition-colors">
+                    <div key={acesso.id} className="space-y-2 px-3 py-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-body-md font-semibold text-on-surface truncate">{acesso.nome}</span>
+                          <span className="min-w-0 break-words text-body-md font-semibold text-on-surface">{acesso.nome}</span>
                           <RoleBadge role={acesso.role} />
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${acesso.ativo ? 'bg-tertiary/10 text-tertiary' : 'bg-outline-variant/30 text-outline'}`}>
                             {acesso.ativo ? 'Ativo' : 'Inativo'}
@@ -1574,47 +1588,15 @@ export function AdminTenantsIndex() {
                             </span>
                           )}
                         </div>
-                        <p className="text-[12px] text-on-surface-variant truncate">{acesso.email}</p>
+                        <p className="text-[12px] text-on-surface-variant break-all">{acesso.email}</p>
                       </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex flex-wrap gap-2">
+                        <Button variant="ghost" className="max-sm:px-3" onClick={() => abrirEditarAcesso(acesso)} aria-label={`Editar acesso de ${acesso.nome}`}>Editar</Button>
+                        <Button variant="ghost" className="max-sm:px-3" onClick={() => abrirResetSenha(acesso)} aria-label={`Redefinir senha de ${acesso.nome}`}>Redefinir senha</Button>
                         {podeReceberPersonalizacao(acesso.role) && (
-                          <TooltipIconButton
-                            label="Personalizar permissões"
-                            ariaLabel={`Personalizar permissões de ${acesso.nome}`}
-                            onClick={() => abrirPermissoes(acesso)}
-                            className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">tune</span>
-                          </TooltipIconButton>
+                          <Button variant="ghost" className="max-sm:px-3" onClick={() => abrirPermissoes(acesso)} aria-label={`Personalizar permissões de ${acesso.nome}`}>Permissões</Button>
                         )}
-                        <Tooltip label="Editar">
-                          <button
-                            onClick={() => abrirEditarAcesso(acesso)}
-                            aria-label={`Editar acesso de ${acesso.nome}`}
-                            className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">edit</span>
-                          </button>
-                        </Tooltip>
-                        <Tooltip label="Resetar senha">
-                          <button
-                            onClick={() => abrirResetSenha(acesso)}
-                            aria-label={`Resetar senha de ${acesso.nome}`}
-                            className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors"
-                          >
-                            <span className="material-symbols-outlined text-[18px]">lock_reset</span>
-                          </button>
-                        </Tooltip>
-                        <Tooltip label={acesso.ativo ? 'Desativar' : 'Ativar'}>
-                          <button
-                            onClick={() => pedirAlternarAtivoAcesso(acesso)}
-                            disabled={togglingAcesso === acesso.id}
-                            aria-label={`${acesso.ativo ? 'Desativar' : 'Ativar'} acesso de ${acesso.nome}`}
-                            className={`p-1.5 rounded-lg transition-colors disabled:opacity-50 ${acesso.ativo ? 'text-error hover:bg-error-container' : 'text-tertiary hover:bg-tertiary/10'}`}
-                          >
-                            <span className="material-symbols-outlined text-[18px]">{acesso.ativo ? 'block' : 'check_circle'}</span>
-                          </button>
-                        </Tooltip>
+                        <Button variant={acesso.ativo ? 'danger' : 'ghost'} className="max-sm:px-3" onClick={() => pedirAlternarAtivoAcesso(acesso)} disabled={togglingAcesso === acesso.id} aria-label={`${acesso.ativo ? 'Desativar' : 'Ativar'} acesso de ${acesso.nome}`}>{acesso.ativo ? 'Desativar' : 'Ativar'}</Button>
                       </div>
                     </div>
                   ))}
@@ -2052,9 +2034,9 @@ export function AdminTenantsIndex() {
       {/* Mini-modal de reset de senha — empilhado por cima do modal de Acessos. */}
       {resetandoSenhaDe && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/40">
-          <div className="bg-surface rounded-2xl shadow-xl w-full max-w-sm">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-outline-variant">
-              <h3 className="text-title-md font-bold text-on-surface">Resetar senha</h3>
+          <div className="bg-surface rounded-2xl shadow-xl w-full max-w-sm max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-5 py-4 border-b border-outline-variant">
+              <h3 className="text-title-md font-bold text-on-surface">Redefinir senha</h3>
               <Tooltip label="Fechar">
                 <button onClick={fecharResetSenha} aria-label="Fechar" className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container-high transition-colors">
                   <span className="material-symbols-outlined text-[20px]">close</span>
@@ -2063,7 +2045,7 @@ export function AdminTenantsIndex() {
             </div>
 
             {resetSucesso ? (
-              <div className="px-5 py-4 space-y-4">
+              <div className="min-h-0 overflow-y-auto px-5 py-4 space-y-4">
                 <p className="text-body-md text-on-surface bg-tertiary/10 text-tertiary rounded-xl px-3 py-2">{resetSucesso}</p>
                 <div className="flex justify-end">
                   <Button onClick={fecharResetSenha} size="md">
@@ -2072,24 +2054,39 @@ export function AdminTenantsIndex() {
                 </div>
               </div>
             ) : (
-              <form onSubmit={resetarSenha} className="px-5 py-4 space-y-4">
-                <p className="text-body-md text-on-surface-variant">{resetandoSenhaDe.email}</p>
+              <form onSubmit={resetarSenha} className="min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+                <p className="text-body-md text-on-surface-variant break-all">{resetandoSenhaDe.email}</p>
                 {resetError && <div className="p-3 bg-error-container text-on-error-container rounded-xl text-body-md">{resetError}</div>}
                 <div>
-                  <label className="block text-label-md text-on-surface-variant mb-1.5">Nova senha temporária <span className="text-error">*</span></label>
-                  <input
-                    required
-                    minLength={8}
-                    value={novaSenha}
-                    onChange={e => setNovaSenha(e.target.value)}
-                    placeholder="Mínimo 8 caracteres"
-                    className={field}
-                  />
+                  <label htmlFor="reset-senha" className="block text-label-md text-on-surface-variant mb-1.5">Nova senha temporária <span className="text-error">*</span></label>
+                  <div className="relative">
+                    <input
+                      id="reset-senha"
+                      type={mostrarSenhaReset ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      minLength={8}
+                      value={novaSenha}
+                      onChange={e => setNovaSenha(e.target.value)}
+                      placeholder="Mínimo 8 caracteres"
+                      spellCheck={false}
+                      className={`${field} pr-10`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setMostrarSenhaReset(v => !v)}
+                      aria-label={mostrarSenhaReset ? 'Ocultar senha' : 'Mostrar senha'}
+                      title={mostrarSenhaReset ? 'Ocultar senha' : 'Mostrar senha'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-outline hover:text-on-surface-variant"
+                    >
+                      <span aria-hidden="true" className="material-symbols-outlined text-[20px]">{mostrarSenhaReset ? 'visibility_off' : 'visibility'}</span>
+                    </button>
+                  </div>
                 </div>
                 <p className="text-[12px] text-on-surface-variant bg-surface-container-low rounded-xl px-3 py-2">
                   A senha temporária deve ser enviada manualmente ao cliente. O usuário será obrigado a trocar a senha no primeiro acesso.
                 </p>
-                <div className="flex justify-end gap-2 pt-1">
+                <div className="flex flex-wrap justify-end gap-2 pt-1">
                   <Button type="button" onClick={fecharResetSenha} variant="ghost">
                     Cancelar
                   </Button>
