@@ -123,6 +123,7 @@ Mapa de preservação DOC-03: detalhes foram incorporados/corrigidos nestes guia
 - [`auditoria/lacunas-documentacao.md`](auditoria/lacunas-documentacao.md)
 - [`produto/oportunidades.md`](produto/oportunidades.md): propostas não aprovadas.
 - [`produto/backlog-melhorias.md`](produto/backlog-melhorias.md): triagem proposta ao PO.
+- [`produto/proposta-motor-01d2-navegacao.md`](produto/proposta-motor-01d2-navegacao.md): passo de navegação no tour; proposta, não implementada.
 
 ## Documentos históricos preservados
 

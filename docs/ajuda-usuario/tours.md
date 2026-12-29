@@ -82,7 +82,9 @@ O atalho **Gravar fluxo** da tela inicial, disponível conforme seu acesso, abre
 
 ## O que o gravador preenche e o que você revisa
 
-Para proteger os dados da sua aplicação, o gravador não copia textos da tela, nomes nem o que foi digitado. Os títulos vêm genéricos, como **Clique no botão** ou **Preencha o campo**: escreva o título definitivo na revisão, sem dados de pessoas. Ele só aproveita identificadores da tela formados por palavras comuns de interface; os demais ficam de fora. O endereço inicial fica em branco quando tem número, nome ou é a página principal: antes de ativar, revise o destino no editor.
+Para proteger os dados da sua aplicação, o gravador não copia textos da tela, nomes nem o que foi digitado. Os títulos vêm genéricos, como **Clique no botão** ou **Preencha o campo**: escreva o título definitivo na revisão, sem dados de pessoas. Ele só aproveita identificadores da tela formados por palavras comuns de interface; os demais ficam de fora. O endereço inicial fica em branco quando tem número, nome, é a página principal ou não dá para identificar a tela com segurança: antes de ativar, revise o destino no editor.
+
+Você pode navegar normalmente durante a gravação: a barra avisa e os passos continuam na mesma gravação. Quando há passos em mais de um momento da navegação, o campo **Seção** vem preenchido como **Trecho da navegação 1**, **2** e assim por diante, só para organizar a lista. Voltar a uma tela abre um novo trecho. Você pode trocar o nome; o que você escreveu é mantido.
 
 Se aparecer **“Alvo não identificado com segurança”**, o botão **Passos prontos** fica bloqueado, porque o tour poderia apontar para o item errado. Use **Apontar novamente** e clique em algo que não muda, como o campo que abre a lista: quando o item é reconhecido com segurança, a troca é feita na hora. Se não for, o passo continua como estava; clique em outro controle fixo ou cancele a troca. Você também pode usar **Remover** e, se quiser, **Voltar a gravar**. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso. Os ajustes técnicos do passo, como posição e forma de avançar, ficam em **Avançado**.
 

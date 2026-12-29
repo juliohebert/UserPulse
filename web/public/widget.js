@@ -1701,6 +1701,13 @@
       '.up-rec-lateral-pill:active{cursor:grabbing;box-shadow:0 8px 22px rgba(11,28,48,.4),0 0 0 1px rgba(255,255,255,.06) inset}',
       '.up-rec-lateral-pill:hover{opacity:.95}',
       '@media (max-width:600px){.up-rec-lateral{top:8px;right:8px;bottom:8px;width:calc(100vw - 16px)}}',
+      // Barra principal e painel de revisão não se sobrepõem em tela estreita ou baixa. Em pé: a barra tem altura
+      // máxima e o painel termina acima dela (284px = 16 de base + 260 + 8 de folga). Deitado: lado a lado.
+      '@media (max-width:999px){.up-rec-bar-principal{box-sizing:border-box;overflow-y:auto}.up-rec-bar-principal .up-rec-toggle-hint{display:none}}',
+      '@media (max-width:600px){.up-rec-bar-principal{width:min(344px, calc(100vw - 24px));max-width:none;max-height:min(260px, 45vh)}.up-rec-lateral{bottom:calc(min(260px, 45vh) + 24px)}}',
+      '@media (min-width:601px) and (max-width:999px){.up-rec-bar-principal{left:12px;transform:none;max-width:min(344px, calc(100vw - 340px));max-height:calc(100vh - 24px)}}',
+      // Pouca altura no painel: lista e detalhe rolam juntos; cabeçalho e rodapé (ações) ficam fixos.
+      '@media (max-width:600px),(max-height:500px){.up-rec-lateral-corpo{overflow-y:auto}.up-rec-lateral-lista{max-height:96px}.up-rec-lateral-detalhe{flex:none;overflow:visible}}',
       '@media (max-width:480px){.up-rec-overlay{padding:8px}.up-rec-modal{max-height:calc(100vh - 16px);border-radius:12px;padding:14px;gap:8px}}',
       '.up-rec-modal-title{font-size:16px;font-weight:800;margin:0;flex-shrink:0}',
       '.up-rec-modal-sub{font-size:12px;color:#424754;margin:0;flex-shrink:0}',
@@ -9288,6 +9295,18 @@
     return caminho !== '/' && recorderCaminhoSeguro(caminho) ? caminho : '';
   }
 
+  // Destino inicial sugerido. Em rota por hash, o caminho sozinho abriria o tour em telas demais: só vale o endereço
+  // completo e seguro, e apenas quando ele é um recorte do que o caminho já sugeriria (nunca cria gatilho onde o
+  // caminho viria vazio). Na dúvida, vazio: o admin revisa o destino no editor.
+  function recorderDestinoInicial() {
+    var caminho = recorderUrlContemSegura(window.location.pathname);
+    var hash = String(window.location.hash || '');
+    if (!/^#[\/!]/.test(hash)) return caminho;
+    if (!caminho || window.location.search || hash.charAt(1) !== '/') return '';
+    var rota = recorderUrlContemSegura(hash.slice(1));
+    return rota ? caminho + '#' + rota : '';
+  }
+
   function recorderCssEscapeSimples(valor) {
     return String(valor).replace(/([ #.:[\]"'>+~^$|=(),])/g, '\\$1');
   }
@@ -9777,6 +9796,39 @@
     return Boolean(marca) && marca.passo.seletor === marca.seletor && recorderState.passos.indexOf(marca.passo) !== -1;
   }
 
+  var RECORDER_MSG_NOVA_NAVEGACAO = 'Você navegou: os próximos passos continuam nesta mesma gravação.';
+  var RECORDER_ROTULO_TRECHO = 'Trecho da navegação ';
+
+  // Soma ao aviso que estiver na barra (ex.: alvo ambíguo do clique que navegou), sem apagá-lo.
+  function recorderAvisarNavegacao() {
+    var bar = document.getElementById(RECORDER_BAR_ID);
+    var aviso = bar && bar.querySelector('[data-up-rec-aviso]');
+    var anterior = aviso && recorderAvisoBarraTimer ? aviso.textContent : '';
+    recorderMostrarAvisoBarra(anterior.indexOf(RECORDER_MSG_NOVA_NAVEGACAO) !== -1
+      ? anterior : (anterior + ' ' + RECORDER_MSG_NOVA_NAVEGACAO).trim());
+  }
+
+  // Agrupa os passos novos por navegação no campo "Seção", só a partir da segunda (gravação de uma tela fica como
+  // antes). É sequência, não identidade de tela: voltar abre outro trecho. `trecho` e `trecho_sem_rotulo` ficam fora
+  // do JSON; seção já preenchida nunca é trocada.
+  function recorderOrganizarTrecho(passo) {
+    var maior = 0;
+    var atual = 0;
+    recorderState.passos.forEach(function (p) {
+      var rotulo = /^Trecho da navegação (\d+)$/.exec(p.secao || ''); // inclui o que veio de gravação anterior
+      maior = Math.max(maior, p.trecho || 0, rotulo ? Number(rotulo[1]) : 0);
+      if (p.trecho && p.pagina === passo.pagina) atual = p.trecho;
+    });
+    passo.trecho = atual || maior + 1;
+    if (passo.trecho < 2) { passo.trecho_sem_rotulo = true; return; }
+    passo.secao = RECORDER_ROTULO_TRECHO + passo.trecho;
+    recorderState.passos.forEach(function (p) {
+      if (!p.trecho_sem_rotulo) return;
+      if (!p.secao) p.secao = RECORDER_ROTULO_TRECHO + p.trecho;
+      delete p.trecho_sem_rotulo;
+    });
+  }
+
   function recorderMarcarPagina() {
     if (window.location.href === recorderState.paginaHref) return;
     recorderState.paginaHref = window.location.href;
@@ -9829,14 +9881,15 @@
       modo_avanco_interacao: modo,
       seletor_confirmacao: null,
       // Agrupamento visual opcional no painel lateral (ver
-      // recorderAgruparPassosPorSecao) — nunca preenchido automaticamente,
-      // só pelo campo "Seção" no detalhe do passo.
+      // recorderAgruparPassosPorSecao): campo "Seção" do detalhe, ou o trecho
+      // da navegação (recorderOrganizarTrecho) quando há mais de um.
       secao: '',
     };
     // Só do gravador (fora do JSON): vale enquanto o seletor não for trocado.
     if (sel.ambiguo) passo.alvo_ambiguo = sel.seletor;
     recorderMarcarPagina();
     passo.pagina = recorderState.pagina; // idem: fora do JSON
+    recorderOrganizarTrecho(passo);
     recorderState.passos.push(passo);
     recorderMarcarCampo(el, passo);
     recorderAtualizarBarra();
@@ -10249,6 +10302,8 @@
 
   function recorderAplicarPosicaoLateral(el) {
     if (!recorderLateralPosicao) return;
+    // Abaixo de 1000px o painel aberto segue o layout do CSS (não cobre a barra); a posição arrastada vale pro pill.
+    if (window.innerWidth < 1000 && el.classList.contains('up-rec-lateral')) return;
     var rect = el.getBoundingClientRect();
     var pos = recorderClampPosicaoLateral(recorderLateralPosicao.top, recorderLateralPosicao.left, rect.width, rect.height);
     el.style.top = pos.top + 'px';
@@ -10944,6 +10999,7 @@
         recorderMarcarPagina();
         recorderState.navegacoes.push(window.location.pathname);
         recorderPersistir();
+        recorderAvisarNavegacao();
       }
     }, RECORDER_URL_POLL_MS);
   }
@@ -12453,7 +12509,7 @@
     recorderState.expirado = false;
     recorderState.passos = Array.isArray(dados.passos) ? dados.passos : [];
     recorderState.navegacoes = new Array(Number(dados.total_navegacoes) || 0).fill('');
-    recorderState.meta = dados.meta || { titulo: '', descricao: '', sistema: '', prioridade: 0, url_contem: recorderUrlContemSegura(window.location.pathname) };
+    recorderState.meta = dados.meta || { titulo: '', descricao: '', sistema: '', prioridade: 0, url_contem: recorderDestinoInicial() };
     recorderState.contexto = dados.contexto || null;
     recorderState.revisarCadaPasso = Boolean(dados.revisarCadaPasso);
     recorderState.revisarTempoReal = Boolean(dados.revisarTempoReal);
@@ -12485,6 +12541,8 @@
     recorderIniciarCaptura();
     recorderPersistir();
     recorderRenderBarra();
+    // Carga nova (não é recarga do mesmo endereço): confirma que a gravação é a mesma.
+    if (recorderState.pagina > (Number(dados.pagina) || 0)) recorderAvisarNavegacao();
     if (recorderState.revisarTempoReal) {
       recorderState.painelLateralIndiceSelecionado = recorderState.passos.length ? recorderState.passos.length - 1 : null;
       recorderRenderPainelLateral();
@@ -12539,7 +12597,7 @@
       descricao: rascunho.descricao || '',
       sistema: sistema,
       prioridade: Number(rascunho.prioridade || 0),
-      url_contem: recorderUrlContemSegura(window.location.pathname),
+      url_contem: recorderDestinoInicial(),
     };
     recorderState.contexto = rascunho.tour_existente ? 'editar_tour_existente' : null;
     // Passos já cadastrados aparecem de cara na lista lateral; gravação do zero começa com o painel desligado.
