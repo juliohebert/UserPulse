@@ -225,11 +225,38 @@ async function gravar(gravador, { voltar, revisar }) {
   await pausa(600)
 }
 
+// MOTOR-01E2: o host fictício não tem reset de box-sizing; a revisão precisa caber sozinha, com Avançado aberto.
+async function semEstouroNaRevisao(gravador) {
+  const medir = largura => cdp('Emulation.setDeviceMetricsOverride', { width: largura, height: 900, deviceScaleFactor: 1, mobile: false }, gravador.sessionId)
+  for (const largura of [390, 768, 1366, 1440, 1680]) {
+    await medir(largura)
+    await pausa(200)
+    const fora = await gravador.js(`(() => {
+      const modal = document.querySelector('.up-rec-modal-revisao')
+      const lista = modal.querySelector('.up-rec-revisao-lista')
+      modal.querySelectorAll('details').forEach(d => { d.open = true })
+      const m = modal.getBoundingClientRect()
+      const fora = [...modal.querySelectorAll('input, textarea, button, summary')]
+        .filter(e => !e.matches('.up-rec-select-nativo') && e.checkVisibility())
+        .filter(e => { const r = e.getBoundingClientRect(); return r.left < m.left - 1 || r.right > m.right + 1 })
+        .map(e => e.outerHTML.slice(0, 80))
+      if (m.left < -1 || m.right > innerWidth + 1) fora.push('modal fora da janela')
+      if (lista.scrollWidth > lista.clientWidth + 1) fora.push('lista com rolagem horizontal ' + lista.scrollWidth + ' > ' + lista.clientWidth)
+      return fora
+    })()`)
+    await foto(gravador, `1-revisao-${largura}`)
+    assert.deepEqual(fora, [], `revisão transborda em ${largura}px`)
+  }
+  await gravador.js(`document.querySelectorAll('.up-rec-modal-revisao details').forEach(d => { d.open = false })`)
+  await medir(1366)
+}
+
 async function revisarECopiar(gravador, { revisar }) {
   await gravador.clicar('Finalizar')
   await gravador.esperar(`!!(${gravador.porTexto('Passos prontos')})`, 'revisão')
   if (revisar) {
     await foto(gravador, '1-revisao-no-sistema')
+    await semEstouroNaRevisao(gravador)
     // Recaptura automática: apontar de novo o mesmo botão, sem digitar nada técnico.
     const antes = await passosSessao(gravador)
     const cliques = (await cliquesHost(gravador)).length
