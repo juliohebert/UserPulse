@@ -234,7 +234,7 @@ function criar(opcoes: Opcoes = {}) {
 
 // ─── Gravador ──────────────────────────────────────────────────────────────
 async function gravador(host: No[], href?: string) {
-  const w = criar({ host, previa: { modo: 'gravador', passos: [] }, ...(href ? { href: href + '#/x?userpulse_autorizacao_tour=tk.sintetico' } : {}) })
+  const w = criar({ host, previa: { modo: 'gravador', passos: [] }, ...(href ? { href: href + '#userpulse_autorizacao_tour=tk.sintetico' } : {}) })
   await w.init()
   return w
 }

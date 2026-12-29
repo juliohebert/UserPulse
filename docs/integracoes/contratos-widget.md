@@ -163,6 +163,18 @@ Implementação local, não publicada. Mesma chave `userpulse:recorder:v2`, mesm
 - Escopo salvo: `public_key`, `sistema`, origem, `usuario` e expiração. O primeiro `init()` anônimo não apaga nem retoma gravação identificada; quem se identifica depois passa a ser o dono salvo. A retomada nunca estende `expira_em`.
 - Cópia: Clipboard API; ausente ou recusada, abre "Avançado", seleciona o texto e tenta `execCommand`; se falhar, o botão orienta Ctrl+C.
 
+## Navegação durante a gravação (MOTOR-01D1)
+
+Implementação local, não publicada. API, schema, formato `userpulse.tour.v1`, player e runtime de `url_contem` não mudaram.
+
+- Endereço novo (poll ou carga que não seja recarga do mesmo endereço) mostra na barra que os passos continuam na mesma gravação, sem apagar outro aviso visível.
+- Passos novos recebem `secao` "Trecho da navegação N" a partir da segunda navegação **com passo gravado**; os anteriores sem seção recebem o número do trecho deles. É sequência, não identidade de tela: voltar abre outro número. Seção preenchida não é trocada; `trecho` e `trecho_sem_rotulo` ficam só na sessão do gravador. Nenhuma URL, ID, query ou texto do host entra no rótulo.
+- O rótulo é uma seção comum: vai no JSON e é salvo com o tour. Desfazer ou remover passos pode deixar um número só ou uma lacuna; o campo é editável.
+- Destino inicial em rota por hash (`#/`, `#!`): sugere `caminho#/rota` só se caminho e rota forem inteiros e seguros, sem query e com caminho diferente de `/`; senão vazio. A sugestão é sempre um recorte da anterior (só o caminho). App com hash na raiz (`/#/agenda`) continua vazio. Vale a semântica de trecho do `url_contem` (`#/agenda` também casa `#/agenda/123`). Âncora comum (`#topo`) não muda nada.
+- Barra e painel de revisão (só CSS): até 600px, barra com altura máxima `min(260px, 45vh)` e rolagem própria, painel termina acima dela; 601–999px, barra à esquerda e painel à direita; a partir de 1000px, posição inalterada. Abaixo de 1000px a posição arrastada vale só para o pill. A dica do checkbox some abaixo de 1000px. A partir de 1000px, um painel arrastado ainda pode cobrir a barra. Ajuste e asserções em `web/scripts/motor01d1-browser.mjs` **não executados**.
+
+Provas preparadas: `server/src/widgetMotorNavegacao.test.ts` (navegador fictício em `vm`); **não executadas** na entrega. Próximo passo apenas proposto: [MOTOR-01D2](../produto/proposta-motor-01d2-navegacao.md).
+
 ## Gravação e avanço de tour (MOTOR-01A)
 
 Implementação local, não publicada. API, schema e formato `userpulse.tour.v1` não mudaram; tours salvos não são migrados.
