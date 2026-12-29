@@ -17,7 +17,26 @@ Uma jornada reúne atividades em pacotes. Cada etapa pode abrir um tour, uma cam
 7. Preencha **Título da etapa** e selecione o **Tour guiado**, a **Campanha** ou a **URL**, conforme o tipo. Para links, use endereço HTTPS válido.
 8. Confira quais pacotes e etapas ficam ativos e quais são obrigatórios.
 9. Revise **Permitir refazer etapas**, **Liberar pacotes fora de ordem** e **Público e segmentação**.
-10. Com a jornada inativa, use **Salvar como rascunho**. Confira a sequência pelo teste descrito abaixo. Para disponibilizá-la depois da revisão, edite, confira a opção **Jornada ativa** e salve as alterações.
+10. Com a jornada inativa, use **Salvar rascunho**. Confira a sequência pelo teste descrito abaixo. Para disponibilizá-la depois da revisão, edite, ligue a opção **Jornada ativa** e use **Salvar e publicar**.
+
+## O que o botão de salvar faz
+
+| Botão | Quando aparece | Resultado |
+|---|---|---|
+| **Salvar rascunho** | A jornada está e continua inativa | Guarda o trabalho; os usuários não veem. |
+| **Salvar e publicar** | Você ligou **Jornada ativa** e ela ainda não estava ativa | A jornada fica disponível para os usuários. |
+| **Salvar na jornada ativa** | A jornada já está ativa | As mudanças passam a valer assim que você salva. |
+| **Salvar e desativar** | Você desligou **Jornada ativa** | A jornada deixa de aparecer. |
+
+## Ver o que falta
+
+No fim do **Painel de edição**, a lista **Antes de publicar** (ou **Antes de salvar**, se a jornada estiver marcada como ativa) mostra quantos itens faltam. Use **Ir para o item** para abrir o pacote ou a etapa já no campo certo.
+
+- **Impede salvar:** corrija antes de salvar. Exemplos: título vazio, pacote sem etapa ou link sem `https://`.
+- **Só para publicar:** o rascunho pode ser salvo; para publicar, corrija. Exemplos: tour sem passos ou campanha que não está ativa.
+- **Conferir:** a tela não tem informação suficiente para afirmar que há problema. O sistema confere ao salvar.
+
+A lista é uma ajuda. Ao salvar, o sistema confere tudo novamente e pode apontar algo que a tela não consegue ver, como um passo de tour sem o elemento definido.
 
 Em uma jornada vinculada a um sistema, tours e campanhas das etapas precisam ser desse mesmo sistema. Confira também se os conteúdos referenciados estão prontos para uso.
 
@@ -38,6 +57,8 @@ Antes de disponibilizar a jornada, complete os passos do novo tour no editor de 
 - **Prévia no produto** mostra o rascunho como a Central de ajuda, inclusive o que ainda não foi salvo. Ela só permite navegar entre pacotes e etapas, sem alterar nada. Itens inativos aparecem sinalizados para conferência.
 
 Mudanças na estrutura, inclusive remoções, só são gravadas quando você salva.
+
+Ao excluir um pacote que tem etapas, a tela pede confirmação e informa quantas etapas saem junto. **Cancelar** mantém tudo como estava. Se houver itens já salvos, depois do salvamento o progresso das pessoas nessas etapas deixa de contar e o histórico perde o vínculo com elas.
 
 ## Exemplo fictício
 

@@ -34,6 +34,20 @@ Só frontend, nos editores de Tour e Jornada. Aprovado pelo PO; mecânica em [fr
 - Há alteração quando o que seria persistido difere do lido ou salvo. Jornada: formulário e pacotes. Tour: corpo do `POST`/`PUT`, sem contar a ordem das regras de segmentação. Aba, seleção, URL do gravador e JSON colado ainda não aplicado não contam.
 - Confirmam antes de sair: "+ Novo", busca global, Cancelar, voltar do editor e, no Tour, Guia, Testar tour e Dashboard. Durante salvamento ou criação inline, essas saídas e um segundo envio ficam bloqueados.
 
+## Editor de Jornada sem surpresa (JORN-UX-01A, não publicado)
+
+Só frontend: `pages/jornadas/{Form.tsx,jornadaForm.utils.ts}`. Sem mudança de API, payload, schema, widget, RBAC ou regra de publicação. O servidor continua sendo a autoridade.
+
+- **Rótulo principal** pelo status salvo e o do formulário: Salvar rascunho, Salvar e publicar, Salvar na jornada ativa, Salvar e desativar.
+- **Pendências** (`pendenciasJornada`) espelham `controllers/jornadas.ts`: ao mudar uma regra lá, mudar aqui. `salvar` bloqueia sempre; `publicar` só com a jornada ativa; `atencao` nunca bloqueia. O link repete `validarUrlExternaHttps`. Recusa do servidor no formato "Pacote N, etapa M" ganha "Ir para o item".
+- **Limites do espelho:** catálogo ausente (sem permissão ou falha) não gera pendência de referência. `GET /tours` traz só a contagem de passos, então seletores ficam com o servidor. `GET /campanhas` não traz `destaques`: sem outra ação de conclusão, o editor só alerta. Limites de plano e bloqueios comerciais não são antecipados.
+- **Catálogo desatualizado:** tours e campanhas são lidos ao abrir o editor. Passos gravados ou campanha publicada depois, em outra aba, ainda aparecem como pendência e bloqueiam publicar até reabrir o editor (salvar rascunho continua possível). Recarga de catálogo sem perder o rascunho é o recorte B, não implementado.
+- **Excluir pacote com etapas** pede confirmação. No servidor, a remoção salva zera o vínculo dos eventos (`SetNull`) com o pacote e as etapas. A exclusão de etapa avulsa continua sem confirmação.
+
+**Decisão pendente do PO (registrada em 28/12/2026, não alterada):** "Adicionar pacote" cria uma etapa de link, obrigatória, ativa e vazia, que logo aparece como pendência. Alternativas: manter; criar o pacote sem etapa e deixar a pessoa escolher o tipo. Não há dado de uso que sustente a troca.
+
+Provas: `pages/jornadas/jornadaForm.utils.test.ts` (16/16 em 28/12/2026, execução informada pelo mentor) e `web/scripts/jorn-ux01a-visual.mjs` (browser local, API simulada, origem externa bloqueada; **preparado, ainda não executado**). Depois daquela execução, `Form.tsx` mudou: criar tour exclusivo com o catálogo de tours indisponível o mantém desconhecido, sem acusar as outras etapas. Typecheck precisa cobrir essa versão; build não executado.
+
 ## Edição concorrente da Jornada (CONS-02A)
 
 Vale só para `PUT /api/jornadas/:id`. Sem migration: o token é o próprio `atualizado_em`.

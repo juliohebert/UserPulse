@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assinaturaRascunho, avisosQualidadeReferencias, resumoQualidadeTour, sistemaDoTourExclusivo, urlPermitidaNosDominios } from './jornadaForm.utils'
+import { assinaturaRascunho, erroLinkEtapa, impedeSalvar, itemDaMensagem, pendenciasJornada, resumoQualidadeTour, rotuloSalvar, sistemaDoTourExclusivo, urlPermitidaNosDominios, type BlocoParaPendencias } from './jornadaForm.utils'
 import type { Campanha, TourGuiado } from '../../types'
 
 const tour = (patch: Partial<TourGuiado>): TourGuiado => ({
@@ -27,16 +27,82 @@ describe('utilitários do formulário de Jornada', () => {
     assert.equal(resumoQualidadeTour(tour({ _count: { passos: 3, etapasJornada: 2 } })), '3 passo(s) · 2 uso(s)')
   })
 
-  test('não bloqueia referências quando o catálogo é desconhecido', () => {
-    const blocos = [{ etapas: [{ tipo: 'tour' as const, tour_id: 'tour-oculto', campanha_id: '' }] }]
-    assert.deepEqual(avisosQualidadeReferencias(blocos, null, null), [])
-    assert.equal(avisosQualidadeReferencias(blocos, [], null)[0], 'Pacote 1, etapa 1: o Tour selecionado não está disponível para Jornada.')
+})
+
+describe('pendências da Jornada', () => {
+  type Etapa = BlocoParaPendencias['etapas'][number]
+  const etapa = (patch: Partial<Etapa> = {}): Etapa => ({ titulo: 'E', tipo: 'link', tour_id: '', campanha_id: '', url: 'https://exemplo.com', ativo: true, ...patch })
+  const bloco = (etapas: Etapa[], patch: Partial<BlocoParaPendencias> = {}): BlocoParaPendencias => ({ titulo: 'P', ativo: true, etapas, ...patch })
+  const campanha = (patch: Partial<Campanha>) => ({ id: 'c1', sistema: 'app', status: 'ATIVA', feedback_habilitado: false, exige_confirmacao_leitura: false, url_botao: null, conteudos: [], ...patch }) as Campanha
+  const calcular = (blocos: BlocoParaPendencias[], extra: Partial<Parameters<typeof pendenciasJornada>[0]> = {}) =>
+    pendenciasJornada({ titulo: 'J', blocos, tours: null, campanhas: null, identificadorSistema: null, ...extra })
+  const resumo = (p: ReturnType<typeof calcular>) => p.map(i => [i.nivel, i.campo, i.blocoIndex, i.etapaIndex])
+  const comTour = [bloco([etapa({ tipo: 'tour', tour_id: 't1' })])]
+  const comCampanha = [bloco([etapa({ tipo: 'campanha', campanha_id: 'c1' })])]
+
+  test('estrutura mínima: título, pacote e etapa, apontando o item', () => {
+    assert.deepEqual(calcular([bloco([etapa()])]), [])
+    assert.deepEqual(resumo(calcular([], { titulo: ' ' })), [['salvar', 'titulo', undefined, undefined], ['salvar', 'add-pacote', undefined, undefined]])
+    assert.deepEqual(resumo(calcular([bloco([], { titulo: '' })])), [['salvar', 'bloco-titulo', 0, undefined], ['salvar', 'add-etapa', 0, undefined]])
+    assert.deepEqual(resumo(calcular([bloco([etapa({ titulo: '', tipo: 'tour', url: '' })])])), [['salvar', 'etapa-titulo', 0, 0], ['salvar', 'etapa-ref', 0, 0]])
   })
 
-  test('mantém validação de campanha quando o catálogo foi carregado', () => {
-    const campanha = { id: 'c1', status: 'INATIVA' } as Campanha
-    const blocos = [{ etapas: [{ tipo: 'campanha' as const, tour_id: '', campanha_id: 'c1' }] }]
-    assert.equal(avisosQualidadeReferencias(blocos, null, [campanha])[0], 'Pacote 1, etapa 1: a Campanha selecionada não está ativa.')
+  test('link segue a regra HTTPS do servidor', () => {
+    for (const ok of ['https://exemplo.com', '  HTTPS://Exemplo.com:8443/a?x=1#t  ']) assert.equal(erroLinkEtapa(ok), null, ok)
+    for (const ruim of ['', 'http://exemplo.com', 'exemplo.com', '/ajuda', 'https://', 'https:///x.com', 'https://a b.com', 'https://u:s@exemplo.com', 'https://exemplo.com\\x', `https://e.com/${'a'.repeat(2048)}`]) assert.notEqual(erroLinkEtapa(ruim), null, ruim)
+  })
+
+  test('catálogo desconhecido não gera pendência de referência', () => {
+    assert.deepEqual(calcular(comTour, { identificadorSistema: 'app' }), [])
+    assert.deepEqual(calcular(comCampanha, { identificadorSistema: 'app' }), [])
+  })
+
+  test('tour: ausência e outro sistema impedem salvar; sem passos ou seletor só impede publicar', () => {
+    assert.deepEqual(resumo(calcular(comTour, { tours: [] })), [['salvar', 'etapa-ref', 0, 0]])
+    const outro = calcular(comTour, { tours: [tour({ sistema: 'x', _count: { passos: 1 } })], identificadorSistema: 'app' })
+    assert.deepEqual(outro.map(p => p.nivel), ['salvar'])
+    const semPassos = calcular(comTour, { tours: [tour({ _count: { passos: 0 } })] })
+    assert.deepEqual([impedeSalvar(semPassos[0], false), impedeSalvar(semPassos[0], true)], [false, true])
+    const semSeletor = calcular(comTour, { tours: [tour({ passos: [{ seletor: ' ' }] as TourGuiado['passos'] })] })
+    assert.deepEqual(semSeletor.map(p => p.nivel), ['publicar'])
+    // a lista de tours só traz a contagem: nada se afirma sobre seletores
+    assert.deepEqual(calcular(comTour, { tours: [tour({ _count: { passos: 2 } })] }), [])
+  })
+
+  test('campanha: precisa estar ativa e ter ação de conclusão para publicar', () => {
+    const niveis = (patch: Partial<Campanha>) => calcular(comCampanha, { campanhas: [campanha(patch)] }).map(p => p.nivel)
+    assert.deepEqual(niveis({ feedback_habilitado: true }), [])
+    assert.deepEqual(niveis({ exige_confirmacao_leitura: true, status: 'INATIVA' }), ['publicar'])
+    assert.deepEqual(niveis({ url_botao: 'https://exemplo.com' }), [])
+    // com conteúdos, só eles valem (mesma regra do servidor)
+    assert.deepEqual(niveis({ url_botao: 'https://exemplo.com', conteudos: [{ url_botao: null }] as Campanha['conteudos'] }), ['publicar'])
+    // sem destaques no catálogo não há certeza: só alerta, mesmo publicando
+    const incerta = calcular(comCampanha, { campanhas: [campanha({})] })
+    assert.deepEqual([incerta[0].nivel, impedeSalvar(incerta[0], true)], ['atencao', false])
+    assert.deepEqual(niveis({ destaques: [] }), ['publicar'])
+    assert.deepEqual(resumo(calcular(comCampanha, { campanhas: [] })), [['salvar', 'etapa-ref', 0, 0]])
+  })
+
+  test('publicar exige pacote ativo com etapa ativa e leva ao interruptor certo', () => {
+    assert.deepEqual(resumo(calcular([bloco([etapa()], { ativo: false }), bloco([etapa({ ativo: false })])])), [['publicar', 'bloco-ativo', 0, undefined]])
+    assert.deepEqual(resumo(calcular([bloco([etapa({ ativo: false })])])), [['publicar', 'etapa-ativo', 0, 0]])
+    assert.deepEqual(calcular([bloco([etapa()], { ativo: false }), bloco([etapa()])]), [])
+  })
+})
+
+describe('salvamento da Jornada', () => {
+  test('rótulo principal acompanha o status salvo e o escolhido', () => {
+    assert.equal(rotuloSalvar(false, false), 'Salvar rascunho')
+    assert.equal(rotuloSalvar(false, true), 'Salvar e publicar')
+    assert.equal(rotuloSalvar(true, true), 'Salvar na jornada ativa')
+    assert.equal(rotuloSalvar(true, false), 'Salvar e desativar')
+  })
+
+  test('localiza o item citado na recusa do servidor', () => {
+    assert.deepEqual(itemDaMensagem('Pacote 2, etapa 3: Tour não disponível ou sem seletores válidos.'), { blocoIndex: 1, etapaIndex: 2 })
+    assert.deepEqual(itemDaMensagem('Pacote 1 - Etapa 2: título é obrigatório.'), { blocoIndex: 0, etapaIndex: 1 })
+    assert.deepEqual(itemDaMensagem('Pacote 1: título é obrigatório.'), { blocoIndex: 0 })
+    assert.equal(itemDaMensagem('A jornada precisa ter pelo menos um pacote.'), null)
   })
 })
 
