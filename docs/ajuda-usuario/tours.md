@@ -84,7 +84,9 @@ O atalho **Gravar fluxo** da tela inicial, disponível conforme seu acesso, abre
 
 Para proteger os dados da sua aplicação, o gravador não copia textos da tela, nomes nem o que foi digitado. Os títulos vêm genéricos, como **Clique no botão** ou **Preencha o campo**: escreva o título definitivo na revisão, sem dados de pessoas. Ele só aproveita identificadores da tela formados por palavras comuns de interface; os demais ficam de fora. O endereço inicial fica em branco quando tem número, nome ou é a página principal: antes de ativar, revise o destino no editor.
 
-Se aparecer **“Alvo não identificado com segurança”**, o botão **Passos prontos** fica bloqueado, porque o tour poderia apontar para o item errado. Use **Trocar** e escolha algo que não muda, como o campo que abre a lista ou a área inteira; ou use **Remover** e, se quiser, **Voltar a gravar**. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso.
+Se aparecer **“Alvo não identificado com segurança”**, o botão **Passos prontos** fica bloqueado, porque o tour poderia apontar para o item errado. Use **Apontar novamente** e clique em algo que não muda, como o campo que abre a lista: quando o item é reconhecido com segurança, a troca é feita na hora. Se não for, o passo continua como estava; clique em outro controle fixo ou cancele a troca. Você também pode usar **Remover** e, se quiser, **Voltar a gravar**. Gravar outra vez o mesmo item de uma lista costuma repetir o aviso. Os ajustes técnicos do passo, como posição e forma de avançar, ficam em **Avançado**.
+
+Apontar novamente não muda a forma de avançar que você escolheu. Se o novo item for de outro tipo, por exemplo um campo no lugar de um botão, a revisão avisa e oferece um botão para usar a forma mais comum para ele. Só muda se você tocar.
 
 ## Como o tour avança para quem usa
 

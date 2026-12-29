@@ -1838,7 +1838,7 @@
       // discreto), separando o que é técnico (seletor/comportamento) do que é
       // conteúdo principal (título/descrição) editado acima.
       '.up-rec-revisao-config{background:#fff;border:1px solid rgba(194,198,214,.5);border-radius:8px;padding:7px 9px;margin-top:4px}',
-      '.up-rec-revisao-config-titulo{font-size:9.5px;font-weight:800;color:#8a90a3;text-transform:uppercase;letter-spacing:.04em;margin:0 0 2px}',
+      '.up-rec-revisao-config-titulo{cursor:pointer;font-size:9.5px;font-weight:800;color:#8a90a3;text-transform:uppercase;letter-spacing:.04em;margin:0 0 2px}',
       '.up-rec-revisao-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}',
       // Seletor: chip de leitura (não deve parecer um input editável).
       '.up-rec-revisao-codigo{display:inline-flex;max-width:100%;font:10.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#eef1f8;border:1px solid #dde1ee;border-radius:6px;padding:3px 7px;color:#425066;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}',
@@ -9194,7 +9194,31 @@
       el.getAttribute && el.getAttribute('aria-label'),
       el.getAttribute && el.getAttribute('placeholder'),
     ].filter(Boolean).join(' ');
+    // Botão que só cita "e-mail" é ação, não campo (nada do texto é copiado); endereço nas pistas continua ignorado.
+    if (recorderEhBotao(el) && pistas.indexOf('@') === -1) pistas = pistas.replace(/e-?mail/gi, '');
     return REGEX_CAMPO_SENSIVEL_GRAVADOR.test(pistas);
+  }
+
+  function recorderEhInputBotao(el) {
+    return Boolean(el) && el.tagName === 'INPUT' && /^(button|submit|reset|image)$/i.test((el.getAttribute && el.getAttribute('type')) || '');
+  }
+
+  function recorderEhBotao(el) {
+    if (el.isContentEditable) return false;
+    return el.tagName === 'BUTTON' || recorderEhInputBotao(el) || Boolean(el.getAttribute && el.getAttribute('role') === 'button');
+  }
+
+  // Controle de um <label>, só quando o próprio navegador prova a associação (label.control) e é checkbox/radio.
+  // Link/botão dentro do rótulo não conta; nenhum texto é lido.
+  function recorderControleDoRotulo(el) {
+    var rotulo = el.closest && el.closest('label, a, button, summary, input, select, textarea, [role]');
+    var controle = rotulo && rotulo.tagName === 'LABEL' ? rotulo.control : null;
+    return controle && !controle.disabled && (controle.type === 'checkbox' || controle.type === 'radio') && !recorderCampoSensivel(controle) ? controle : null;
+  }
+
+  // Posição dentro de uma listbox muda com a busca: não identifica um item (a listbox em si é alvo fixo).
+  function recorderDentroDeListbox(el) {
+    try { return Boolean(el.parentElement && el.parentElement.closest && el.parentElement.closest('[role="listbox"]')); } catch (_e) { return true; }
   }
 
   // MOTOR-01A: de atributo do host só entra no passo valor formado INTEIRAMENTE por palavras deste vocabulário fechado
@@ -9337,7 +9361,7 @@
         }
       }
       // Posição dentro de lista/tabela de dados não identifica o registro: pede recaptura mesmo sendo única agora.
-      return { seletor_tipo: 'css', seletor: estrutural, fragil: true, ambiguo: quantidade !== 1 || recorderEmContextoDeDados(el) };
+      return { seletor_tipo: 'css', seletor: estrutural, fragil: true, ambiguo: quantidade !== 1 || recorderEmContextoDeDados(el) || recorderDentroDeListbox(el) };
     } catch (_e) {
       return { seletor_tipo: 'css', seletor: el.tagName ? el.tagName.toLowerCase() : '*', fragil: true, ambiguo: true };
     }
@@ -9450,6 +9474,7 @@
   function recorderAncoraAncestral(el) {
     var atual = el.parentElement;
     var niveis = 0;
+    var contexto = null; // tag nativa sem atributo seguro: só vale se nenhuma âncora acima servir
     while (atual && niveis < 5) {
       var inadequado = atual === document.body || atual === document.documentElement || recorderAncoraInadequada(atual);
       if (!inadequado) {
@@ -9465,11 +9490,12 @@
         // confirmar que ela resolve pra um único elemento na página.
         var classeEstavel = recorderClasseEstavel(atual);
         if (classeEstavel) return '.' + recorderCssEscapeSimples(classeEstavel);
+        if (!contexto && /^(DIALOG|FORM|NAV|MENU)$/.test(atual.tagName)) contexto = atual.tagName.toLowerCase();
       }
       atual = atual.parentElement;
       niveis++;
     }
-    return null;
+    return contexto;
   }
 
   // Fragmentos de seletor CSS baseados só nos atributos do próprio elemento
@@ -9572,8 +9598,9 @@
     return candidatos;
   }
 
-  // botão/link/menu → ao_clicar; input/textarea/select e autocomplete/combobox
-  // /search/dropdown (por role ou por nome) → ao_alterar_valor; item de
+  // Tag/role decidem primeiro: botão/link/summary/radio/switch/aba/menu → ao_clicar; campo nativo e combobox/listbox
+  // → ao_alterar_valor. Nome (search/busca/dropdown) só decide elemento sem semântica. <input> botão fica manual: o
+  // player não avança por clique em <input>. Item de
   // lista/dropdown/autocomplete (ex.: <li class="ant-select-dropdown-menu-item">)
   // → ao_clicar, SEMPRE — checado antes da heurística de pistas abaixo, que
   // testa a própria classe do elemento por "dropdown" e classificaria
@@ -9583,11 +9610,12 @@
   // que faz sentido nele é clique (ver recorderEhItemDropdown).
   function recorderInferirModo(el) {
     if (recorderEhItemDropdown(el)) return 'ao_clicar';
-    if (isEditableTarget(el)) return 'ao_alterar_valor'; // inclui contenteditable
-    var tag = el.tagName ? el.tagName.toUpperCase() : '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return 'ao_alterar_valor';
+    if (recorderEhInputBotao(el)) return 'manual';
+    if (isEditableTarget(el)) return 'ao_alterar_valor'; // campos nativos e contenteditable
     var role = el.getAttribute && el.getAttribute('role');
     if (role === 'combobox' || role === 'listbox') return 'ao_alterar_valor';
+    var tag = el.tagName ? el.tagName.toUpperCase() : '';
+    if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || RECORDER_ROLES_RELEVANTES.indexOf(role) !== -1) return 'ao_clicar';
     var pistas = [
       el.getAttribute && el.getAttribute('data-cy'),
       el.id,
@@ -9605,7 +9633,7 @@
     if (recorderEhItemDropdown(el)) return role === 'menuitem' ? 'Selecione um item do menu' : 'Selecione uma opção da lista';
     if (tipo === 'checkbox' || role === 'checkbox' || role === 'switch') return 'Marque ou desmarque a opção';
     if (tipo === 'radio' || role === 'radio') return 'Escolha uma opção';
-    if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' && /^(button|submit|reset|image)$/.test(tipo))) return 'Clique no botão';
+    if (tag === 'BUTTON' || tag === 'SUMMARY' || role === 'button' || recorderEhInputBotao(el)) return 'Clique no botão';
     if (tag === 'SELECT' || role === 'combobox' || role === 'listbox') return 'Escolha uma opção da lista';
     if (isEditableTarget(el)) return 'Preencha o campo';
     if (tag === 'A' || role === 'link') return 'Abra o link';
@@ -9720,7 +9748,7 @@
     }, RECORDER_AVISO_BARRA_MS);
   }
 
-  var RECORDER_MSG_ALVO_AMBIGUO = 'Alvo não identificado com segurança: pode apontar para o item errado. Use "Trocar" e escolha algo fixo (o campo que abre a lista ou a área inteira), ou remova o passo.';
+  var RECORDER_MSG_ALVO_AMBIGUO = 'Alvo não identificado com segurança: pode apontar para o item errado. Toque em "Apontar novamente" e clique em algo que fica sempre na tela (o botão ou campo que abre a lista), ou remova o passo.';
 
   // Passo que não pode ser exportado: marcado na captura/troca, ou com seletor genérico de lista (vale também para
   // passo reaberto, que não traz a marca).
@@ -9826,7 +9854,7 @@
     if (sel.ambiguo) {
       recorderMostrarAvisoBarra(RECORDER_MSG_ALVO_AMBIGUO);
     } else if (sel.fragil) {
-      recorderMostrarAvisoBarra('Seletor frágil capturado para "' + passo.titulo + '" — considere ajustar manualmente.');
+      recorderMostrarAvisoBarra('"' + passo.titulo + '" foi localizado pela posição na tela. Teste o passo antes de publicar.');
     }
     // Opcional (desativado por padrão) — painel lateral não-bloqueante:
     // o passo recém capturado fica selecionado automaticamente. Não pausa a
@@ -10060,7 +10088,7 @@
     if (!recorderSeletorEhFragil(passo)) return '';
     var alternativa = recorderSugerirSeletorAlternativo(passo, elementoAtual);
     return [
-      '<p style="margin:4px 0 0"><span style="display:inline-block;font-size:10px;line-height:1.3;color:#e65100;background:#fff8e1;border:1px solid #ffe082;border-radius:6px;padding:2px 6px">Seletor frágil. Prefira data-cy ou id.</span></p>',
+      '<p style="margin:4px 0 0"><span style="display:inline-block;font-size:10px;line-height:1.3;color:#e65100;background:#fff8e1;border:1px solid #ffe082;border-radius:6px;padding:2px 6px">Pode falhar se a tela mudar. Teste este passo.</span></p>',
       (alternativa
         ? '<p style="margin:2px 0 0"><span style="display:inline-block;font-size:10px;line-height:1.3;color:#0058be;background:#eff4ff;border:1px solid rgba(0,88,190,.15);border-radius:6px;padding:2px 6px">Alternativa sugerida: <code>' + escapeHtml(alternativa) + '</code></span></p>'
         : ''),
@@ -10114,13 +10142,16 @@
       // — nunca obrigatório; passos sem seção caem em "Sem seção" na lista.
       '<label class="up-rec-revisao-label-principal">Seção <span style="font-weight:400;opacity:.65">(opcional)</span></label>',
       '<input type="text" class="up-rec-input" data-lat-campo="secao" placeholder="Ex: Login, Cadastro…" value="' + escapeHtml(passo.secao || '') + '">',
+      '<details class="up-rec-revisao-config">',
+      '<summary class="up-rec-revisao-config-titulo">Avançado</summary>',
       '<div class="up-rec-revisao-grid">',
       '<div><span class="up-rec-revisao-label">Posição do tooltip</span>' + recorderSimpleSelectHtml('data-lat-campo', 'tooltip_posicao', passo.tooltip_posicao, RECORDER_TOOLTIP_POSICOES) + '</div>',
       '<div><span class="up-rec-revisao-label">Como avançar</span>' + recorderSimpleSelectHtml('data-lat-campo', 'modo_avanco_interacao', passo.modo_avanco_interacao, RECORDER_MODOS_AVANCO, RECORDER_MODOS_AVANCO_TITULO) + '</div>',
       '</div>',
+      '</details>',
       '<div class="up-rec-lateral-acoes">',
       '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-lat-localizar title="Localizar na tela: destaca este elemento na página real">Localizar</button>',
-      '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-lat-trocar title="Trocar elemento: clique de novo no elemento certo na tela real">Trocar</button>',
+      '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-lat-trocar title="Clique de novo no item certo na tela">Apontar novamente</button>',
       '<button type="button" class="up-rec-btn-icone up-rec-btn-danger" data-lat-remover title="Remover este passo">Remover</button>',
       '</div>',
       '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento up-rec-lateral-testar" data-lat-testar-passo title="Testar só este passo, sem finalizar a gravação">Testar passo</button>',
@@ -10718,8 +10749,10 @@
   // container genérico não é uma interação real que faça sentido guiar
   // depois. Só considera alvo válido tags/roles interativos ou um elemento
   // com identificador estável (data-cy/data-testid/id/aria-label).
-  var RECORDER_TAGS_RELEVANTES = ['button', 'a', 'input', 'select', 'textarea', 'label'];
-  var RECORDER_ROLES_RELEVANTES = ['button', 'link', 'tab', 'menuitem', 'checkbox'];
+  var RECORDER_TAGS_RELEVANTES = ['button', 'a', 'input', 'select', 'textarea', 'label', 'summary'];
+  var RECORDER_ROLES_RELEVANTES = ['button', 'link', 'tab', 'menuitem', 'checkbox', 'radio', 'switch', 'combobox'];
+  var RECORDER_SELETOR_CONTROLE = ['button', 'a', 'summary', '[role="option"]']
+    .concat(RECORDER_ROLES_RELEVANTES.map(function (r) { return '[role="' + r + '"]'; })).join(', ');
   // Landmarks estruturais — nunca viram passo, mesmo que por acaso tenham
   // id/aria-label (clicar "no body"/"na main" não é uma ação real do usuário).
   var RECORDER_TAGS_NUNCA_RELEVANTES = ['body', 'html', 'main', 'section'];
@@ -10739,6 +10772,8 @@
     if (RECORDER_TAGS_RELEVANTES.indexOf(tag) !== -1) return true;
     var role = el.getAttribute && el.getAttribute('role');
     if (role && RECORDER_ROLES_RELEVANTES.indexOf(role) !== -1) return true;
+    // Filho de um controle (ícone, texto) sem identificador próprio seguro: o alvo é o controle.
+    if (recorderControleAcima(el) && !recorderEhItemDropdown(el) && !recorderAtributoSeguro(el, 'data-cy') && !recorderAtributoSeguro(el, 'data-testid')) return false;
     if (el.getAttribute && (el.getAttribute('data-cy') || el.getAttribute('data-testid') || el.getAttribute('aria-label'))) return true;
     // Item de lista/dropdown/autocomplete conhecido (ex.: <li
     // class="ant-select-dropdown-menu-item">) — reconhecido como alvo válido
@@ -10748,6 +10783,10 @@
     if (recorderEhItemDropdown(el)) return true;
     if (el.id) return true;
     return false;
+  }
+
+  function recorderControleAcima(el) {
+    try { return (el.parentElement && el.parentElement.closest && el.parentElement.closest(RECORDER_SELETOR_CONTROLE)) || null; } catch (_e) { return null; }
   }
 
   // Sobe do elemento clicado até achar o ancestral relevante mais próximo
@@ -10773,14 +10812,20 @@
     if (tourState.ativo) return; // pré-visualização (ver recorderPreVisualizarTour) em andamento — nunca vira passo novo
     var el = event.target;
     if (!(el instanceof Element) || recorderElementoNaBarra(el)) return;
-    if (isEditableTarget(el)) return; // esses vão por input/change, não por clique
+    if (isEditableTarget(el) && !recorderEhInputBotao(el)) return; // campos vão por input/change, não por clique
+    // Rótulo que vai mudar o controle: o "change" grava o próprio controle (sem passo duplicado). Radio já marcado não muda.
+    var doRotulo = recorderControleDoRotulo(el);
+    if (doRotulo && !(doRotulo.type === 'radio' && doRotulo.checked)) return;
 
     var alvo = recorderLocalizarAlvoRelevante(el);
     if (!alvo) {
       recorderMostrarAvisoBarra('Clique em um botão, campo ou elemento identificável para capturar um passo.');
       return;
     }
-    if (recorderCampoSensivel(alvo)) return;
+    if (recorderCampoSensivel(alvo)) {
+      recorderMostrarAvisoBarra('Este item não foi gravado para proteger dados pessoais.');
+      return;
+    }
 
     var agora = Date.now();
     if (recorderState.ultimoEl === alvo && (agora - recorderState.ultimoElTimestamp) < RECORDER_CLIQUE_DEDUPE_MS) return; // duplo clique acidental
@@ -11024,7 +11069,7 @@
     if (!p.titulo || !p.titulo.trim()) alertas.push('Título vazio — preencha antes de importar.');
     if (!p.descricao || !String(p.descricao).trim()) alertas.push('Descrição vazia — opcional, mas ajuda o usuário a entender o passo.');
     if (recorderAlvoAmbiguo(p)) alertas.push(RECORDER_MSG_ALVO_AMBIGUO);
-    if (p.seletor_tipo === 'css') alertas.push('Seletor CSS pode ser frágil. Prefira data-cy quando possível.');
+    if (p.seletor_tipo === 'css') alertas.push('Se a tela mudar, este item pode não ser encontrado. Teste o passo antes de publicar.');
     if (RECORDER_MODOS_AVANCO_COM_CONFIRMACAO.indexOf(p.modo_avanco_interacao) !== -1 && (!p.seletor_confirmacao || !String(p.seletor_confirmacao).trim())) {
       alertas.push('Informe o seletor de confirmação para este modo funcionar corretamente.');
     }
@@ -11043,11 +11088,25 @@
   }
 
   function recorderHtmlAlertas(p) {
-    var alertas = recorderAlertasPasso(p);
-    if (alertas.length === 0) return '';
-    return '<ul class="up-rec-revisao-alertas">' + alertas.map(function (a) {
+    var itens = recorderAlertasPasso(p).map(function (a) {
       return '<li>' + escapeHtml(a) + '</li>';
-    }).join('') + '</ul>';
+    });
+    var aviso = recorderHtmlAvisoModo(p);
+    if (aviso) itens.push(aviso);
+    return itens.length ? '<ul class="up-rec-revisao-alertas">' + itens.join('') + '</ul>' : '';
+  }
+
+  // Depois de "Apontar novamente" o modo do autor não muda sozinho: se o novo item costuma avançar de outro jeito,
+  // avisa e oferece a troca (mesma ação rápida das sugestões).
+  function recorderHtmlAvisoModo(p) {
+    if (!p.modo_sugerido || p.modo_sugerido === p.modo_avanco_interacao) return '';
+    var rotulo = function (valor) {
+      var opcao = RECORDER_MODOS_AVANCO.filter(function (o) { return o.value === valor; })[0];
+      return opcao ? opcao.label : valor;
+    };
+    return '<li>' + escapeHtml('O passo continua avançando por "' + rotulo(p.modo_avanco_interacao) + '". Para o item que você apontou, o comum é "' + rotulo(p.modo_sugerido) + '". ') +
+      '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-rev-acao-rapida="' + escapeHtml(p.modo_sugerido) + '" data-rev-index="' + recorderState.passos.indexOf(p) + '">' +
+      escapeHtml('Usar "' + rotulo(p.modo_sugerido) + '"') + '</button></li>';
   }
 
   // ─── "Analisar passos" — assistente de limpeza opcional na revisão ────────
@@ -11089,8 +11148,8 @@
 
     if (passo.seletor_tipo === 'css') {
       sugestoes.push({
-        texto: 'Este passo usa seletor CSS. Prefira data-cy quando possível.',
-        acao: 'trocar_elemento', acaoRotulo: 'Trocar elemento',
+        texto: 'Se o teste não encontrar este item, aponte para ele novamente.',
+        acao: 'trocar_elemento', acaoRotulo: 'Apontar novamente',
       });
     }
 
@@ -11110,7 +11169,9 @@
       });
     }
 
-    if (passo.modo_avanco_interacao === 'ao_clicar' && recorderSugestaoPareceCampo(passo)) {
+    // Título automático de clique (ex.: botão de busca) não deve sugerir avanço por valor.
+    var tituloDeClique = /^(Clique no |Selecione (a aba|um item do menu|uma opção da lista)$)/.test(passo.titulo || '');
+    if (passo.modo_avanco_interacao === 'ao_clicar' && !tituloDeClique && recorderSugestaoPareceCampo(passo)) {
       sugestoes.push({
         texto: 'Este elemento parece um campo. Prefira avanço ao alterar valor.',
         acao: 'ao_alterar_valor', acaoRotulo: 'Usar ao alterar valor',
@@ -11264,25 +11325,26 @@
       '<input type="text" class="up-rec-input" data-rev-campo="titulo" data-rev-index="' + i + '" value="' + escapeHtml(p.titulo || '') + '">',
       '<label class="up-rec-revisao-label-principal">Descrição</label>',
       '<textarea class="up-rec-textarea-sm" data-rev-campo="descricao" data-rev-index="' + i + '">' + escapeHtml(p.descricao || '') + '</textarea>',
+      '<div class="up-rec-revisao-seletor-acoes">',
+      '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-rev-localizar data-rev-index="' + i + '" title="Localizar na tela: destaca este elemento na página real">Localizar</button>',
+      '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-rev-trocar data-rev-index="' + i + '" title="Clique de novo no item certo na tela">Apontar novamente</button>',
+      '</div>',
       '</div>',
       '<div class="up-rec-revisao-preview-wrap">' + recorderHtmlPreview(p, i, total) + '</div>',
-      '<div class="up-rec-revisao-config">',
-      '<p class="up-rec-revisao-config-titulo">Configuração do passo</p>',
+      // Fechado por padrão: detalhe técnico, com os mesmos campos e valores.
+      '<details class="up-rec-revisao-config">',
+      '<summary class="up-rec-revisao-config-titulo">Avançado</summary>',
       '<div class="up-rec-revisao-grid">',
       '<div>',
       '<span class="up-rec-revisao-label">Seletor</span>',
       '<code class="up-rec-revisao-codigo" title="' + escapeHtml(p.seletor) + '">' + escapeHtml(p.seletor_tipo) + ': ' + escapeHtml(p.seletor) + '</code>',
-      '<div class="up-rec-revisao-seletor-acoes">',
-      '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-rev-localizar data-rev-index="' + i + '" title="Localizar na tela: destaca este elemento na página real">Localizar</button>',
-      '<button type="button" class="up-rec-btn-icone up-rec-btn-icone-acento" data-rev-trocar data-rev-index="' + i + '" title="Trocar elemento: clique de novo no elemento certo na tela real">Trocar</button>',
-      '</div>',
       '</div>',
       '<div><span class="up-rec-revisao-label">Posição do tooltip</span>' + recorderSelectHtml('tooltip_posicao', i, p.tooltip_posicao, RECORDER_TOOLTIP_POSICOES) + '</div>',
       '<div><span class="up-rec-revisao-label">Como avançar</span>' + recorderSelectHtml('modo_avanco_interacao', i, p.modo_avanco_interacao, RECORDER_MODOS_AVANCO) + '</div>',
       '<div><span class="up-rec-revisao-label">Ação ao clicar em Próximo</span>' + recorderSelectHtml('acao_ao_avancar', i, p.acao_ao_avancar, RECORDER_ACOES_AO_AVANCAR) + '</div>',
       '</div>',
       '<div class="up-rec-confirmacao-wrap" data-rev-confirmacao-wrap="' + i + '">' + recorderHtmlConfirmacao(p, i) + '</div>',
-      '</div>',
+      '</details>',
       '<div class="up-rec-alertas-wrap" data-rev-alertas="' + i + '">' + recorderHtmlAlertas(p) + '</div>',
       '<div class="up-rec-sugestoes-wrap" data-rev-sugestoes="' + i + '">' + recorderHtmlSugestoes(passos, i) + '</div>',
       '</div>',
@@ -11311,7 +11373,7 @@
       '<div class="up-rec-revisao-lista">',
       (vazio ? '<p class="up-rec-modal-sub">Grave pelo menos um passo para concluir.</p>' : itens),
       '</div>',
-      (ambiguos.length ? '<ul class="up-rec-revisao-alertas" data-rev-bloqueio><li>Ainda não dá para concluir. Revise o(s) passo(s) ' + ambiguos.join(', ') + ': use "Trocar" ou "Remover". Para gravar de novo, remova e toque em "Voltar a gravar".</li></ul>' : ''),
+      (ambiguos.length ? '<ul class="up-rec-revisao-alertas" data-rev-bloqueio><li>Ainda não dá para concluir. Revise o(s) passo(s) ' + ambiguos.join(', ') + ': use "Apontar novamente" ou "Remover". Para gravar de novo, remova e toque em "Voltar a gravar".</li></ul>' : ''),
       '<div class="up-rec-modal-actions">',
       '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-rev-fechar>Voltar a gravar</button>',
       '<button type="button" class="up-rec-btn up-rec-btn-primary" data-rev-gerar' + (vazio ? ' disabled title="Grave pelo menos um passo para concluir."' : (ambiguos.length ? ' disabled title="Há passo sem alvo seguro."' : '')) + '>Passos prontos</button>',
@@ -11612,6 +11674,8 @@
   // anterior) — guardado pra recorderAvisarNaBarraTroca conseguir restaurar
   // depois de um aviso temporário (ex.: campo sensível), sem recalcular nada.
   var recorderTrocaStatusOriginal = '';
+  var recorderTrocaElementoIncerto = null;
+  var RECORDER_MSG_RECAPTURA_INCERTA = 'Não deu para identificar este item com segurança. Aponte um controle que fica sempre na tela, ou cancele a troca e remova o passo.';
 
   // ─── Destaque do elemento ATUAL do passo, enquanto o usuário decide o novo ──
   // Independente do spotlight do tour real (tourState) — é só um retângulo
@@ -11735,7 +11799,7 @@
       '<span class="up-rec-troca-info">Elemento atual: ' + escapeHtml(recorderFormatarSeletorAtual(passo)) + '</span>',
       '<span class="up-rec-troca-status" data-troca-aviso>' + escapeHtml(recorderTrocaStatusOriginal) + '</span>',
       '<div class="up-rec-actions">',
-      (elementoEncontrado ? '<button type="button" class="up-rec-btn" data-troca-ver-atual>Ver seletores do elemento atual</button>' : ''),
+      '<button type="button" class="up-rec-btn" data-troca-ver-atual title="Escolher o seletor manualmente"' + (elementoEncontrado ? '' : ' style="display:none"') + '>Avançado</button>',
       '<button type="button" class="up-rec-btn up-rec-btn-danger" data-troca-cancelar>Cancelar troca</button>',
       '</div>',
     ].join('');
@@ -11765,15 +11829,14 @@
     }, 3200);
   }
 
-  // Mostra os candidatos de seletor do elemento ATUAL (o mesmo já destacado),
-  // sem precisar que o usuário clique em outro elemento — reaproveita o mesmo
-  // mini painel "Escolha o seletor deste passo" usado pra um elemento novo.
+  // "Avançado": escolha manual do seletor para o item recusado pela recaptura automática ou, sem ele, para o
+  // elemento ATUAL do passo. As regras de recorderAplicarNovoSeletor continuam bloqueando alvo inseguro.
   function recorderVerSeletoresElementoAtual() {
     var passo = recorderState.passos[recorderState.trocaIndice];
     if (!passo) return;
-    var elementoAtual = null;
-    try { elementoAtual = selecionarElementoPasso(passo); } catch (_e) { elementoAtual = null; }
-    if (!elementoAtual) return; // botão só aparece quando encontrado; confere de novo por segurança
+    var elementoAtual = recorderTrocaElementoIncerto;
+    try { elementoAtual = elementoAtual || selecionarElementoPasso(passo); } catch (_e) { elementoAtual = null; }
+    if (!elementoAtual) return; // botão só aparece quando há elemento; confere de novo por segurança
     recorderPararEscutaTroca();
     recorderMostrarEscolhaSeletor(elementoAtual);
   }
@@ -11784,6 +11847,7 @@
       window.clearTimeout(recorderTrocaAvisoTimer);
       recorderTrocaAvisoTimer = null;
     }
+    recorderTrocaElementoIncerto = null;
     recorderRemoverDestaque();
     recorderUnbindDestaqueReposicao();
     var bar = document.getElementById(RECORDER_TROCA_BAR_ID);
@@ -11851,13 +11915,41 @@
     event.stopPropagation();
     if (event.stopImmediatePropagation) event.stopImmediatePropagation();
 
-    if (recorderCampoSensivel(el)) {
+    // Ícone/texto dentro de um controle → o controle. Fora disso vale o ponto clicado (ex.: uma área).
+    var alvo = recorderControleDoRotulo(el) || (!recorderElementoRelevante(el) && recorderControleAcima(el)) || el;
+    if (recorderCampoSensivel(alvo)) {
       recorderAvisarNaBarraTroca('Esse elemento parece um campo sensível (senha/CPF/e-mail/telefone/cartão) — escolha outro elemento.');
       return; // continua no modo de seleção, esperando outro clique
     }
 
+    var seguro = recorderSeletorDeRecaptura(alvo);
+    if (!seguro) {
+      // Nada é aplicado: o passo fica como estava e a escuta continua.
+      recorderTrocaElementoIncerto = alvo;
+      recorderTrocaStatusOriginal = RECORDER_MSG_RECAPTURA_INCERTA;
+      recorderAvisarNaBarraTroca(RECORDER_MSG_RECAPTURA_INCERTA);
+      var bar = document.getElementById(RECORDER_TROCA_BAR_ID);
+      var avancado = bar && bar.querySelector('[data-troca-ver-atual]');
+      if (avancado) avancado.style.display = '';
+      return;
+    }
+
+    var passo = recorderState.passos[recorderState.trocaIndice];
     recorderPararEscutaTroca();
-    recorderMostrarEscolhaSeletor(el);
+    if (passo) recorderGravarNovoSeletor(passo, alvo, seguro, null, 'elemento');
+    recorderFinalizarTrocaElemento();
+  }
+
+  // Seletor aplicável sem perguntar: mesmo critério e gerador da captura, sem marca de ambiguidade, fora de dados,
+  // com um único match que é o item apontado e que o player de fato resolve. Qualquer dúvida → null.
+  function recorderSeletorDeRecaptura(el) {
+    if (!recorderElementoRelevante(el) || recorderEmContextoDeDados(el)) return null;
+    var sel = recorderGerarSeletor(el);
+    if (sel.ambiguo || recorderAlvoAmbiguo(sel)) return null;
+    var css = sel.seletor_tipo === 'data_cy' ? '[data-cy="' + recorderCssEscapeAtributo(sel.seletor) + '"]'
+      : (sel.seletor_tipo === 'id' ? '#' + recorderCssEscapeSimples(sel.seletor) : sel.seletor);
+    if (recorderValidarSeletorCss(css) !== 1 || document.querySelector(css) !== el) return null;
+    return selecionarElementoPasso(sel) === el ? sel : null;
   }
 
   // ─── "Localizar na tela" (dentro da revisão ou do painel lateral) ────────
@@ -11957,8 +12049,8 @@
 
     return [
       '<div class="up-rec-modal up-rec-modal-escolha">',
-      '<h3 class="up-rec-modal-title">Escolha o seletor deste passo</h3>',
-      '<p class="up-rec-modal-sub">Selecione a opção mais estável para localizar este elemento na tela.</p>',
+      '<h3 class="up-rec-modal-title">Confirme como localizar este item</h3>',
+      '<p class="up-rec-modal-sub">Opção avançada: escolha só se souber qual identificador é fixo. Em dúvida, cancele e aponte outro controle.</p>',
       '<div class="up-rec-escolha-lista">' + itens + '</div>',
       '<div class="up-rec-modal-actions">',
       '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-esc-cancelar>Cancelar</button>',
@@ -12017,22 +12109,35 @@
     // esses três, isso só protege contra um candidato inválido chegar aqui
     // por engano.
     if (passo && RECORDER_TIPOS_SELETOR_VALIDOS.indexOf(candidato.seletor_tipo) !== -1) {
-      passo.seletor_tipo = candidato.seletor_tipo;
-      passo.seletor = candidato.seletor;
       var quantidade = candidato.seletor_tipo === 'data_cy'
         ? recorderValidarSeletorCss('[data-cy="' + recorderCssEscapeAtributo(candidato.seletor) + '"]')
         : candidato.quantidade;
       var alvoFinal = candidato.categoria === 'area' ? document.querySelector(candidato.seletor) : el;
-      passo.alvo_ambiguo = quantidade !== 1 || !alvoFinal || recorderEmContextoDeDados(alvoFinal) ? candidato.seletor : null;
-      if (!passo.titulo || !passo.titulo.trim()) passo.titulo = recorderGerarTitulo(el);
-      // Mesma regra do título — só sugere quando ainda está vazio, nunca
-      // sobrescreve o que o admin já escreveu (ver recorderSugerirDescricao).
-      if (!passo.descricao || !passo.descricao.trim()) {
-        passo.descricao = recorderSugerirDescricao(el, candidato.categoria);
-      }
-      recorderPersistir();
+      var porPosicao = candidato.seletor_tipo !== 'data_cy' && !/^(id|name|tag\+name)$/.test(candidato.rotulo);
+      var inseguro = quantidade !== 1 || !alvoFinal || recorderEmContextoDeDados(alvoFinal)
+        || (porPosicao && recorderDentroDeListbox(alvoFinal));
+      recorderGravarNovoSeletor(passo, el, candidato, inseguro ? candidato.seletor : null, candidato.categoria);
     }
     recorderFinalizarTrocaElemento();
+  }
+
+  // Só troca o alvo; título, descrição, posição e modos escolhidos pelo autor ficam como estavam.
+  function recorderGravarNovoSeletor(passo, el, novo, alvoAmbiguo, categoria) {
+    passo.seletor_tipo = novo.seletor_tipo;
+    passo.seletor = novo.seletor;
+    passo.alvo_ambiguo = alvoAmbiguo;
+    // O alvo agora é desta página: sem isso o reload religaria o campo pela página antiga. Fora do JSON, como o modo
+    // comum do novo item (só para avisar na revisão; área escolhida à mão não tem um).
+    recorderMarcarPagina();
+    passo.pagina = recorderState.pagina;
+    passo.modo_sugerido = categoria === 'area' ? null : recorderInferirModo(el);
+    if (!passo.titulo || !passo.titulo.trim()) passo.titulo = recorderGerarTitulo(el);
+    // Mesma regra do título — só sugere quando ainda está vazio, nunca
+    // sobrescreve o que o admin já escreveu (ver recorderSugerirDescricao).
+    if (!passo.descricao || !passo.descricao.trim()) {
+      passo.descricao = recorderSugerirDescricao(el, categoria);
+    }
+    recorderPersistir();
   }
 
   var RECORDER_COPIAR_FEEDBACK_MS = 1600;

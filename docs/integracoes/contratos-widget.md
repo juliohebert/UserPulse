@@ -172,7 +172,7 @@ Implementação local, não publicada. API, schema e formato `userpulse.tour.v1`
 - Título só pelo tipo do elemento ("Clique no botão", "Preencha o campo", "Abra o link"…). Texto visível, valor digitado, `aria-label`, `title` e placeholder nunca são copiados.
 - De `data-cy`/`data-testid`/`data-test`/`data-qa`, `id`, `name`, `type`, classe e segmentos de `href` só entra valor formado inteiramente por palavras do vocabulário fechado `RECORDER_VOCABULARIO` (ações, componentes e poucos nomes de módulo), separadas por `-`, `_` ou camelCase, até 50 caracteres. Uma palavra fora da lista descarta o valor inteiro. Atributos de linha, célula, opção e item de lista fora de navegação/menu são ignorados. `href` com query, fragmento ou segmento recusado não é usado. `aria-label`/`title` também saíram de "Trocar elemento".
 - `url_contem` só recebe o caminho **inteiro** quando todos os segmentos são aceitos; nunca um prefixo (cortar ID ou nome ampliaria o gatilho). Caminho com ID/nome, e a raiz `/` (o gatilho `url` usa `indexOf`, casaria com tudo, inclusive rotas em `#/`), vêm vazios; o painel final pede revisar o destino no editor. Vazio não gera gatilho.
-- Alvo ambíguo **bloqueia** "Passos prontos" (antes "Gerar JSON"): seletor sem alvo único, achado só por estrutura em lista/tabela de dados, seletor genérico de lista (incl. `.cdk-overlay-container [role="option"]` e `[data-cy^=…]`, também em passo reaberto) e passo de "Criar próximo passo". Saídas: "Trocar" por algo fixo (campo que abre a lista ou a área) ou remover e gravar de novo. Item sem identificador único dentro de lista continua bloqueado se regravado. Com a autorização expirada, o JSON só aparece depois de remover esses passos.
+- Alvo ambíguo **bloqueia** "Passos prontos" (antes "Gerar JSON"): seletor sem alvo único, achado só por estrutura em lista/tabela de dados, seletor genérico de lista (incl. `.cdk-overlay-container [role="option"]` e `[data-cy^=…]`, também em passo reaberto) e passo de "Criar próximo passo". Saídas: "Apontar novamente" em algo fixo (campo que abre a lista ou a área) ou remover e gravar de novo. Item sem identificador único dentro de lista continua bloqueado se regravado. Com a autorização expirada, o JSON só aparece depois de remover esses passos.
 
 **Limites da contenção (não é detector de dado pessoal):** a garantia cobre apenas o que o gravador copia de atributos e caminho. Não cobre nomes de tags (inclusive elementos customizados), seletores de passos já salvos, textos digitados pelo admin na revisão, nem `usuario_id` e identificadores que o host passa no `init`. Palavra nova no vocabulário exige revisão: nunca nome, sobrenome, apelido ou termo de saúde.
 
@@ -199,6 +199,27 @@ Provas preparadas: `server/src/widgetMotorContencao.test.ts` (host fictício em 
 ```bash
 cd server && ./node_modules/.bin/tsx --test src/widgetMotorContencao.test.ts
 node web/scripts/motor01-browser.mjs   # na raiz; 0 passou, 1 falhou, 2 sem Chrome
+```
+
+### Semântica e contexto na captura (MOTOR-01C1)
+
+Implementação local, não publicada. O mentor informou 60/60 testes alvo e navegador aprovado (recaptura automática, "Avançado" e guias) antes do rebase sobre o MOTOR-01B; a combinação B+C e o aviso de modo abaixo **ainda não foram executados**. Só o gravador mudou: API, schema, `userpulse.tour.v1`, modos de avanço existentes, player e tours salvos são os mesmos.
+
+- Tipo do passo: tag e `role` decidem antes do nome. Botão, link, `summary`, `radio`, `switch`, `checkbox`, aba e item de menu/opção → `ao_clicar`; campos nativos (gravados no evento) e `combobox`/`listbox` → `ao_alterar_valor`. A pista por nome (`search`, `busca`, `dropdown`) só vale para elemento sem semântica.
+- `<input type="button|submit|reset|image">` passa a ser gravado no clique, como `manual`: o player não avança por clique em `<input>`.
+- Clique em ícone ou texto sem identificador seguro dentro de um controle grava o controle, também em "Apontar novamente". Fora de controle, a recaptura usa o ponto clicado.
+- Botão que cita "e-mail" é gravado só com seletor seguro, nunca texto. Continuam ignorados, agora com aviso neutro no clique: campo sensível, botão cujas pistas têm `@` e menção a senha, documento, telefone, cartão ou token.
+- Contexto: `dialog`, `form`, `nav` e `menu` nativos servem de âncora quando não há `data-cy`, `id`, `role` ou classe acima, e só se o conjunto apontar para um único elemento. `role` de diálogo, menu, listbox, formulário, navegação e toolbar já era âncora.
+- Item sem identificador dentro de `[role="listbox"]`, localizado por estrutura, agora bloqueia o JSON mesmo sendo o único visível.
+- "Apontar novamente" aplica o alvo sem perguntar só quando ele passaria na captura (relevante e sem marca de ambiguidade), está fora de dados de lista/tabela e o seletor tem um único match, que é o item clicado e que o player resolve. Senão nada muda e a escuta continua; "Avançado", na barra, abre a escolha manual, com o mesmo bloqueio de antes.
+- `<label>` com `label.control` checkbox/radio habilitado não gera passo próprio (o `change` grava o controle) e, na recaptura, aponta o controle. Radio já marcado não dispara `change`, então o clique no rótulo segue gravado.
+- Na revisão e no painel lateral, seletor, posição, modos de avanço e confirmação ficam em "Avançado", fechado a cada redesenho.
+
+Limites: não lê shadow DOM nem componentes sem tag/`role`; rótulo com identificador próprio e controle só localizável por posição passa a valer o controle; recapturar não muda modo, ação, título nem descrição: quando o modo difere do comum para o novo alvo, a revisão avisa e oferece "Usar …" (área escolhida à mão não tem aviso; `modo_sugerido` fica só na sessão, fora do JSON; a proveniência de página do MOTOR-01B é atualizada, para o reload não religar o campo pela página antiga); área ou container sem identificador só pela escolha manual; a mini revisão pós-clique ("revisar cada passo") não mudou; o botão "Trocar elemento deste passo" da prévia (player) mantém o nome antigo; `combobox` que não é campo depende de "Próximo".
+
+```bash
+cd server && ./node_modules/.bin/tsx --test src/widgetMotorSemantica.test.ts src/widgetMotorContencao.test.ts
+node web/scripts/motor01c1-browser.mjs   # na raiz; 0 passou, 1 falhou, 2 sem Chrome
 ```
 
 ## Retomada de tour de jornada após reload (JORN-AUD02)
