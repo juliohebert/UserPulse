@@ -40,7 +40,7 @@ import { criarRouterMcpConexoes } from './routes/mcpConexoes'
 import { montarParserSuporte, montarSuporte } from './routes/suporte'
 import { montarPainelWeb } from './painelMontagem'
 import { emitirIdentidade, revogarCredencial } from './controllers/reguaIdentidade'
-import { paginaRegua, responderPorEmail, sairPorEmail } from './controllers/reguaEmail'
+import { contextoPorEmail, paginaRegua, responderPorEmail, sairPorEmail, semCacheContexto } from './controllers/reguaEmail'
 import { iniciarSchedulerReguaEmail } from './services/reguaEmailScheduler'
 import { requireGerenciarModuloConfiguracoes } from './middleware/requireEscritaTenant'
 
@@ -115,6 +115,7 @@ const conexoesMcp = montarMcpRemoto(app)
 montarParserAutorizacao(app, corsWidget, corsAdmin)
 montarParserSuporte(app) // UX-SUP-01A — mesmo motivo: antes do parser global
 
+app.use('/api/regua-email/contexto', semCacheContexto) // antes do parser: 400/413 também saem com no-store
 app.use(express.json())
 app.use(cookieParser())
 // UX-SUP-01A — suporte do painel: sem CORS e, de propósito, sem requireAcessoOperacional (ver routes/suporte.ts).
@@ -182,6 +183,7 @@ app.use('/api/widget', corsWidget, widgetRouter)
 app.post('/api/integracao/identidade', emitirIdentidade)
 // REG-06B: destinatário do e-mail (sem sessão; a autoridade é o token assinado). GET não grava; same-origin, sem CORS.
 app.get('/email/regua', paginaRegua)
+app.post('/api/regua-email/contexto', contextoPorEmail)
 app.post('/api/regua-email/resposta', responderPorEmail)
 app.post('/api/regua-email/sair', sairPorEmail)
 // SELF-03A — onboarding interno: same-origin (SEM CORS), cookie existente, flag default OFF (404). Contexto/identidade só do servidor.
