@@ -4,7 +4,7 @@ import prisma from './prisma'
 import { EmailService } from './email/EmailService'
 import type { EmailMessage, EnviarOpcoes } from './email/EmailProvider'
 import {
-  enfileirarEmailRegua, enviarEmailsRegua, reguaEmailDisponivel, responderPorToken, sairPorToken, tokenSeguimento,
+  enfileirarEmailRegua, enviarEmailsRegua, reguaEmailDisponivel, responderPorToken, sairPorToken, sistemasIntegradosEmail, tokenSeguimento,
 } from './reguaEmail'
 import { hashEmail } from './reguaIdentidade'
 
@@ -75,7 +75,7 @@ beforeEach(() => {
   naReserva = null
   const feedback = {
     campanha_id: 'c1', tipo_avaliacao: 'nps', nota: 3, observacao: null, usuario_id: 'u1', sistema: 'ERP', contexto: null,
-    criado_em: agora, campanha: { tenant_id: 'tA' },
+    criado_em: agora, campanha: { tenant_id: 'tA', sistema: 'ERP' },
   }
   db = {
     entregas: [], regras: [regra('EMAIL', 100)], supressoes: [],
@@ -127,6 +127,14 @@ describe('REG-06B disponibilidade e token', () => {
       assert.equal(reguaEmailDisponivel({ ...ENV, [falta]: undefined }, email), false, falta)
     }
     assert.equal(reguaEmailDisponivel(ENV, new EmailService(null)), false)
+    assert.equal(reguaEmailDisponivel({ ...ENV, REGUA_EMAIL_PILOT_SISTEMA_ID: 'ERP' }, email), false)
+  })
+
+  test('com piloto, só ele conta como integrado (ativação de regra EMAIL)', async () => {
+    const [a, b] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    ;(prisma as any).$queryRaw = async () => [{ id: a, identificador: 'ERP' }, { id: b, identificador: 'CRM' }]
+    assert.deepEqual([...await sistemasIntegradosEmail('tA', { ...ENV, REGUA_EMAIL_PILOT_SISTEMA_ID: a, REGUA_EMAIL_PILOT_EMAIL_HASH: optout().email_hash }, email)], ['ERP'])
+    assert.equal((await sistemasIntegradosEmail('tA', ENV, email)).size, 2)
   })
 
   test('só o token enviado vale; o opt-out sobrevive à expiração', async () => {
@@ -182,6 +190,16 @@ describe('REG-06B enqueue', () => {
 })
 
 describe('REG-06B envio', () => {
+  test('campanha de outro sistema do tenant: não enfileira e cancela a entrega legada', async () => {
+    db.prova.feedback.campanha.sistema = 'CRM'
+    await enfileirarEmailRegua('f1', ENV, email)
+    assert.equal(db.entregas.length, 0)
+    db.entregas = [entrega()]
+    await rodar()
+    assert.equal(db.entregas[0]!.estado, 'CANCELADO')
+    assert.equal(enviados.length, 0)
+  })
+
   test('envia ao contato atestado, com chave estável, sem PII no corpo, e nunca reenvia o aceito', async () => {
     // Sentinelas que não surgem por acaso no HMAC do token.
     const usuario = 'usuario-sentinela#1'
@@ -294,6 +312,29 @@ describe('REG-06B envio', () => {
     await rodar()
     assert.equal(enviados.length, 1)
     assert.equal(db.entregas[1]!.estado, 'CANCELADO')
+  })
+})
+
+describe('REG-06C destinatário do piloto', () => {
+  const PILOTO = { REGUA_EMAIL_PILOT_SISTEMA_ID: '11111111-1111-4111-8111-111111111111', REGUA_EMAIL_PILOT_EMAIL_HASH: hashEmail('pessoa@exemplo.test') }
+
+  test('retentativa pendente de outro endereço é cancelada; a do permitido sai', async () => {
+    for (const [endereco, esperado] of [['outra@exemplo.test', 'CANCELADO'], ['pessoa@exemplo.test', 'ENTREGUE']] as const) {
+      enviados = []
+      env = { ...ENV }
+      contato().sistema_id = PILOTO.REGUA_EMAIL_PILOT_SISTEMA_ID
+      contato().email = endereco
+      db.entregas = [entrega()]
+      falhar = true
+      await rodar()
+      assert.equal(enviados.length, 1)
+
+      falhar = false
+      env = { ...ENV, ...PILOTO }
+      await rodar(depois(3_600_000))
+      assert.equal(db.entregas[0]!.estado, esperado, endereco)
+      assert.equal(enviados.length, esperado === 'ENTREGUE' ? 2 : 1)
+    }
   })
 })
 

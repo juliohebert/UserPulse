@@ -431,7 +431,8 @@ export async function registrarFeedback(req: Request, res: Response) {
     if ('bloqueio' in resultado) return res.status(409).json({ erro: resultado.bloqueio })
 
     // REG-06A: fora do tx de propósito. Falha aqui não desfaz o feedback; ele só não fica elegível a e-mail.
-    if (aplicaGuardaHistorico) {
+    // REG-06C: `sistema` vem do navegador; a prova de um sistema não se vincula a feedback de campanha de outro.
+    if (aplicaGuardaHistorico && resultado.feedback.sistema === campanha.sistema) {
       try {
         // REG-06B: só quem vinculou comprovação faz consulta extra; falha no enqueue é retomada pelo scheduler.
         if (await vincularComprovacao(prisma, resolucao.tenantId, resultado.feedback, req.body.comprovacao)) await enfileirarEmailRegua(resultado.feedback.id)

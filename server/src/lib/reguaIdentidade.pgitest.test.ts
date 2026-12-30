@@ -54,8 +54,7 @@ describe('REG-06A no Postgres', () => {
     return r.corpo.comprovacao
   }
   const novoFeedback = (sistemaId = 'rg6s1', usuario_id = 'u1') => {
-    const tenantId = SISTEMAS.find(s => s.id === sistemaId)!.tenant_id
-    return prisma.feedback.create({ data: { campanha_id: `rg6c-${tenantId}`, tipo_avaliacao: 'nps', nota: 3, usuario_id, sistema: identificador(sistemaId) } })
+    return prisma.feedback.create({ data: { campanha_id: `rg6c-${sistemaId}`, tipo_avaliacao: 'nps', nota: 3, usuario_id, sistema: identificador(sistemaId) } })
   }
   const vincular = (token: string, fb: Awaited<ReturnType<typeof novoFeedback>>, tenantId = 'rg6t1') => L.vincularComprovacao(prisma, tenantId, fb, token)
   const elegivel = async (feedbackId: string, tenantId = 'rg6t1') => (await L.contatoElegivel(tenantId, feedbackId))?.email ?? null
@@ -82,7 +81,7 @@ describe('REG-06A no Postgres', () => {
   }
 
   const limpar = async () => {
-    await prisma.feedback.deleteMany({ where: { campanha_id: { in: TENANTS.map(t => `rg6c-${t}`) } } })
+    await prisma.feedback.deleteMany({ where: { campanha: { tenant_id: { in: TENANTS } } } })
     await prisma.sistema.deleteMany({ where: { tenant_id: { in: TENANTS } } }) // cascata: credencial, contato, comprovação
     await prisma.reguaSupressao.deleteMany({ where: { tenant_id: { in: TENANTS } } })
   }
@@ -102,7 +101,9 @@ describe('REG-06A no Postgres', () => {
     await desmontar()
     for (const t of TENANTS) {
       await prisma.tenant.create({ data: { id: t, nome: t, slug: t, status: 'TRIAL', trial_fim: new Date(Date.now() + 86_400_000), public_key: `pk-${t}` } })
-      await prisma.campanha.create({ data: { id: `rg6c-${t}`, tenant_id: t, slug: `rg6c-${t}`, nome_interno: 'rg6', titulo: 'T', descricao: 'D', tipo: 'PESQUISA', sistema: 'SIS', tela: 'tela', status: 'ATIVA' } })
+    }
+    for (const { id, tenant_id } of SISTEMAS) {
+      await prisma.campanha.create({ data: { id: `rg6c-${id}`, tenant_id, slug: `rg6c-${id}`, nome_interno: 'rg6', titulo: 'T', descricao: 'D', tipo: 'PESQUISA', sistema: identificador(id), tela: 'tela', status: 'ATIVA' } })
     }
   })
   beforeEach(async () => {

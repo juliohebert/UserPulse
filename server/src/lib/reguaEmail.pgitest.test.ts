@@ -30,22 +30,30 @@ describe('REG-06B no Postgres', () => {
   let sequencia = 0
 
   const desmontar = async () => {
-    await prisma.feedback.deleteMany({ where: { campanha_id: C } }) // cascata: entregas e comprovações
-    await prisma.campanha.deleteMany({ where: { id: C } }) // cascata: regras
+    await prisma.feedback.deleteMany({ where: { campanha: { tenant_id: T } } }) // cascata: entregas e comprovações
+    await prisma.campanha.deleteMany({ where: { tenant_id: T } }) // cascata: regras
     await prisma.sistema.deleteMany({ where: { tenant_id: T } })
     await prisma.reguaSupressao.deleteMany({ where: { tenant_id: T } })
     await prisma.tenant.deleteMany({ where: { id: T } })
   }
 
+  /** Cada sistema tem a própria campanha NPS e a própria regra de e-mail. */
+  const campanhaDe = (identificador: string) => `${C}-${identificador}`
+  async function criarCampanha(identificador: string) {
+    const id = campanhaDe(identificador)
+    await prisma.campanha.create({ data: { id, tenant_id: T, slug: id, nome_interno: 'rg6b', titulo: 'T', descricao: 'D', tipo: 'PESQUISA', sistema: identificador, tela: 'tela', status: 'ATIVA' } })
+    await prisma.reguaFeedbackRegra.create({ data: { tenant_id: T, campanha_id: id, status: 'ATIVA', canal: 'EMAIL', nota_min: 0, nota_max: 10, mensagem: 'm', atraso_minutos: 0, max_tentativas: 2 } })
+  }
+
   /** Feedback já com comprovação consumida e enqueue pendente, como o fluxo real deixa após o vínculo. */
-  async function feedbackVinculado(usuario: string, endereco = `${usuario}@exemplo.test`) {
+  async function feedbackVinculado(usuario: string, endereco = `${usuario}@exemplo.test`, sistemaId = S, identificador = 'SIS') {
     const n = ++sequencia
     const contato = await prisma.reguaContato.upsert({
-      where: { tenant_id_sistema_id_usuario_id: { tenant_id: T, sistema_id: S, usuario_id: usuario } },
-      create: { tenant_id: T, sistema_id: S, usuario_id: usuario, email: endereco, consentimento_versao: '1', consentido_em: new Date(), chave_id: 'k', versao: 1 },
+      where: { tenant_id_sistema_id_usuario_id: { tenant_id: T, sistema_id: sistemaId, usuario_id: usuario } },
+      create: { tenant_id: T, sistema_id: sistemaId, usuario_id: usuario, email: endereco, consentimento_versao: '1', consentido_em: new Date(), chave_id: 'k', versao: 1 },
       update: {},
     })
-    const fb = await prisma.feedback.create({ data: { campanha_id: C, tipo_avaliacao: 'nps', nota: 3, usuario_id: usuario, sistema: 'SIS' } })
+    const fb = await prisma.feedback.create({ data: { campanha_id: campanhaDe(identificador), tipo_avaliacao: 'nps', nota: 3, usuario_id: usuario, sistema: identificador } })
     await prisma.reguaComprovacao.create({
       data: { token_hash: `rg6b-${n}`, contato_id: contato.id, chave_id: 'k', versao: 1, expira_em: new Date(), feedback_id: fb.id, email_pendente_em: new Date() },
     })
@@ -69,8 +77,7 @@ describe('REG-06B no Postgres', () => {
     await prisma.tenant.create({ data: { id: T, nome: T, slug: T, status: 'TRIAL', trial_fim: new Date(Date.now() + 86_400_000), public_key: `pk-${T}` } })
     await prisma.sistema.create({ data: { id: S, tenant_id: T, nome: S, slug: S, identificador: 'SIS' } })
     await prisma.reguaCredencial.create({ data: { sistema_id: S, tenant_id: T, chave_id: 'k', segredo_hash: 'rg6b', criado_por: 'x' } })
-    await prisma.campanha.create({ data: { id: C, tenant_id: T, slug: C, nome_interno: 'rg6b', titulo: 'T', descricao: 'D', tipo: 'PESQUISA', sistema: 'SIS', tela: 'tela', status: 'ATIVA' } })
-    await prisma.reguaFeedbackRegra.create({ data: { tenant_id: T, campanha_id: C, status: 'ATIVA', canal: 'EMAIL', nota_min: 0, nota_max: 10, mensagem: 'm', atraso_minutos: 0, max_tentativas: 2 } })
+    await criarCampanha('SIS')
   })
   after(async () => {
     if (confirmado) await desmontar()
@@ -142,6 +149,52 @@ describe('REG-06B no Postgres', () => {
     assert.deepEqual(await integrados(), [])
     process.env.REGUA_EMAIL_TOKEN_SECRET = 'o'.repeat(32)
     try { assert.equal(await E.sairPorToken(token), true) } finally { process.env.REGUA_EMAIL_TOKEN_SECRET = ENV.REGUA_EMAIL_TOKEN_SECRET }
+  })
+
+  test('piloto: só o sistema escolhido conta e recebe, mesmo com entrega do outro já na fila', async () => {
+    const PILOTO = '11111111-1111-4111-8111-111111111111'
+    const OUTRO = '22222222-2222-4222-8222-222222222222'
+    for (const [id, identificador] of [[PILOTO, 'PIL'], [OUTRO, 'OUT']] as const) {
+      await prisma.sistema.create({ data: { id, tenant_id: T, nome: identificador, slug: identificador, identificador } })
+      await prisma.reguaCredencial.create({ data: { sistema_id: id, tenant_id: T, chave_id: 'k', segredo_hash: `rg6b-${identificador}`, criado_por: 'x' } })
+      await criarCampanha(identificador)
+    }
+    const doPiloto = await feedbackVinculado('u1', 'piloto@exemplo.test', PILOTO, 'PIL')
+    const naFila = await feedbackVinculado('u2', 'fila@exemplo.test', OUTRO, 'OUT')
+    const depois = await feedbackVinculado('u3', 'depois@exemplo.test', OUTRO, 'OUT')
+    assert.deepEqual([...await E.sistemasIntegradosEmail(T, ENV, email)].sort(), ['OUT', 'PIL'])
+    await E.enfileirarEmailRegua(naFila, ENV, email) // antes de o piloto ser escolhido
+
+    const alheio = await feedbackVinculado('u4', 'alheio@exemplo.test', PILOTO, 'PIL') // mesmo sistema, outro destinatário
+    await E.enfileirarEmailRegua(alheio, ENV, email)
+
+    const { hashEmail } = await import('./reguaIdentidade')
+    const env = { ...ENV, REGUA_EMAIL_PILOT_SISTEMA_ID: PILOTO, REGUA_EMAIL_PILOT_EMAIL_HASH: hashEmail('piloto@exemplo.test') }
+    assert.deepEqual([...await E.sistemasIntegradosEmail(T, env, email)], ['PIL'])
+    for (const id of [doPiloto, depois]) await E.enfileirarEmailRegua(id, env, email)
+    assert.equal(await prisma.reguaFeedbackEntrega.count({ where: { feedback_id: depois } }), 0)
+    await E.enviarEmailsRegua(env, email)
+    await E.enviarEmailsRegua(env, email)
+    assert.deepEqual(enviados, ['piloto@exemplo.test'])
+    assert.equal((await entrega(alheio)).estado, 'CANCELADO')
+    assert.equal((await entrega(doPiloto)).estado, 'ENTREGUE')
+    assert.equal((await entrega(naFila)).estado, 'CANCELADO')
+  })
+
+  test('prova de um sistema em feedback de campanha de outro: não enfileira nem envia, inclusive legado', async () => {
+    await prisma.sistema.create({ data: { id: `${S}-out`, tenant_id: T, nome: 'OUT', slug: 'OUT', identificador: 'OUT' } })
+    await criarCampanha('OUT')
+    const forjado = await feedbackVinculado('u1')
+    await prisma.feedback.update({ where: { id: forjado }, data: { campanha_id: campanhaDe('OUT') } })
+    await E.enfileirarEmailRegua(forjado, ENV, email)
+    assert.equal(await prisma.reguaFeedbackEntrega.count({ where: { feedback_id: forjado } }), 0)
+
+    const legado = await feedbackVinculado('u2') // entrega criada antes da trava
+    await E.enfileirarEmailRegua(legado, ENV, email)
+    await prisma.feedback.update({ where: { id: legado }, data: { campanha_id: campanhaDe('OUT') } })
+    await enviar()
+    assert.equal(enviados.length, 0)
+    assert.equal((await entrega(legado)).estado, 'CANCELADO')
   })
 
   test('retomada: pendência não processada é enfileirada e a antiga é descartada', async () => {

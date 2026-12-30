@@ -14,6 +14,28 @@ export function reguaEmailHabilitado(env: Record<string, string | undefined> = p
   return env.REGUA_FEEDBACK_EMAIL_ENABLED === 'true'
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+const SHA256_REGEX = /^[0-9a-f]{64}$/
+
+/** As duas ausentes = sem restrição. Alguma definida (mesmo vazia): exige `Sistema.id` e hash válidos, senão canal fechado. */
+export function pilotoValido(env: Record<string, string | undefined> = process.env): boolean {
+  const { REGUA_EMAIL_PILOT_SISTEMA_ID: sistema, REGUA_EMAIL_PILOT_EMAIL_HASH: email } = env
+  if (sistema === undefined && email === undefined) return true
+  return UUID_REGEX.test(sistema ?? '') && SHA256_REGEX.test(email ?? '')
+}
+
+export function sistemaNoPiloto(sistemaId: string, env: Record<string, string | undefined> = process.env): boolean {
+  const piloto = env.REGUA_EMAIL_PILOT_SISTEMA_ID
+  return pilotoValido(env) && (piloto === undefined || piloto === sistemaId)
+}
+
+/** Recebe `hashEmail(endereço)`. */
+export function destinatarioNoPiloto(emailHash: string, env: Record<string, string | undefined> = process.env): boolean {
+  const piloto = env.REGUA_EMAIL_PILOT_EMAIL_HASH
+  return pilotoValido(env) && (piloto === undefined || piloto === emailHash)
+}
+
 export const novoSegredo = () => crypto.randomBytes(32).toString('base64url')
 export const hashSegredo = (v: string) => crypto.createHash('sha256').update(v).digest('hex')
 export const normalizarEmail = (email: string) => email.trim().toLowerCase()
@@ -38,9 +60,9 @@ export async function vincularComprovacao(
   const token_hash = hashSegredo(token)
   const prova = await db.reguaComprovacao.findFirst({
     where: { token_hash, contato: { tenant_id: tenantId, usuario_id: feedback.usuario_id, sistema: { identificador: feedback.sistema, ativo: true } } },
-    select: { versao: true, chave_id: true, contato: { select: { versao: true, sistema: { select: { credencialIntegracao: { select: { chave_id: true } } } } } } },
+    select: { versao: true, chave_id: true, contato: { select: { sistema_id: true, versao: true, sistema: { select: { credencialIntegracao: { select: { chave_id: true } } } } } } },
   })
-  if (!prova || prova.versao !== prova.contato.versao || prova.chave_id !== prova.contato.sistema.credencialIntegracao?.chave_id) return false
+  if (!prova || !sistemaNoPiloto(prova.contato.sistema_id, env) || prova.versao !== prova.contato.versao || prova.chave_id !== prova.contato.sistema.credencialIntegracao?.chave_id) return false
   // Só condições escalares no UPDATE: é ele que garante o uso único entre envios concorrentes. Revogação ou troca que
   // chegue depois da leitura acima é barrada em contatoElegivel.
   const { count } = await db.reguaComprovacao.updateMany({
@@ -60,7 +82,7 @@ export async function contatoElegivel(
   const c = await prisma.reguaComprovacao.findUnique({
     where: { feedback_id: feedbackId },
     include: {
-      feedback: { select: { usuario_id: true, sistema: true, campanha: { select: { tenant_id: true } } } },
+      feedback: { select: { usuario_id: true, sistema: true, campanha: { select: { tenant_id: true, sistema: true } } } },
       contato: { include: { sistema: { include: { credencialIntegracao: true } } } },
     },
   })
@@ -69,11 +91,13 @@ export async function contatoElegivel(
   const chave = contato.sistema.credencialIntegracao?.chave_id
   const mesmaIdentidade = contato.tenant_id === tenantId && feedback.campanha.tenant_id === tenantId
     && feedback.usuario_id === contato.usuario_id && feedback.sistema === contato.sistema.identificador && contato.sistema.ativo
+    && feedback.campanha.sistema === contato.sistema.identificador
   const atestadoVigente = c.versao === contato.versao && !!chave && c.chave_id === chave && contato.chave_id === chave
   const { email, consentido_em, consentimento_versao, revogado_em } = contato
-  if (!mesmaIdentidade || !atestadoVigente || !email || !consentimento_versao || !consentido_em) return null
+  if (!sistemaNoPiloto(contato.sistema_id, env) || !mesmaIdentidade || !atestadoVigente || !email || !consentimento_versao || !consentido_em) return null
   if (revogado_em && consentido_em <= revogado_em) return null
   const emailHash = hashEmail(email)
+  if (!destinatarioNoPiloto(emailHash, env)) return null
   const suprimido = await prisma.reguaSupressao.findFirst({ where: { tenant_id: tenantId, email_hash: emailHash } })
   return suprimido ? null : { contatoId: contato.id, email, emailHash }
 }

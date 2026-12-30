@@ -222,3 +222,37 @@ Código: `lib/reguaEmail.ts`, `services/reguaEmailScheduler.ts`, `controllers/re
 - **Destinatário:** `GET /email/regua#t=<token>` não grava; `POST /api/regua-email/resposta` e `/sair`. Token = HMAC do id da entrega, sem PII; só o SHA-256 (`token_hash`) é gravado na primeira tentativa e a validação compara com ele, então links antigos sobrevivem à rotação do segredo. Resposta única até `expira_em`, em `resposta_texto`; Feedback/nota não mudam. Responder a um envio ambíguo também registra `primeira_entrega_em`. Opt-out é permanente por tenant+endereço, vale com flag desligada e após expiração (depende de a entrega existir).
 - **Antes de ligar (PO/operação):** texto do e-mail e base do consentimento; limite de 7 dias; remetente/domínio; header `List-Unsubscribe` (não implementado).
 - **Provas:** `lib/reguaEmail.test.ts` (provider falso) e `lib/reguaEmail.pgitest.test.ts` (PG `reg06_descartavel`).
+
+## 11. Piloto por sistema e destinatário (REG-06C)
+
+Duas variáveis opcionais, que só restringem (sem `REGUA_FEEDBACK_EMAIL_ENABLED=true` nada ativa):
+
+- `REGUA_EMAIL_PILOT_SISTEMA_ID`: o `Sistema.id` exato (UUID em minúsculas), não o `identificador` nem o tenant.
+- `REGUA_EMAIL_PILOT_EMAIL_HASH`: SHA-256 (64 hex minúsculos) do único destinatário, normalizado sem espaços nas pontas e em minúsculas. O endereço não entra em código, teste, doc ou ambiente. Para calcular sem deixá-lo no histórico do shell (bash): `read -rs E; printf %s "${E,,}" | sha256sum; unset E`. O hash não é anonimização: trate como dado pessoal.
+
+As duas ausentes: vale o comportamento da §9/§10. Com qualquer uma definida, as duas precisam ser válidas. Lidas do ambiente do processo: mudar exige reiniciar, e todas as instâncias precisam dos mesmos valores. Versão anterior a este recorte ignora o que não conhece: não ligar a flag nela.
+
+| Sistema fora do piloto | Comportamento |
+|---|---|
+| Gerar credencial; atestar contato | 404 (o painel esconde a geração) |
+| Prova já emitida | não é consumida |
+| Ativar regra EMAIL | recusado; regra já ativa não gera entrega e a in-app segue |
+| Entrega EMAIL pendente | cancelada no envio (definitivo) |
+| Revogar (painel, ou `revogar: true` com a flag ligada), opt-out, resposta por link | sem mudança |
+
+No sistema piloto, endereço com outro hash: a atestação recebe 404 sem gravar (o contato já atestado permanece como estava); contato ou prova anteriores não geram e-mail e a in-app segue; entrega EMAIL pendente, inclusive retentativa, é cancelada no envio. Revogação, opt-out e resposta por link não mudam.
+
+Uma variável sem a outra, vazia ou malformada fecha o canal para todos: nada é ativado, enfileirado ou enviado e o scheduler não inicia (pendências não são canceladas). UUID ou hash bem formados mas errados valem como outro piloto: **cancelam** as pendências dos demais.
+
+Com ou sem piloto, a comprovação só é vinculada, e o e-mail só é enfileirado ou enviado, se o `sistema` do feedback (informado pelo navegador) for igual a `Campanha.sistema` e ao `identificador` do sistema que atestou o contato. Divergência não recusa o feedback nem muda a in-app; entrega EMAIL pendente divergente é cancelada no envio. Editar o sistema de uma campanha cancela as pendências anteriores.
+
+### Homologação (não executada)
+
+1. Ambiente de teste, nunca cliente real. Confirmar as migrations da §9/§10 aplicadas e este recorte em todas as instâncias.
+2. Obter o `Sistema.id` do sistema de teste (é o `:id` de `/api/sistemas/:id`) e confirmar o tenant dele.
+3. Confirmar por escrito o destinatário: caixa própria de teste, com consentimento, sem opt-out no tenant e sem e-mail da régua nos últimos 7 dias.
+4. Configurar juntos as duas variáveis do piloto, flag, provider, `APP_URL` e `REGUA_EMAIL_TOKEN_SECRET`; reiniciar. Não registrar segredos em log, ticket ou chat.
+5. Gerar a credencial só no sistema piloto e guardá-la só no backend do host. Conferir que outro sistema do mesmo tenant não oferece a geração.
+6. Host atesta apenas o usuário de teste (§9) e usa `comprovar_identidade` no `init()`. Depois da primeira atestação, ativar uma única regra EMAIL, numa campanha NPS do sistema piloto, com atraso curto e `max_tentativas` 1.
+7. Responder a campanha com o usuário de teste (envia a comprovação), conferir que só o destinatário confirmado recebeu, responder pelo link e testar "sair" (permanente para o endereço).
+8. Encerrar: pausar a regra, revogar a credencial e desligar a flag. Não retirar as variáveis do piloto com a flag ligada: sem as duas, todos os sistemas e destinatários ficam liberados.
