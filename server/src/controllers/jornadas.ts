@@ -734,10 +734,15 @@ export async function atualizar(req: Request, res: Response) {
         },
         include: INCLUDE_BLOCOS,
       })
-    })
+    }, OPCOES_TRANSACAO) // uma escrita por pacote/etapa: o padrão de 5s do Prisma é curto com o banco lento
 
     res.json(jornada)
   } catch (err) {
+    // Transação expirada ou perdida (P2028): falha temporária. Repetir é seguro, o token barra gravação em dobro.
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2028') {
+      console.error(err)
+      return res.status(503).json({ erro: 'Não foi possível concluir o salvamento a tempo. Mantenha esta tela aberta e tente salvar novamente.' })
+    }
     if (err instanceof ErroEdicaoConcorrente) {
       return res.status(409).json({ codigo: err.codigo, erro: MENSAGEM_EDICAO_CONCORRENTE })
     }
