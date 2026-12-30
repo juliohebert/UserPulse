@@ -17,6 +17,13 @@ function enviar(rota, corpo, botao, ok) {
     })
     .catch(function () { botao.disabled = false; $('aviso').textContent = 'Sem conexão. Tente novamente.' });
 }
+// Formulário, marca e frase aparecem junto com o contexto, com o espaço já reservado; a saída nunca é escondida.
+function revelar() {
+  $('carregando').textContent = '';
+  $('responder').className = '';
+  if ($('marca').className === 'oculto') $('marca').className = '';
+  if ($('frase').className === 'oculto') { $('frase').className = ''; $('frase').hidden = true }
+}
 function mostrarContexto(c) {
   var linha = function (id, texto) { if (texto) { $(id).textContent = texto; $(id).hidden = false } };
   var a = c.avaliacao;
@@ -24,6 +31,7 @@ function mostrarContexto(c) {
     $('marca').textContent = c.sistema;
     $('marca').className = 'sistema';
     $('plataforma').hidden = false;
+    $('frase').className = '';
     linha('frase', 'Ajude a melhorar sua experiência com ' + c.sistema + '.');
   }
   linha('ctx-titulo', c.titulo);
@@ -37,10 +45,20 @@ function mostrarContexto(c) {
 }
 // O link de saída não carrega contexto.
 if (p.get('sair')) $('responder').hidden = true;
-else if (t) fetch('/api/regua-email/contexto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) })
-  .then(function (r) { if (!r.ok) throw 0; return r.json() })
-  .then(mostrarContexto)
-  .catch(function () { $('ctx-falha').textContent = 'Não foi possível mostrar os detalhes desta avaliação.' });
+else if (t) {
+  $('carregando').textContent = 'Carregando sua avaliação…';
+  $('marca').className = 'oculto';
+  $('frase').className = 'oculto';
+  $('frase').textContent = '.';
+  $('frase').hidden = false;
+  var ctrl = new AbortController();
+  var limite = setTimeout(function () { ctrl.abort() }, 10000);
+  fetch('/api/regua-email/contexto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }), signal: ctrl.signal })
+    .then(function (r) { if (!r.ok) throw 0; return r.json() })
+    .then(mostrarContexto)
+    .catch(function () { $('ctx-falha').textContent = 'Não foi possível mostrar os detalhes desta avaliação.' })
+    .then(function () { clearTimeout(limite); revelar() });
+} else revelar();
 $('enviar').onclick = function () { $('aviso').textContent = ''; enviar('resposta', { token: t, resposta: $('texto').value }, this, 'Resposta enviada. Obrigado.') };
 $('sair').onclick = function () { $('aviso').textContent = ''; enviar('sair', { token: t }, this, 'Pronto. Você não receberá mais estes e-mails.') };
 `
@@ -51,6 +69,9 @@ const ESTILOS = `
 body{margin:0;padding:32px 16px;background:#f1f4f7;color:#0a1317;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}
 main{max-width:560px;margin:0 auto;background:#fff;border:1px solid #dee3e9;border-radius:16px;overflow-wrap:break-word}
 [hidden]{display:none!important}
+.oculto{visibility:hidden}
+#carregando{margin:0}
+#carregando:not(:empty){display:flex;align-items:center;justify-content:center;min-height:104px;margin:0 0 20px;border:1px solid #dee3e9;border-radius:10px;color:#5d6c7b;font-size:14px}
 header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding:14px 36px;border-bottom:1px solid #dee3e9}
 #marca{min-width:0;color:#0064e0;font-size:18px;font-weight:800;letter-spacing:-.3px;overflow-wrap:anywhere}
 #plataforma{margin-left:auto;color:#0064e0;font-size:12px}
@@ -93,10 +114,12 @@ button:disabled{opacity:.6;cursor:default}
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Queremos ouvir você</title>
+<link rel="icon" href="/favicon.png" type="image/png">
 <style>${ESTILOS}</style></head>
 <body><main><header><span id="marca">UserPulse</span><span id="plataforma" hidden>via <a href="https://userpulse.com.br/apresentacao" target="_blank" rel="noopener noreferrer"><img src="/favicon.png" alt="" width="16" height="16">UserPulse</a></span></header><div class="conteudo"><h1>Queremos ouvir você</h1><p id="frase" hidden></p>
+<p id="carregando" role="status"></p>
 <div aria-live="polite"><section id="contexto" aria-labelledby="ctx-h" hidden><div class="pesquisa"><h2 id="ctx-h">Pesquisa</h2><p id="ctx-titulo" hidden></p><p id="ctx-pergunta" hidden></p></div><div id="ctx-nota" hidden><span class="rotulo" aria-hidden="true">Sua nota</span><span id="ctx-valor" aria-hidden="true"></span><span class="sr" id="ctx-escala"></span><span class="rotulo">Registrada</span></div><p id="ctx-semnota" hidden>Nota não disponível.</p></section><p id="ctx-falha"></p></div>
-<section id="responder"><label for="texto">O que podemos melhorar?</label><p class="dica" id="dica">Conte um pouco mais sobre sua experiência.</p><textarea id="texto" rows="6" maxlength="2000" aria-describedby="dica" placeholder="Escreva seu comentário aqui…"></textarea><button type="button" id="enviar">Enviar feedback</button></section>
+<section id="responder" class="oculto"><label for="texto">O que podemos melhorar?</label><p class="dica" id="dica">Conte um pouco mais sobre sua experiência.</p><textarea id="texto" rows="6" maxlength="2000" aria-describedby="dica" placeholder="Escreva seu comentário aqui…"></textarea><button type="button" id="enviar">Enviar feedback</button></section>
 <p id="aviso" role="alert"></p>
 <section class="secundario"><button type="button" id="sair">Não quero mais receber estes e-mails</button></section>
 </div></main>

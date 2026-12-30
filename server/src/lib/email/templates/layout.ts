@@ -1,13 +1,16 @@
 // Layout HTML único dos e-mails transacionais. Tabelas role="presentation" e
 // estilos inline por causa de Gmail/Outlook; o <style> do <head> é só reforço
 // (mobile e modo escuro) e o e-mail precisa continuar legível sem ele. Sem
-// imagens, fontes, links ou rastreio além do CTA informado pelo template.
+// imagens (exceção opt-in: logo estática em `logoPlataforma`), fontes, links ou
+// rastreio além do CTA informado pelo template.
 //
 // Todos os campos são TEXTO PURO: o escape acontece aqui, o template nunca
 // passa HTML pronto.
 export interface ConteudoEmail {
   titulo: string
-  marca?: string // e-mail em nome de outro sistema: vai no cabeçalho e o UserPulse fica só no rodapé, como plataforma
+  marca?: string // e-mail em nome de outro sistema: vai no cabeçalho e o UserPulse fica como plataforma
+  // Logo do UserPulse no cabeçalho: 'via' = linha "via UserPulse" abaixo da marca; 'marca' = ao lado da própria marca.
+  logoPlataforma?: 'via' | 'marca'
   saudacao: string
   paragrafos: string[]
   cta: { rotulo: string; url: string }
@@ -48,6 +51,17 @@ const ESTILOS = `
 
 function paragrafo(texto: string): string {
   return `<p class="up-texto" style="${FONTE}font-size:15px;line-height:23px;color:#1c2b33;margin:0 0 14px;">${escaparHtml(texto)}</p>`
+}
+
+// URL fixa, sem query: a imagem não identifica destinatário nem entrega. alt vazio porque o nome UserPulse vem ao lado.
+const LOGO = '<img src="https://userpulse.com.br/favicon.png" alt="" width="20" height="20" style="display:inline-block;width:20px;height:20px;border:0;vertical-align:middle;margin-right:6px;">'
+
+function cabecalho({ marca, logoPlataforma }: ConteudoEmail): string {
+  const nome = `<span class="up-marca" style="${FONTE}font-size:20px;line-height:24px;font-weight:800;letter-spacing:-0.3px;color:#0064e0;${logoPlataforma === 'marca' ? 'vertical-align:middle;' : ''}">${escaparHtml(marca ?? 'UserPulse')}</span>`
+  if (logoPlataforma === 'marca') return LOGO + nome
+  if (logoPlataforma !== 'via') return nome
+  return `${nome}
+<div class="up-suave" style="${FONTE}font-size:13px;line-height:20px;color:#5d6c7b;margin-top:6px;">${LOGO}<span style="vertical-align:middle;">via UserPulse</span></div>`
 }
 
 // Só http/https vira link. A URL legítima não é reescrita, apenas escapada
@@ -108,7 +122,7 @@ export function montarLayoutEmail(conteudo: ConteudoEmail): string {
 <!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" class="up-cartao" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:560px;background-color:#ffffff;border:1px solid #dee3e9;border-radius:16px;">
 <tr><td class="up-bloco up-linha" style="padding:20px 36px;border-bottom:1px solid #dee3e9;">
-<span class="up-marca" style="${FONTE}font-size:20px;line-height:24px;font-weight:800;letter-spacing:-0.3px;color:#0064e0;">${escaparHtml(conteudo.marca ?? 'UserPulse')}</span>
+${cabecalho(conteudo)}
 </td></tr>
 <tr><td class="up-bloco" style="padding:32px 36px 0;">
 <h1 class="up-titulo" style="${FONTE}font-size:24px;line-height:31px;color:#0a1317;margin:0 0 18px;">${escaparHtml(conteudo.titulo)}</h1>

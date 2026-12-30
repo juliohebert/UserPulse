@@ -4,6 +4,7 @@ import { montarEmailRedefinicaoSenha } from './redefinirSenha'
 import { montarEmailConviteUsuario } from './conviteUsuario'
 import { montarEmailBoasVindas } from './boasVindas'
 import { montarEmailAlertaTrial } from './alertaTrial'
+import { montarEmailSeguimentoRegua } from './seguimentoRegua'
 
 const NOME = `Ana <a href="https://mal.example">&'`
 const ESCAPADO = 'Ana &lt;a href=&quot;https://mal.example&quot;&gt;&amp;&#39;'
@@ -53,6 +54,24 @@ describe('layout dos e-mails transacionais', () => {
       assert.doesNotMatch(msg.html, /<img|<script|<link|src=|url\(|@import/i, msg.subject)
       assert.doesNotMatch(msg.html + msg.text, /responder este e-mail|—/, msg.subject)
     }
+  })
+
+  test('follow-up da régua: só a logo estática, sem query, com ou sem nome do sistema', () => {
+    const logo = '<img src="https://userpulse.com.br/favicon.png" alt="" width="20" height="20" '
+    const dados = { mensagem: 'Pode contar mais?', urlResposta: URL_COM_QUERY, urlSair: 'https://exemplo.test/sair' }
+    const comNome = montarEmailSeguimentoRegua('a@x.com', { ...dados, sistemaNome: 'Sistema Exemplo' })
+    const semNome = montarEmailSeguimentoRegua('a@x.com', dados)
+
+    for (const msg of [comNome, semNome]) {
+      assert.equal(msg.html.split('<img').length - 1, 1, msg.subject)
+      assert.ok(msg.html.includes(logo), msg.subject)
+      assert.doesNotMatch(msg.html, /<script|<link|url\(|@import/i, msg.subject)
+      assert.doesNotMatch(msg.text, /favicon/, msg.subject)
+      assert.match(msg.html, /Enviado pela plataforma UserPulse<br>/, msg.subject)
+    }
+    assert.match(comNome.html, />Sistema Exemplo<\/span>\n<div [^>]*><img [^>]*><span [^>]*>via UserPulse<\/span><\/div>/)
+    assert.match(semNome.html, /<img [^>]*><span class="up-marca" [^>]*>UserPulse<\/span>/)
+    assert.doesNotMatch(semNome.html, /via UserPulse|Seu feedback</)
   })
 
   test('recuperação e convite usam a validade recebida', () => {

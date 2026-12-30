@@ -74,6 +74,14 @@ export function reguaInAppExposta(tenantOptin: boolean, env: Record<string, stri
   return tenantOptin === true && reguaFeedbackHabilitada(env)
 }
 
+const ESCALAS: Record<string, { min: number; max: number }> = { nps: { min: 0, max: 10 }, csat: { min: 1, max: 5 } }
+
+/** Nota original com a escala do tipo; tipo sem escala ou nota fora dela = null (nada inventado). */
+export function avaliacaoComEscala(tipoAvaliacao: string, nota: number | null): { nota: number; min: number; max: number } | null {
+  const escala = ESCALAS[tipoAvaliacao]
+  return escala && nota !== null && nota >= escala.min && nota <= escala.max ? { nota, ...escala } : null
+}
+
 /** Resposta complementar: texto simples não vazio, até 2000 (CHECK da entrega); devolve o texto aparado. */
 export function validarRespostaComplementar(texto: unknown): string | null {
   const t = typeof texto === 'string' ? texto.trim() : ''

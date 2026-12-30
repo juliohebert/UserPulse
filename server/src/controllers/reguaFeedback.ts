@@ -3,6 +3,7 @@ import prisma from '../lib/prisma'
 import { CODIGO_EDICAO_CONCORRENTE } from '../lib/edicaoConcorrente'
 import { motivoBloqueioAtivacao, motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { decodificarCursor, listarRespostas, resumirRegra } from '../lib/reguaFeedbackResultados'
+import { possuiNivelMinimo } from '../lib/permissoesModulo'
 import { capacidadesEmail, sistemasIntegradosEmail } from '../lib/reguaEmail'
 import { aplicarCorpoRegra, reguaFeedbackHabilitada, validarRegraFeedback, type RegraConfig } from '../lib/reguaFeedback'
 
@@ -93,13 +94,18 @@ export async function listarCampanhas(req: Request, res: Response) {
     const [campanhas, integrados] = await Promise.all([
       prisma.campanha.findMany({
         where: { tenant_id: tenantId, OR: [{ tipo_avaliacao_feedback: 'nps', feedback_habilitado: true }, { reguasFeedback: { some: { tenant_id: tenantId } } }] },
-        select: { id: true, nome_interno: true, sistema: true, tipo_avaliacao_feedback: true, feedback_habilitado: true },
+        select: { id: true, nome_interno: true, titulo: true, sistema: true, tipo_avaliacao_feedback: true, feedback_habilitado: true },
         orderBy: [{ criado_em: 'desc' }, { id: 'asc' }],
       }),
       sistemasIntegradosEmail(tenantId),
     ])
-    // `email_integrado` só aparece quando verdadeiro: sem o recurso, a resposta mantém os campos de antes.
-    res.json(campanhas.map(({ sistema, ...c }) => (integrados.has(sistema) ? { ...c, email_integrado: true } : c)))
+    // Título público e sistema são dados de Campanhas: só com essa leitura. `email_integrado` só aparece quando verdadeiro.
+    const leCampanhas = possuiNivelMinimo(req.adminUser!, 'CAMPANHAS', 'VISUALIZAR')
+    res.json(campanhas.map(({ sistema, titulo, ...c }) => ({
+      ...c,
+      ...(leCampanhas ? { titulo, sistema } : {}),
+      ...(integrados.has(sistema) ? { email_integrado: true } : {}),
+    })))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao listar campanhas da régua.' })
@@ -137,7 +143,9 @@ export async function respostas(req: Request, res: Response) {
     const cursor = decodificarCursor(req.query.cursor)
     if (cursor === 'invalido') return res.status(400).json({ erro: 'Cursor inválido.' })
     if (!(await regraDoTenant(tenantId, req.params.id))) return res.status(404).json({ erro: 'Regra não encontrada.' })
-    res.json(await listarRespostas(tenantId, String(req.params.id), cursor))
+    // Nota e dados do respondente são resultados de Campanhas (mesma regra do dashboard/CSV): só a Régua não basta.
+    const comOrigem = possuiNivelMinimo(req.adminUser!, 'CAMPANHAS', 'VISUALIZAR')
+    res.json(await listarRespostas(tenantId, String(req.params.id), cursor, comOrigem))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao listar respostas.' })

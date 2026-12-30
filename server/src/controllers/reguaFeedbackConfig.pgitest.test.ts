@@ -205,7 +205,7 @@ describe('REG-03: API de configuração da régua', { skip: !url && 'REF009_PG_U
     const lista = async () => (await chamar(C.listarCampanhas, req(t1))).body as any[]
     const antes = await lista()
     assert.deepEqual(antes.map((c) => c.id), [C1], 'sem CSAT, sem feedback desligado, sem outro tenant')
-    assert.deepEqual(Object.keys(antes[0]).sort(), ['feedback_habilitado', 'id', 'nome_interno', 'tipo_avaliacao_feedback'])
+    assert.deepEqual(Object.keys(antes[0]).sort(), ['feedback_habilitado', 'id', 'nome_interno', 'sistema', 'tipo_avaliacao_feedback', 'titulo'])
     await prisma.campanha.update({ where: { id: C1 }, data: { feedback_habilitado: false } })
     try {
       assert.deepEqual((await lista()).map((c) => c.id), [C1], 'inelegível com regra continua para exibir o nome')

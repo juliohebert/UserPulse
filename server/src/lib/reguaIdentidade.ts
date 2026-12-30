@@ -72,6 +72,32 @@ export async function vincularComprovacao(
   return count === 1
 }
 
+interface ProvaContato {
+  versao: number; chave_id: string
+  contato: {
+    tenant_id: string; usuario_id: string; versao: number; chave_id: string | null; email: string | null
+    consentimento_versao: string | null; consentido_em: Date | null; revogado_em: Date | null
+    sistema: { identificador: string; ativo: boolean; credencialIntegracao: { chave_id: string } | null }
+  }
+}
+interface FeedbackDaProva { usuario_id: string | null; sistema: string | null; campanha: { tenant_id: string; sistema: string } }
+
+/**
+ * Endereço que a comprovação AINDA atesta para este feedback: mesmo tenant+sistema+usuário, versão e credencial vigentes,
+ * consentimento não revogado. Não consulta opt-out, flag nem piloto (quem chama decide).
+ */
+export function emailAtestado(tenantId: string, prova: ProvaContato, feedback: FeedbackDaProva): string | null {
+  const { contato } = prova
+  const chave = contato.sistema.credencialIntegracao?.chave_id
+  const mesmaIdentidade = contato.tenant_id === tenantId && feedback.campanha.tenant_id === tenantId
+    && feedback.usuario_id === contato.usuario_id && feedback.sistema === contato.sistema.identificador && contato.sistema.ativo
+    && feedback.campanha.sistema === contato.sistema.identificador
+  const atestadoVigente = prova.versao === contato.versao && !!chave && prova.chave_id === chave && contato.chave_id === chave
+  const { email, consentido_em, consentimento_versao, revogado_em } = contato
+  if (!mesmaIdentidade || !atestadoVigente || !email || !consentimento_versao || !consentido_em) return null
+  return revogado_em && consentido_em <= revogado_em ? null : email
+}
+
 /** Estado ATUAL, a chamar em cada tentativa de envio: versão, consentimento, credencial, sistema e opt-out. */
 export async function contatoElegivel(
   tenantId: string,
@@ -91,14 +117,8 @@ export async function contatoElegivel(
   })
   if (!c?.feedback) return null
   const { contato, feedback } = c
-  const chave = contato.sistema.credencialIntegracao?.chave_id
-  const mesmaIdentidade = contato.tenant_id === tenantId && feedback.campanha.tenant_id === tenantId
-    && feedback.usuario_id === contato.usuario_id && feedback.sistema === contato.sistema.identificador && contato.sistema.ativo
-    && feedback.campanha.sistema === contato.sistema.identificador
-  const atestadoVigente = c.versao === contato.versao && !!chave && c.chave_id === chave && contato.chave_id === chave
-  const { email, consentido_em, consentimento_versao, revogado_em } = contato
-  if (!sistemaNoPiloto(contato.sistema_id, env) || !mesmaIdentidade || !atestadoVigente || !email || !consentimento_versao || !consentido_em) return null
-  if (revogado_em && consentido_em <= revogado_em) return null
+  const email = emailAtestado(tenantId, c, feedback)
+  if (!email || !sistemaNoPiloto(contato.sistema_id, env)) return null
   const emailHash = hashEmail(email)
   if (!destinatarioNoPiloto(emailHash, env)) return null
   const suprimido = await prisma.reguaSupressao.findFirst({ where: { tenant_id: tenantId, email_hash: emailHash } })

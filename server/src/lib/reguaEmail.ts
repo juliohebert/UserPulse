@@ -9,7 +9,7 @@ import { emailService, type EmailService } from './email/EmailService'
 import { tentarBloquearPorChave } from './bloqueioIdempotencia'
 import { motivoBloqueioAtivacao } from './tenantGuards'
 import {
-  calcularJanelaEntrega, INTERVALO_RETENTATIVA_MINUTOS, reguaFeedbackHabilitada, selecionarRegra, validarRespostaComplementar,
+  avaliacaoComEscala, calcularJanelaEntrega, INTERVALO_RETENTATIVA_MINUTOS, reguaFeedbackHabilitada, selecionarRegra, validarRespostaComplementar,
   type CapacidadesCanal, type RegraParaSelecao,
 } from './reguaFeedback'
 import { PERFIL_SUPER_USUARIO } from './reguaFeedbackEnqueue'
@@ -283,8 +283,6 @@ export async function enviarEmailsRegua(env: Env = process.env, email: EmailServ
 }
 
 // ── Destinatário (sem sessão; a autoridade é o token) ────────────────────────────────────────────────────────────────
-const ESCALAS: Record<string, { min: number; max: number }> = { nps: { min: 0, max: 10 }, csat: { min: 1, max: 5 } }
-
 /**
  * Somente leitura: o que a página mostra sobre a avaliação original. Exige entrega na validade e contato ainda elegível
  * (flag, piloto, tenant, sistema, consentimento, credencial, opt-out). Não há snapshot: textos são os atuais do cadastro.
@@ -298,13 +296,11 @@ export async function contextoPorToken(token: unknown, env: Env = process.env, a
   })
   const c = vigente ? await contatoElegivel(e.tenant_id, e.feedback_id, env) : null
   if (!c || c.emailHash !== e.email_hash) return null
-  const escala = ESCALAS[c.tipoAvaliacao]
-  const notaValida = escala && c.nota !== null && c.nota >= escala.min && c.nota <= escala.max
   return {
     sistema: c.sistemaNome?.trim() || null,
     titulo: c.campanhaTitulo?.trim() || null,
     pergunta: c.campanhaPergunta?.trim() || null,
-    avaliacao: notaValida ? { nota: c.nota, ...escala } : null,
+    avaliacao: avaliacaoComEscala(c.tipoAvaliacao, c.nota),
   }
 }
 
