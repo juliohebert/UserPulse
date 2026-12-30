@@ -108,6 +108,8 @@ Os quatro e-mails (recuperação de senha, convite, boas-vindas e alertas de tri
 
 Fontes: `server/src/routes/billing.ts`, `controllers/billing.ts`, `adminTenantsAsaas.ts`, `services/asaasClient.ts`, `downgradeScheduler.ts`, `middleware/requireAsaasWebhookToken.ts`. O Asaas sandbox foi homologado só nos pontos da PGT-04; produção Asaas e entrega real de e-mail não foram homologadas.
 
+**Ambiente (PGT-06, `lib/asaasConfig.ts`):** `ASAAS_ENV` escolhe URL, chave e token de webhook, sem fallback entre ambientes; configuração incompatível falha antes de chamar o Asaas. Em produção, assinatura e cobrança de upgrade novas exigem chave e token válidos e `ASAAS_PRODUCTION_CONTRATACAO_LIBERADA=true` ou o tenant de `ASAAS_PRODUCTION_TENANT_PILOTO`; senão, como em `ASAAS_ENV` inválido, 503 `CONTRATACAO_NAO_LIBERADA` sem reservar operação. Variáveis e roteiro em [deploy](../operacao/deploy.md#asaas-em-produção-pgt-06).
+
 ## Suporte do painel (UX-SUP-01A)
 
 Backend e [telas do painel](frontend.md#suporte-do-painel-ux-sup-01b) implementados; sem verificação de publicação. Fontes: `routes/suporte.ts`, `controllers/suporte.ts`, `lib/suporte.ts`, `middleware/suporteGuards.ts`.

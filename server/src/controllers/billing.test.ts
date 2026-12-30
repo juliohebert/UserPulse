@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { validarECalcularUpgrade, type TenantParaUpgrade, validarECalcularPreviewDowngrade, type TenantParaDowngrade } from './billing'
+import type { Request, Response } from 'express'
+import { solicitarUpgrade, validarECalcularUpgrade, type TenantParaUpgrade, validarECalcularPreviewDowngrade, type TenantParaDowngrade } from './billing'
 
 // Fase 8A (correção pós-revisão) — confirma em código, não só por leitura,
 // que o bloqueio de upgrade rejeita os 4 casos pedidos: SUSPENDED, CANCELED,
@@ -27,6 +28,28 @@ function tenantBase(overrides: Partial<TenantParaUpgrade> = {}): TenantParaUpgra
     ...overrides,
   }
 }
+
+test('POST /upgrade com produção mal configurada responde 503 antes de consultar o Asaas', async t => {
+  const original = { ...process.env }
+  t.after(() => { process.env = original })
+  Object.assign(process.env, { ASAAS_ENV: 'production', ASAAS_PRODUCTION_API_KEY: '' })
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => { throw new Error('sem rede') })
+  t.mock.method(console, 'error', () => {})
+  let status = 0
+  let corpo: { codigo?: string } = {}
+  const res = {
+    status(codigo: number) { status = codigo; return res },
+    json(dados: { codigo?: string }) { corpo = dados; return res },
+  }
+
+  await solicitarUpgrade(
+    { adminUser: { tenant: tenantBase() }, body: { plano_id: 'plano-novo' } } as unknown as Request, res as unknown as Response,
+  )
+
+  assert.equal(status, 503)
+  assert.equal(corpo.codigo, 'CONTRATACAO_NAO_LIBERADA')
+  assert.equal(fetchMock.mock.callCount(), 0)
+})
 
 describe('validarECalcularUpgrade — confirma os 4 bloqueios (Fase 8A, correção pós-revisão)', () => {
   test('SUSPENDED é rejeitado (403, mensagem de suspensão/cancelamento)', async () => {

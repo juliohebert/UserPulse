@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express'
+import { tokenWebhookAsaas } from '../lib/asaasConfig'
 
 // Header enviado pelo Asaas em toda chamada de webhook, configurado no
 // painel deles (Configurações > Webhooks > Token de autenticação) — nunca
@@ -9,12 +10,11 @@ const HEADER_TOKEN_WEBHOOK = 'asaas-access-token'
 
 // Rota pública (Asaas chama server-to-server, sem sessão/cookie admin) —
 // esta é a ÚNICA proteção da rota. Sem token configurado, recusa tudo (nunca
-// aceita um webhook "por engano" em um ambiente sem ASAAS_WEBHOOK_TOKEN
-// definido).
+// aceita um webhook "por engano" em um ambiente sem o token do ASAAS_ENV).
 export function requireAsaasWebhookToken(req: Request, res: Response, next: NextFunction): void {
-  const tokenConfigurado = process.env.ASAAS_WEBHOOK_TOKEN?.trim()
+  const tokenConfigurado = tokenWebhookAsaas()
   if (!tokenConfigurado) {
-    console.error('ASAAS_WEBHOOK_TOKEN não configurado — recusando webhook do Asaas.')
+    console.error('Token de webhook Asaas ausente ou incompatível com ASAAS_ENV — recusando webhook.')
     res.status(503).json({ erro: 'Webhook Asaas não configurado neste ambiente.' })
     return
   }

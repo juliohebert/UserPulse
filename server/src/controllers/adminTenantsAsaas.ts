@@ -7,7 +7,7 @@ import {
   type DadosCobrancaAsaas, type CobrancaAsaas, type SituacaoAsaasResultado,
 } from '../services/asaasClient'
 import {
-  contratarAssinatura, verificarPendencia, operacaoAtiva, estadoVisivel, referenciaOperacao, ErroContratacao,
+  contratarAssinatura, verificarPendencia, operacaoAtiva, estadoVisivel, referenciaOperacao, ErroContratacao, exigirConfigAsaas,
 } from '../services/contratacao'
 
 // Vínculo de um Tenant com o Asaas, disparado manualmente pelo SUPER_ADMIN
@@ -245,6 +245,8 @@ export async function criarAssinatura(req: Request, res: Response) {
     // Gestão SaaS não tem outra tela pra isso); só segue se ficou liberada.
     const aberta = await operacaoAtiva(id)
     if (aberta?.escopo === 'ASSINATURA' && estadoVisivel(aberta) !== 'processando') {
+      // Gate fechado não impede reconciliar; configuração inválida sim.
+      exigirConfigAsaas()
       const verificacao = await verificarPendencia(id)
       if (verificacao.situacao !== 'liberada') { res.status(409).json({ erro: verificacao.mensagem }); return }
     }

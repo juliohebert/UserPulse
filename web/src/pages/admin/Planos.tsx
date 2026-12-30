@@ -531,7 +531,7 @@ export function AdminPlanosIndex() {
                 </fieldset>
 
                 <details open={!!editando} onInvalid={e => { e.currentTarget.open = true }} className={grupo}>
-                  <summary className="cursor-pointer py-3 text-label-md text-primary">Assinatura Asaas (sandbox, opcional)</summary>
+                  <summary className="cursor-pointer py-3 text-label-md text-primary">Assinatura Asaas (opcional)</summary>
                   <div className="space-y-3 pb-4">
                     <p className="text-[12px] text-on-surface-variant">
                       Usado só ao criar uma assinatura Asaas pra um cliente neste plano (ver Gestão SaaS &gt; Clientes &gt; Cobrança Asaas). Sem valor definido, não é possível criar a assinatura.
