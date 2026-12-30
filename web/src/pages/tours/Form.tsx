@@ -17,6 +17,8 @@ import {
 } from '../../utils/autorizacaoPrevia'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { useAutorizacaoPrevia } from '../../hooks/useAutorizacaoPrevia'
+import { useRetornoGravacao } from '../../hooks/useRetornoGravacao'
+import type { EntregaRecebida } from '../../utils/retornoGravacao'
 import { useAuth } from '../../hooks/useAuth'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
@@ -913,11 +915,13 @@ function TourEditor() {
   // A leitura da área de transferência é assíncrona: a decisão de confirmar usa os passos do momento.
   const passosRef = useRef(passos)
   passosRef.current = passos
+  const entregaRef = useRef<{ id: string; sistemaId: string; conteudo: string } | null>(null)
   // "Testar estes passos" (testarPassosColados) — preview sem persistência,
   // não mexe em erroColar (ações independentes).
   const [erroTestarPassos, setErroTestarPassos] = useState<string | null>(null)
   const [avisoTeste, setAvisoTeste] = useState<string | null>(null)
   const [copiadoPassosGravador, setCopiadoPassosGravador] = useState(false)
+  const [retornoDireto, setRetornoDireto] = useState(false)
 
   // Alimenta os seletores de sistema/tela e o catálogo de domínios da regra de
   // segmentação campo "dominio" (ver CampoDominiosRegra abaixo).
@@ -1413,9 +1417,19 @@ function TourEditor() {
     setAvisoGravador(null)
     setGravadorExcedeu(false)
     const lista = semPassos ? [] : passosParaGravadorPayload()
+    const sistemaId = sistemaDaGravacao?.id
     const resultado = await abrirTourAutorizado('gravador', lista)
     if (!resultado) return
-    if (resultado.status === 'aberto') { setAvisoGravador(avisoGravadorAberto(resultado.expira_em)); return }
+    if (resultado.status === 'aberto') {
+      setRetornoDireto(Boolean(resultado.entrega_id))
+      let aviso = avisoGravadorAberto(resultado.expira_em)
+      if (resultado.entrega_id && sistemaId) {
+        aguardarGravacao(resultado.entrega_id, sistemaId, resultado.expira_em)
+        aviso += ' Ao finalizar, use “Enviar para o editor” e volte a esta aba.'
+      }
+      setAvisoGravador(aviso)
+      return
+    }
     setErroGravador(resultado.mensagem)
     setGravadorExcedeu(lista.length > 0 && (lista.length > PASSOS_MAX || resultado.httpStatus === 413))
   }
@@ -1486,6 +1500,12 @@ function TourEditor() {
     setAvisoTeste(null)
     setColarManualAberto(false)
     setPassosTrazidos(novos.length)
+    // Consumo só depois de aplicar; se falhar, os passos já estão no editor e a entrega vence sozinha.
+    const entrega = entregaRef.current
+    if (entrega && entrega.conteudo === JSON.stringify(novos)) {
+      entregaRef.current = null
+      post(`/tours/gravacoes/${entrega.id}/consumir`, { sistema_id: entrega.sistemaId }).catch(() => {})
+    }
   }
 
   // Só o passo vazio inicial é trocado direto; qualquer conteúdo existente pede confirmação.
@@ -1499,13 +1519,37 @@ function TourEditor() {
       setColarManualAberto(true)
       return 'recusado'
     }
+    return proporPassos(resultado.passos)
+  }
+
+  const proporPassos = (novos: PassoState[]): 'aplicado' | 'pendente' => {
     if (temPassosPreenchidos(passosRef.current)) {
-      setPassosPendentes(resultado.passos)
+      setPassosPendentes(novos)
       return 'pendente'
     }
-    aplicarPassosGravados(resultado.passos)
+    aplicarPassosGravados(novos)
     return 'aplicado'
   }
+
+  // TOUR-RET02: passos enviados pelo gravador passam pelo mesmo importador e confirmação da colagem.
+  const receberGravacao = ({ id: entregaId, sistemaId, passos: recebidos }: EntregaRecebida) => {
+    const texto = JSON.stringify(envelopePassos(recebidos as PassoState[]), null, 2)
+    const resultado = extrairPassosDoJson(texto)
+    setFluxoSistemaAberto(true)
+    setAvisoGravador(null)
+    if ('erro' in resultado) { setErroColar(resultado.erro); return }
+    setErroColar(null)
+    setPassosTrazidos(null)
+    entregaRef.current = { id: entregaId, sistemaId, conteudo: JSON.stringify(resultado.passos) }
+    // Se a substituição for cancelada, o texto fica no campo manual.
+    if (proporPassos(resultado.passos) === 'pendente') setJsonColadoTexto(texto)
+  }
+  const aguardarGravacao = useRetornoGravacao({
+    rascunho: `${user?.id}:${user?.tenant.id}:${id ?? 'novo'}`,
+    sistemaId: sistemaDaGravacao?.id,
+    ativo: formularioVisivel && !passosPendentes && !ocupado && !conflito && !revisaoAberta,
+    aoReceber: receberGravacao,
+  })
 
   // Um clique: lê a área de transferência e usa os passos. Conteúdo que não são passos não vai para o campo.
   const colarPassosGravados = async () => {
@@ -2048,8 +2092,17 @@ function TourEditor() {
                     <ol className="list-inside list-decimal space-y-1">
                       <li>Clique em <strong>{temPassosGravados ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}</strong>: o seu sistema abre em uma nova aba.</li>
                       <li>{temPassosGravados ? `Ajuste lá os ${passos.length} passo${passos.length === 1 ? '' : 's'} deste tour` : 'Faça o caminho que quer ensinar'} e finalize a gravação.</li>
-                      <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>{isEdit ? 'Copiar passos para atualizar o Tour' : 'Copiar passos para o editor'}</strong>.</li>
-                      <li>Volte a esta aba, clique em <strong>Colar passos gravados</strong>, revise{isEdit ? '' : ', dê um nome ao tour'} e salve.</li>
+                      {retornoDireto ? (
+                        <>
+                          <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>Enviar para o editor</strong>.</li>
+                          <li>Volte a esta aba, revise{isEdit ? '' : ', dê um nome ao tour'} e salve. Se o envio não funcionar, copie os passos no gravador e use <strong>Colar passos gravados</strong>.</li>
+                        </>
+                      ) : (
+                        <>
+                          <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>{isEdit ? 'Copiar passos para atualizar o Tour' : 'Copiar passos para o editor'}</strong>.</li>
+                          <li>Volte a esta aba, clique em <strong>Colar passos gravados</strong>, revise{isEdit ? '' : ', dê um nome ao tour'} e salve.</li>
+                        </>
+                      )}
                     </ol>
                     <p className="mt-2 text-[11px]">
                       Valores digitados e capturas de tela não são gravados. Revise títulos e descrições: podem trazer textos da sua tela.

@@ -35,6 +35,10 @@ Navegações consecutivas (MOTOR-01D3, não publicado): sem migration nem flag n
 
 Não publicado. `TOUR_ALVO_UNICO_ENABLED` desligada por padrão. Ordem: migration, servidor, widget/painel; flag só após provas. Depois de persistir a política, **sem rollback de servidor**: desligar a flag e manter o servidor novo. Detalhes em [contratos](../integracoes/contratos-widget.md#alvo-único-do-passo-motor-01c2).
 
+## Retorno direto da gravação (TOUR-RET01)
+
+Não publicado. `TOUR_RETORNO_DIRETO_ENABLED` desligada por padrão. Ordem: migration `20270104120000_add_tour_gravacao_entrega` (aditiva), servidor, widget/painel; ligar a flag só com **todas** as instâncias no servidor novo (uma anterior recusa token com `entrega_id`, claims estritos). Desligar a flag volta ao copiar/colar; a limpeza continua. [Contrato](../integracoes/contratos-widget.md#retorno-direto-da-gravação-tour-ret01).
+
 ## Asaas em produção (PGT-06)
 
 Não publicado. Cada passo em ambiente publicado exige autorização específica; alterar variável no Render pode disparar deploy/migrations.

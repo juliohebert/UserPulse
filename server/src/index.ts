@@ -34,6 +34,7 @@ import { iniciarSchedulerAlertasTrial } from './services/trialAlertasScheduler'
 import { iniciarSchedulerDowngrade } from './services/downgradeScheduler'
 import { iniciarReprocessamentoAsaas } from './services/asaasReprocessamentoScheduler'
 import { iniciarSchedulerNotificacoes } from './services/notificacoesProdutorScheduler'
+import { iniciarLimpezaGravacoes } from './services/gravacaoEntregaScheduler'
 import { montarMcpRemoto } from './mcpRemotoMontagem'
 import { criarRouterMcpConexoes } from './routes/mcpConexoes'
 import { montarParserSuporte, montarSuporte } from './routes/suporte'
@@ -209,6 +210,7 @@ iniciarSchedulerAlertasTrial()
 iniciarSchedulerDowngrade()
 iniciarReprocessamentoAsaas() // eventos Asaas que chegaram antes do vínculo ou falharam
 iniciarSchedulerNotificacoes() // NOT-03: no-op sem NOTIFICACOES_ENABLED + NOTIFICACOES_PRODUTORES_ENABLED
+iniciarLimpezaGravacoes() // TOUR-RET01: apaga entregas vencidas
 
 app.listen(PORT, () => {
   console.log(`Server rodando em http://localhost:${PORT}`)

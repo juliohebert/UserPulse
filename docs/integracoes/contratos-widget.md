@@ -108,6 +108,44 @@ Limites: host que redireciona (ex.: login em outra página) ou remove o fragment
 - Cada resgate relê `public_key`/tenant, usuário ativo, troca de senha, RBAC, bloqueios comerciais, sistema ativo e origem. Tour usa os guards de escrita e `permite_tours`; Jornada segue a leitura (sem `permite_jornadas`).
 - Limites de segurança: token ao portador, legível e utilizável por script da página de destino; `Origin` só restringe navegadores. Sem persistência não há uso único nem revogação individual (logout não revoga): resgates repetidos em 10 min geram novas sessões, janela máxima de cerca de 2h10. Sem rate limit próprio.
 
+## Retorno direto da gravação (TOUR-RET01)
+
+Implementado localmente, não publicado; migration não aplicada. Backend: Prisma validate, TypeScript e 71 testes focados. Widget e painel (TOUR-RET02): TypeScript e testes **não executados**. Flag `TOUR_RETORNO_DIRETO_ENABLED` (desligada por padrão). Entrega temporária: nunca grava Tour, e é a única escrita das autorizações de prévia/gravador.
+
+- **ID:** com a flag, a emissão em modo `gravador` devolve `entrega_id` (UUID) e o assina no token de lançamento. O resgate com `?ret=1` o copia para o token de sessão e responde `retorno_direto: true` (a retomada também). Widget sem `ret`, ou sessão antiga, segue com copiar/colar.
+
+| Rota | Quem | Entrada | Respostas |
+|---|---|---|---|
+| `POST /api/widget/autorizacao/tour/entrega` | widget; mesma revalidação do resgate (assinatura, `public_key`, `Origin`, usuário, RBAC, comercial, sistema) | `{ public_key, token: <sessão>, passos }` | 201 aceito; 200 repetição igual; 409 `GRAVACAO_DIVERGENTE`; 410 `GRAVACAO_CONSUMIDA` (já aplicada, igual ou não); 400; 413; 429; 404 `AUTORIZACAO_INVALIDA` |
+| `GET /api/tours/gravacoes/:id?sistema_id=` | painel; TOURS/GERENCIAR + bloqueios comerciais + sistema ativo | — | 200 `{ passos, expira_em }`; 404 ausente, vencida, de outro tenant/usuário/sistema, sistema inativo ou ainda não enviada; 410 consumida |
+| `POST /api/tours/gravacoes/:id/consumir` | idem | `{ sistema_id }` | 200 (idempotente); 404 |
+
+- `passos` usa o schema estrito da emissão (sem `id`/`ordem`), de 1 a 100, com 32 KiB medidos no bruto e de novo após a normalização (o parser da rota limita o corpo antes, sem log); campo extra é 400. Seletor pode vir vazio. O painel chama `consumir` só depois de o editor aplicar os passos.
+- Armazenamento (`tour_gravacao_entregas`): vence junto com a sessão; o primeiro envio vence; no consumo os passos são apagados e fica o tombstone (hash) até 10 min além do vencimento, para cobrir sessões de outro resgate do mesmo link; envio que vence esperando o lock é recusado. Envio e consumo usam o mesmo advisory lock por usuário; teto de 20 linhas vivas. Limpeza a cada 10 min.
+- Sem rate limit próprio. Logout do painel não revoga a sessão do gravador (limite já existente).
+
+### Widget e editor (TOUR-RET02)
+
+- Widget: com `retorno_direto` e sessão válida, o painel final tem “Enviar para o editor” como ação principal; copiar e baixar continuam. Envia só os passos exportáveis (os mesmos do copiar), com limite de 20 s. “Fechar” é ignorado durante o envio; nenhuma resposta fecha ou descarta. 404/409/410 desativam o botão; rede, 400, 413, 429 e 5xx permitem repetir.
+- Editor: guarda em memória ID, sistema, identidade do rascunho e prazo (link + 2 h), no máximo 5. Consulta a mais recente a cada 10 s, e as anteriores a cada 60 s e ao voltar para a aba; só com ela visível e sem confirmação, salvamento ou conflito em curso. 404/429/5xx/rede mantêm; 400/410 descartam; 401/403 encerram. Sair, recarregar, trocar de sistema ou rascunho encerra.
+- Os passos passam pelo importador da colagem (mesma confirmação de substituição), nunca salvam sozinhos e só são consumidos depois de aplicados. “Manter atuais” deixa o JSON no campo manual, sem consumir; aplicar depois o mesmo conteúdo, na mesma tela, consome (só a última entrega recebida é lembrada; as demais vencem sozinhas). Falha no consumo não afeta o editor.
+- Servidor antigo ou flag desligada: sem `entrega_id`/`retorno_direto`, nada muda. Widget antigo: o editor consulta até o prazo e recebe 404.
+- Pontos: `web/src/utils/retornoGravacao.ts`, `hooks/useRetornoGravacao.ts`, `pages/tours/Form.tsx`.
+
+#### Roteiro E2E local (não executado)
+
+Sem banco, cliente ou dado real: painel e página host locais, com a API respondida por um mock (não versionado) ou por substituição de respostas no navegador. O host serve `web/public/widget.js` e chama `init({ public_key: 'pk', sistema: 'erp', usuario_id: 'u1' })`; o sistema `erp` do mock usa a origem do host em `url_base`.
+
+| Chamada | Resposta do mock |
+|---|---|
+| `POST /api/tours/autorizacao` | `{ token: "tk.mock", modo: "gravador", origin, sistema: "erp", expira_em, entrega_id }` |
+| `POST …/autorizacao/tour` e `/retomar` | `{ modo: "gravador", sistema: "erp", expira_em, rascunho, sessao: { token, expira_em }, retorno_direto: true }` |
+| `POST …/autorizacao/tour/entrega` | 201; repetir o roteiro com 404, 409, 410, 413, 429 e sem rede |
+| `GET /api/tours/gravacoes/:id` | 404 até o envio; depois `{ passos, expira_em }` |
+| `POST /api/tours/gravacoes/:id/consumir` | 200; repetir com 500 |
+
+Conferir: envio e recebimento sem colar; nenhum `PUT`/`POST /tours` automático; confirmação quando há passos e “Manter atuais”; consumo só após aplicar; aba oculta sem consultas; troca de sistema e saída encerram; copiar/baixar em cada falha; sem `retorno_direto`, painel igual ao anterior; layout do painel em tela estreita.
+
 ## Onboarding interno autenticado
 
 Prefixo distinto `/api/onboarding/widget`, montado sem CORS, atrás de `requireAdminAuth` + `requireAcessoOperacional`. Allowlist de `routes/onboardingWidget.ts`: GET `/tour`, `/tour/candidatas`, `/jornadas`, `/ajuda/conteudos`, `/aparencia`, `/central`; POST `/tour/evento`, `/jornada/evento`. Sem campanhas, feedback de campanha ou régua; caminho desconhecido termina em 404 JSON.

@@ -9207,6 +9207,7 @@
     empurrou: false,
     ultimaNav: null, // {passo, em}: destino que um redirecionamento ainda pode corrigir
     alvoUnico: false, // MOTOR-01C2: idem; desligado, a captura segue como antes
+    retornoDireto: false,
     rotaBase: '',
     cliquePasso: null,
     cliqueEm: 0,
@@ -13288,6 +13289,35 @@
     });
   }
 
+  var RECORDER_ENVIO_TIMEOUT_MS = 20000;
+  var RECORDER_ENVIO_ERROS = {
+    404: 'Envio direto indisponível para esta gravação. Copie os passos.',
+    409: 'O editor já recebeu uma versão diferente desta gravação. Para levar esta, copie os passos.',
+    410: 'Esta gravação já foi aplicada no editor. Para levar alterações, copie os passos.',
+    413: 'Fluxo grande demais para o envio direto. Copie os passos.',
+    429: 'Limite de envios recentes atingido. Copie os passos.',
+  };
+
+  function recorderPodeEnviar() {
+    return Boolean(recorderState.retornoDireto && !recorderState.expirado && previaState.sessao && previaState.escopo &&
+      Date.parse(previaState.sessao.expira_em) > Date.now());
+  }
+
+  // TOUR-RET02: só os passos já revisados (os mesmos do copiar). Nunca rejeita; status 0 = rede ou tempo esgotado.
+  function recorderEnviarAoEditor(passos) {
+    var controle = window.AbortController ? new window.AbortController() : null;
+    var prazo = controle ? window.setTimeout(function () { controle.abort(); }, RECORDER_ENVIO_TIMEOUT_MS) : null;
+    function fim(status) { if (prazo) window.clearTimeout(prazo); return status; }
+    return fetch(apiUrl('/api/widget/autorizacao/tour/entrega'), {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      signal: controle ? controle.signal : undefined,
+      body: JSON.stringify({ public_key: previaState.escopo.public_key, token: previaState.sessao.token, passos: passos }),
+    }).then(function (response) { return fim(response.status); }, function () { return fim(0); });
+  }
+
   function recorderRenderPainelFinal() {
     var ambiguos = recorderPassosAmbiguos();
     if (ambiguos.length) { recorderRenderExportacaoBloqueada(ambiguos); return; }
@@ -13311,6 +13341,14 @@
     if (expirado) {
       textos.subtitulo = 'Autorização expirada: a captura parou. Copie os passos agora; ao recarregar ou sair, os passos serão descartados.';
       textos.mostrarBotaoImportar = false; // abriria outra página
+    }
+    var enviarDisponivel = recorderPodeEnviar();
+    var enviando = false;
+    if (enviarDisponivel) {
+      textos.subtitulo = 'Revise e envie para o editor onde você iniciou a gravação. Nada é salvo sem a sua confirmação lá.';
+      textos.instrucaoAtualizarHtml = '<p class="up-rec-modal-sub">Se o envio não funcionar, copie os passos e use "Colar passos gravados" no editor.</p>';
+      textos.classeBotaoCopiar = 'up-rec-btn up-rec-btn-secondary';
+      textos.mostrarBotaoImportar = false;
     }
     var botaoImportarHtml = textos.mostrarBotaoImportar
       ? '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-up-rec-importar>Copiar e abrir importação</button>'
@@ -13338,11 +13376,13 @@
       textos.instrucaoAtualizarHtml,
       avisoNavegacao,
       avisoDestino,
+      enviarDisponivel ? '<p class="up-rec-modal-sub" role="status" data-up-rec-retorno></p>' : '',
       '<details data-up-rec-avancado><summary class="up-rec-modal-sub">Avançado</summary>',
       '<textarea class="up-rec-textarea" readonly data-up-rec-json>' + escapeHtml(texto) + '</textarea>',
       '<button type="button" class="up-rec-btn up-rec-btn-secondary" data-up-rec-baixar>Baixar arquivo</button>',
       '</details>',
       '<div class="up-rec-modal-actions">',
+      enviarDisponivel ? '<button type="button" class="up-rec-btn up-rec-btn-primary" data-up-rec-enviar>Enviar para o editor</button>' : '',
       '<button type="button" class="' + textos.classeBotaoCopiar + '" data-up-rec-copiar>' + textoBotaoCopiar + '</button>',
       botaoImportarHtml,
       '<button type="button" class="' + textos.classeBotaoFechar + '" data-up-rec-fechar>Fechar</button>',
@@ -13379,6 +13419,33 @@
         } catch (_e) {}
         manual();
       };
+
+      var botaoEnviar = alvo.closest('[data-up-rec-enviar]');
+      if (botaoEnviar) {
+        if (enviando || botaoEnviar.disabled || !recorderPodeEnviar()) return;
+        var avisar = function (mensagem) {
+          var campo = root.querySelector('[data-up-rec-retorno]');
+          if (campo) campo.textContent = mensagem;
+        };
+        enviando = true;
+        botaoEnviar.disabled = true;
+        botaoEnviar.textContent = 'Enviando…';
+        avisar('');
+        recorderEnviarAoEditor(json.tour.passos_v3 || json.tour.passos).then(function (status) {
+          enviando = false;
+          if (document.getElementById(RECORDER_PAINEL_ID) !== root) return;
+          if (status === 200 || status === 201) {
+            botaoEnviar.textContent = 'Enviado';
+            avisar('Passos enviados. Volte à aba do editor para revisar. Se não aparecerem, copie os passos.');
+            return;
+          }
+          // Só rede, tamanho, limite e erro do servidor podem mudar numa nova tentativa.
+          botaoEnviar.disabled = status === 404 || status === 409 || status === 410;
+          botaoEnviar.textContent = 'Enviar para o editor';
+          avisar(RECORDER_ENVIO_ERROS[status] || 'Não foi possível enviar agora. Tente novamente ou copie os passos.');
+        });
+        return;
+      }
 
       var botaoCopiar = alvo.closest('[data-up-rec-copiar]');
       if (botaoCopiar) {
@@ -13440,6 +13507,7 @@
       }
 
       if (alvo.closest('[data-up-rec-fechar]')) {
+        if (enviando) return;
         if (expirado) {
           if (window.confirm('Fechar descarta os passos capturados. Continuar?')) recorderDescartar();
           return;
@@ -13919,7 +13987,8 @@
   function previaPost(caminho, config, token) {
     var geracao = previaState.geracao;
     // `cap` na query: o corpo tem schema estrito no servidor (um servidor anterior apenas ignora a query).
-    return fetch(apiUrl('/api/widget/autorizacao/' + caminho + '?cap=' + CAPACIDADE_NAVEGACAO + '&alvo=' + CAPACIDADE_ALVO + '&nav=' + CAPACIDADE_TRANSICAO), {
+    var retorno = caminho === 'tour' ? '&ret=1' : '';
+    return fetch(apiUrl('/api/widget/autorizacao/' + caminho + '?cap=' + CAPACIDADE_NAVEGACAO + '&alvo=' + CAPACIDADE_ALVO + '&nav=' + CAPACIDADE_TRANSICAO + retorno), {
       method: 'POST',
       cache: 'no-store',
       credentials: 'omit',
@@ -13977,6 +14046,7 @@
     recorderState.navegacaoHabilitada = dados.navegacao === true;
     recorderState.transicaoHabilitada = dados.transicao === true; // servidor anterior não anuncia: exporta só v1
     recorderState.alvoUnico = dados.alvo_unico === true;
+    recorderState.retornoDireto = dados.retorno_direto === true;
     recorderIniciarDoRascunho(rascunho, previaPassos(rascunho), dados.sistema);
   }
 
@@ -14037,6 +14107,7 @@
         recorderState.navegacaoHabilitada = r.dados.navegacao === true;
         recorderState.transicaoHabilitada = r.dados.transicao === true;
         recorderState.alvoUnico = r.dados.alvo_unico === true;
+        recorderState.retornoDireto = r.dados.retorno_direto === true;
         recorderRetomarDeSessao(salvo.dados);
         return;
       }

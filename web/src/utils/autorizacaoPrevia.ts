@@ -230,7 +230,7 @@ export interface PedidoAbertura {
 }
 
 export type ResultadoAbertura =
-  | { status: 'aberto'; expira_em: string }
+  | { status: 'aberto'; expira_em: string; entrega_id?: string }
   | { status: 'erro'; mensagem: string; httpStatus?: number }
   // Clique repetido ou resposta que chegou após saída/troca de conta: nada a mostrar.
   | { status: 'ocupado' | 'descartado' }
@@ -258,7 +258,7 @@ export function criarAbridorAutorizado() {
         }
         if (aba.closed) return { status: 'erro', mensagem: 'A nova aba foi fechada antes da autorização. Clique novamente.' }
         aba.location.replace(montarUrlAutorizada(destino.url, parametro, resposta.token))
-        return { status: 'aberto', expira_em: resposta.expira_em }
+        return { status: 'aberto', expira_em: resposta.expira_em, ...(resposta.entrega_id && { entrega_id: resposta.entrega_id }) }
       } catch (erro) {
         if (minha !== geracao) return { status: 'descartado' }
         aba.close()

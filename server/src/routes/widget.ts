@@ -6,7 +6,7 @@ import { buscarJornadas, registrarEventoJornada } from '../controllers/widget/jo
 import { proximaEntregaRegua, confirmarEntregaRegua, responderEntregaRegua } from '../controllers/widget/regua'
 
 import { buscarConteudosAjuda } from '../controllers/widget/ajuda'
-import { resgatarJornada, resgatarTour, retomarGravador } from '../controllers/widget/autorizacao'
+import { entregarGravacao, resgatarJornada, resgatarTour, retomarGravador } from '../controllers/widget/autorizacao'
 
 const router = Router()
 
@@ -28,6 +28,7 @@ router.post('/jornada/evento', registrarEventoJornada)
 // SEC-PREVIEW-01A — resgate das autorizações emitidas no painel.
 router.post('/autorizacao/tour', resgatarTour)
 router.post('/autorizacao/tour/retomar', retomarGravador)
+router.post('/autorizacao/tour/entrega', entregarGravacao) // TOUR-RET01
 router.post('/autorizacao/jornada', resgatarJornada)
 router.get('/ajuda/conteudos', buscarConteudosAjuda)
 router.post('/regua/proxima', proximaEntregaRegua)
