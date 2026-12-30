@@ -21,5 +21,6 @@ export interface EnviarOpcoes {
 }
 
 export interface EmailProvider {
+  readonly remetente?: string
   enviar(mensagem: EmailMessage, opcoes?: EnviarOpcoes): Promise<void>
 }

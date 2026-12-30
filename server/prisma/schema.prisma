@@ -340,6 +340,8 @@ model Sistema {
   conteudosAjuda ConteudoAjuda[]
   jornadas       Jornada[]
   centralJornadasOcultas CentralJornadaOculta[]
+  credencialIntegracao   ReguaCredencial?
+  reguaContatos          ReguaContato[]
 
   // Alvo da FK composta de ConteudoAjuda (sistema_id, tenant_id): o banco garante que o conteúdo só aponta para sistema
   // do MESMO tenant (mesmo padrão de regua_regras_id_tenant_key).
@@ -976,7 +978,8 @@ model Feedback {
   campanha     Campanha              @relation(fields: [campanha_id], references: [id])
   destaqueItem CampanhaDestaqueItem? @relation(fields: [destaque_item_id], references: [id], onDelete: SetNull)
 
-  reguaEntrega ReguaFeedbackEntrega?
+  reguaEntrega     ReguaFeedbackEntrega?
+  reguaComprovacao ReguaComprovacao?
 
   // "Uma resposta atual" por usuário+item+tipo — um novo envio ATUALIZA em
   // vez de duplicar (registrarUtilidadeDestaque usa upsert com esta chave
@@ -1060,6 +1063,11 @@ model ReguaFeedbackEntrega {
   claim_expira_em      DateTime?
   claim_acks           String[]  @default([]) // hashes dos tokens de exibições confirmadas (máx 3); só eles respondem
   criado_em            DateTime  @default(now())
+  // REG-06B (canal EMAIL): hash do endereço usado (limite e opt-out) e início da 1ª tentativa (janela de idempotência).
+  email_hash           String?
+  envio_iniciado_em    DateTime?
+  token_hash           String? // SHA-256 do token do link (validação sobrevive à rotação do segredo)
+  envio_hash           String? // SHA-256 do conteúdo enviado: retentativa diferente não sai
 
   regra    ReguaFeedbackRegra @relation(fields: [regra_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
   tenant   Tenant             @relation(fields: [tenant_id], references: [id])
@@ -1072,7 +1080,73 @@ model ReguaFeedbackEntrega {
   @@index([tenant_id, sistema, usuario_id, estado, disponivel_em], map: "regua_entregas_identidade_idx")
   @@index([regra_id])
   @@index([claim_hash])
+  @@index([tenant_id, email_hash, ultima_tentativa_em], map: "regua_entregas_endereco_idx")
   @@map("regua_feedback_entregas")
+}
+
+// REG-06A — base de confiança do e-mail (lib/reguaIdentidade.ts). Uma credencial por sistema: gerar de novo troca
+// `chave_id` e revogar apaga a linha; o que foi atestado por outra chave deixa de ser elegível na leitura.
+model ReguaCredencial {
+  sistema_id   String   @id
+  tenant_id    String
+  chave_id     String
+  segredo_hash String   @unique // SHA-256; o segredo nunca é persistido
+  criado_por   String
+  criado_em    DateTime @default(now())
+
+  sistema Sistema @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+
+  @@unique([sistema_id, tenant_id], map: "regua_credenciais_sistema_tenant_key") // exigido pela relação 1:1 composta
+  @@map("regua_credenciais")
+}
+
+// Contato atestado pelo servidor do host. Revogar apaga o e-mail e mantém a linha. `versao` muda com endereço, texto do
+// consentimento e revogação: comprovações de versão anterior deixam de valer.
+model ReguaContato {
+  id                   String    @id @default(uuid())
+  tenant_id            String
+  sistema_id           String
+  usuario_id           String
+  email                String?
+  consentimento_versao String?
+  consentido_em        DateTime?
+  revogado_em          DateTime? // marca d'água: só vale consentimento posterior a ela
+  chave_id             String?
+  versao               Int       @default(0)
+
+  sistema      Sistema            @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+  comprovacoes ReguaComprovacao[]
+
+  @@unique([tenant_id, sistema_id, usuario_id], map: "regua_contatos_identidade_key")
+  @@map("regua_contatos")
+}
+
+// Comprovação opaca de identidade: curta, de uso único; consumida, liga o feedback ao contato.
+model ReguaComprovacao {
+  token_hash  String   @id
+  contato_id  String
+  chave_id    String
+  versao      Int
+  expira_em   DateTime
+  feedback_id String?  @unique
+  email_pendente_em DateTime? // REG-06B: preenchido no vínculo, limpo quando o enqueue de e-mail decide
+
+  contato  ReguaContato @relation(fields: [contato_id], references: [id], onDelete: Cascade)
+  feedback Feedback?    @relation(fields: [feedback_id], references: [id], onDelete: Cascade)
+
+  @@index([contato_id])
+  @@index([email_pendente_em])
+  @@map("regua_comprovacoes")
+}
+
+// Opt-out do destinatário por endereço no tenant (vale para qualquer sistema/usuario_id). A integração nunca apaga.
+model ReguaSupressao {
+  tenant_id  String
+  email_hash String   // SHA-256 do endereço normalizado
+  criado_em  DateTime @default(now())
+
+  @@id([tenant_id, email_hash])
+  @@map("regua_supressoes")
 }
 
 // Caixa de notificações (NOT-02): uma linha por evento/tenant — SEM fan-out por usuário. Sempre tenant_id (nunca

@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import * as sistemas from '../controllers/sistemas'
+import { gerarCredencial, situacaoCredencial } from '../controllers/reguaIdentidade'
 import { requireGerenciarModuloConfiguracoes } from '../middleware/requireEscritaTenant'
 
 const router = Router()
@@ -16,5 +17,7 @@ router.get('/', sistemas.listar)
 router.post('/', requireGerenciarModuloConfiguracoes, sistemas.criar)
 router.put('/:id', requireGerenciarModuloConfiguracoes, sistemas.atualizar)
 router.delete('/:id', requireGerenciarModuloConfiguracoes, sistemas.remover)
+router.get('/:id/credencial-integracao', requireGerenciarModuloConfiguracoes, situacaoCredencial)
+router.post('/:id/credencial-integracao', requireGerenciarModuloConfiguracoes, gerarCredencial)
 
 export default router

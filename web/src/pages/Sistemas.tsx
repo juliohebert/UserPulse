@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button'
 import { Tooltip } from '../components/ui/Tooltip'
 import { AvisoEdicaoConcorrente } from '../components/ui/AvisoEdicaoConcorrente'
 import { useAuth } from '../hooks/useAuth'
+import { CredencialIntegracao } from './CredencialIntegracao'
 import { podeGerenciarModulo } from '../utils/permissions'
 import { ehEdicaoConcorrente } from '../utils/edicaoConcorrente'
 import {
@@ -591,6 +592,8 @@ function Sistemas({ podeGerenciar }: { podeGerenciar: boolean }) {
                 </div>
 
               </fieldset>
+
+              {editando && podeGerenciar && <CredencialIntegracao key={editando.id} sistemaId={editando.id} />}
 
               <fieldset disabled={formBloqueado} className="flex min-w-0 flex-wrap justify-end gap-2 pt-2">
                 <Button type="button" onClick={fecharForm} variant="ghost">{incerto || conflito ? 'Fechar' : 'Cancelar'}</Button>

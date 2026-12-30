@@ -7,7 +7,7 @@ Código: `server/src/lib/reguaFeedback*.ts`, `controllers/reguaFeedback.ts`, `co
 
 - Ativação IN_APP exige `REGUA_FEEDBACK_ENABLED === 'true'`; primeira regra ativada grava opt-in do tenant. Entrega ainda depende de identidade/elegibilidade; o widget só habilita pela resposta real da aparência, não pelo cache. Default off não prova o valor de outro ambiente.
 - Configuração e resultados: REG-03/08 abaixo. Runtime: REG-04/05a/05b. Claim não é exibição; ack conta tentativa; resposta complementar não modifica Feedback/NPS original.
-- EMAIL/WHATSAPP continuam indisponíveis para ativação no código atual; provider/contato verificado/consentimento são pré-requisitos de trabalho futuro, não uma combinação de flags já suficiente para enviá-los. Propostas pendentes estão na seção 6.
+- EMAIL (REG-06B, seção 10): implementado e **desligado por padrão**; exige flag, provider, segredo, `APP_URL` e, por usuário, comprovação e consentimento. WHATSAPP indisponível. Frases abaixo que tratam e-mail como futuro são históricas.
 - As seções numeradas preservam a evolução REG-02 em diante. Onde o desenho inicial foi superado, a nota histórica indica a implementação posterior. Testes citados são fontes de evidência, não resultados executados na DOC-02.
 
 ## 1. Sequência histórica de sprints
@@ -108,3 +108,117 @@ Pendentes de aprovação do PO (nada é apagado até decidir):
 ## 7. Testes
 
 Unitários da regra pura (`src/lib/reguaFeedback.test.ts`); testes PG dirigidos de configuração, enqueue, entrega e resultados são referenciados nas respectivas seções. Os PG citados ficam fora do `npm test` e exigem banco descartável autorizado; testes do widget usam VM. Não executar a partir deste guia sem inspecionar efeitos e escopo. Nenhum teste foi executado na DOC-02.
+
+## 8. REG-06 — e-mail: diagnóstico e desenho mínimo (base `f5c32cc`; histórico — a base de confiança está na §9, que prevalece sobre o desenho abaixo)
+
+### Por que não há envio
+
+- **Contato:** não há fonte confiável do usuário final. `usuario_id`/`usuario_email`/`telefone_contato` chegam do browser com a `public_key`; não existe API servidor-servidor para contatos, credencial por tenant/sistema nem contexto assinado pelo host. `AdminUser.email` não tem marca de verificação e não é o usuário final (o onboarding interno deriva a identidade no servidor, só para admins do painel). O token de telefone prova autoria do feedback, não posse de contato.
+- **Disparo:** contato verificado não basta. Quem tem a `public_key` pode gravar feedback com o `usuario_id` de outra pessoa (A5), provocar e-mail ao contato verificado dela e ter a resposta atribuída ao feedback forjado.
+- **Consentimento:** não há registro nem opt-out por tenant+sistema+usuário.
+
+Toda saída exige trabalho no **servidor do host**; o widget sozinho não resolve.
+
+### Decisões que bloqueiam a implementação (PO)
+
+1. Titularidade: aceitar a atestação do host autenticado (recomendado se o host já confirma e-mail) ou confirmar pelo UserPulse (double opt-in, só para endereço recebido servidor-servidor).
+2. Disparo: identidade assinada pelo servidor do host e repassada ao `init()` (recomendado) ou aceitar o risco A5 com limite de frequência por destinatário e texto neutro.
+3. Texto/base do consentimento, frequência máxima, retenção dos contatos e se o opt-out pode ser revertido (recomendado: nunca pela integração).
+4. Quem gera, rotaciona e revoga a credencial (RBAC) e qual remetente/domínio usar.
+
+### Desenho mínimo (após as decisões)
+
+- **Integração:** credencial por tenant+sistema (só hash no banco, exibida uma vez); `PUT`/`DELETE /api/integracao/contatos/:usuario_id` com e-mail, finalidade, versão do texto e data do consentimento. Tenant e sistema vêm da credencial, nunca do corpo. A identidade assinada exige chave própria de assinatura, nunca a `public_key`.
+- **Migration aditiva:** credencial e contato (`unique(tenant_id, sistema, usuario_id)`, consentimento, opt-out). Contato não é copiado para a entrega nem lido do Feedback.
+- **Enqueue:** `regua_feedback_entregas` serve de outbox; `capacidades.EMAIL` calculada por feedback (sem contato/consentimento, a seleção cai na regra in-app elegível). `unique(feedback_id)` continua garantindo uma abordagem.
+- **Worker:** mesmo padrão `setInterval` dos schedulers; claim por `claim_hash`/`claim_expira_em` com `FOR UPDATE SKIP LOCKED`, índice `(canal, estado, disponivel_em)`. Recheca sob o claim: flag, tenant, regra ATIVA, validade, observação posterior, consentimento e opt-out.
+- **Tentativas:** contar antes de chamar o provider; sucesso grava `primeira_entrega_em` (aqui "aceito pelo provider") e não reenvia; falha reprograma em 60 min. `Idempotency-Key` = `regua:<entrega_id>`, com corpo idêntico entre tentativas (token derivado por HMAC, não aleatório). Envio ambíguo com mais de 23 h não é repetido, assumindo validade de 24 h da chave no Resend (confirmar na documentação ao implementar).
+- **Resposta e opt-out:** link para página própria com token no fragmento da URL (fora de logs de acesso); abrir não altera nada (scanners de e-mail), só o `POST`. Opt-out continua válido após resposta/expiração. E-mail sem nota, observação ou identificador; logs só com id da entrega e código fixo.
+- **Ativação:** `REGUA_FEEDBACK_EMAIL_ENABLED` desligada por padrão, provider configurado, opt-in do tenant e consentimento; nenhum basta sozinho. Ajustar o rótulo "exibidas" dos resultados (REG-08) para e-mail.
+- **Provas exigidas:** provider falso; isolamento entre tenant/sistema; opt-out antes do envio; dois workers concorrentes (PG descartável); retentativa e expiração.
+
+## 9. REG-06A — base de confiança (o envio está na §10)
+
+Direção do mentor: integração **opcional**, servidor-servidor. Flag `REGUA_FEEDBACK_EMAIL_ENABLED` (padrão desligada): endpoint e geração de credencial respondem 404 e o feedback ignora `comprovacao` (revogação e opt-out continuam valendo). In-app não depende disto.
+Código: `server/src/lib/reguaIdentidade.ts`, `controllers/reguaIdentidade.ts`; migration aditiva `20270105120000_add_regua_identidade`.
+
+Prova PG dirigida (restrições, locks e concorrência): `server/src/lib/reguaIdentidade.pgitest.test.ts`, fora do `npm test`, só no banco local `reg06_descartavel` já migrado.
+
+### Credencial (painel)
+
+`POST` / `DELETE /api/sistemas/:id/credencial-integracao`: RBAC de escrita de CONFIGURACOES; tenant da sessão. `POST` devolve `{ segredo }` uma única vez (só o SHA-256 é gravado) e substitui a anterior na hora, sem sobreposição; respeita o bloqueio comercial. `DELETE` revoga e não exige flag nem passa pelo bloqueio comercial (montado antes de `requireAcessoOperacional`). `GET` (mesmo RBAC, atrás de `requireAcessoOperacional`) devolve `{ habilitado, envio_disponivel, integrado, criada_em }`; tela no modal de edição do sistema.
+
+### Endpoint único do host
+
+`POST /api/integracao/identidade`, `Authorization: Bearer <segredo>`, sem CORS. Tenant e sistema vêm da credencial. 600 chamadas/min por sistema e por processo.
+
+| Corpo | Resposta |
+|---|---|
+| `{ usuario_id, email, email_verificado: true, consentimento: { versao, em } }` | 200 `{ comprovacao, expira_em }` (10 min, uso único); 200 com `null` se o endereço fez opt-out no tenant |
+| `{ usuario_id, revogar: true }` | 204; apaga o e-mail e invalida as comprovações da identidade |
+
+400 atestação incompleta ou `em` no futuro (tolerância 5 min); 401 credencial inválida, sistema inativo ou tenant sem acesso público; 409 atestado anterior à última revogação ou ao aceite gravado, ou com a mesma data e e-mail/versão diferentes. `consentimento.em` é a data do aceite no host (não a da chamada); trocar o e-mail ou reconsentir exige data nova.
+
+Troca de e-mail, de `consentimento.versao` ou revogação invalida as comprovações anteriores da identidade, pendentes e já consumidas. Só renovar a data não invalida.
+
+`usuario_id` é o mesmo texto enviado ao `init()`, e o `sistema` do `init()` precisa ser o `identificador` do sistema da credencial.
+
+### Integração futura no host
+
+```js
+// Backend do host (o segredo nunca vai ao browser). Usuário, e-mail e consentimento saem da SESSÃO do host,
+// nunca de parâmetro enviado pelo browser.
+app.post('/userpulse/comprovacao', exigirLogin, async (req, res) => {
+  const u = req.usuario
+  if (!u.emailVerificado || !u.aceiteEmailEm) return res.json({ comprovacao: null })
+  const r = await fetch(`${USERPULSE_URL}/api/integracao/identidade`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.USERPULSE_SEGREDO}` },
+    body: JSON.stringify({ usuario_id: String(u.id), email: u.email, email_verificado: true, consentimento: { versao: '1', em: u.aceiteEmailEm } }),
+  })
+  res.json(r.ok ? await r.json() : { comprovacao: null })
+})
+
+// Browser
+UserPulse.init({ /* ...config atual... */
+  comprovar_identidade: () => fetch('/userpulse/comprovacao', { method: 'POST' }).then(r => r.json()).then(j => j.comprovacao),
+})
+```
+
+O widget só chama `comprovar_identidade` ao enviar feedback de campanha NPS, fora de Jornada e de contas internas/QA; erro, valor inválido ou mais de 3 s enviam sem comprovação. Sem a opção, o envio não muda. Quando o usuário retira o aceite, o host chama `revogar`.
+
+### Contrato para a REG-06B
+
+- Enviar somente para o retorno de `contatoElegivel(tenantId, feedbackId)`, chamado a cada tentativa: exige comprovação consumida por aquele feedback, mesma identidade e versão do contato, consentimento vigente, sistema ativo, credencial que atestou ainda vigente e endereço sem opt-out. Não usar `Feedback.usuario_email` nem guardar o endereço na entrega.
+- A função **não** verifica status comercial do tenant, regra, validade nem observação posterior: rechecar no worker.
+- O vínculo acontece depois do commit do feedback: o enqueue de EMAIL não pode depender dele dentro da transação.
+- Opt-out: guardar na entrega o `emailHash` do envio; a página do destinatário chama `registrarOptout(tenantId, emailHash)`. Não há operação que desfaça.
+
+### Retenção mínima
+
+- E-mail apagado na revogação; a linha permanece (marca de revogação). A supressão guarda só tenant e hash do endereço.
+- Comprovação não usada vale 10 min; as vencidas são apagadas na próxima emissão da mesma identidade (as de quem não volta ficam, só com hash).
+- Comprovação consumida acompanha o feedback (cascade). Contato atestado por credencial trocada fica inelegível, mas não é apagado.
+
+### Limites e decisões em aberto
+
+- Confia-se na atestação do host: credencial vazada permite atestar outro endereço até ser revogada.
+- O hash do opt-out é SHA-256 sem segredo (permite confirmar um endereço conhecido). A normalização é só `trim` + minúsculas: `+tag` e pontos contam como endereços distintos.
+- Prazo de expurgo de contatos, texto do consentimento, frequência máxima e remetente continuam com o PO.
+- A5 permanece no in-app: a `public_key` ainda permite gravar feedback em nome de outro (sem torná-lo elegível a e-mail), inclusive observação que cancela entrega `SEM_OBSERVACAO`.
+- Trocar o `identificador` do sistema torna inelegíveis os feedbacks gravados com o antigo.
+
+## 10. REG-06B — envio por e-mail (desligado por padrão)
+
+Código: `lib/reguaEmail.ts`, `services/reguaEmailScheduler.ts`, `controllers/reguaEmail.ts`; migration aditiva `20270106120000_add_regua_email`.
+
+- **Disponibilidade:** `REGUA_FEEDBACK_EMAIL_ENABLED=true`, provider de e-mail, `REGUA_EMAIL_TOKEN_SECRET` (32+) e `APP_URL`. Sem um deles, nada é enfileirado nem enviado e o scheduler não inicia.
+- **Ativação por sistema:** ativar regra EMAIL exige, além do ambiente, que o sistema da campanha esteja ativo, com credencial vigente e ao menos um contato atestado por ela. A lista de regras marca e-mail disponível se algum sistema do tenant cumprir isso. Após rotacionar a credencial é preciso nova atestação para ativar de novo.
+- **Enqueue:** depois do commit do feedback e só com comprovação vinculada (os demais clientes não têm consulta extra). Se a regra vencedora (prioridade entre in-app e e-mail) for de e-mail e o contato for elegível, assume a entrega in-app ainda não reivindicada ou cria uma; senão a in-app fica. Falha é retomada pelo scheduler por até 24 h; falha no próprio vínculo da comprovação não é recuperada.
+- **Envio:** rodada a cada 60 s, até 10 entregas, claim por `UPDATE … SKIP LOCKED` com lease de 5 min. Antes de reservar e **de novo imediatamente antes do provider**: flag, lease, estado, validade, regra ATIVA/EMAIL e não editada desde o claim, situação comercial do tenant, `contatoElegivel` (versão, consentimento, credencial, sistema, opt-out) e observação posterior. Se algo mudou na segunda checagem, a reserva é desfeita (não conta tentativa nem consome o limite do endereço); queda do processo nesse intervalo mantém a tentativa contada (perde-se um e-mail, não duplica). Resta a janela entre a última checagem e a chamada de rede.
+- **Regra editada:** como no in-app, a entrega usa o snapshot; edição anterior ao claim não cancela, salvo troca do canal para fora de EMAIL.
+- **Tentativas:** `max_tentativas` da regra (padrão 1 = sem retentativa), a cada 60 min, mesma `Idempotency-Key` (`regua:<entrega>`), só até 23 h após a primeira. A retentativa exige conteúdo idêntico (`envio_hash`: remetente, destinatário, assunto, HTML e texto); se `APP_URL`, segredo, remetente ou template mudaram, as tentativas são encerradas sem reenviar. Aceito pelo provider vira `ENTREGUE` e não é reenviado. Não há fallback in-app depois que o e-mail assume o feedback.
+- **Limite (escolha conservadora, a confirmar com o PO):** um e-mail por endereço no tenant a cada 7 dias; o excedente é cancelado, não adiado.
+- **Destinatário:** `GET /email/regua#t=<token>` não grava; `POST /api/regua-email/resposta` e `/sair`. Token = HMAC do id da entrega, sem PII; só o SHA-256 (`token_hash`) é gravado na primeira tentativa e a validação compara com ele, então links antigos sobrevivem à rotação do segredo. Resposta única até `expira_em`, em `resposta_texto`; Feedback/nota não mudam. Responder a um envio ambíguo também registra `primeira_entrega_em`. Opt-out é permanente por tenant+endereço, vale com flag desligada e após expiração (depende de a entrega existir).
+- **Antes de ligar (PO/operação):** texto do e-mail e base do consentimento; limite de 7 dias; remetente/domínio; header `List-Unsubscribe` (não implementado).
+- **Provas:** `lib/reguaEmail.test.ts` (provider falso) e `lib/reguaEmail.pgitest.test.ts` (PG `reg06_descartavel`).

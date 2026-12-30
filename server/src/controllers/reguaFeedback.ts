@@ -3,6 +3,7 @@ import prisma from '../lib/prisma'
 import { CODIGO_EDICAO_CONCORRENTE } from '../lib/edicaoConcorrente'
 import { motivoBloqueioAtivacao, motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { decodificarCursor, listarRespostas, resumirRegra } from '../lib/reguaFeedbackResultados'
+import { capacidadesEmail, sistemasIntegradosEmail } from '../lib/reguaEmail'
 import { aplicarCorpoRegra, reguaFeedbackHabilitada, validarRegraFeedback, type RegraConfig } from '../lib/reguaFeedback'
 
 /**
@@ -19,9 +20,9 @@ const COLUNAS = {
 // O texto é o legado, byte a byte: o frontend anterior a `codigo` o reconhece durante o deploy.
 const CONFLITO = { codigo: CODIGO_EDICAO_CONCORRENTE, erro: 'A regra foi alterada por outra pessoa. Recarregue e tente novamente.' }
 
-/** Capacidades reais deste ambiente (a UI só espelha): externos nunca ativáveis até REG-06/07; in-app só com a flag. */
-function capacidades() {
-  return { in_app_ativavel: reguaFeedbackHabilitada(), email_ativavel: false, whatsapp_ativavel: false }
+/** Capacidades reais (a UI só espelha): in-app com a flag; e-mail só com ambiente pronto E algum sistema do tenant integrado. */
+async function capacidades(tenantId: string) {
+  return { in_app_ativavel: reguaFeedbackHabilitada(), email_ativavel: (await sistemasIntegradosEmail(tenantId)).size > 0, whatsapp_ativavel: false }
 }
 
 const DEFAULTS_CRIACAO = { status: 'RASCUNHO', canal: 'IN_APP', publico: 'SEM_OBSERVACAO', atrasoMinutos: 60, validadeHoras: 168, maxTentativas: 1, prioridade: 100 } as const
@@ -42,12 +43,16 @@ const dadosDe = (c: RegraConfig) => ({
 /** Campanha do TENANT DA SESSÃO (FK + tenant); NPS com feedback habilitado é o único alvo válido. */
 async function campanhaDoTenant(tenantId: string, campanhaId: unknown) {
   if (typeof campanhaId !== 'string' || !campanhaId) return null
-  return prisma.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, select: { id: true, tipo_avaliacao_feedback: true, feedback_habilitado: true } })
+  return prisma.campanha.findFirst({ where: { id: campanhaId, tenant_id: tenantId }, select: { id: true, sistema: true, tipo_avaliacao_feedback: true, feedback_habilitado: true } })
 }
 
-function errosDaRegra(config: RegraConfig, errosTipo: string[]): string[] {
-  // Canais externos nunca têm capacidade neste ambiente (objeto vazio = fail-closed); in-app depende da flag.
-  return [...errosTipo, ...validarRegraFeedback(config, {}, { inAppHabilitado: reguaFeedbackHabilitada() })]
+async function errosDaRegra(config: RegraConfig, errosTipo: string[], tenantId: string, sistema: string): Promise<string[]> {
+  // Fail-closed: ativar e-mail exige o sistema DESTA campanha integrado (consentimento é conferido a cada envio).
+  const ativaEmail = config.status === 'ATIVA' && config.canal === 'EMAIL'
+  const integrado = ativaEmail && (await sistemasIntegradosEmail(tenantId)).has(sistema)
+  const erros = [...errosTipo, ...validarRegraFeedback(config, integrado ? capacidadesEmail() : {}, { inAppHabilitado: reguaFeedbackHabilitada() })]
+  if (ativaEmail && !integrado) erros.unshift('E-mail indisponível: o sistema desta campanha ainda não confirmou a integração (Sistemas → editar o sistema).')
+  return erros
 }
 
 /** Inteiro positivo dentro de [1, max] (aceita número ou texto só de dígitos); qualquer outra coisa → null (400, nunca 500). */
@@ -71,7 +76,7 @@ export async function listar(req: Request, res: Response) {
       prisma.reguaFeedbackRegra.findMany({ where, select: COLUNAS, orderBy: [{ criado_em: 'desc' }, { id: 'asc' }], skip: (pagina - 1) * limite, take: limite }),
       prisma.reguaFeedbackRegra.count({ where }),
     ])
-    res.json({ itens, total, pagina, limite, capacidades: capacidades() })
+    res.json({ itens, total, pagina, limite, capacidades: await capacidades(tenantId) })
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao listar regras.' })
@@ -85,11 +90,16 @@ export async function listar(req: Request, res: Response) {
 export async function listarCampanhas(req: Request, res: Response) {
   try {
     const tenantId = req.adminUser!.tenant_id
-    res.json(await prisma.campanha.findMany({
-      where: { tenant_id: tenantId, OR: [{ tipo_avaliacao_feedback: 'nps', feedback_habilitado: true }, { reguasFeedback: { some: { tenant_id: tenantId } } }] },
-      select: { id: true, nome_interno: true, tipo_avaliacao_feedback: true, feedback_habilitado: true },
-      orderBy: [{ criado_em: 'desc' }, { id: 'asc' }],
-    }))
+    const [campanhas, integrados] = await Promise.all([
+      prisma.campanha.findMany({
+        where: { tenant_id: tenantId, OR: [{ tipo_avaliacao_feedback: 'nps', feedback_habilitado: true }, { reguasFeedback: { some: { tenant_id: tenantId } } }] },
+        select: { id: true, nome_interno: true, sistema: true, tipo_avaliacao_feedback: true, feedback_habilitado: true },
+        orderBy: [{ criado_em: 'desc' }, { id: 'asc' }],
+      }),
+      sistemasIntegradosEmail(tenantId),
+    ])
+    // `email_integrado` só aparece quando verdadeiro: sem o recurso, a resposta mantém os campos de antes.
+    res.json(campanhas.map(({ sistema, ...c }) => (integrados.has(sistema) ? { ...c, email_integrado: true } : c)))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao listar campanhas da régua.' })
@@ -100,7 +110,7 @@ export async function buscarPorId(req: Request, res: Response) {
   try {
     const regra = await prisma.reguaFeedbackRegra.findFirst({ where: { id: String(req.params.id), tenant_id: req.adminUser!.tenant_id }, select: COLUNAS })
     if (!regra) return res.status(404).json({ erro: 'Regra não encontrada.' })
-    res.json({ ...regra, capacidades: capacidades() })
+    res.json({ ...regra, capacidades: await capacidades(req.adminUser!.tenant_id) })
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar regra.' })
@@ -145,7 +155,7 @@ export async function criar(req: Request, res: Response) {
     const corpo = { ...((req.body ?? {}) as Record<string, unknown>) }
     delete corpo.status // criação é SEMPRE rascunho
     const { config, erros } = aplicarCorpoRegra({ ...DEFAULTS_CRIACAO, campanhaTipoAvaliacao: campanha.tipo_avaliacao_feedback }, corpo)
-    const invalidos = errosDaRegra(config, erros)
+    const invalidos = await errosDaRegra(config, erros, tenantId, campanha.sistema)
     if (invalidos.length) return res.status(400).json({ erro: invalidos[0], erros: invalidos })
     const criada = await prisma.reguaFeedbackRegra.create({ data: { tenant_id: tenantId, campanha_id: campanha.id, ...dadosDe(config) }, select: COLUNAS })
     res.status(201).json(criada)
@@ -183,7 +193,7 @@ export async function atualizar(req: Request, res: Response) {
     const campanha = await campanhaDoTenant(tenantId, atual.campanha_id)
     if (!campanha) return res.status(404).json({ erro: 'Campanha não encontrada.' })
     const { config, erros } = aplicarCorpoRegra(paraConfig(atual, campanha.tipo_avaliacao_feedback), corpo)
-    const invalidos = errosDaRegra(config, erros)
+    const invalidos = await errosDaRegra(config, erros, tenantId, campanha.sistema)
     if (config.status === 'ATIVA' && !campanha.feedback_habilitado) invalidos.push('A campanha não tem feedback habilitado.')
     if (config.status === 'ATIVA') { const motivo = motivoBloqueioAtivacao(req.adminUser!.tenant); if (motivo) invalidos.push(motivo) }
     if (invalidos.length) return res.status(400).json({ erro: invalidos[0], erros: invalidos })

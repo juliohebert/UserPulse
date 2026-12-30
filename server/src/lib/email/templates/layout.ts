@@ -12,6 +12,7 @@ export interface ConteudoEmail {
   cta: { rotulo: string; url: string }
   destaque?: { titulo: string; texto?: string; itens?: string[] }
   aviso?: string
+  linkSecundario?: { rotulo: string; url: string } // link discreto após o aviso (ex.: descadastro); só http/https
 }
 
 export function escaparHtml(valor: string): string {
@@ -77,6 +78,9 @@ ${texto}${itens}
 }
 
 export function montarLayoutEmail(conteudo: ConteudoEmail): string {
+  const link = conteudo.linkSecundario && /^https?:\/\//i.test(conteudo.linkSecundario.url)
+    ? `\n<tr><td class="up-bloco" style="padding:12px 36px 0;"><a class="up-suave" href="${escaparHtml(conteudo.linkSecundario.url)}" style="${FONTE}font-size:13px;line-height:20px;color:#5d6c7b;">${escaparHtml(conteudo.linkSecundario.rotulo)}</a></td></tr>`
+    : ''
   const aviso = conteudo.aviso
     ? `<tr><td class="up-bloco" style="padding:24px 36px 0;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
@@ -113,7 +117,7 @@ ${[conteudo.saudacao, ...conteudo.paragrafos].map(paragrafo).join('\n')}
 ${botao(conteudo.cta)}
 </td></tr>
 ${conteudo.destaque ? blocoDestaque(conteudo.destaque) : ''}
-${aviso}
+${aviso}${link}
 <tr><td style="height:32px;font-size:0;line-height:0;">&nbsp;</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->

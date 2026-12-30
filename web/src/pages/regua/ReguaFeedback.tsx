@@ -24,7 +24,7 @@ import { ReguaResultados } from './ReguaResultados'
 // REG-03b — configuração da régua pós-feedback. Espelha o contrato de server/src/controllers/reguaFeedback.ts; as regras de
 // negócio (faixa, limites, capacidade de ativação, versão) são decididas e validadas no servidor, aqui só UX.
 
-type CampanhaRegua = Pick<Campanha, 'id' | 'nome_interno' | 'tipo_avaliacao_feedback' | 'feedback_habilitado'>
+type CampanhaRegua = Pick<Campanha, 'id' | 'nome_interno' | 'tipo_avaliacao_feedback' | 'feedback_habilitado'> & { email_integrado?: boolean }
 interface Capacidades { in_app_ativavel: boolean; email_ativavel: boolean; whatsapp_ativavel: boolean }
 interface Lista { itens: Regra[]; total: number; pagina: number; limite: number; capacidades: Capacidades }
 
@@ -143,6 +143,9 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
   const caps = lista?.capacidades
   const ativavel = (canal: CanalRegua) => caps?.[CHAVE_CAPACIDADE[canal]] === true // sempre o valor do backend, por canal
   const algumAtivavel = (Object.keys(CHAVE_CAPACIDADE) as CanalRegua[]).some(ativavel)
+  // E-mail também depende de o sistema da campanha escolhida ter integrado.
+  const semIntegracao = ativavel('EMAIL') && !!form?.campanha_id && campanhas.find(c => c.id === form.campanha_id)?.email_integrado !== true
+  const ativavelNoForm = (canal: CanalRegua) => ativavel(canal) && !(canal === 'EMAIL' && semIntegracao)
 
   const abrirEditor = useCallback((regra: Regra | null) => {
     setBase(regra && regraDe(regra))
@@ -292,7 +295,7 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
         )}
         {caps && (
           <span className="mt-1 block">
-            Ativação neste ambiente: {(Object.keys(ROTULO_CANAL) as CanalRegua[]).map(c => `${ROTULO_CANAL[c]} — ${ativavel(c) ? 'disponível' : 'indisponível'}`).join(' · ')}.
+            Ativação neste ambiente: {(Object.keys(ROTULO_CANAL) as CanalRegua[]).map(c => `${ROTULO_CANAL[c]} — ${!ativavel(c) ? 'indisponível' : c === 'EMAIL' ? 'disponível para sistemas integrados' : 'disponível'}`).join(' · ')}.
           </span>
         )}
       </div>
@@ -327,16 +330,16 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
                 <textarea className={`${CAMPO} h-28 py-2`} maxLength={500} value={form.mensagem} onChange={e => set('mensagem', e.target.value)} />
               </Campo>
             </div>
-            <Campo rotulo="Canal" dica="Um canal por regra. Canais indisponíveis só podem ficar como rascunho ou pausados.">
+            <Campo rotulo="Canal" dica={semIntegracao ? 'E-mail: o sistema desta campanha ainda não confirmou a integração (Sistemas → editar o sistema).' : 'Um canal por regra. Canais indisponíveis só podem ficar como rascunho ou pausados.'}>
               <Select ariaLabel="Canal" value={form.canal} disabled={ocupado || incerto} onChange={v => set('canal', v as CanalRegua)}
-                options={(Object.keys(ROTULO_CANAL) as CanalRegua[]).map(c => ({ value: c, label: `${ROTULO_CANAL[c]}${ativavel(c) ? '' : ' — indisponível para ativação'}` }))} />
+                options={(Object.keys(ROTULO_CANAL) as CanalRegua[]).map(c => ({ value: c, label: `${ROTULO_CANAL[c]}${ativavelNoForm(c) ? '' : ' — indisponível para ativação'}` }))} />
             </Campo>
-            <Campo rotulo="Situação" dica={!base ? 'Novas regras sempre começam como rascunho.' : !ativavel(form.canal) ? 'Ativar não está disponível para este canal/ambiente.' : undefined}>
+            <Campo rotulo="Situação" dica={!base ? 'Novas regras sempre começam como rascunho.' : !ativavelNoForm(form.canal) ? 'Ativar não está disponível para este canal/ambiente.' : undefined}>
               {/* Select nativo: o Select compartilhado não suporta opção desabilitada (ATIVA indisponível, inclusive legado). */}
               <select aria-label="Situação" className={CAMPO_PILL} value={form.status} disabled={!base} onChange={e => set('status', e.target.value as StatusRegra)}>
                 <option value="RASCUNHO">Rascunho</option>
                 <option value="PAUSADA">Pausada</option>
-                <option value="ATIVA" disabled={!ativavel(form.canal)}>Ativa{ativavel(form.canal) ? '' : ' (indisponível)'}</option>
+                <option value="ATIVA" disabled={!ativavelNoForm(form.canal)}>Ativa{ativavelNoForm(form.canal) ? '' : ' (indisponível)'}</option>
               </select>
             </Campo>
             <Campo rotulo="Aguardar antes de exibir (minutos)" dica="0 a 10080"><input className={CAMPO} type="number" min={0} max={10080} value={Number.isNaN(form.atraso_minutos) ? '' : form.atraso_minutos} onChange={e => set('atraso_minutos', num(e.target.value))} /></Campo>

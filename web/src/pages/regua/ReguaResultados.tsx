@@ -84,7 +84,7 @@ export function ReguaResultados({ regraId, nome, onFechar }: { regraId: string; 
             <Cartao sobreposta rotulo="Exibidas (acumulado)" valor={resumo.exibidas} dica="Sobreposta: inclui respondidas e expiradas que chegaram a ser exibidas; não soma ao total." />
             <Cartao sobreposta rotulo="Esgotadas" valor={resumo.esgotadas} dica="Sobreposta: parte de “Aguardando resposta” que já usou todas as exibições; ainda aceita resposta até a validade." />
           </div>
-          <p className="text-label-md text-outline">Os cinco grupos de situação (aguardando exibição, aguardando resposta, respondidas, expiradas e canceladas) somam o total. Pausar a regra não cancela entregas já agendadas: elas só deixam de ser exibidas.</p>
+          <p className="text-label-md text-outline">Os cinco grupos de situação (aguardando exibição, aguardando resposta, respondidas, expiradas e canceladas) somam o total. Pausar a regra não cancela entregas já agendadas: elas só deixam de ser exibidas. No canal e-mail, “exibida” significa aceita pelo provedor de envio, não aberta pelo destinatário.</p>
         </>
       )}
 
