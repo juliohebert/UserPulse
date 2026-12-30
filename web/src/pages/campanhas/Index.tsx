@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
 import { useAcaoStatusCampanha } from './useAcaoStatusCampanha'
 import { ConferenciasPendentes } from './ConferenciasPendentes'
 import type { AcaoStatus } from './publicacao'
-import type { Campanha, StatusCampanha } from '../../types'
+import type { Campanha, CampanhaListaPaginada, StatusCampanha } from '../../types'
 import { getStatus, rotaEditarCampanha } from '../../utils/campanha'
 import { useAuth } from '../../hooks/useAuth'
 import { useMemoriaLista } from '../../hooks/useMemoriaLista'
@@ -19,7 +19,6 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { StatusBadge } from '../../components/ui/StatusBadge'
-import { STATUS_LABEL } from './campanhaStatusCopy'
 import { CampanhaQuickView } from './CampanhaQuickView'
 import { ReordenarPrioridade } from './ReordenarPrioridade'
 import { agruparCampanhasConcorrentes } from './grupoConcorrente'
@@ -33,6 +32,7 @@ import { mensagemLeituraApi } from '../../utils/erroApi'
 import { avaliarFalhaCadastro, montarTentativa, registroDuplicacoes, type Duplicacao, type TentativaCadastro } from '../../utils/cadastroCampanha'
 
 const PER_PAGE = 10
+const BUSCA_DEBOUNCE_MS = 300
 
 type SortKey = 'campanha' | 'tipo' | 'sistema' | 'status' | 'respostas'
 type SortDirection = 'asc' | 'desc'
@@ -78,26 +78,7 @@ const COLUNAS_INICIAIS: Record<ColumnKey, boolean> = {
   acoes: true,
 }
 
-const COLLATOR = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' })
-
-function valorOrdenacao(c: Campanha, key: SortKey): string | number {
-  switch (key) {
-    case 'campanha': return c.nome_interno
-    case 'tipo': return c.tipo
-    case 'sistema': return `${c.sistema} ${c.tela}`
-    case 'status': return STATUS_LABEL[getStatus(c)]
-    case 'respostas': return c._count?.feedbacks ?? 0
-  }
-}
-
-function compararCampanhas(a: Campanha, b: Campanha, key: SortKey, direction: SortDirection): number {
-  const valorA = valorOrdenacao(a, key)
-  const valorB = valorOrdenacao(b, key)
-  const resultado = typeof valorA === 'number' && typeof valorB === 'number'
-    ? valorA - valorB
-    : COLLATOR.compare(String(valorA), String(valorB))
-  return direction === 'asc' ? resultado : -resultado
-}
+const gruposDe = (lista: Campanha[]) => agruparCampanhasConcorrentes(lista.filter(c => getStatus(c) === 'ativa'))
 
 function MetricCard({ label, value, icon }: { label: string; value: string | number; icon: string }) {
   return (
@@ -294,7 +275,10 @@ export function CampanhasIndex() {
   // Fase 4 de permissões personalizadas (ver utils/permissions.ts) — VIEWER/
   // NENHUM só lê; esconder os botões aqui é só UX, o backend já bloqueia 403.
   const podeEscrever = podeGerenciarModulo(user, 'CAMPANHAS')
-  const [campanhas, setCampanhas] = useState<Campanha[]>([])
+  const [resposta, setResposta] = useState<CampanhaListaPaginada | null>(null)
+  const campanhas = resposta?.items ?? []
+  const setCampanhas = (mudar: (itens: Campanha[]) => Campanha[]) =>
+    setResposta(prev => prev && { ...prev, items: mudar(prev.items) })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [lista, atualizarLista, origem] = useMemoriaLista('CAMPANHAS', LISTA_PADRAO)
@@ -310,7 +294,10 @@ export function CampanhasIndex() {
   const duplicacoes = useSyncExternalStore(registroDuplicacoes.assinar, registroDuplicacoes.ler)
   const [avisoDuplicacao, setAvisoDuplicacao] = useState<string | null>(null)
   const [descarteDuplicacao, setDescarteDuplicacao] = useState<Duplicacao | null>(null)
-  const [reordenarAberto, setReordenarAberto] = useState(false)
+  // Lista integral, buscada só ao reordenar: concorrentes podem estar em páginas diferentes.
+  const [paraReordenar, setParaReordenar] = useState<Campanha[] | null>(null)
+  const [preparandoReordenacao, setPreparandoReordenacao] = useState(false)
+  const preparandoReordenacaoRef = useRef(false)
   const [buscaAberta, setBuscaAberta] = useState(false)
   const [colunasAberto, setColunasAberto] = useState(false)
   const [colunasVisiveis, setColunasVisiveis] = useState(COLUNAS_INICIAIS)
@@ -343,7 +330,7 @@ export function CampanhasIndex() {
   const cargaRef = useRef(0)
   // Uma confirmação por vez: os botões atrás do diálogo seguem alcançáveis por teclado.
   const confirmacaoAbertaRef = useRef(false)
-  confirmacaoAbertaRef.current = Boolean(campanhaPublicar || reordenarAberto || descarteDuplicacao)
+  confirmacaoAbertaRef.current = Boolean(campanhaPublicar || paraReordenar || preparandoReordenacaoRef.current || descarteDuplicacao)
   const duplicacoesDaConta = duplicacoes.filter(d => d.conta === conta)
   const duplicandoId = duplicacoesDaConta.find(d => d.estado === 'enviando')?.origemId ?? null
   const duplicacoesPendentes = duplicacoesDaConta.filter(d => d.estado !== 'enviando')
@@ -357,8 +344,8 @@ export function CampanhasIndex() {
     aplicar: (id, dados, origem) => {
       setCampanhas(prev => prev.map(c => (c.id === id ? mesclarStatus(c, dados, origem) : c)))
       setQuickView(prev => (prev?.id === id ? mesclarStatus(prev, dados, origem) : prev))
-      // Um GET da lista em voo pode trazer o estado anterior: recomeça.
-      if (carregandoRef.current) load()
+      // Filtro, ordem e contagens vêm do servidor: relê (e descarta um GET em voo).
+      load(true)
     },
     aoConflito: (_id, mensagem) => {
       relerAposConflito()
@@ -402,17 +389,31 @@ export function CampanhasIndex() {
   // Toda saída da listagem leva a referência dela, para o cadastro poder voltar ao mesmo estado.
   const abrir = (to: string) => navigate(to, origem)
 
-  const load = () => {
+  const parametros = new URLSearchParams({ page: String(page), pageSize: String(PER_PAGE), status: filtroStatus })
+  if (buscaNome.trim()) parametros.set('busca', buscaNome.trim())
+  if (filtroTipo) parametros.set('tipo', filtroTipo)
+  if (filtroSistema) parametros.set('sistema', filtroSistema)
+  if (filtroRespostas !== 'todas') parametros.set('respostas', filtroRespostas)
+  if (sort) { parametros.set('sortKey', sort.key); parametros.set('sortDirection', sort.direction) }
+  const consulta = parametros.toString()
+  // Ref: respostas atrasadas chamam load() de um render antigo e devem usar os filtros atuais.
+  const consultaRef = useRef(consulta)
+  consultaRef.current = consulta
+  const buscaAnteriorRef = useRef(buscaNome)
+
+  const load = (silencioso = false) => {
     const carga = ++cargaRef.current
     // Só um GET iniciado sem envio pendente confirma a lista.
     const confirma = !envioPendenteRef.current
     carregandoRef.current = true
-    setLoading(true)
+    if (!silencioso) setLoading(true)
     setError(null)
-    get<Campanha[]>('/campanhas')
+    get<CampanhaListaPaginada>(`/campanhas?${consultaRef.current}`)
       .then(dados => {
         if (carga !== cargaRef.current) return
-        setCampanhas(dados)
+        // Página além do fim (item desativado, lista menor no retorno): vai para a última.
+        if (dados.page > dados.total_pages) { atualizarLista({ page: dados.total_pages }); return }
+        setResposta(dados)
         if (confirma && !envioPendenteRef.current) listaSuspeitaRef.current = null
       })
       .catch(e => { if (carga === cargaRef.current) setError(mensagemLeituraApi(e, 'as campanhas')) })
@@ -423,7 +424,15 @@ export function CampanhasIndex() {
       })
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    const digitando = buscaAnteriorRef.current !== buscaNome
+    buscaAnteriorRef.current = buscaNome
+    // Invalida o GET anterior já na espera, para não exibir resultado de outro filtro.
+    cargaRef.current++
+    setLoading(true)
+    const timer = window.setTimeout(() => load(), digitando ? BUSCA_DEBOUNCE_MS : 0)
+    return () => window.clearTimeout(timer)
+  }, [consulta])
 
   useEffect(() => {
     if (!colunasAberto) return
@@ -457,41 +466,13 @@ export function CampanhasIndex() {
     }
   }, [filtrosAberto])
 
-  // Só grupos com 2+ campanhas concorrentes (mesma sistema/tela ou
-  // url_contem + gatilho, ver grupoConcorrente.ts) fazem sentido pra
-  // reordenar — sem nenhum, a opção nem aparece na listagem.
-  const gruposConcorrentes = useMemo(
-    () => agruparCampanhasConcorrentes(campanhas.filter(c => getStatus(c) === 'ativa')),
-    [campanhas],
-  )
-
-  const termoBusca = buscaNome.trim().toLowerCase()
-  const sistemas = [...new Set(campanhas.map(c => c.sistema).filter(Boolean))]
-  const campanhasFiltradas = campanhas.filter(c => {
-    if (termoBusca && !`${c.nome_interno} ${c.titulo}`.toLowerCase().includes(termoBusca)) return false
-    if (filtroStatus !== 'todas' && getStatus(c) !== filtroStatus) return false
-    if (filtroTipo && c.tipo !== filtroTipo) return false
-    if (filtroSistema && c.sistema !== filtroSistema) return false
-    if (filtroRespostas === 'com' && (c._count?.feedbacks ?? 0) === 0) return false
-    if (filtroRespostas === 'sem' && (c._count?.feedbacks ?? 0) > 0) return false
-    return true
-  })
-  const campanhasOrdenadas = sort
-    ? [...campanhasFiltradas].sort((a, b) => compararCampanhas(a, b, sort.key, sort.direction))
-    : campanhasFiltradas
-  // Página além do fim (item desativado, lista menor no retorno): corrige só depois de carregar com sucesso.
-  const ultimaPagina = Math.max(1, Math.ceil(campanhasFiltradas.length / PER_PAGE))
-  const pagina = !loading && !error ? Math.min(page, ultimaPagina) : page
-  useEffect(() => { if (pagina !== page) setPage(pagina) }, [pagina, page])
-  const paginated = campanhasOrdenadas.slice((pagina - 1) * PER_PAGE, pagina * PER_PAGE)
-  const totalRespostas = campanhas.reduce((total, c) => total + (c._count?.feedbacks ?? 0), 0)
-  const mediaRespostas = campanhas.length > 0 ? totalRespostas / campanhas.length : 0
-  const totalAtivas = campanhas.filter(c => getStatus(c) === 'ativa').length
-  // Fase 6E — campanhas.length já é o TOTAL cadastrado do tenant (GET
-  // /campanhas não filtra por status — RASCUNHO/ATIVA/INATIVA todas voltam,
-  // ver server/src/controllers/campanhas.ts listar()) — reaproveitado
-  // direto, sem endpoint novo.
-  const limiteCampanhas = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_campanhas_ativas, campanhas.length, 'campanha')
+  const termoBusca = buscaNome.trim()
+  const sistemas = resposta?.sistemas ?? []
+  const totalFiltrado = resposta?.total ?? 0
+  const resumo = resposta?.resumo ?? { total: 0, ativas: 0, respostas: 0, tem_concorrentes: false }
+  const mediaRespostas = resumo.total > 0 ? resumo.respostas / resumo.total : 0
+  // Fase 6E — resumo.total é o TOTAL cadastrado do tenant, sem filtros.
+  const limiteCampanhas = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_campanhas_ativas, resumo.total, 'campanha')
   const totalColunasSelecionadas = TABLE_COLUMNS.filter(col => colunasVisiveis[col.key]).length
   const totalFiltrosAtivos = [
     filtroStatus !== 'todas',
@@ -545,7 +526,6 @@ export function CampanhasIndex() {
       const copia = await post<Campanha>(`/campanhas/${origemId}/duplicar`, tentativa.corpo)
       registroDuplicacoes.remover(dono, origemId)
       if (!vigente()) return
-      setCampanhas(prev => [{ ...copia, _count: copia._count ?? { feedbacks: 0 } }, ...prev.filter(c => c.id !== copia.id)])
       abrir(rotaEditarCampanha(copia))
     } catch (e) {
       const falha = avaliarFalhaCadastro(tentativa, e)
@@ -622,7 +602,7 @@ export function CampanhasIndex() {
     setDialogoPublicacao({ campanha, contexto })
   }
 
-  const abrirReordenacao = () => {
+  const abrirReordenacao = async () => {
     if (!podeEscrever || loading || tentativaRef.current || confirmacaoAbertaRef.current || acaoStatus.ocupada()) return
     if (acaoStatus.incertas.length > 0) {
       setAvisoPublicacao('Confira o status pendente antes de reordenar.')
@@ -630,7 +610,22 @@ export function CampanhasIndex() {
     }
     if (publicacaoPendente()) return
     confirmacaoAbertaRef.current = true
-    setReordenarAberto(true)
+    preparandoReordenacaoRef.current = true
+    setPreparandoReordenacao(true)
+    setAvisoPublicacao(null)
+    const iniciadoEm = contextoRef.current
+    const vigente = () => montadoRef.current && contextoRef.current === iniciadoEm
+    try {
+      const todas = await get<Campanha[]>('/campanhas')
+      if (!vigente()) return
+      if (gruposDe(todas).length > 0) setParaReordenar(todas)
+      else { setAvisoPublicacao('Não há mais campanhas concorrentes para reordenar.'); load() }
+    } catch (e) {
+      if (vigente()) setAvisoPublicacao(mensagemLeituraApi(e, 'as campanhas'))
+    } finally {
+      preparandoReordenacaoRef.current = false
+      if (montadoRef.current) setPreparandoReordenacao(false)
+    }
   }
 
   const fecharPublicacao = () => {
@@ -676,6 +671,7 @@ export function CampanhasIndex() {
       setCampanhas(prev => prev.map(c => (c.id === alvo.id ? mesclar(c) : c)))
       setQuickView(prev => (prev?.id === alvo.id ? mesclar(prev) : prev))
       setDialogoPublicacao(null)
+      load(true)
       const inicio = inicioAgendado(alvo)
       setAvisoPublicacao(
         `Campanha "${alvo.nome_interno}" ${alvo.status === 'RASCUNHO' ? 'publicada' : 'reativada'}.` +
@@ -717,8 +713,8 @@ export function CampanhasIndex() {
       <div className="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-visible">
         <ListPageHeader
           title="Campanhas"
-          secondaryActions={podeEscrever && gruposConcorrentes.length > 0
-            ? [{ label: 'Reordenar prioridade', icon: 'swap_vert', onClick: abrirReordenacao }]
+          secondaryActions={podeEscrever && resumo.tem_concorrentes
+            ? [{ label: preparandoReordenacao ? 'Carregando...' : 'Reordenar prioridade', icon: 'swap_vert', onClick: abrirReordenacao }]
             : []}
           primaryAction={podeEscrever ? {
             label: 'Nova Campanha',
@@ -806,16 +802,17 @@ export function CampanhasIndex() {
           />
         )}
 
-        {!loading && !error && (
+        {/* Resumo e filtros ficam montados durante a recarga: a busca não perde o foco. */}
+        {resposta && !error && (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
-            <MetricCard label="Total de campanhas" value={campanhas.length.toLocaleString('pt-BR')} icon="campaign" />
-            <MetricCard label="Campanhas ativas" value={totalAtivas.toLocaleString('pt-BR')} icon="play_circle" />
-            <MetricCard label="Total de respostas" value={totalRespostas.toLocaleString('pt-BR')} icon="forum" />
+            <MetricCard label="Total de campanhas" value={resumo.total.toLocaleString('pt-BR')} icon="campaign" />
+            <MetricCard label="Campanhas ativas" value={resumo.ativas.toLocaleString('pt-BR')} icon="play_circle" />
+            <MetricCard label="Total de respostas" value={resumo.respostas.toLocaleString('pt-BR')} icon="forum" />
             <MetricCard label="Média por campanha" value={mediaRespostas.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} icon="analytics" />
           </div>
         )}
 
-        {!loading && !error && (
+        {resposta && !error && (
           <div className="flex flex-col gap-3 px-5 py-3 border-b border-outline-variant/30 bg-surface-container-lowest md:flex-row md:items-center md:justify-between">
             <div>
               <p className="flex items-center gap-1.5 text-label-md font-bold uppercase tracking-wide text-on-surface-variant">
@@ -823,7 +820,7 @@ export function CampanhasIndex() {
                 Localizadas
               </p>
               <p className="text-label-md text-outline">
-                {campanhasFiltradas.length.toLocaleString('pt-BR')} de {campanhas.length.toLocaleString('pt-BR')} campanha{campanhas.length === 1 ? '' : 's'}
+                {totalFiltrado.toLocaleString('pt-BR')} de {resumo.total.toLocaleString('pt-BR')} campanha{resumo.total === 1 ? '' : 's'}
               </p>
             </div>
 
@@ -974,7 +971,7 @@ export function CampanhasIndex() {
           </div>
         )}
 
-        {!loading && !error && totalFiltrosAtivos > 0 && (
+        {resposta && !error && totalFiltrosAtivos > 0 && (
           <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-outline-variant/30 bg-surface-container-low/30">
             {filtroStatus !== 'todas' && (
               <FilterChip label={STATUS_FILTRO.find(s => s.value === filtroStatus)?.label ?? filtroStatus} onRemove={() => { setFiltroStatus('todas'); setPage(1) }} />
@@ -996,13 +993,13 @@ export function CampanhasIndex() {
 
         <div className="min-h-[420px]">
           {loading && <LoadingSpinner />}
-          {error && <ErrorState message={error} onRetry={load} />}
+          {error && <ErrorState message={error} onRetry={() => load()} />}
 
-          {!loading && !error && paginated.length === 0 && (
+          {!loading && !error && campanhas.length === 0 && (
             <EmptyState
               icon="campaign"
-              title={campanhas.length === 0 ? 'Nenhuma campanha ainda' : 'Nenhuma campanha encontrada'}
-              description={campanhas.length === 0
+              title={resumo.total === 0 ? 'Nenhuma campanha ainda' : 'Nenhuma campanha encontrada'}
+              description={resumo.total === 0
                 ? 'Crie sua primeira campanha para começar.'
                 : totalFiltrosAtivos === 0
                   ? 'Ajuste a busca para ver outras campanhas.'
@@ -1010,12 +1007,12 @@ export function CampanhasIndex() {
                     ? 'Ajuste a busca ou limpe os filtros para ver outras campanhas.'
                     : 'Limpe os filtros para ver outras campanhas.'}
               action={
-                campanhas.length > 0 && totalFiltrosAtivos > 0 ? (
+                resumo.total > 0 && totalFiltrosAtivos > 0 ? (
                   <Button onClick={limparFiltros} variant="ghost" size="md">
                     Limpar filtros
                   </Button>
                 ) :
-                campanhas.length === 0 && podeEscrever ? (
+                resumo.total === 0 && podeEscrever ? (
                   <Button
                     onClick={() => abrir('/campanhas/nova')}
                     variant="gradient"
@@ -1028,7 +1025,7 @@ export function CampanhasIndex() {
             />
           )}
 
-          {!loading && !error && paginated.length > 0 && (
+          {!loading && !error && campanhas.length > 0 && (
             <>
             {/* Desktop/tablet largo (>= md): tabela */}
             <div className="hidden md:block overflow-x-auto">
@@ -1065,7 +1062,7 @@ export function CampanhasIndex() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-outline-variant/20">
-                  {paginated.map(c => {
+                  {campanhas.map(c => {
                       const status = getStatus(c)
                       return (
                         <tr
@@ -1246,7 +1243,7 @@ export function CampanhasIndex() {
 
             {/* Mobile (< md): cards */}
             <div className="md:hidden divide-y divide-outline-variant/20">
-              {paginated.map(c => {
+              {campanhas.map(c => {
                 const status = getStatus(c)
                 return (
                   <CampanhaCard
@@ -1267,7 +1264,7 @@ export function CampanhasIndex() {
               })}
             </div>
 
-              <Pagination page={pagina} total={campanhasFiltradas.length} perPage={PER_PAGE} onChange={setPage} />
+              <Pagination page={page} total={totalFiltrado} perPage={PER_PAGE} onChange={setPage} />
             </>
           )}
         </div>
@@ -1298,11 +1295,11 @@ export function CampanhasIndex() {
         />
       )}
 
-      {reordenarAberto && (
+      {paraReordenar && (
         <ReordenarPrioridade
-          grupos={gruposConcorrentes}
-          onClose={() => setReordenarAberto(false)}
-          onSaved={() => { setReordenarAberto(false); load() }}
+          grupos={gruposDe(paraReordenar)}
+          onClose={() => setParaReordenar(null)}
+          onSaved={() => { setParaReordenar(null); load() }}
           onConflito={relerAposConflito}
         />
       )}

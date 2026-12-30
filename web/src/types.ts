@@ -607,6 +607,18 @@ export interface ResumoListaTours {
   total_passos: number
 }
 
+// GET /campanhas?page=&pageSize= (listagem). Sem esses parâmetros a rota devolve Campanha[].
+export interface CampanhaListaPaginada {
+  items: Campanha[]
+  total: number
+  page: number
+  per_page: number
+  total_pages: number
+  // Tenant inteiro, sem filtros.
+  resumo: { total: number; ativas: number; respostas: number; tem_concorrentes: boolean }
+  sistemas: string[]
+}
+
 export interface TourGuiadoListaPaginada {
   items: TourGuiado[]
   // total já considerando os filtros aplicados — o que a paginação usa.
