@@ -531,7 +531,8 @@
   // GET /aparencia — nunca cache). No modo central: zero fetch de jornadas fora do clique, sem gatilho botao_ajuda/tour
   // automático; o clique reutiliza o painel/fila de jornadas. `help_selector` é só referência: o widget cria o PRÓPRIO
   // ícone como irmão seguinte do elemento (sem tocar filhos/handlers do host); ausente/inválido → FAB. Sem observer/polling.
-  // pendente: decisão LIMITADA pelo timeout de aparência existente (APARENCIA_TIMEOUT_MS); sem resposta a tempo → legado
+  // pendente: decisão LIMITADA por CENTRAL_TIMEOUT_MS (a resposta real pode passar de 1,2 s em cold start; o visual/tour
+  // segue em APARENCIA_TIMEOUT_MS); falha/recusa decide na hora. Sem resposta até o teto → externo cai no legado
   // naquele init (nesse caso excepcional pode haver consulta legada de jornadas; a Central confirmada nunca consulta).
   // intencao: no máximo UM clique explícito guardado enquanto pendente. cliqueSeq/emVoo: um fetch por clique.
   var CENTRAL_TIMEOUT_MS = 10000; // fetch de jornadas por clique: rede que nunca responde não trava a Central
@@ -541,9 +542,9 @@
   // externa (memória apenas, nunca no cache de aparência); null = CSS padrão.
   // abasComConteudo (UX-AJUDA-04, só externo): mesma origem da posição. sessao: identidade da abertura no modo de abas
   // filtradas ({config, geracao}); zerada ao fechar/reiniciar/mudar de contexto.
-  var centralState = { modo: 'legado', icone: null, timer: null, timerClique: null, abort: null, intencao: false, cliqueSeq: 0, emVoo: false, pedidos: {}, decisaoSeq: 0, pedidoClique: null, posicao: null, abasComConteudo: false, sessao: null };
-  // Estado do fetch de jornadas com o painel já aberto: modo interno e externo com abas filtradas.
-  // 'idle' | 'carregando' | 'ok' | 'erro' | 'negado' (só abas filtradas). Externo com todas as abas nunca sai de 'idle'.
+  var centralState = { modo: 'legado', icone: null, timer: null, intencao: false, cliqueSeq: 0, emVoo: false, pedidos: {}, decisaoSeq: 0, pedidoClique: null, posicao: null, abasComConteudo: false, sessao: null };
+  // Estado do fetch de jornadas com o painel já aberto (Central confirmada, interna ou externa).
+  // 'idle' | 'carregando' | 'ok' | 'erro' | 'negado' (só abas filtradas).
   var centralCarga = 'idle';
   var centralAberturaRegistrada = false; // jornada_aberta só uma vez por abertura, e só com dados válidos
   var CENTRAL_FILA_KEY = 'jornada_panel:central';
@@ -555,16 +556,8 @@
   var CENTRAL_BUSCA_DEBOUNCE_MS = 300;
   var centralAbas = { aba: 'jornadas', cat: { DOCUMENTACAO: centralCatalogoVazio(), NOVIDADE: centralCatalogoVazio() }, visivel: {} };
 
-  function centralLimparTimerClique() {
-    if (centralState.timerClique !== null) { window.clearTimeout(centralState.timerClique); centralState.timerClique = null; }
-  }
-
-  // Invalida o clique em voo (timer, flag e resposta tardia) — contexto novo, reinit ou timeout.
+  // Invalida o clique em voo (pedidos, timers e resposta tardia) — contexto novo, reinit, fechamento ou nova abertura.
   function centralInvalidarClique() {
-    centralLimparTimerClique();
-    var ctrl = centralState.abort;
-    centralState.abort = null;
-    if (ctrl) { try { ctrl.abort(); } catch (_e) {} } // cancela o fetch pendente na rede (quando há AbortController)
     centralState.cliqueSeq++;
     Object.keys(centralState.pedidos).forEach(centralCancelarPedido);
     centralState.emVoo = false;
@@ -747,10 +740,6 @@
     centralAtualizarLadoPainel();
   }
 
-  // Interno: a resposta real de /aparencia pode passar de 1,2 s (cold start/Postgres) — espera o teto já existente da Central;
-  // falha/401/409 resolvem na hora via rejeição/null. Externo inalterado (APARENCIA_TIMEOUT_MS).
-  function centralTimeoutDecisaoMs(interno) { return interno ? CENTRAL_TIMEOUT_MS : APARENCIA_TIMEOUT_MS; }
-
   // Inicia a decisão do init: `real` = promessa da resposta REAL de /aparencia (nunca cache). Limitada por timeout único.
   function centralIniciarDecisao(real, config) {
     centralLimparTimer();
@@ -762,7 +751,7 @@
     centralDefinirPosicao(null);
     var seq = ++centralState.decisaoSeq;
     var decidir = function (resposta) { if (seq === centralState.decisaoSeq) centralDecidir(resposta, config); };
-    centralState.timer = window.setTimeout(function () { centralState.timer = null; centralAbortarAparencia(); decidir(null); }, centralTimeoutDecisaoMs(modoInterno));
+    centralState.timer = window.setTimeout(function () { centralState.timer = null; centralAbortarAparencia(); decidir(null); }, CENTRAL_TIMEOUT_MS);
     real.then(decidir, function () { decidir(null); });
   }
 
@@ -14686,7 +14675,7 @@
   }
 
   function renderJornadaListaPacotesHtml() {
-    var comEstado = modoInterno || centralAbasFiltradas();
+    var comEstado = modoInterno || centralAbasAtivas();
     if (comEstado && (centralCarga === 'carregando' || centralCarga === 'idle')) {
       return '<div class="up-jorn-vazio" role="status"><p class="up-jorn-vazio-texto">Carregando…</p></div>';
     }
@@ -14793,8 +14782,8 @@
   }
 
   function renderJornadaPainelHtml() {
-    // Interno e abas filtradas: enquanto carrega/erro, nunca pesquisa nem pacote de dados antigos (só o estado da lista).
-    if ((modoInterno || centralAbasFiltradas()) && centralCarga !== 'ok') {
+    // Central: enquanto carrega/erro, nunca pesquisa nem pacote de dados antigos (só o estado da lista).
+    if ((modoInterno || centralAbasAtivas()) && centralCarga !== 'ok') {
       return '<div class="up-jorn-secao"><h4 class="up-jorn-secao-titulo">Jornadas</h4>' + renderJornadaListaPacotesHtml() + '</div>';
     }
     if (jornadaState.blocoAtivo) {
@@ -14977,14 +14966,14 @@
     });
   }
 
-  // Carrega a página `indice` do catálogo da aba. Um pedido por aba; no externo, invalida também o das outras.
+  // Carrega a página `indice` do catálogo da aba. Um pedido por aba; no externo, invalida também o do outro catálogo.
   function centralCarregarCatalogo(tipo, cursor, indice) {
     var cat = centralAbas.cat[tipo];
     var filtrado = centralAbasFiltradas();
     var sessao = centralState.sessao;
     // Abas filtradas: carrega mesmo com o painel ainda na fila; o que vale é a sessão da abertura.
     if (!cat || !centralAbasAtivas() || !(filtrado ? sessao : jornadaState.aberto) || !state.config) return;
-    if (!modoInterno && !filtrado) centralInvalidarClique();
+    if (!modoInterno && !filtrado) ['DOCUMENTACAO', 'NOVIDADE'].forEach(centralCancelarPedido);
     var geracao = presentationState.geracaoContexto;
     var config = state.config;
     var renderSeVisivel = filtrado ? centralFiltradoAtualizar : function () { if (centralAbas.aba === tipo) renderJornadaPainel(); };
@@ -15077,13 +15066,13 @@
   function centralSelecionarAba(aba) {
     if (!centralAbasAtivas() || !jornadaState.aberto || aba === centralAbas.aba) return;
     if (aba !== 'jornadas' && !centralAbas.cat[aba]) return;
-    // Externo com todas as abas: trocar invalida a requisição anterior (quem carregava volta a "não carregada"). Interno e
-    // abas filtradas: o pedido em voo continua e é reaproveitado na volta.
+    // Externo com todas as abas: trocar invalida o pedido de catálogo anterior (quem carregava volta a "não carregada");
+    // o de Jornadas continua. Interno e abas filtradas: o pedido em voo continua e é reaproveitado na volta.
     var filtrado = centralAbasFiltradas();
     if (filtrado && !centralAbas.visivel[aba]) return;
     if (!modoInterno && !filtrado) {
-      centralInvalidarClique();
       ['DOCUMENTACAO', 'NOVIDADE'].forEach(function (t) {
+        centralCancelarPedido(t);
         centralLimparTimerBusca(centralAbas.cat[t]); // o termo fica; a volta à aba consulta
         if (centralAbas.cat[t].estado === 'carregando') centralAbas.cat[t].estado = 'idle';
       });
@@ -15091,11 +15080,11 @@
     centralAbas.aba = aba;
     jornadaState.blocoAtivo = null;
     if (filtrado) { centralFiltradoAtualizar(); return; } // tudo já foi pedido na abertura
-    if (modoInterno && aba === 'jornadas' && (centralCarga === 'idle' || centralCarga === 'erro')) { centralInternoBuscar(state.config, false); return; }
+    if (aba === 'jornadas' && (centralCarga === 'idle' || centralCarga === 'erro')) { centralInternoBuscar(state.config, false); return; }
     var cat = centralAbas.cat[aba];
     if (cat && cat.estado === 'idle') { centralCarregarCatalogo(aba, null, 0); return; }
     renderJornadaPainel();
-    if (modoInterno) centralInternoRegistrarAbertura(); // jornadas que chegaram com outra aba em tela
+    if (aba === 'jornadas') centralInternoRegistrarAbertura(); // jornadas que chegaram com outra aba em tela
   }
 
   // Navegação O(1): só "Próxima" (cursor devolvido pelo servidor) e "Voltar ao início" — sem pilha de cursores.
@@ -15272,9 +15261,9 @@
     var abas = centralAbasAtivas();
     var casca = modoInterno && centralState.modo !== 'central';
     var filtrado = centralAbasFiltradas();
-    var semBusca = jornadaState.blocoAtivo || ((modoInterno || filtrado) && centralCarga !== 'ok');
-    // Interno e abas filtradas: o innerHTML é recriado quando a decisão/dados chegam. Só devolve o foco que já estava DENTRO do painel.
-    var focado = (modoInterno || filtrado) && existente && typeof existente.contains === 'function' && existente.contains(document.activeElement) ? document.activeElement : null;
+    var semBusca = jornadaState.blocoAtivo || ((modoInterno || abas) && centralCarga !== 'ok');
+    // Central: o innerHTML é recriado quando a decisão/dados chegam. Só devolve o foco que já estava DENTRO do painel.
+    var focado = (modoInterno || abas) && existente && typeof existente.contains === 'function' && existente.contains(document.activeElement) ? document.activeElement : null;
     var focoFechar = Boolean(focado) && focado.hasAttribute('data-up-jorn-fechar');
     var focoRetry = Boolean(focado) && focado.hasAttribute('data-up-central-retry');
     var abasHtml = abas && !jornadaState.blocoAtivo ? centralAbasHtml() : '';
@@ -15457,8 +15446,8 @@
     if (pagCentral) { if (!pagCentral.disabled) centralMudarPagina(pagCentral.getAttribute('data-up-central-pag')); return; }
     if (e.target.closest('[data-up-central-retry]')) {
       if (modoInterno && centralState.modo === 'erro') { centralInternoRedecidir(); return; }
-      if (modoInterno && centralAbas.aba === 'jornadas') { if (centralCarga === 'erro') centralInternoBuscar(state.config, false); return; }
       if (centralAbasFiltradas() && centralAbas.aba === 'jornadas') { if (centralCarga === 'erro') centralFiltradoBuscarJornadas(); return; }
+      if (centralAbas.aba === 'jornadas') { if (centralCarga === 'erro') centralInternoBuscar(state.config, false); return; }
       var catRetry = centralAbas.cat[centralAbas.aba];
       if (catRetry && catRetry.estado === 'erro') centralCarregarCatalogo(centralAbas.aba, catRetry.alvo.cursor, catRetry.alvo.indice);
       return;
@@ -15753,7 +15742,7 @@
     }
   }
 
-  // Só modo interno com Central CONFIRMADA (já autorizada por central_ajuda:true): o painel abre na hora, em "carregando",
+  // Central CONFIRMADA, interna ou externa sem filtro de abas (central_ajuda:true): o painel abre na hora, em "carregando",
   // e o fetch de jornadas (1 por clique/tentativa) roda em paralelo. Mesmo coordenador (tour/campanha não são sobrepostos),
   // mesma geração/AbortController/timeout; fechar, navegar ou trocar contexto aborta e descarta a resposta.
   // `prontas` (PERF-01C): jornadas que vieram na própria resposta da decisão — mesmo fluxo, sem repetir o GET.
@@ -15792,7 +15781,7 @@
       presentationEnfileirar({
         key: CENTRAL_FILA_KEY, tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
-        validar: function () { return !obsoleto(); },
+        validar: function () { return !obsoleto() && jornadaContextoValido(); },
         abrir: function () {
           jornadaState.blocoAtivo = null;
           jornadaState.busca = '';
@@ -15806,7 +15795,8 @@
       renderJornadaPainel(); // nova tentativa: volta ao estado "carregando"
     }
     var origem = !prontas
-      ? fetchJornadas(config.sistema, config.tela, config.usuario_id, resolveContexto(), pedido.ctrl ? pedido.ctrl.signal : undefined)
+      // Externo estrito: erro HTTP ou corpo inválido nunca vira lista vazia (o interno já lança, com `negado`).
+      ? fetchJornadas(config.sistema, config.tela, config.usuario_id, resolveContexto(), pedido.ctrl ? pedido.ctrl.signal : undefined, !modoInterno)
       : Array.isArray(prontas.jornadas) ? Promise.resolve(prontas.jornadas) : Promise.reject(new Error('jornadas indisponíveis'));
     origem.then(function (jornadas) {
       if (obsoleto()) return;
@@ -15829,7 +15819,8 @@
       else centralFocarPainel();
       return;
     }
-    if (centralState.pedidos.jornadas) return; // 1 fetch por clique
+    // 1 fetch por clique; com os dados já recebidos e o painel ainda na fila, o item enfileirado basta.
+    if (centralState.pedidos.jornadas || (centralCarga === 'ok' && centralCascaNaFila())) return;
     centralInternoBuscar(config, true);
   }
 
@@ -15854,52 +15845,21 @@
       return;
     }
     ensureStyles();
-    if (modoInterno && centralState.modo === 'central') { centralInternoPainel(config); return; }
     if (centralAbasFiltradas()) { centralFiltradoAbrir(config); return; }
-    // HELP-03 (só Central nova): um fetch por clique (cliques simultâneos ignorados) e resposta/item na fila obsoletos
-    // (contexto/SPA/reinit/identidade mudou) são descartados reaproveitando a geração do coordenador. No legado só a troca
-    // de identidade ou a entrada em pré-login descarta (navegação legítima, updateContext e init da mesma identidade
-    // preservam o clique).
-    var central = centralState.modo === 'central';
-    if (central && jornadaState.aberto) { centralFocarPainel(); return; } // painel já aberto: só foca, sem nova consulta
-    if (central && centralState.emVoo) return;
-    var meuClique = ++centralState.cliqueSeq;
-    var geracaoClique = presentationState.geracaoContexto;
-    if (central) centralState.emVoo = true;
+    // Central confirmada (interna ou externa): casca imediata e um fetch de jornadas por clique.
+    if (centralState.modo === 'central') { centralInternoPainel(config); return; }
+    // Legado: só a troca de identidade ou a entrada em pré-login descarta (navegação legítima, updateContext e init da
+    // mesma identidade preservam o clique).
     var epocaClique = identidadeEpoca;
-    var obsoleto = function () {
-      if (epocaClique !== identidadeEpoca || !jornadaContextoValido()) return true;
-      return central && (meuClique !== centralState.cliqueSeq || geracaoClique !== presentationState.geracaoContexto || state.config !== config || centralState.modo !== 'central');
-    };
+    var obsoleto = function () { return epocaClique !== identidadeEpoca || !jornadaContextoValido(); };
     var validarPainel = function () { return !obsoleto(); };
-    var ctrlClique = null;
-    if (central && typeof window.AbortController === 'function') {
-      try { ctrlClique = new window.AbortController(); centralState.abort = ctrlClique; } catch (_e) { ctrlClique = null; }
-    }
-    var liberarClique = function () {
-      if (central && meuClique === centralState.cliqueSeq) {
-        centralLimparTimerClique();
-        if (centralState.abort === ctrlClique) centralState.abort = null; // concluído: só solta a referência
-        centralState.emVoo = false;
-      }
-    };
-    if (central) {
-      centralLimparTimerClique();
-      centralState.timerClique = window.setTimeout(function () {
-        if (meuClique !== centralState.cliqueSeq) return;
-        centralInvalidarClique(); // libera novo clique; a resposta tardia vira obsoleta e é descartada
-        jornadaMostrarAvisoIndisponivel('Não foi possível carregar a ajuda agora.');
-      }, CENTRAL_TIMEOUT_MS);
-    }
     // Invalida qualquer avaliação em segundo plano (avaliarJornadasParaBotao)
     // ainda em andamento — o que essa busca vai encontrar é a fonte mais
     // confiável possível, já que é exatamente o que vai ficar na tela.
     jornadaElegibilidadeToken++;
     var contexto = resolveContexto();
-    fetchJornadas(config.sistema, config.tela, config.usuario_id, contexto, ctrlClique ? ctrlClique.signal : undefined).then(function (jornadas) {
-      var descartar = obsoleto();
-      liberarClique();
-      if (descartar) return;
+    fetchJornadas(config.sistema, config.tela, config.usuario_id, contexto).then(function (jornadas) {
+      if (obsoleto()) return;
       // Pré-marca jornada._concluidaRegistrada com o que já veio concluído do servidor (sessões anteriores).
       jornadaState.jornadas = jornadaNormalizarLista(jornadas);
       // Essa busca acabou de provar se existe (ou não) jornada elegível agora
@@ -15910,9 +15870,8 @@
       // (que só atualiza se ainda for a avaliação mais recente). Sem isso,
       // fechar o painel podia usar um valor antigo de fabDisponivel e o botão
       // "Ajuda" ficava escondido mesmo com jornada elegível de verdade.
-      jornadaState.fabDisponivel = centralState.modo === 'central' || jornadaState.jornadas.length > 0;
-      // Central nova abre mesmo SEM jornadas (as abas de catálogo seguem disponíveis); legado segue sem abrir.
-      if (!jornadaState.jornadas.length && !central) return;
+      jornadaState.fabDisponivel = jornadaState.jornadas.length > 0;
+      if (!jornadaState.jornadas.length) return;
       presentationEnfileirar({
         tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
@@ -15927,10 +15886,9 @@
         },
       });
     }).catch(function () {
-      liberarClique();
       if (obsoleto()) return;
       jornadaState.jornadas = [];
-      jornadaState.fabDisponivel = centralState.modo === 'central';
+      jornadaState.fabDisponivel = false;
       presentationEnfileirar({
         key: 'jornada_panel:central', tipo: 'jornada_panel', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,

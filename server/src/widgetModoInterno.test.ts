@@ -410,12 +410,12 @@ test('interno: reinit com outro sistema fecha o painel e descarta a resposta do 
   assert.deepEqual([snap().painelAberto, snap().centralCarga, snap().centralModo], [false, 'idle', 'ociosa'])
 })
 
-test('externo: decisão da Central segue o timeout de aparência (nenhum timer de 10s)', async () => {
+test('externo: init arma a aparência visual em 1200ms e a decisão da Central em 10000ms', async () => {
   const timers: number[] = []
   const api = carregar({ setTimeout: (_fn, ms) => { timers.push(ms); return timers.length }, fetch: () => new Promise(() => {}) })
   api.init({ sistema: 'sis-externo', tela: 't', usuario_id: 'u1', public_key: 'pk_x' })
   await tick()
-  assert.ok(!timers.includes(10000), 'externo nunca usa o teto interno')
+  assert.deepEqual([...timers].sort((a, b) => a - b), [1200, 10000])
 })
 
 test('interno sem digest válido: falha fechada, nenhuma requisição', async () => {
