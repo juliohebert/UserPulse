@@ -27,8 +27,10 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
   const chamadas: string[] = []
   const elementos: any[] = []
   const timers = new Map<number, () => void>()
+  const teclado = new Set<unknown>()
   let sequencia = 0
   const rolagens: unknown[] = []
+  const eventosTour: Record<string, unknown>[] = []
   class Element {
     disabled = false
     constructor(private seletor: string, private atributos: Record<string, string> = {}) {}
@@ -71,13 +73,15 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
         return Promise.resolve(resposta(200, autorizada))
       }
       if (alvo.pathname.endsWith('/jornadas')) return Promise.resolve(resposta(opcoes.jornadasStatus ?? 200, opcoes.jornadas ?? []))
+      if (alvo.pathname.endsWith('/tour/evento')) eventosTour.push(JSON.parse(init!.body!))
       if (alvo.pathname.endsWith('/evento')) return Promise.resolve(resposta(200, {}))
       return Promise.resolve(resposta(404, {}))
     },
     document: {
       currentScript: { src: 'http://localhost/widget.js' }, title: '',
       getElementById: () => null, createElement: criarElemento, querySelectorAll: () => [], querySelector: () => null,
-      addEventListener() {}, removeEventListener() {},
+      addEventListener(tipo: string, fn: unknown) { if (tipo === 'keydown') teclado.add(fn) },
+      removeEventListener(tipo: string, fn: unknown) { if (tipo === 'keydown') teclado.delete(fn) },
       body: { appendChild() {}, style: {} }, head: { appendChild() {} },
       documentElement: { style: { removeProperty() {}, setProperty() {} } },
     },
@@ -102,6 +106,7 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
   }
   const modal = () => elementos.filter(el => el.id === 'userpulse-widget-root').at(-1)
   const html = () => modal().innerHTML as string
+  const tourRaiz = () => elementos.filter(el => el.className.startsWith('up-tour-overlay')).at(-1)
   const clicar = async (seletor: string, atributos?: Record<string, string>) => {
     modal().listeners.click({ target: new Element(seletor, atributos), preventDefault() {}, stopPropagation() {} })
     await drenar()
@@ -111,6 +116,14 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
 
   return {
     up, envios, drenar, html, clicar, digitarTelefone, history, chamadas, local, rolagens,
+    teclas: () => teclado.size,
+    eventosTour,
+    tourHtml: () => tourRaiz().innerHTML as string,
+    aleatorio: (valor: number) => { vm.runInContext(`Math.random = () => ${valor}`, sandbox) },
+    async clicarTour(seletor: string) {
+      tourRaiz().listeners.click({ target: new Element(seletor), preventDefault() {}, stopPropagation() {} })
+      await drenar()
+    },
     overflow: () => sandbox.document.body.style.overflow as string | undefined,
     estilo: () => modal().style as { display?: string },
     foco: () => up._internal.presentationGetTestSnapshot().ativo as string | null,
@@ -400,33 +413,104 @@ describe('widget: Ajuda manual com convite automático de tour', () => {
     w.up._internal.iniciarTour(tour, false, false, false, null, undefined, undefined, gatilho, null, false, 'autonomo')
   const emTour = (w: ReturnType<typeof criarWidget>) => w.up._internal.tourGetTestSnapshot().ativo as boolean
 
-  test('intro não iniciada: Ajuda abre na hora, sem evento, e o tour pode ser oferecido de novo', async () => {
+  test('intro não iniciada: Ajuda abre na hora e o mesmo convite volta ao fechar, sem evento', async () => {
     for (const extra of [{}, { central_abas_com_conteudo: true }]) {
       const w = criarWidget()
       await w.init('a')
+      w.aleatorio(0.5) // execucao_id original termina em "_i"
       convidar(w)
-      await w.ajuda(extra)
-      assert.equal(w.foco(), CENTRAL)
-      assert.equal(emTour(w), false)
+      w.aleatorio(0.25) // um id regenerado na restauração terminaria em "_9"
+      for (let vez = 0; vez < 2; vez++) {
+        await w.ajuda(extra)
+        w.up.abrirCentral()
+        await w.drenar()
+        assert.equal(w.foco(), CENTRAL)
+        assert.equal(emTour(w), false)
+        assert.equal(w.teclas(), 0, 'Escape com a Ajuda aberta não alcança o tour')
+        w.up._internal.fecharJornadaPainel()
+        assert.equal(emTour(w), true, 'volta na hora, sem reload')
+        assert.match(w.tourHtml(), /data-up-tour-intro-comecar/)
+        assert.equal(w.teclas(), 1)
+        assert.match(w.foco()!, /^tour:t1:autonomo/)
+        await w.drenar()
+      }
       assert.equal(w.eventos(), 0)
-      await w.drenar()
-      await w.fecharAjuda()
-      convidar(w)
-      assert.equal(emTour(w), true)
+      await w.clicarTour('[data-up-tour-intro-comecar]')
+      assert.equal(w.eventos(), 1, 'só o início, uma vez')
+      assert.deepEqual(w.eventosTour.map(e => [e.tipo_evento, e.tour_id, e.origem, e.gatilho]), [['inicio', 't1', 'autonomo', 'entrada_tela']])
+      assert.match(w.eventosTour[0].execucao_id as string, /^up_[a-z0-9]+_i$/)
     }
   })
 
-  test('fila concorrente não passa na frente da Central; só volta depois de fechá-la', async () => {
+  test('mudança de contexto, URL, conta ou tenant com a Ajuda aberta descarta o convite', async () => {
+    const mudancas: ((w: ReturnType<typeof criarWidget>) => unknown)[] = [
+      w => w.up.updateContext({ cliente_id: '2' }),
+      w => { w.local.href = 'http://localhost/app/outra'; (w.history.pushState as any)(null, '', '/app/outra') },
+      w => w.init('b'),
+      w => w.init('a', 'outra-chave'),
+    ]
+    for (const mudar of mudancas) {
+      const w = criarWidget()
+      await w.init('a')
+      convidar(w)
+      await w.ajuda()
+      await mudar(w)
+      await w.drenar()
+      await w.fecharAjuda()
+      assert.equal(emTour(w), false, String(mudar))
+    }
+  })
+
+  test('outro tour ou etapa de Jornada escolhidos na Ajuda não trazem o convite antigo de volta', async () => {
+    const w = criarWidget()
+    await w.init('a')
+    convidar(w)
+    await w.ajuda()
+    // Mesma ordem da etapa de tour: fecha a Central sem drenar e só então pede o tour.
+    w.up._internal.fecharJornadaPainel(true)
+    w.up._internal.iniciarTour({ ...tour, id: 't2' }, false, false, false, null, undefined, undefined, 'botao_ajuda', null, false, 'usuario', true)
+    await w.clicarTour('[data-up-tour-intro-dispensar]')
+    assert.equal(emTour(w), false)
+
+    const j = criarWidget({ jornadas: [jornada()] })
+    await j.init('a')
+    convidar(j)
+    await j.abrirEtapa(0)
+    await j.clicar('[data-up-close]')
+    assert.equal(emTour(j), false)
+  })
+
+  test('tentativa recusada (inválida ou duplicada) não descarta o convite', async () => {
+    const w = criarWidget()
+    await w.init('a')
+    convidar(w)
+    await w.ajuda()
+    const recusado = { key: 'recusado', tipo: 'tour', origem: 'usuario', validar: () => false }
+    w.up._internal.presentationEnfileirar(recusado)
+    w.up._internal.presentationEnfileirar({ key: CENTRAL, tipo: 'jornada_panel', origem: 'jornada' })
+    // Como na etapa de tour: fecha a Central sem drenar; a recusa na validação drena e o convite volta.
+    w.up._internal.fecharJornadaPainel(true)
+    w.up._internal.presentationAssumirFoco(recusado)
+    await w.drenar()
+    assert.equal(emTour(w), true)
+    assert.match(w.tourHtml(), /data-up-tour-intro-comecar/)
+  })
+
+  test('fila concorrente espera a Central e o convite restaurado; convite reavaliado não duplica', async () => {
     const w = criarWidget()
     await w.init('a')
     convidar(w)
     const abertos: unknown[] = []
     w.up._internal.presentationEnfileirar({ key: 'outro', tipo: 'campanha', prioridadeClasse: 0, abrir() { abertos.push(w.foco()) } })
     await w.ajuda()
+    convidar(w)
     assert.equal(w.foco(), CENTRAL)
-    assert.deepEqual(abertos, [])
     await w.fecharAjuda()
+    assert.equal(emTour(w), true)
+    assert.deepEqual(abertos, [])
+    await w.clicarTour('[data-up-tour-intro-dispensar]')
     assert.deepEqual(abertos, ['outro'])
+    assert.equal(emTour(w), false)
   })
 
   test('tour iniciado, ou convite pedido pelo botão Ajuda, continua protegido', async () => {

@@ -54,7 +54,7 @@
     geracaoContexto: 0,
     drenando: false,
     coletasPorGeracao: {},
-    suspenso: null, // campanha/régua escondida enquanto a Central manual está em foco
+    suspenso: null, // cedeu o foco à Central manual: campanha/régua escondida ou convite de tour desmontado
   };
 
   function presentationComparar(a, b) {
@@ -142,6 +142,16 @@
     presentationState.aguardando = presentationState.aguardando.filter(function (item) { return item.key !== key; });
   }
 
+  // Etapa de Jornada ou tour pedido depois do convite suspenso tornam o convite obsoleto; tentativa recusada não.
+  function presentationSubstituirConvite(item) {
+    var suspenso = presentationState.suspenso;
+    if (suspenso && suspenso.item.tipo === 'tour'
+        && (item.origem === 'jornada' || (item.tipo === 'tour' && item.origem !== 'autonomo'))
+        && (!item.validar || item.validar())) {
+      presentationState.suspenso = null;
+    }
+  }
+
   function presentationEnfileirar(item) {
     var normalizado = presentationNormalizar(item);
     if (!presentationItemValido(normalizado)) return false;
@@ -149,6 +159,7 @@
     for (var i = 0; i < presentationState.aguardando.length; i++) {
       if (presentationState.aguardando[i].key === normalizado.key) return false;
     }
+    presentationSubstituirConvite(normalizado);
     presentationState.aguardando.push(normalizado);
     presentationDrenar();
     return true;
@@ -164,6 +175,7 @@
       destaqueElementoDesmontarTodos();
     }
     if (presentationState.ativo && presentationState.ativo.tipo === 'regua') reguaFecharModal(true);
+    presentationSubstituirConvite(normalizado);
     presentationState.ativo = null;
     presentationState.aguardando = presentationState.aguardando.filter(function (pendente) {
       return pendente.key !== normalizado.key;
@@ -177,14 +189,18 @@
     return true;
   }
 
-  // Clique manual em "Ajuda": campanha, régua e tooltip de destaque cedem o foco na hora. A campanha/régua só é
-  // escondida (mesmo DOM, sem evento, request ou dispensa). Tour iniciado, preview e outro painel seguem a fila.
+  // Clique manual em "Ajuda": campanha, régua, tooltip de destaque e convite automático de tour cedem o foco na hora,
+  // sem evento, request ou dispensa. Tour iniciado, preview e outro painel seguem a fila.
   function presentationAbrirManual(item) {
     var ativo = presentationState.ativo;
-    // Convite automático de tour ainda não iniciado: o clique vale como "Agora não", sem drenar a fila antes.
+    // Convite ainda não iniciado é desmontado (só escondido, capturaria Escape e bloquearia a Central) e a definição
+    // da fila fica guardada para reabrir ao fechar.
     if (ativo && ativo.tipo === 'tour' && ativo.origem === 'autonomo' && ativo.gatilho !== 'botao_ajuda'
         && tourState.tela === 'intro' && !tourState.preview && !runtimeEmPreview()) {
-      finalizarTour('intro_dispensada', false, true);
+      ativo.execucaoId = tourState.execucao_id;
+      presentationDescartarSuspenso(); // vaga única
+      finalizarTour('intro_suspensa', false, true);
+      presentationState.suspenso = { item: ativo, assinatura: reguaAssinatura() };
       return presentationAssumirFoco(item);
     }
     if (!ativo && state.open) ativo = { key: 'campanha:sem-foco', tipo: 'campanha' }; // na tela sem foco registrado
@@ -225,6 +241,13 @@
     if (!presentationSuspensoValido()) { presentationDescartarSuspenso(); return false; }
     presentationState.suspenso = null;
     suspenso.item.geracaoContexto = presentationState.geracaoContexto;
+    if (suspenso.item.tipo === 'tour') {
+      if (suspenso.item.validar && !suspenso.item.validar()) return false;
+      presentationRemoverAguardando(suspenso.item.key); // mesmo convite reavaliado nesse meio-tempo não repete
+      presentationState.ativo = suspenso.item;
+      suspenso.item.abrir(suspenso.item);
+      return true;
+    }
     presentationState.ativo = suspenso.item;
     suspenso.raiz.style.display = '';
     if (suspenso.item.tipo === 'campanha') {
@@ -238,6 +261,7 @@
   function presentationDescartarSuspenso() {
     var suspenso = presentationState.suspenso;
     if (!suspenso) return;
+    if (suspenso.item.tipo === 'tour') { presentationState.suspenso = null; return; }
     if (suspenso.item.tipo === 'regua') {
       presentationState.suspenso = null;
       reguaFecharModal(true);
@@ -9135,9 +9159,9 @@
           var etapaAtual = jornadaEncontrarEtapa(blocoAtual, jornadaContexto.etapaId);
           return Boolean(etapaAtual && etapaAtual.tour && etapaAtual.tour.id === tour.id);
         },
-        abrir: function () {
+        abrir: function (atual) {
           iniciarTour(tour, pularIntro, preview, modoUsuarioFinal, jornadaContexto, indiceInicial,
-            preservarContinuacaoAoIniciar, gatilho, execucaoId, true, origemFila, false);
+            preservarContinuacaoAoIniciar, gatilho, execucaoId || (atual && atual.execucaoId), true, origemFila, false);
         },
       };
       if (assumirFoco) presentationAssumirFoco(itemFila);
