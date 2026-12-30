@@ -4,9 +4,16 @@ import { get } from "../services/api";
 import { useAcaoStatusCampanha } from "./campanhas/useAcaoStatusCampanha";
 import { mesclarStatus } from "./campanhas/versaoCampanha";
 import { ConferenciasPendentes } from "./campanhas/ConferenciasPendentes";
-import type { AdminUser, Campanha, PrimeiraExibicao, TourGuiado } from "../types";
+import type { AdminUser, Campanha, PrimeiraExibicao, PrimeiroInicioTour, Sistema, TourGuiado } from "../types";
 import { getStatus, formatDateTime } from "../utils/campanha";
-import { estadoAtivacao, type AcaoAtivacao } from "../utils/ativacao";
+import {
+  evidenciaAtivacao,
+  passosAtivacao,
+  type AcaoAtivacao,
+  type MarcoAtivacao,
+  type PassoAtivacao,
+  type SituacaoPasso,
+} from "../utils/ativacao";
 import { acessoComercial, avisoCriacao, resumoCampanhas } from "../utils/dashboard";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { TypeBadge } from "../components/ui/TypeBadge";
@@ -167,64 +174,106 @@ function InsightCard({
   );
 }
 
-const ROTULO_ACAO_ATIVACAO: Record<AcaoAtivacao, { label: string; rota: string }> = {
-  ver_integracao: { label: "Ver integração", rota: "/integracao" },
-  ver_campanhas: { label: "Ver campanhas", rota: "/campanhas" },
-  ativar_campanha: { label: "Ativar uma campanha", rota: "/campanhas" },
-  criar_campanha: { label: "Criar campanha", rota: "/campanhas/nova" },
+const ROTULO_ACAO_ATIVACAO: Record<AcaoAtivacao, string> = {
+  configurar_sistema: "Configurar sistema",
+  ver_sistemas: "Ver sistemas",
+  ver_integracao: "Ver integração",
+  criar_campanha: "Criar campanha",
+  criar_tour: "Criar tour guiado",
+  ver_campanhas: "Ver campanhas",
+  ver_tours: "Ver tours",
 };
 
-// Marco de ativação (ONB-01): só afirma o que o evento persistido prova — uma exibição registrada pelo widget.
-// A ausência de evento NÃO diz que o widget está desconectado (pode não haver tráfego elegível ainda).
-function CardAtivacao({
-  estado,
-  primeira,
-  navigate,
+const SITUACAO_PASSO: Record<SituacaoPasso, { rotulo: string; icon: string; cor: string }> = {
+  feito: { rotulo: "Feito", icon: "check_circle", cor: "text-tertiary" },
+  pendente: { rotulo: "Pendente", icon: "radio_button_unchecked", cor: "text-primary" },
+  nao_verificado: { rotulo: "Não verificado", icon: "help", cor: "text-on-surface-variant" },
+};
+
+// Guia opcional até o primeiro uso registrado (ver utils/ativacao.ts). Não bloqueia nada no painel.
+function GuiaAtivacao({
+  titulo,
+  passos,
+  onAcao,
+  onDispensar,
 }: {
-  estado: NonNullable<ReturnType<typeof estadoAtivacao>>;
-  primeira: PrimeiraExibicao | null;
-  navigate: (to: string) => void;
+  titulo: string;
+  passos: PassoAtivacao[];
+  onAcao: (acao: AcaoAtivacao) => void;
+  onDispensar: () => void;
 }) {
-  const marco = estado.estado === "com_exibicao" ? primeira : null;
-  const atingido = marco !== null;
-  const semCampanha = estado.estado === "sem_campanha";
+  return (
+    <Bloco>
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="text-title-lg font-semibold text-on-surface">{titulo}</h3>
+        <Button variant="ghost" onClick={onDispensar}>
+          Dispensar
+        </Button>
+      </div>
+      <p className="text-body-sm text-on-surface-variant">
+        Do cadastro ao primeiro uso no seu sistema. Você pode usar o painel em qualquer ordem.
+      </p>
+      <ol className="divide-y divide-outline-variant/30 mt-2">
+        {passos.map((passo, i) => {
+          const situacao = SITUACAO_PASSO[passo.situacao];
+          return (
+            <li key={passo.id} className="flex flex-col sm:flex-row sm:items-center gap-2 py-3 last:pb-0">
+              <div className="flex items-start gap-3 flex-1 min-w-0">
+                <span aria-hidden="true" className={`material-symbols-outlined text-[20px] shrink-0 ${situacao.cor}`}>
+                  {situacao.icon}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-body-md font-semibold text-on-surface break-words">
+                    {i + 1}. {passo.titulo}
+                    <span className="ml-2 text-label-sm font-medium text-on-surface-variant">{situacao.rotulo}</span>
+                  </p>
+                  <p className="text-body-sm text-on-surface-variant break-words">{passo.detalhe}</p>
+                </div>
+              </div>
+              {passo.acoes.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {passo.acoes.map((acao) => (
+                    <Button key={acao} variant="ghost" fullWidthMobile onClick={() => onAcao(acao)}>
+                      {ROTULO_ACAO_ATIVACAO[acao]}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </Bloco>
+  );
+}
+
+// Marco de ativação (ONB-01): só afirma o que o evento persistido prova — exibição de campanha ou início de tour.
+function CardPrimeiroUso({
+  marco,
+  onVerResultados,
+}: {
+  marco: MarcoAtivacao;
+  onVerResultados: () => void;
+}) {
   return (
     <div className="flex flex-col sm:flex-row sm:items-center gap-4 p-4 sm:p-5 rounded-3xl bg-white border border-outline-variant">
-      <span
-        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${atingido ? "bg-tertiary/15 text-tertiary" : "bg-primary/10 text-primary"}`}
-      >
-        <span className="material-symbols-outlined text-[20px]">
-          {atingido ? "check_circle" : "flag"}
-        </span>
+      <span className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 bg-tertiary/15 text-tertiary">
+        <span className="material-symbols-outlined text-[20px]">check_circle</span>
       </span>
       <div className="flex-1 min-w-0">
         <p className="text-body-md font-semibold text-on-surface break-words">
-          {marco
-            ? `Primeira exibição registrada em ${formatDateTime(marco.criado_em)}`
-            : semCampanha
-              ? "Você já tem tours guiados, mas ainda não criou uma campanha"
-              : "Ainda sem exibição registrada pelo widget"}
+          {marco.tipo === "campanha" ? "Primeira exibição registrada" : "Primeiro início de tour registrado"} em{" "}
+          {formatDateTime(marco.criado_em)}
         </p>
         <p className="text-body-sm text-on-surface-variant break-words">
-          {marco
+          {marco.tipo === "campanha"
             ? `Campanha "${marco.campanha.nome}". Registrada pelo widget; não confirma leitura nem interação.`
-            : semCampanha
-              ? "Crie a primeira campanha para acompanhar a primeira exibição registrada pelo widget."
-              : "Prévia e teste de elegibilidade no painel não contam como exibição. Assim que o widget registrar a primeira, ela aparece aqui."}
+            : `Tour "${marco.tour.nome}". Registrado pelo widget; não confirma a conclusão do tour.`}
         </p>
       </div>
-      <div className="flex flex-wrap gap-2">
-        {estado.acoes.map((acao) => (
-          <Button
-            key={acao}
-            variant="ghost"
-            fullWidthMobile
-            onClick={() => navigate(ROTULO_ACAO_ATIVACAO[acao].rota)}
-          >
-            {ROTULO_ACAO_ATIVACAO[acao].label}
-          </Button>
-        ))}
-      </div>
+      <Button variant="ghost" fullWidthMobile onClick={onVerResultados}>
+        Ver resultados
+      </Button>
     </div>
   );
 }
@@ -241,7 +290,6 @@ function TrialWelcomeModal({
   dias,
   plano,
   onVerPlanos,
-  onComecar,
   onClose,
 }: {
   dias: number | null;
@@ -252,7 +300,6 @@ function TrialWelcomeModal({
   } | null;
   // Ausente para quem não acessa Minha Assinatura.
   onVerPlanos?: () => void;
-  onComecar: () => void;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -358,7 +405,7 @@ function TrialWelcomeModal({
                 Ver planos
               </Button>
             )}
-            <Button fullWidthMobile onClick={onComecar} className="sm:flex-1">
+            <Button fullWidthMobile onClick={onClose} className="sm:flex-1">
               Começar a explorar
             </Button>
           </div>
@@ -401,6 +448,9 @@ function trialModalKey(
   return `${TRIAL_MODAL_KEY_PREFIX}${tenantId}:${userId}:${trialFim ?? "sem-data"}`;
 }
 
+// Dispensa do guia: por tenant, só neste navegador.
+const GUIA_DISPENSADO_KEY_PREFIX = "userpulse:guia-ativacao-dispensado:";
+
 const plural = (n: number, palavra: string) => `${n} ${palavra}${n === 1 ? "" : "s"}`;
 
 export function Dashboard() {
@@ -435,6 +485,24 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
   const primeiraReq = useRecurso<{ primeira: PrimeiraExibicao | null }>(
     verCampanhas ? "/dashboard/primeira-exibicao" : null,
   );
+  const primeiroTourReq = useRecurso<{ primeiro: PrimeiroInicioTour | null }>(
+    verTours ? "/dashboard/primeiro-inicio-tour" : null,
+  );
+  const [guiaDispensado, setGuiaDispensado] = useState(() => {
+    try {
+      return localStorage.getItem(GUIA_DISPENSADO_KEY_PREFIX + user.tenant.id) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const dispensarGuia = () => {
+    setGuiaDispensado(true);
+    try {
+      localStorage.setItem(GUIA_DISPENSADO_KEY_PREFIX + user.tenant.id, "1");
+    } catch {}
+  };
+
+  const sistemasReq = useRecurso<Sistema[]>(verIntegracao ? "/sistemas?ativo=true" : null);
 
   const campanhas = campanhasReq.estado.status === "ok" ? campanhasReq.estado.dados : null;
   const tours = toursReq.estado.status === "ok" ? toursReq.estado.dados : null;
@@ -546,28 +614,61 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
     });
   }
 
-  // Sem campanhas, o card de ativação depende também do total de tours; com campanhas, não espera por eles.
-  const primeira = primeiraReq.estado.status === "ok" ? primeiraReq.estado.dados.primeira : undefined;
-  const ativacaoBruta =
-    resumo && primeira !== undefined && (resumo.total > 0 || !verTours || tours)
-      ? estadoAtivacao({
-          totalCampanhas: resumo.total,
-          totalTours: tours?.length ?? 0,
-          campanhasAtivas: resumo.ativas,
-          primeira,
-          podeGerenciarCampanhas: criarCampanha,
-          podeVerIntegracao: verIntegracao,
-        })
-      : null;
-  // "Criar campanha" já está no cabeçalho.
-  const ativacao = ativacaoBruta && {
-    ...ativacaoBruta,
-    acoes: ativacaoBruta.acoes.filter((a) => a !== "criar_campanha"),
-  };
-
   const algumModulo = verCampanhas || verTours;
   const tudoCarregado = algumModulo && (!verCampanhas || !!campanhas) && (!verTours || !!tours);
   const vazio = tudoCarregado && !campanhas?.length && !tours?.length;
+
+  // Guia até o primeiro uso; só monta quando nada mais está carregando, para não piscar estado errado.
+  const primeira = primeiraReq.estado.status === "ok" ? primeiraReq.estado.dados.primeira : undefined;
+  const primeiroTour = primeiroTourReq.estado.status === "ok" ? primeiroTourReq.estado.dados.primeiro : undefined;
+  const { marco, ausenciaConfirmada } = evidenciaAtivacao(primeira, primeiroTour);
+  const guiaPronto =
+    algumModulo &&
+    (!verCampanhas || (campanhasReq.estado.status !== "carregando" && primeiraReq.estado.status !== "carregando")) &&
+    (!verTours || (toursReq.estado.status !== "carregando" && primeiroTourReq.estado.status !== "carregando")) &&
+    (!verIntegracao || sistemasReq.estado.status !== "carregando");
+  const passos =
+    guiaPronto && !marco && !guiaDispensado
+      ? passosAtivacao({
+          sistemasAtivos: verIntegracao && sistemasReq.estado.status === "ok" ? sistemasReq.estado.dados.length : null,
+          campanhas: resumo ? { total: resumo.total, ativas: resumo.ativas } : null,
+          tours: tours ? { total: tours.length, ativos: tours.filter((t) => t.ativo).length } : null,
+          ausenciaConfirmada,
+          podeVerConfiguracoes: verIntegracao,
+          podeGerenciarConfiguracoes: verIntegracao && podeOperar && podeGerenciarModulo(user, "CONFIGURACOES"),
+          podeGerenciarCampanhas: criarCampanha,
+          podeGerenciarTours: criarTour,
+        })
+      : null;
+  const executarAcao: Record<AcaoAtivacao, () => void> = {
+    configurar_sistema: () => navigate("/configuracoes/sistemas"),
+    ver_sistemas: () => navigate("/configuracoes/sistemas"),
+    ver_integracao: () => navigate("/configuracoes/integracao"),
+    criar_campanha: novaCampanha,
+    criar_tour: novoTour,
+    ver_campanhas: () => navigate("/campanhas"),
+    ver_tours: () => navigate("/tours"),
+  };
+  const guia = passos && (
+    <GuiaAtivacao
+      titulo={vazio && (criarCampanha || criarTour) ? "Vamos começar" : "Próximos passos"}
+      passos={passos}
+      onAcao={(acao) => executarAcao[acao]()}
+      onDispensar={dispensarGuia}
+    />
+  );
+  const cardMarco = marco && (
+    <CardPrimeiroUso
+      marco={marco}
+      onVerResultados={() =>
+        navigate(
+          marco.tipo === "campanha"
+            ? `/campanhas/${marco.campanha.id}/dashboard`
+            : `/tours/${marco.tour.id}/dashboard`,
+        )
+      }
+    />
+  );
   const qtdIndicadores = (verCampanhas ? 2 : 0) + (verTours ? 1 : 0);
   const duasListas = verCampanhas && verTours;
 
@@ -628,39 +729,24 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
       </div>
 
       {vazio ? (
-        <Bloco className="text-center">
-          <h3 className="text-title-lg font-semibold text-on-surface mb-1">
-            {criarCampanha || criarTour ? "Vamos começar" : "Nada cadastrado ainda"}
-          </h3>
-          <p className="text-body-md text-on-surface-variant max-w-md mx-auto">
-            {criarCampanha || criarTour
-              ? "Crie o primeiro conteúdo para orientar e ouvir os usuários dentro do produto."
-              : "Quando houver conteúdo, ele aparece aqui."}
+        guia || cardMarco || (
+          <p role="status" className="text-body-md text-on-surface-variant">
+            {guiaPronto ? "Nada cadastrado no momento." : "Carregando próximos passos…"}
           </p>
-          {(criarTour || verIntegracao) && (
-            <div className="flex flex-wrap justify-center gap-3 mt-4">
-              {criarTour && (
-                <Button variant="ghost" onClick={novoTour}>
-                  Criar tour guiado
-                </Button>
-              )}
-              {verIntegracao && (
-                <Button variant="ghost" onClick={() => navigate("/integracao")}>
-                  Ver integração
-                </Button>
-              )}
-            </div>
-          )}
-        </Bloco>
+        )
       ) : (
         algumModulo && (
           <>
-            {ativacao && (
-              <CardAtivacao estado={ativacao} primeira={primeira ?? null} navigate={navigate} />
-            )}
+            {guia}
+            {cardMarco}
             {verCampanhas && primeiraReq.estado.status === "erro" && (
               <Bloco>
                 <AvisoModulo estado="erro" oQue="a primeira exibição" onRetry={primeiraReq.recarregar} />
+              </Bloco>
+            )}
+            {verTours && primeiroTourReq.estado.status === "erro" && (
+              <Bloco>
+                <AvisoModulo estado="erro" oQue="o primeiro início de tour" onRetry={primeiroTourReq.recarregar} />
               </Bloco>
             )}
 
@@ -826,10 +912,6 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
                 }
               : undefined
           }
-          onComecar={() => {
-            fecharModalTrial();
-            if (criarCampanha) novaCampanha();
-          }}
           onClose={fecharModalTrial}
         />
       )}

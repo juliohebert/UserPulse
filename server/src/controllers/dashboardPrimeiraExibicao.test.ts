@@ -1,7 +1,8 @@
 import { test, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import prisma from '../lib/prisma'
-import { buscarPrimeiraExibicao, wherePrimeiraExibicao } from './dashboard'
+import { buscarPrimeiraExibicao, wherePrimeiraExibicao, buscarPrimeiroInicioTour, wherePrimeiroInicioTour } from './dashboard'
+import router from '../routes/dashboard'
 
 // ONB-01 — marco "primeira exibição registrada". Sem banco: eventoCampanha é uma lista em memória que aplica do `where`
 // só o que importa para a regra (tipo_evento e tenant da campanha dona) e a ordenação pedida; o restante do where
@@ -63,5 +64,37 @@ describe('primeira exibição registrada (ONB-01)', () => {
 
   test('contas internas SUPER_USUARIO ficam fora do marco', () => {
     assert.ok(JSON.stringify(wherePrimeiraExibicao('A')).includes('SUPER_USUARIO'))
+  })
+})
+
+describe('primeiro início de tour (ONB-UX01)', () => {
+  let salvoTour: unknown
+  beforeEach(() => { salvoTour = p.eventoTour })
+  afterEach(() => { p.eventoTour = salvoTour })
+
+  test('consulta só início, do tenant autenticado, sem contas internas, e só id/nome/data', async () => {
+    let consulta: any
+    p.eventoTour = { findFirst: async (a: any) => { consulta = a; return { criado_em: new Date('2026-03-01T09:00:00Z'), tour: { id: 't1', titulo: 'Guia' } } } }
+    const r: any = { status() { return r }, json(b: unknown) { r.body = b; return r } }
+    await buscarPrimeiroInicioTour({ adminUser: { tenant_id: 'A' }, query: { tenant_id: 'B' } } as any, r)
+    assert.deepEqual(consulta.where, wherePrimeiroInicioTour('A'))
+    assert.deepEqual(consulta.where.AND[0], { tipo_evento: 'inicio', tour: { tenant_id: 'A' } })
+    assert.ok(JSON.stringify(consulta.where).includes('SUPER_USUARIO'))
+    assert.deepEqual(consulta.select, { criado_em: true, tour: { select: { id: true, titulo: true } } })
+    assert.deepEqual(r.body, { primeiro: { criado_em: new Date('2026-03-01T09:00:00Z'), tour: { id: 't1', nome: 'Guia' } } })
+  })
+
+  test('rota exige TOURS:VISUALIZAR; acesso a Campanhas não basta', () => {
+    const camada = (router as any).stack.find((c: any) => c.route?.path === '/primeiro-inicio-tour')
+    const guard = camada.route.stack[0].handle
+    const tentar = (nivelTours: string) => {
+      let status = 200; let seguiu = false
+      const res: any = { status(c: number) { status = c; return res }, json() { return res } }
+      const adminUser = { role: 'VIEWER', permissoes_personalizadas: true, permissoes: [{ modulo: 'CAMPANHAS', nivel: 'GERENCIAR' }, { modulo: 'TOURS', nivel: nivelTours }] }
+      guard({ adminUser }, res, () => { seguiu = true })
+      return [status, seguiu]
+    }
+    assert.deepEqual(tentar('NENHUM'), [403, false])
+    assert.deepEqual(tentar('VISUALIZAR'), [200, true])
   })
 })

@@ -513,6 +513,29 @@ export async function buscarPrimeiraExibicao(req: Request, res: Response) {
   }
 }
 
+// ONB-UX01: mesmo marco para quem começa por tour — primeiro `inicio` persistido (prévia/modo teste não gravam).
+// EventoTour não tem tenant_id: o escopo vem do tour dono. Início não é exibição.
+export function wherePrimeiroInicioTour(tenantId: string): Prisma.EventoTourWhereInput {
+  return semSuperUsuario<Prisma.EventoTourWhereInput>({ tipo_evento: 'inicio', tour: { tenant_id: tenantId } }, false)
+}
+
+export async function buscarPrimeiroInicioTour(req: Request, res: Response) {
+  try {
+    // Mesma limitação de índice de buscarPrimeiraExibicao (índices por tour_id).
+    const evento = await prisma.eventoTour.findFirst({
+      where: wherePrimeiroInicioTour(req.adminUser!.tenant_id),
+      orderBy: { criado_em: 'asc' },
+      select: { criado_em: true, tour: { select: { id: true, titulo: true } } },
+    })
+    res.json({
+      primeiro: evento ? { criado_em: evento.criado_em, tour: { id: evento.tour.id, nome: evento.tour.titulo } } : null,
+    })
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ erro: 'Erro ao buscar o primeiro início de tour.' })
+  }
+}
+
 export async function buscarDashboard(req: Request, res: Response) {
   try {
     const id = req.params.id as string
