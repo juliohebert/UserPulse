@@ -133,7 +133,7 @@ describe('REG-06B disponibilidade e token', () => {
   test('com piloto, só ele conta como integrado (ativação de regra EMAIL)', async () => {
     const [a, b] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
     ;(prisma as any).$queryRaw = async () => [{ id: a, identificador: 'ERP' }, { id: b, identificador: 'CRM' }]
-    assert.deepEqual([...await sistemasIntegradosEmail('tA', { ...ENV, REGUA_EMAIL_PILOT_SISTEMA_ID: a }, email)], ['ERP'])
+    assert.deepEqual([...await sistemasIntegradosEmail('tA', { ...ENV, REGUA_EMAIL_PILOT_SISTEMA_ID: a, REGUA_EMAIL_PILOT_EMAIL_HASH: optout().email_hash }, email)], ['ERP'])
     assert.equal((await sistemasIntegradosEmail('tA', ENV, email)).size, 2)
   })
 
@@ -312,6 +312,29 @@ describe('REG-06B envio', () => {
     await rodar()
     assert.equal(enviados.length, 1)
     assert.equal(db.entregas[1]!.estado, 'CANCELADO')
+  })
+})
+
+describe('REG-06C destinatário do piloto', () => {
+  const PILOTO = { REGUA_EMAIL_PILOT_SISTEMA_ID: '11111111-1111-4111-8111-111111111111', REGUA_EMAIL_PILOT_EMAIL_HASH: hashEmail('pessoa@exemplo.test') }
+
+  test('retentativa pendente de outro endereço é cancelada; a do permitido sai', async () => {
+    for (const [endereco, esperado] of [['outra@exemplo.test', 'CANCELADO'], ['pessoa@exemplo.test', 'ENTREGUE']] as const) {
+      enviados = []
+      env = { ...ENV }
+      contato().sistema_id = PILOTO.REGUA_EMAIL_PILOT_SISTEMA_ID
+      contato().email = endereco
+      db.entregas = [entrega()]
+      falhar = true
+      await rodar()
+      assert.equal(enviados.length, 1)
+
+      falhar = false
+      env = { ...ENV, ...PILOTO }
+      await rodar(depois(3_600_000))
+      assert.equal(db.entregas[0]!.estado, esperado, endereco)
+      assert.equal(enviados.length, esperado === 'ENTREGUE' ? 2 : 1)
+    }
   })
 })
 

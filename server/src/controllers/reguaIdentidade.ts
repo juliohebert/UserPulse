@@ -4,7 +4,7 @@ import prisma from '../lib/prisma'
 import { decidirAcessoPublico, motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { chaveLimite, criarLimiteTentativas } from '../lib/limiteTentativasAuth'
 import { reguaEmailDisponivel, sistemasIntegradosEmail } from '../lib/reguaEmail'
-import { COMPROVACAO_VALIDADE_MS, hashEmail, hashSegredo, normalizarEmail, novoSegredo, reguaEmailHabilitado, sistemaNoPiloto } from '../lib/reguaIdentidade'
+import { COMPROVACAO_VALIDADE_MS, destinatarioNoPiloto, hashEmail, hashSegredo, normalizarEmail, novoSegredo, reguaEmailHabilitado, sistemaNoPiloto } from '../lib/reguaIdentidade'
 
 // REG-06A — credencial por sistema (painel) e endpoint único do backend do host. Contrato: docs/produto/regua-pos-feedback.md §9.
 // Nunca logar corpo, e-mail, segredo ou comprovação.
@@ -114,8 +114,8 @@ export async function emitirIdentidade(req: Request, res: Response) {
     const agora = new Date()
     const dados = lerCorpo(req.body, agora)
     if (!dados) return res.status(400).json({ erro: 'Dados inválidos.' })
-    // Fora do piloto só a revogação passa.
-    if (!dados.revogar && !sistemaNoPiloto(credencial.sistema_id)) return res.status(404).json({ erro: 'Recurso indisponível.' })
+    // Fora do piloto (sistema ou destinatário) só a revogação passa; nada é gravado.
+    if (!dados.revogar && !(sistemaNoPiloto(credencial.sistema_id) && destinatarioNoPiloto(hashEmail(dados.email)))) return res.status(404).json({ erro: 'Recurso indisponível.' })
     // Tenant e sistema vêm da credencial, nunca do corpo.
     const identidade = { tenant_id: credencial.tenant_id, sistema_id: credencial.sistema_id, usuario_id: dados.usuarioId }
 

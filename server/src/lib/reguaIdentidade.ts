@@ -16,15 +16,24 @@ export function reguaEmailHabilitado(env: Record<string, string | undefined> = p
 
 const UUID_REGEX = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
-/** Ausente = sem restrição. Definida (mesmo vazia) e fora do formato de um `Sistema.id` = canal fechado. */
+const SHA256_REGEX = /^[0-9a-f]{64}$/
+
+/** As duas ausentes = sem restrição. Alguma definida (mesmo vazia): exige `Sistema.id` e hash válidos, senão canal fechado. */
 export function pilotoValido(env: Record<string, string | undefined> = process.env): boolean {
-  const piloto = env.REGUA_EMAIL_PILOT_SISTEMA_ID
-  return piloto === undefined || UUID_REGEX.test(piloto)
+  const { REGUA_EMAIL_PILOT_SISTEMA_ID: sistema, REGUA_EMAIL_PILOT_EMAIL_HASH: email } = env
+  if (sistema === undefined && email === undefined) return true
+  return UUID_REGEX.test(sistema ?? '') && SHA256_REGEX.test(email ?? '')
 }
 
 export function sistemaNoPiloto(sistemaId: string, env: Record<string, string | undefined> = process.env): boolean {
   const piloto = env.REGUA_EMAIL_PILOT_SISTEMA_ID
-  return piloto === undefined || (pilotoValido(env) && piloto === sistemaId)
+  return pilotoValido(env) && (piloto === undefined || piloto === sistemaId)
+}
+
+/** Recebe `hashEmail(endereço)`. */
+export function destinatarioNoPiloto(emailHash: string, env: Record<string, string | undefined> = process.env): boolean {
+  const piloto = env.REGUA_EMAIL_PILOT_EMAIL_HASH
+  return pilotoValido(env) && (piloto === undefined || piloto === emailHash)
 }
 
 export const novoSegredo = () => crypto.randomBytes(32).toString('base64url')
@@ -88,6 +97,7 @@ export async function contatoElegivel(
   if (!sistemaNoPiloto(contato.sistema_id, env) || !mesmaIdentidade || !atestadoVigente || !email || !consentimento_versao || !consentido_em) return null
   if (revogado_em && consentido_em <= revogado_em) return null
   const emailHash = hashEmail(email)
+  if (!destinatarioNoPiloto(emailHash, env)) return null
   const suprimido = await prisma.reguaSupressao.findFirst({ where: { tenant_id: tenantId, email_hash: emailHash } })
   return suprimido ? null : { contatoId: contato.id, email, emailHash }
 }

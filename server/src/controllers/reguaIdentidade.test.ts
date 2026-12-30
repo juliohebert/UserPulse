@@ -5,7 +5,7 @@ import path from 'node:path'
 import type { Request, Response } from 'express'
 import prisma from '../lib/prisma'
 import { emitirIdentidade, gerarCredencial, revogarCredencial } from './reguaIdentidade'
-import { contatoElegivel, registrarOptout, vincularComprovacao } from '../lib/reguaIdentidade'
+import { contatoElegivel, hashEmail, registrarOptout, vincularComprovacao } from '../lib/reguaIdentidade'
 
 // REG-06A — sem banco: Prisma substituído por tabelas em memória (dados fictícios). Não prova SQL, índices nem
 // concorrência real do Postgres.
@@ -85,6 +85,7 @@ afterEach(() => {
   for (const [k, v] of Object.entries(salvos)) Object.defineProperty(prisma, k, { value: v, configurable: true, writable: true })
   delete process.env.REGUA_FEEDBACK_EMAIL_ENABLED
   delete process.env.REGUA_EMAIL_PILOT_SISTEMA_ID
+  delete process.env.REGUA_EMAIL_PILOT_EMAIL_HASH
 })
 
 async function chamar(handler: (q: Request, r: Response) => Promise<unknown>, req: Record<string, unknown>) {
@@ -285,6 +286,7 @@ describe('piloto por sistema', () => {
     const pendente = (await emitir(crm)).corpo.comprovacao
 
     process.env.REGUA_EMAIL_PILOT_SISTEMA_ID = PILOTO
+    process.env.REGUA_EMAIL_PILOT_EMAIL_HASH = hashEmail('u1@exemplo.invalid')
     assert.equal(await emailDe(usado.id), null)
     assert.equal((await feedback(pendente, doCrm)).vinculou, false)
     assert.equal(db.comprovacao[1]!.feedback_id, null, 'prova não consumida')
@@ -302,5 +304,32 @@ describe('piloto por sistema', () => {
       assert.equal((await emitir(erp)).status, 404, JSON.stringify(invalido))
       assert.equal((await chamar(gerarCredencial, { params: { id: PILOTO }, adminUser: admin() })).status, 404)
     }
+  })
+
+  test('mesmo sistema: só o destinatário do hash atesta e é elegível; config incompleta ou malformada fecha', async () => {
+    db.sistema[0]!.id = PILOTO
+    const erp = await gerar(PILOTO)
+    const outro = { usuario_id: 'u2', email: 'u2@exemplo.invalid' }
+    const antigo = await feedback((await emitir(erp, outro)).corpo.comprovacao, { usuario_id: 'u2' })
+    const hash = hashEmail('u1@exemplo.invalid')
+    process.env.REGUA_EMAIL_PILOT_SISTEMA_ID = PILOTO
+    process.env.REGUA_EMAIL_PILOT_EMAIL_HASH = hash
+
+    assert.equal(await emailDe(antigo.id), null)
+    const antes = structuredClone(db.contato)
+    assert.equal((await emitir(erp, outro)).status, 404)
+    assert.deepEqual(db.contato, antes, 'nada gravado')
+    assert.equal((await emitir(erp, { ...outro, revogar: true })).status, 204)
+    const permitido = await emitir(erp, { email: 'U1@Exemplo.invalid' })
+    assert.equal((await feedback(permitido.corpo.comprovacao)).email, 'U1@Exemplo.invalid')
+
+    for (const invalido of [undefined, '', 'u1@exemplo.invalid', hash.toUpperCase(), hash.slice(1), `${hash} `]) {
+      if (invalido === undefined) delete process.env.REGUA_EMAIL_PILOT_EMAIL_HASH
+      else process.env.REGUA_EMAIL_PILOT_EMAIL_HASH = invalido
+      assert.equal((await emitir(erp)).status, 404, JSON.stringify(invalido))
+    }
+    delete process.env.REGUA_EMAIL_PILOT_SISTEMA_ID
+    process.env.REGUA_EMAIL_PILOT_EMAIL_HASH = hash
+    assert.equal((await emitir(erp)).status, 404, 'hash sem sistema')
   })
 })

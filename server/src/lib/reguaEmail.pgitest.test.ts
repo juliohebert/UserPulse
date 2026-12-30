@@ -165,13 +165,18 @@ describe('REG-06B no Postgres', () => {
     assert.deepEqual([...await E.sistemasIntegradosEmail(T, ENV, email)].sort(), ['OUT', 'PIL'])
     await E.enfileirarEmailRegua(naFila, ENV, email) // antes de o piloto ser escolhido
 
-    const env = { ...ENV, REGUA_EMAIL_PILOT_SISTEMA_ID: PILOTO }
+    const alheio = await feedbackVinculado('u4', 'alheio@exemplo.test', PILOTO, 'PIL') // mesmo sistema, outro destinatário
+    await E.enfileirarEmailRegua(alheio, ENV, email)
+
+    const { hashEmail } = await import('./reguaIdentidade')
+    const env = { ...ENV, REGUA_EMAIL_PILOT_SISTEMA_ID: PILOTO, REGUA_EMAIL_PILOT_EMAIL_HASH: hashEmail('piloto@exemplo.test') }
     assert.deepEqual([...await E.sistemasIntegradosEmail(T, env, email)], ['PIL'])
     for (const id of [doPiloto, depois]) await E.enfileirarEmailRegua(id, env, email)
     assert.equal(await prisma.reguaFeedbackEntrega.count({ where: { feedback_id: depois } }), 0)
     await E.enviarEmailsRegua(env, email)
     await E.enviarEmailsRegua(env, email)
     assert.deepEqual(enviados, ['piloto@exemplo.test'])
+    assert.equal((await entrega(alheio)).estado, 'CANCELADO')
     assert.equal((await entrega(doPiloto)).estado, 'ENTREGUE')
     assert.equal((await entrega(naFila)).estado, 'CANCELADO')
   })
