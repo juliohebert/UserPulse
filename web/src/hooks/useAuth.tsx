@@ -44,6 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   memoriaListas.CAMPANHAS.definirEscopo(escopoListas(user, 'CAMPANHAS'))
   memoriaListas.JORNADAS.definirEscopo(escopoListas(user, 'JORNADAS'))
   memoriaListas.TOURS.definirEscopo(escopoListas(user, 'TOURS'))
+  memoriaListas.REGUA_FEEDBACK.definirEscopo(escopoListas(user, 'REGUA_FEEDBACK'))
 
   useEffect(() => {
     // Qualquer 401 de rota admin (sessão expirou, cookie foi limpo em outra

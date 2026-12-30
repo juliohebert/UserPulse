@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { get } from '../../services/api'
-import { mensagemLeituraRegua, type CanalRegua } from '../../utils/reguaFeedback'
+import {
+  detalheDaRegra, mensagemLeituraRegua, ROTULO_STATUS, VARIANTE_STATUS, type CampanhaRegua, type CanalRegua, type Regra,
+} from '../../utils/reguaFeedback'
+import { useAuth } from '../../hooks/useAuth'
+import { useRetornoLista } from '../../hooks/useMemoriaLista'
+import { DesignStatusBadge } from '../../components/ui/DesignStatusBadge'
 import { Button } from '../../components/ui/Button'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 
@@ -80,9 +87,9 @@ function CartaoResposta({ r }: { r: Resposta }) {
   )
 }
 
-interface Props { regraId: string; canal: CanalRegua; nome: string; titulo?: string; sistema?: string; detalhe: string; onFechar: () => void }
+interface Props { regraId: string; canal: CanalRegua; nome: string; titulo?: string; sistema?: string; detalhe: string; selo: ReactNode }
 
-export function ReguaResultados({ regraId, canal, nome, titulo, sistema, detalhe, onFechar }: Props) {
+function ReguaResultados({ regraId, canal, nome, titulo, sistema, detalhe, selo }: Props) {
   const email = canal === 'EMAIL'
   const [resumo, setResumo] = useState<Resumo | null>(null)
   const [erroResumo, setErroResumo] = useState<string | null>(null)
@@ -123,21 +130,17 @@ export function ReguaResultados({ regraId, canal, nome, titulo, sistema, detalhe
   }, [regraId, recarga, buscarPagina])
 
   return (
-    <section className="rounded-2xl bg-surface-container-low p-3 sm:p-5" aria-label="Resultados da regra">
-      <div className="mx-auto max-w-[1040px]">
-        <p className="text-[13px] leading-5 text-[#687c8e]">Régua pós-feedback / Resultados</p>
-        <h3 className="mb-5 mt-1 text-[25px] font-bold leading-8 text-[#172b3a]">Resultados da régua</h3>
-
-        <div className="rounded-[20px] border border-[#dce5ed] bg-surface p-4 sm:p-6">
+    <section className="rounded-[20px] border border-[#dce5ed] bg-surface p-4 sm:p-6" aria-label="Resultados da regra">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className={QUEBRA}>
-              <h4 className="text-[20px] font-bold leading-[30px] text-[#172b3a]">{nome}</h4>
+              <p className="text-[13px] leading-5 text-[#687c8e]">Resultados da régua</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <h3 className="text-[20px] font-bold leading-[30px] text-[#172b3a]">{nome}</h3>
+                {selo}
+              </div>
               {(sistema || titulo) && <p className="mt-[5px] text-[13px] leading-5 text-[#627589]">{[sistema, titulo].filter(Boolean).join('  ·  ')}</p>}
             </div>
-            <div className="flex gap-2">
-              <Button className="!px-4 !py-2 !text-[13px]" iconLeft={<span aria-hidden="true" className="material-symbols-outlined !text-[16px]">refresh</span>} onClick={() => setRecarga(n => n + 1)}>Atualizar</Button>
-              <Button variant="ghost" className="!border !border-[#d9e3ed] !bg-white !px-4 !py-2 !text-[13px] !text-[#405365]" onClick={onFechar}>Fechar</Button>
-            </div>
+            <Button className="!px-4 !py-2 !text-[13px]" iconLeft={<span aria-hidden="true" className="material-symbols-outlined !text-[16px]">refresh</span>} onClick={() => setRecarga(n => n + 1)}>Atualizar</Button>
           </div>
 
           {erroResumo ? <ErrorState message={erroResumo} onRetry={() => setRecarga(n => n + 1)} /> : !resumo ? <LoadingSpinner /> : (
@@ -182,8 +185,56 @@ export function ReguaResultados({ regraId, canal, nome, titulo, sistema, detalhe
             {carregando && itens.length === 0 && !erroLista && <LoadingSpinner />}
             {cursor && !carregando && <Button size="sm" variant="secondary" className="mt-3" onClick={() => buscarPagina(cursor)}>Carregar mais</Button>}
           </div>
-        </div>
-      </div>
     </section>
+  )
+}
+
+// Rota /regua-feedback/:id/resultados: tudo é relido por id (deep link e reload), sem depender da listagem.
+export function ReguaResultadosPage() {
+  const { id = '' } = useParams<{ id: string }>()
+  const { user } = useAuth()
+  // Troca de regra, identidade, tenant ou leitura de Campanhas remonta: nada do escopo anterior fica na tela.
+  return <ResultadosDaRegra key={`${id}:${user?.id}:${user?.tenant.id}:${user?.permissoes_efetivas.CAMPANHAS}`} id={id} />
+}
+
+function ResultadosDaRegra({ id }: { id: string }) {
+  const navigate = useNavigate()
+  const retornoLista = useRetornoLista()
+  const [dados, setDados] = useState<{ regra: Regra; campanhas: CampanhaRegua[] | null } | null>(null)
+  const [erro, setErro] = useState<string | null>(null)
+  const [tentativa, setTentativa] = useState(0)
+
+  useEffect(() => {
+    const ctl = new AbortController()
+    const opcoes = { signal: ctl.signal }
+    setDados(null); setErro(null)
+    Promise.all([
+      get<Regra>(`/regua-feedback/${encodeURIComponent(id)}`, opcoes),
+      get<CampanhaRegua[]>('/regua-feedback/campanhas', opcoes).catch(() => null), // só nomes: falhar não esconde os resultados
+    ])
+      .then(([regra, campanhas]) => { if (!ctl.signal.aborted) setDados({ regra, campanhas }) })
+      .catch(e => { if (!ctl.signal.aborted) setErro(mensagemLeituraRegua(e, 'a regra')) })
+    return () => ctl.abort()
+  }, [id, tentativa])
+
+  const campanha = dados?.campanhas?.find(c => c.id === dados.regra.campanha_id)
+
+  return (
+    <div className="w-full px-4 py-5 lg:px-margin-desktop">
+      <button type="button" onClick={() => navigate('/regua-feedback', retornoLista)} className={`mb-4 text-label-md font-bold text-primary hover:underline ${FOCO}`}>← Voltar para Régua pós-feedback</button>
+      {erro ? <ErrorState message={erro} onRetry={() => setTentativa(t => t + 1)} /> : !dados ? <LoadingSpinner /> : (
+        <>
+          {!dados.campanhas && (
+            <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-body-md text-on-surface-variant">
+              Não foi possível carregar o nome da campanha.
+              <Button size="sm" variant="secondary" onClick={() => setTentativa(t => t + 1)}>Tentar novamente</Button>
+            </div>
+          )}
+          <ReguaResultados regraId={dados.regra.id} canal={dados.regra.canal} nome={campanha?.nome_interno ?? 'Campanha'}
+            titulo={campanha?.titulo} sistema={campanha?.sistema} detalhe={detalheDaRegra(dados.regra)}
+            selo={<DesignStatusBadge variant={VARIANTE_STATUS[dados.regra.status]}>{ROTULO_STATUS[dados.regra.status]}</DesignStatusBadge>} />
+        </>
+      )}
+    </div>
   )
 }

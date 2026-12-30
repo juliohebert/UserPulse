@@ -8,6 +8,7 @@ export function TooltipIconButton({
   label,
   ariaLabel,
   onClick,
+  disabled,
   className,
   // Opcional: troca a largura/quebra padrão do balão (ex.: textos longos com
   // quebras de linha no dashboard de campanha).
@@ -17,13 +18,14 @@ export function TooltipIconButton({
   label: string
   ariaLabel: string
   onClick?: () => void
+  disabled?: boolean
   className: string
   tooltipClassName?: string
   children: ReactNode
 }) {
   return (
     <Tooltip label={label} toggleOnClick={!onClick} tooltipClassName={tooltipClassName}>
-      <button type="button" onClick={onClick} aria-label={ariaLabel} className={className}>
+      <button type="button" onClick={onClick} disabled={disabled} aria-label={ariaLabel} className={className}>
         {children}
       </button>
     </Tooltip>

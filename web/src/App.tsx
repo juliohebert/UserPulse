@@ -49,6 +49,16 @@ const CampanhaFormIndex = lazy(() => import('./pages/campanhas/CampanhaForm').th
 
 const ReguaFeedbackPage = lazy(() => import('./pages/regua/ReguaFeedback').then(modulo => ({ default: modulo.ReguaFeedbackPage })))
 
+const ReguaResultadosPage = lazy(() => import('./pages/regua/ReguaResultados').then(modulo => ({ default: modulo.ReguaResultadosPage })))
+
+function ReguaResultadosLazy() {
+  return (
+    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
+      <ReguaResultadosPage />
+    </Suspense>
+  )
+}
+
 function ReguaFeedbackLazy() {
   return (
     <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
@@ -161,6 +171,7 @@ export default function App() {
             </Route>
             <Route element={<RequireAcessoModulo modulo="REGUA_FEEDBACK" nivel="VISUALIZAR" />}>
               <Route path="regua-feedback" element={<ReguaFeedbackLazy />} />
+              <Route path="regua-feedback/:id/resultados" element={<ReguaResultadosLazy />} />
             </Route>
             <Route element={<RequireAcessoModulo modulo="CAMPANHAS" nivel="GERENCIAR" />}>
               <Route path="campanhas/nova" element={<CampanhaFormLazy />} />

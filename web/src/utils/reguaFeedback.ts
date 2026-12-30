@@ -1,3 +1,5 @@
+import type { DesignStatusBadgeVariant } from '../components/ui/DesignStatusBadge'
+import type { Campanha } from '../types'
 import { HttpError } from '../services/api'
 import { ehEdicaoConcorrente } from './edicaoConcorrente'
 import { motivoRecusa } from './erroApi'
@@ -14,6 +16,13 @@ export interface Regra {
 export type CamposRegra = Omit<Regra, 'id' | 'versao'>
 
 export const ROTULO_STATUS: Record<StatusRegra, string> = { RASCUNHO: 'Rascunho', ATIVA: 'Ativa', PAUSADA: 'Pausada' }
+
+export const VARIANTE_STATUS: Record<StatusRegra, DesignStatusBadgeVariant> = { RASCUNHO: 'promo', ATIVA: 'success', PAUSADA: 'neutral' }
+export const ROTULO_CANAL: Record<CanalRegua, string> = { IN_APP: 'In-app (no sistema)', EMAIL: 'E-mail', WHATSAPP: 'WhatsApp' }
+export const ROTULO_PUBLICO = { SEM_OBSERVACAO: 'Só quem não deixou comentário', TODOS_DA_FAIXA: 'Todos da faixa' }
+// Item de GET /regua-feedback/campanhas; título/sistema só vêm com leitura de Campanhas.
+export type CampanhaRegua = Pick<Campanha, 'id' | 'nome_interno' | 'tipo_avaliacao_feedback' | 'feedback_habilitado'> & { email_integrado?: boolean; titulo?: string; sistema?: string }
+export const detalheDaRegra = (r: Regra) => `Notas ${r.nota_min}–${r.nota_max} · ${ROTULO_PUBLICO[r.publico]} · ${ROTULO_CANAL[r.canal]}`
 
 // A API responde também `capacidades` e datas: nada disso entra no editor nem no envio.
 export function camposDaRegra(r: CamposRegra): CamposRegra {
