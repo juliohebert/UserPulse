@@ -32,7 +32,8 @@ export function montarEmailSeguimentoRegua(destinatario: string, dados: DadosSeg
   ].join('\n')
   const html = montarLayoutEmail({
     titulo: subject,
-    marca: sistema ?? 'Seu feedback',
+    marca: sistema ?? 'UserPulse',
+    logoPlataforma: sistema ? 'via' : 'marca',
     saudacao: 'Olá.',
     paragrafos,
     cta: { rotulo: 'Responder', url: dados.urlResposta },

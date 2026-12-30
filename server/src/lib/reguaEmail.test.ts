@@ -481,16 +481,18 @@ describe('REG-06C contexto na página de resposta', () => {
   })
 
   /** Executa o script real da página sobre um DOM mínimo. */
-  async function abrir(hash: string, resposta: { ok: boolean; corpo?: unknown }) {
+  async function abrir(hash: string, resposta?: { ok: boolean; corpo?: unknown }) {
     let html = ''
     let csp = ''
     paginaRegua({} as never, { set: (h: Linha) => { csp = h['Content-Security-Policy'] }, type: () => ({ send: (s: string) => { html = s } }) } as never)
     const els: Record<string, Linha> = {}
-    for (const [tag, id] of html.matchAll(/<[a-z0-9]+ [^>]*?id="([^"]+)"[^>]*>/g)) els[id!] = { textContent: '', hidden: / hidden/.test(tag) }
+    for (const [tag, id] of html.matchAll(/<[a-z0-9]+ [^>]*?id="([^"]+)"[^>]*>/g)) els[id!] = { textContent: '', hidden: / hidden/.test(tag), className: / class="([^"]*)"/.exec(tag)?.[1] ?? '' }
     const chamadas: string[] = []
     runInNewContext(/<script>([\s\S]*)<\/script>/.exec(html)![1]!, {
-      URLSearchParams, location: { hash }, document: { getElementById: (id: string) => els[id] },
-      fetch: async (url: string) => { chamadas.push(url); return { ok: resposta.ok, json: async () => resposta.corpo } },
+      // Sem `resposta`, o pedido fica pendente (e o limite de tempo não segura o processo de teste).
+      URLSearchParams, AbortController, setTimeout: (f: () => void, ms: number) => setTimeout(f, ms).unref(), clearTimeout,
+      location: { hash }, document: { getElementById: (id: string) => els[id] },
+      fetch: async (url: string) => { chamadas.push(url); if (!resposta) return new Promise(() => {}); return { ok: resposta.ok, json: async () => resposta.corpo } },
     })
     await new Promise(r => setImmediate(r))
     return { els, chamadas, html, csp }
@@ -520,6 +522,20 @@ describe('REG-06C contexto na página de resposta', () => {
     assert.deepEqual([vazio.els['ctx-nota']!.hidden, vazio.els['ctx-semnota']!.hidden, vazio.els.plataforma!.hidden, vazio.els.frase!.hidden], [true, false, true, true])
     assert.equal(vazio.els.marca!.textContent, '')
     assert.match(vazio.html, /<span id="marca">UserPulse<\/span>/)
+  })
+
+  test('render: formulário oculto enquanto carrega e revelado ao concluir, com ou sem sucesso; saída sempre visível', async () => {
+    const pendente = await abrir('#t=abc')
+    assert.deepEqual([pendente.els.responder!.className, pendente.els.marca!.className], ['oculto', 'oculto'])
+    assert.equal(pendente.els.carregando!.textContent, 'Carregando sua avaliação…')
+    // Antes de qualquer script, o formulário já nasce oculto na marcação.
+    assert.match(pendente.html, /<section id="responder" class="oculto">/)
+    assert.doesNotMatch(pendente.html, /id="sair"[^>]*oculto/)
+    for (const r of [{ ok: true, corpo: { sistema: 'ERP', titulo: null, pergunta: null, avaliacao: null } }, { ok: false }]) {
+      const { els } = await abrir('#t=abc', r)
+      assert.deepEqual([els.responder!.className, els.marca!.className === 'oculto', els.carregando!.textContent], ['', false, ''])
+    }
+    assert.equal((await abrir('')).els.responder!.className, '')
   })
 
   test('render: indisponível fica genérico; saída e link sem token não pedem contexto', async () => {

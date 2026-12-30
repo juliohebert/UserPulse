@@ -98,7 +98,7 @@ describe('REG-08: resultados da régua', { skip: !url && 'REF009_PG_URL não def
       const r = await chamar(C.respostas, 'rg8t1', regra1.id, cursor ? { cursor } : {})
       assert.equal(r.statusCode, 200); paginas++
       assert.ok(r.body.itens.length <= 50)
-      for (const i of r.body.itens) assert.deepEqual(Object.keys(i).sort(), ['id', 'mensagem', 'respondido_em', 'resposta_texto'])
+      for (const i of r.body.itens) assert.deepEqual(Object.keys(i).sort(), ['canal', 'id', 'mensagem', 'respondido_em', 'resposta_texto'])
       todos.push(...r.body.itens); cursor = r.body.proximo_cursor ?? undefined
     } while (cursor)
     assert.equal(paginas, 3); assert.equal(todos.length, 120)

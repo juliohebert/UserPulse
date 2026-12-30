@@ -24,7 +24,7 @@ import { ReguaResultados } from './ReguaResultados'
 // REG-03b — configuração da régua pós-feedback. Espelha o contrato de server/src/controllers/reguaFeedback.ts; as regras de
 // negócio (faixa, limites, capacidade de ativação, versão) são decididas e validadas no servidor, aqui só UX.
 
-type CampanhaRegua = Pick<Campanha, 'id' | 'nome_interno' | 'tipo_avaliacao_feedback' | 'feedback_habilitado'> & { email_integrado?: boolean }
+type CampanhaRegua = Pick<Campanha, 'id' | 'nome_interno' | 'tipo_avaliacao_feedback' | 'feedback_habilitado'> & { email_integrado?: boolean; titulo?: string; sistema?: string } // título/sistema só com leitura de Campanhas
 interface Capacidades { in_app_ativavel: boolean; email_ativavel: boolean; whatsapp_ativavel: boolean }
 interface Lista { itens: Regra[]; total: number; pagina: number; limite: number; capacidades: Capacidades }
 
@@ -79,7 +79,7 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
   const [recarga, setRecarga] = useState(0)
   const [leitura, setLeitura] = useState<string | null>(null) // página:recarga da última lista lida com sucesso
   const [erro, setErro] = useState<string | null>(null)
-  const [resultadosId, setResultadosId] = useState<string | null>(null) // REG-08: regra selecionada explicitamente
+  const [resultados, setResultados] = useState<Regra | null>(null) // REG-08: regra selecionada explicitamente (sobrevive à paginação)
   // Editor: `base` é a regra como foi aberta (versão e campos), imutável; `null` = criação.
   const [form, setForm] = useState<CamposRegra | null>(null)
   const [base, setBase] = useState<Regra | null>(null)
@@ -360,9 +360,16 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
         </section>
       )}
 
-      {resultadosId && (
-        <ReguaResultados key={resultadosId} regraId={resultadosId} nome={nomeCampanha.get(lista?.itens.find(r => r.id === resultadosId)?.campanha_id ?? '') ?? 'Campanha'} onFechar={() => setResultadosId(null)} />
-      )}
+      {resultados && (() => {
+        const regra = lista?.itens.find(r => r.id === resultados.id) ?? resultados
+        const campanha = campanhas.find(c => c.id === regra.campanha_id)
+        return (
+          <ReguaResultados key={regra.id} regraId={regra.id} canal={regra.canal} nome={campanha?.nome_interno ?? 'Campanha'}
+            titulo={campanha?.titulo} sistema={campanha?.sistema}
+            detalhe={`Notas ${regra.nota_min}–${regra.nota_max} · ${ROTULO_PUBLICO[regra.publico]} · ${ROTULO_CANAL[regra.canal]}`}
+            onFechar={() => setResultados(null)} />
+        )
+      })()}
       {avisoLista && (
         <p role="status" className={`rounded-2xl px-4 py-3 text-body-md text-on-surface ${avisoLista.tipo === 'sucesso' ? 'bg-primary/10' : 'bg-amber-100'}`}>{avisoLista.texto}</p>
       )}
@@ -395,7 +402,7 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
                 <p className="mt-2 break-words text-body-md text-on-surface-variant">{r.mensagem}</p>
                 <p className="mt-1 text-label-md text-outline">Após {r.atraso_minutos} min · válida por {r.validade_horas} h · {r.max_tentativas} tentativa(s) · prioridade {r.prioridade}</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => setResultadosId(r.id)}>Resultados</Button>
+                  <Button size="sm" variant="secondary" onClick={() => setResultados(r)}>Resultados</Button>
                   {podeEscrever && <Button size="sm" variant="secondary" disabled={escritaBloqueada} onClick={() => { abrirEditor(r); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Editar</Button>}
                   {podeEscrever && r.status !== 'PAUSADA' && <Button size="sm" variant="ghost" disabled={escritaBloqueada} onClick={() => { setAvisoLista(null); setPausando(r) }}>Pausar</Button>}
                 </div>
