@@ -104,6 +104,37 @@ const SEL_MODULO = t => `aside#moduleSelector > div#moduleList > div[title="${t}
 const SEL_TITULO = 'aside#featurePanel > div#featureBody > div > div[title="Dashboard"]'
 const SEL_GERAL = 'aside#featurePanel > div#featureBody > div:has(> div[title="Dashboard"]) > div > div > div[title="Geral"]'
 
+// Roda no navegador (serializada). `data-teste` é só o atalho do teste e não entra em seletor.
+function montarAgendamento() {
+  const select = (attrs, busca) => `<nz-select class="ant-select" style="display:inline-block" ${attrs}><div class="ant-select-selection" tabindex="0">`
+    + `<span>Selecione</span>${busca ? '<input class="ant-select-search__field">' : ''}</div></nz-select>`
+  const data = attrs => `<nz-date-picker ${attrs}><span class="ant-calendar-picker"><input class="ant-calendar-picker-input" readonly placeholder="Selecionar data"></span></nz-date-picker>`
+  const item = (rotulo, campo) => `<nz-form-item><nz-form-label><label>${rotulo}</label></nz-form-label>${campo}</nz-form-item>`
+  document.querySelector('main').innerHTML = '<form id="agendamentoForm">'
+    + item('Profissional', select('id="profissional" formcontrolname="profissional"'))
+    + '<nz-form-item data-teste="hora"><nz-form-label><label for="hora">Hora</label></nz-form-label><app-time-picker-agendamento>' + select('') + '</app-time-picker-agendamento></nz-form-item>'
+    + item('Convênio', select('id="convenio" formcontrolname="convenioId"', true))
+    + item('Procedimento', select('id="procedimento" formcontrolname="procedimento"'))
+    + item('Data', '<app-date-picker-colorido>' + data('') + '</app-date-picker-colorido>')
+    + item('Validade', data('id="validade_carteira" formcontrolname="validade_carteira"'))
+    + item('Paciente', '<input formcontrolname="paciente" name="paciente" aria-autocomplete="list">') + '<button type="submit">Salvar</button></form>'
+  document.querySelector('#agendamentoForm').addEventListener('submit', e => { e.preventDefault(); window.salvos = (window.salvos || 0) + 1 })
+  const overlay = document.createElement('div'); overlay.className = 'cdk-overlay-container'; document.body.append(overlay)
+  const fechar = () => { overlay.innerHTML = ''; document.querySelectorAll('.ant-select-open').forEach(e => e.classList.remove('ant-select-open')) }
+  const abrir = html => { overlay.innerHTML = `<div class="cdk-overlay-pane" id="cdk-overlay-1">${html}</div>` }
+  document.querySelector('#agendamentoForm').addEventListener('click', e => {
+    const s = e.target.closest('nz-select'), d = e.target.closest('nz-date-picker')
+    if (s) { fechar(); s.classList.add('ant-select-open'); abrir('<div class="ant-select-dropdown"><ul><li class="ant-select-dropdown-menu-item">Opção sintética</li></ul></div>') }
+    if (d) { fechar(); abrir('<div class="ant-calendar-picker-container"><input class="ant-calendar-input"><table><tbody><tr><td role="gridcell" title="2031-05-17"><div>17</div></td></tr></tbody></table></div>'); overlay.querySelector('.ant-calendar-input').focus() }
+  })
+  overlay.addEventListener('mousedown', e => { if (e.target.closest('td')) e.preventDefault() }) // o foco fica no calendário
+  document.querySelector('[formcontrolname="paciente"]').addEventListener('input', () => {
+    abrir('<div class="ant-select-dropdown"><nz-auto-option>Opção sintética</nz-auto-option></div>')
+    overlay.querySelector('nz-auto-option').addEventListener('mousedown', e => e.preventDefault())
+  })
+  overlay.addEventListener('click', e => { if (e.target.closest('li, nz-auto-option, td')) { window.escolhas = (window.escolhas || 0) + 1; fechar() } })
+}
+
 const passos = () => aba.js(`JSON.parse(sessionStorage.getItem('userpulse:recorder:v2') || '{"dados":{"passos":[]}}').dados.passos`)
 const clicar = async seletor => { await aba.clicarExpr(`document.querySelector(${JSON.stringify(seletor)})`, seletor); await pausa(500) }
 const clicarNoTexto = seletor => clicar(seletor + ' span')
@@ -395,6 +426,135 @@ const cenarios = {
     const [p] = await passos()
     assert.equal(p.seletor, SEL_GERAL)
     assert.ok(!p.alvo_ambiguo)
+  },
+
+  async 'grupo com chevron: abrir e fechar grava dois passos sem ambiguidade e reproduz'() {
+    const CABECALHO = '#featureBody .group-title[title="Tratamentos"]'
+    const SELETOR = 'aside#featurePanel > div#featureBody > div > div[title="Tratamentos"]'
+    const GRUPOS = ['Financeiro', 'Tratamentos'].map(g => `<div class="group fechado"><div class="group-title" title="${g}"><span>${g}</span><span class="chevron">v</span></div>`
+      + '<div class="group-children"><div class="group-children-inner"><div class="feature-item" title="Gerenciar"><span>Gerenciar</span></div></div></div></div>').join('')
+    const montar = `document.getElementById('featureBody').innerHTML = ${JSON.stringify(GRUPOS)}`
+    await gravar()
+    await aba.js(montar)
+    await clicarNoTexto(CABECALHO)
+    await pausa(300) // fora da janela de duplo clique do gravador
+    await clicar(CABECALHO + ' .chevron')
+    const gravados = await passos()
+    assert.deepEqual(gravados.map(p => [p.seletor, Boolean(p.alvo_ambiguo)]), [[SELETOR, false], [SELETOR, false]])
+
+    await tocar(await exportar(), '', montar)
+    await verTela(t => t.sobre === 'Tratamentos>Tratamentos', 'abrir')
+    await clicarNoTexto(CABECALHO)
+    await verTela(t => t.progresso === 'Passo 2 de 2' && t.sobre === 'Tratamentos>Tratamentos', 'fechar')
+
+    // Duplicado, oculto ou desabilitado continua sem alvo.
+    for (const dom of [
+      `document.getElementById('featureBody').append(document.querySelector('#featureBody .group:last-child').cloneNode(true))`,
+      `document.querySelector('${CABECALHO}').style.visibility = 'hidden'`,
+      `document.querySelector('${CABECALHO}').setAttribute('aria-disabled', 'true')`,
+    ]) {
+      await tocar([passo(SELETOR)], '', `${montar}; ${dom}`)
+      await pausa(3000)
+      assert.equal((await tela())?.sobre ?? null, null, dom)
+    }
+  },
+
+  async 'prévia: módulo que some após o clique real não trava o "Próximo"'() {
+    await novaAba(`${host.origem}/inicio`)
+    await aba.js(`window.name = ''; sessionStorage.clear(); host.desenhar();
+      document.getElementById('moduleList').addEventListener('click', () => { document.getElementById('moduleSelector').style.display = 'none' })`)
+    const lista = [{ ...passo(SEL_MODULO('Relatórios')), modo_avanco_interacao: 'ao_clicar' }, passo(SEL_TITULO)]
+    await aba.js(`window.UserPulse._internal.iniciarTour({ id: 't', slug: 't', titulo: 'T', passos: ${JSON.stringify(lista)} }, true, true, true)`)
+    await verTela(t => t.sobre === 'modulo:Relatórios', 'passo 1')
+    await pausa(4500) // passada a janela de vigia do destaque
+    await clicarNoTexto(MODULO('Relatórios'))
+    assert.equal((await tela()).progresso, 'Passo 1 de 2', 'a prévia não avança sozinha')
+    await clicar('[data-up-tour-next]')
+    await verTela(t => t.progresso === 'Passo 2 de 2' && t.sobre === 'Dashboard>Dashboard', 'passo 2')
+    assert.equal(await aba.js(`window.name`), '|Relatórios', 'só o clique da pessoa')
+  },
+
+  // DOM no formato do ng-zorro 8 (sem Angular): popup no overlay, host com ant-select-open, opção sem vínculo.
+  async 'agendamento: um passo por campo, sem opção, data ou texto digitado'() {
+    const montar = `(${montarAgendamento})()`
+    const F = 'form#agendamentoForm '
+    await gravar()
+    await aba.js(montar)
+    const OPCAO_LISTA = '.cdk-overlay-container li', DIA = '.ant-calendar-picker-container td div'
+    const escolher = async (campo, popup) => { await clicar(campo); await clicar(popup) }
+    // A mesma sequência de interações da pessoa, na gravação e no player. "validade_carteira" fica de vizinho, sem clique.
+    const INTERACOES = [
+      () => escolher('#profissional .ant-select-selection', OPCAO_LISTA),
+      () => escolher('[data-teste="hora"] .ant-select-selection', OPCAO_LISTA),
+      () => escolher('#convenio input', OPCAO_LISTA), // clique cai na busca do select
+      () => escolher('#procedimento .ant-select-selection', OPCAO_LISTA),
+      () => escolher('app-date-picker-colorido input', DIA),
+      async () => {
+        await aba.digitar(`document.querySelector('[formcontrolname="paciente"]')`, 'paciente', 'Maria Souza')
+        await clicar('nz-auto-option')
+      },
+      () => clicar(F + 'button[type="submit"]'), // submit fictício: preventDefault e contador
+    ]
+    for (const interagir of INTERACOES) await interagir()
+    const gravados = await passos()
+    assert.deepEqual(gravados.map(p => p.seletor_tipo === 'id' ? '#' + p.seletor : p.seletor).slice(0, 6), [
+      '#profissional', F + 'nz-form-item:has(label[for="hora"]) nz-select', '#convenio',
+      F + 'nz-select[formcontrolname="procedimento"]', F + 'app-date-picker-colorido nz-date-picker input',
+      'input[name="paciente"]',
+    ])
+    assert.equal(gravados.length, 7, JSON.stringify(gravados.map(p => p.seletor)))
+    assert.deepEqual(gravados.filter(p => p.alvo_ambiguo).map(p => p.seletor), [], 'nenhum passo bloqueado')
+    assert.ok(gravados.slice(0, 6).every(p => p.modo_avanco_interacao === 'manual'), JSON.stringify(gravados))
+    const lista = await exportar()
+    assert.equal(lista.length, 7)
+    assert.doesNotMatch(JSON.stringify(lista), /Opção sintética|2031-05-17/)
+
+    // Player: a pessoa interage com cada campo destacado; o tour não clica, digita nem salva por ela.
+    const VIGIA = `for (const t of ['click', 'input', 'submit']) addEventListener(t, e => { if (!e.isTrusted) window.sinteticos = (window.sinteticos || []).concat(t) }, true)`
+    await tocar(lista, '', `${montar}; ${VIGIA}`)
+    for (let i = 0; i < lista.length; i++) {
+      await verTela(t => t.progresso === `Passo ${i + 1} de ${lista.length}` && !t.aviso, `passo ${i + 1}`)
+      await aba.esperar(`Boolean(document.querySelector('.up-tour-spotlight'))`, `destaque ${i + 1}`)
+      assert.equal(await aba.js(`window.salvos || 0`), 0, `nada salvo antes do passo ${i + 1}`)
+      await INTERACOES[i]()
+      if (i < lista.length - 1) await clicar('[data-up-tour-next]')
+    }
+    assert.deepEqual(await aba.js(`[window.escolhas || 0, window.salvos || 0, window.sinteticos || []]`), [6, 1, []])
+    assert.equal(await aba.js(`document.querySelector('[formcontrolname="paciente"]').value`), 'Maria Souza')
+    assert.ok(await aba.js(`Boolean(document.querySelector('[formcontrolname="validade_carteira"]'))`))
+
+    // Ambíguo, oculto ou removido: sem destaque.
+    for (const dom of [
+      `document.querySelector('#agendamentoForm').append(document.querySelector('[data-teste="hora"]').cloneNode(true))`,
+      `document.querySelector('[data-teste="hora"]').style.display = 'none'`,
+      `document.querySelector('[data-teste="hora"]').remove()`,
+    ]) {
+      await tocar([lista[1]], '', `${montar}; ${dom}`)
+      await pausa(3000)
+      assert.equal(await aba.js(`Boolean(document.querySelector('.up-tour-spotlight'))`), false, dom)
+    }
+  },
+
+  // "validade_carteira" está fora do vocabulário: o passo fica bloqueado.
+  async 'agendamento: campo fora do vocabulário segue bloqueado'() {
+    await gravar()
+    await aba.js(`(${montarAgendamento})()`)
+    await clicar('[formcontrolname="validade_carteira"] input')
+    await clicar('.ant-calendar-picker-container td div')
+    const gravados = await passos()
+    assert.deepEqual(gravados.map(p => Boolean(p.alvo_ambiguo)), [true], JSON.stringify(gravados))
+    assert.doesNotMatch(JSON.stringify(gravados), /2031-05-17/)
+  },
+
+  async 'agendamento: opção de lista sem campo aberto segue bloqueada'() {
+    await gravar()
+    await aba.js(`(${montarAgendamento})()`)
+    await clicar('#profissional .ant-select-selection')
+    await aba.js(`document.querySelector('#profissional').classList.remove('ant-select-open')`)
+    await clicar('.cdk-overlay-container li')
+    const gravados = await passos()
+    assert.equal(gravados.length, 2)
+    assert.ok(gravados[1].alvo_ambiguo)
   },
 
   async 'flag de alvo único desligada: captura anterior, sem title'() {

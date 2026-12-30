@@ -83,7 +83,7 @@ Recusa única: 404 `{ codigo: "AUTORIZACAO_INVALIDA" }`. Toda resposta usa `no-s
 
 - Do link até recarregar a página (ou trocar `public_key`, `sistema`, usuário identificado, ou logout via `init()`): sem campanhas, réguas, tours ou jornadas reais e sem eventos, feedback, visualização ou marcas de "já visto". Vale também para validação em voo, recusa, falha e depois de encerrar a prévia ou a gravação.
 - Reload durante a validação ou a prévia: `userpulse:previa_marca:v1` (sem credencial) mantém a aba suspensa até `expira_em` e pede novo link. A prévia não é retomada.
-- Prévia não clica, não observa o elemento do host, não chama `history.back()`, não abre links nem envia formulários; "Próximo"/"Voltar" simulam o avanço, com aviso quando o passo exige interação. Na Jornada, etapa `indisponivel_no_destino` fica desabilitada.
+- Prévia não clica, não avança por interação (no passo com alvo único só lembra o clique real no alvo, para "Próximo" valer depois que ele some), não chama `history.back()`, não abre links nem envia formulários; "Próximo"/"Voltar" simulam o avanço, com aviso quando o passo exige interação. Na Jornada, etapa `indisponivel_no_destino` fica desabilitada.
 - Gravador: a captura do usuário real continua ativa. `userpulse:recorder:v2` (sessionStorage) guarda captura, sessão, `public_key`, `sistema`, usuário, origem e expiração; caminhos visitados não são salvos (só a contagem). Retoma após reload só com `autorizacao/tour/retomar` aceito; 4xx (exceto 429) apaga, rede/429/5xx preserva para novo reload. Cancelar/Descartar (com confirmação), expirar, trocar de escopo ou abrir link novo apaga; concluir, copiar, baixar e fechar **não** apagam (ver MOTOR-01B).
 - Há um aviso 5 minutos antes de a sessão expirar. Na expiração **por tempo**, captura, prévia e armazenamento encerram e os passos já capturados ficam só em memória, na mesma aba, para copiar ou baixar o JSON (sem "abrir importação"). Recarregar, fechar o painel, gerar link novo ou `init()` com outro `public_key`/`sistema`/usuário (inclusive logout) descarta. Recusa na retomada nunca oferece exportação. Logout do host que não chame `init()` não é detectável.
 - Troca de escopo também fecha o painel final já gerado.
@@ -434,6 +434,15 @@ Cabeçalho é um `title` que não é par do item (tag ou classe diferente; as cl
 - Região com ID técnico não prova o conteúdo: dados renderizados em `div` sem semântica, exatamente na mesma cadeia e com o mesmo rótulo, seriam indistinguíveis do menu.
 - Recorte por `transform` sem contêiner que corte, máscara, outro elemento por cima ou item fora da tela à direita/abaixo não são detectados.
 - Fade do host por `opacity`, sem nova mutação, pode adiar o destaque até a próxima ação.
+
+**Campos de escolha (`nz-select` e `nz-date-picker`, só com `TOUR_ALVO_UNICO_ENABLED`; preparado, não executado):**
+
+- Abrir o campo grava um passo dele, em "Botão Próximo", com "Escolha uma opção/data e continue.". O tour não escolhe nada nem avança sozinho na escolha.
+- Opção só é do último campo gravado quando há um único dropdown na tela e ele é o único `nz-select` aberto (no autocomplete, o campo em foco, que passa a "Botão Próximo"; input com `aria-autocomplete="list"` já nasce assim). Fora disso a opção vira passo bloqueado. Dia de calendário só é do campo de data com um único popup e o foco nele; senão vira um passo bloqueado, sem data. Clique fora do campo solta o vínculo com o popup (reabrir o campo restaura); troca de rota e pausa o descartam. Texto de busca e data escolhida não entram no JSON.
+- **Exceção ao vocabulário do MOTOR-01A (requer aprovação):** quando `data-cy`/`id`/`name` não servem, o seletor usa, dentro de `form` com ID seguro e fora de contexto de dados, nesta ordem: `formcontrolname`; `label[for]` do `nz-form-item`; tag de componente próprio que envolve só aquele campo. Os três passam pelo vocabulário fechado, acrescido apenas de `colorido hora picker procedimento time` (só para nome de campo). Sem prova, o passo fica bloqueado; não há recurso ao campo anônimo. `validade_carteira` fica bloqueado por isso.
+- No menu, `tratamentos` entrou na lista de rótulos de navegação (só dentro de região comprovada).
+- Com `TOUR_ALVO_UNICO_ENABLED`, clique de script não grava passo.
+- Limites: se o campo original sumir e outra instância do mesmo componente for a única na tela, ela é destacada; a escolha por teclado não é gravada, e outro calendário aberto só pelo teclado, sem clique, não é distinguido do campo anterior; a associação opção→campo e o `aria-autocomplete` supõem o DOM do ng-zorro 8, não conferido no host real.
 
 **Ida e volta imediata:** o bloqueio do fluxo relatado, que vinha do D2, é tratado em [MOTOR-01D3](#navegações-consecutivas-motor-01d3).
 

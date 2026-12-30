@@ -44,9 +44,25 @@ class No {
       const partes = alternativa.trim().split(/\s+/)
       if (!this.casa(partes.pop()!)) return false
       let no = this.parentElement
-      while (partes.length && no) { if (no.casa(partes[partes.length - 1])) partes.pop(); no = no.parentElement }
+      while (partes.length && no) {
+        if (partes[partes.length - 1] === '>') {
+          if (!no.casa(partes[partes.length - 2])) return false
+          partes.length -= 2
+        } else if (no.casa(partes[partes.length - 1])) partes.pop()
+        no = no.parentElement
+      }
       return partes.length === 0
     })
+  }
+  querySelectorAll(seletor: string): No[] {
+    return this.children.flatMap(todos).filter(n => n.matches(seletor))
+  }
+  querySelector(seletor: string): No | null {
+    return this.querySelectorAll(seletor)[0] ?? null
+  }
+  contains(outro: No | null): boolean {
+    while (outro && outro !== this) outro = outro.parentElement
+    return outro === this
   }
   closest(seletor: string): No | null {
     let no: No | null = this
@@ -145,8 +161,8 @@ async function gravador(host: No[], recursos: Record<string, unknown> = {}) {
   sandbox.window.UserPulse.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1' })
   for (let i = 0; i < 4; i++) await rodarTimers()
 
-  const disparar = async (alvo: No, tipo = 'click') => {
-    const evento = { type: tipo, target: alvo, isTrusted: true, preventDefault() {}, stopPropagation() {} }
+  const disparar = async (alvo: No, tipo = 'click', isTrusted = true) => {
+    const evento = { type: tipo, target: alvo, isTrusted, preventDefault() {}, stopPropagation() {} }
     for (const fn of [...(ouvintes[tipo] ?? [])]) fn(evento)
     await rodarTimers()
   }
@@ -164,7 +180,8 @@ async function gravador(host: No[], recursos: Record<string, unknown> = {}) {
   }
   const html = (): string => doWidget('userpulse-recorder-painel')?.innerHTML ?? ''
   const fase = (): string => JSON.parse(sessao.get('userpulse:recorder:v2') ?? '{"dados":{}}').dados.fase
-  return { disparar, acionar, passos, editar, html, fase, location }
+  const focar = (no: No) => { sandbox.document.activeElement = no }
+  return { disparar, acionar, passos, editar, html, fase, location, focar }
 }
 
 // Grava um passo no primeiro botão, abre a revisão e entra em "Apontar novamente".
@@ -499,10 +516,21 @@ describe('MOTOR-01C4: select customizado e opção temporária', () => {
     for (const alvo of [profissional.miolo, convenios.miolo]) await w.disparar(alvo)
 
     assert.deepEqual(w.passos().map(p => [p.seletor, p.modo_avanco_interacao, p.alvo_ambiguo]), [
-      ['agendamento-select-profissional', 'ao_clicar', undefined],
-      ['convenios-agendamento', 'ao_clicar', undefined],
+      ['agendamento-select-profissional', 'manual', undefined],
+      ['convenios-agendamento', 'manual', undefined],
     ])
     assert.doesNotMatch(JSON.stringify(w.passos()), /maria/i)
+  })
+
+  test('com a lista do select aberta, a opção não vira passo', async () => {
+    const convenios = select('convenios-agendamento')
+    const aberto = h('nz-select', { 'data-cy': 'convenios-agendamento', class: 'ant-select ant-select-open' }, [convenios.miolo])
+    const opcao = h('li', { class: 'ant-select-dropdown-menu-item' })
+    const overlay = h('div', { class: 'ant-select-dropdown' }, [opcao])
+    const w = await gravador([aberto, overlay], { alvo_unico: true })
+    for (const alvo of [convenios.miolo, opcao]) await w.disparar(alvo)
+
+    assert.deepEqual(w.passos().map(p => [p.seletor, p.descricao]), [['convenios-agendamento', 'Escolha uma opção e continue.']])
   })
 
   test('a opção bloqueia até sair, e o autor deixa o campo que a abriu no botão Próximo', async () => {
@@ -634,6 +662,130 @@ describe('MOTOR-01C4: select customizado e opção temporária', () => {
       const [passo] = await capturar(miolo, 'click', host)
       assert.notEqual(passo.seletor_tipo, 'data_cy')
       assert.doesNotMatch(JSON.stringify(passo), /maria|unimed|123|convenio-select/i)
+    }
+  })
+})
+
+describe('campo de escolha e menu: o que pode e o que não pode entrar no seletor', () => {
+  const campo = (attrs: Record<string, string> = {}) => {
+    const miolo = h('div')
+    return { miolo, no: h('nz-select', attrs, [miolo]) }
+  }
+  const noForm = (...filhos: No[]) => h('form', { id: 'agendamentoForm' }, filhos)
+  const gravar = async (alvo: No, host: No[]) => {
+    const w = await gravador(host, { alvo_unico: true })
+    await w.disparar(alvo)
+    return w.passos()
+  }
+
+  test('nome de campo fora do vocabulário, sem nome ou em dado: bloqueado e não copiado', async () => {
+    const identificado = campo({ formcontrolname: 'maria' })
+    const anonimo = campo()
+    const rotulado = campo()
+    const emTabela = campo({ formcontrolname: 'procedimento' })
+    for (const [alvo, host] of [
+      [identificado.miolo, noForm(identificado.no)],
+      [anonimo.miolo, noForm(anonimo.no)],
+      [rotulado.miolo, noForm(h('nz-form-item', {}, [h('label', { for: 'maria' }), rotulado.no]))],
+      [emTabela.miolo, noForm(h('table', {}, [h('tbody', {}, [h('tr', {}, [emTabela.no])])]))],
+    ] as const) {
+      const [passo] = await gravar(alvo, [host])
+      assert.equal(passo.alvo_ambiguo, passo.seletor)
+      assert.doesNotMatch(passo.seletor, /maria|formcontrolname|:not/i)
+    }
+  })
+
+  test('termos de campo permitidos identificam por formcontrolname ou componente, só dentro do formulário', async () => {
+    const procedimento = campo({ formcontrolname: 'procedimento' })
+    const hora = campo()
+    for (const [alvo, host, seletor] of [
+      [procedimento.miolo, noForm(procedimento.no), 'form#agendamentoForm nz-select[formcontrolname="procedimento"]'],
+      [hora.miolo, noForm(h('app-time-picker-agendamento', {}, [hora.no])), 'form#agendamentoForm app-time-picker-agendamento nz-select'],
+    ] as const) {
+      const [passo] = await gravar(alvo, [host])
+      assert.deepEqual([passo.seletor, passo.alvo_ambiguo, passo.modo_avanco_interacao], [seletor, undefined, 'manual'])
+    }
+    const solto = campo({ formcontrolname: 'procedimento' })
+    const [passo] = await gravar(solto.miolo, [solto.no])
+    assert.equal(passo.alvo_ambiguo, passo.seletor)
+  })
+
+  test('componente que envolve mais de um campo não identifica nenhum deles', async () => {
+    const hora = campo()
+    const outro = campo()
+    const [passo] = await gravar(hora.miolo, [noForm(h('app-agendamento', {}, [hora.no, outro.no]))])
+    assert.equal(passo.alvo_ambiguo, passo.seletor)
+  })
+
+  test('opção de outro popup não é atribuída ao último campo', async () => {
+    const meu = campo({ 'data-cy': 'agendamento-select-profissional' })
+    const outro = campo({ class: 'ant-select-open' })
+    const opcao = h('li', { class: 'ant-select-dropdown-menu-item' })
+    const w = await gravador([meu.no, outro.no, h('div', { class: 'ant-select-dropdown' }, [opcao])], { alvo_unico: true })
+    for (const alvo of [meu.miolo, opcao]) await w.disparar(alvo)
+    assert.equal(w.passos().length, 2)
+    assert.equal(w.passos()[1].alvo_ambiguo, w.passos()[1].seletor)
+  })
+
+  test('dia de calendário sem campo dono vira um único passo bloqueado, sem data', async () => {
+    const dia = h('td', { role: 'gridcell', title: '2031-05-17' })
+    const w = await gravador([h('div', { class: 'ant-calendar-picker-container' }, [dia])], { alvo_unico: true })
+    for (const alvo of [dia, dia]) await w.disparar(alvo)
+    assert.equal(w.passos().length, 1)
+    assert.equal(w.passos()[0].alvo_ambiguo, w.passos()[0].seletor)
+    assert.doesNotMatch(JSON.stringify(w.passos()), /2031/)
+  })
+
+  test('calendário só é do campo com um popup, foco nele e sem clique fora no meio', async () => {
+    const cenario = async (preparar: (w: any, x: { fora: No; input: No }) => Promise<void>, popups = 1) => {
+      const input = h('input', { 'data-cy': 'agendamento-data' })
+      const data = h('nz-date-picker', {}, [input])
+      const dia = h('td')
+      const interno = h('input', { class: 'ant-calendar-input' })
+      const popup = h('div', { class: 'ant-calendar-picker-container' }, [interno, dia])
+      const outros = popups > 1 ? [h('div', { class: 'ant-calendar-picker-container' })] : []
+      const fora = h('div')
+      const w = await gravador([data, popup, fora, ...outros], { alvo_unico: true })
+      await w.disparar(input)
+      w.focar(interno)
+      await preparar(w, { fora, input })
+      await w.disparar(dia)
+      return w.passos().map(p => Boolean(p.alvo_ambiguo))
+    }
+    assert.deepEqual(await cenario(async () => {}), [false])
+    assert.deepEqual(await cenario(async (w, x) => { await w.disparar(x.fora); await w.disparar(x.input) }), [false], 'reabriu o mesmo campo')
+    assert.deepEqual(await cenario(async (w, x) => { await w.disparar(x.fora) }), [false, true], 'clique fora')
+    assert.deepEqual(await cenario(async (w, x) => { w.focar(x.fora) }), [false, true], 'foco fora do popup')
+    assert.deepEqual(await cenario(async () => {}, 2), [false, true], 'dois popups')
+  })
+
+  test('clique de script não grava passo', async () => {
+    const salvar = h('button', { 'data-cy': 'btn-salvar' })
+    const w = await gravador([salvar], { alvo_unico: true })
+    await w.disparar(salvar, 'click', false)
+    assert.deepEqual(w.passos(), [])
+  })
+
+  test('"Tratamentos" só vale como rótulo na navegação, nunca em dado, fora dela ou junto de nome', async () => {
+    const item = (title: string) => h('div', { title })
+    const menu = (no: No) => h('aside', { id: 'featurePanel' }, [no])
+    const ok = item('Tratamentos')
+    const [passo] = await gravar(ok, [menu(ok)])
+    assert.equal(passo.seletor, 'aside#featurePanel > div[title="Tratamentos"]')
+    assert.equal(passo.alvo_ambiguo, undefined)
+
+    const fora = item('Tratamentos')
+    const dado = item('Tratamentos')
+    const pessoa = item('Maria Souza')
+    const composto = item('Tratamentos de Maria')
+    for (const [alvo, host] of [
+      [fora, fora],
+      [dado, menu(h('table', {}, [h('tbody', {}, [h('tr', {}, [dado])])]))],
+      [pessoa, menu(pessoa)],
+      [composto, menu(composto)],
+    ] as const) {
+      const passos = await gravar(alvo, [host])
+      assert.doesNotMatch(JSON.stringify(passos), /title=|maria/i)
     }
   })
 })

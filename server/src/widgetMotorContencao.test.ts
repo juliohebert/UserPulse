@@ -531,6 +531,28 @@ describe('prévia', () => {
     assert.equal(item.cliquesSinteticos, 0)
     assert.deepEqual(w.eventos(), [])
   })
+
+  test('alvo único que some após o clique real: "Próximo" segue; sem clique ou com clique de script, não', async () => {
+    for (const [isTrusted, esperado] of [[true, 1], [false, 0], [null, 0]] as const) {
+      const item = excluir()
+      const w = criar({
+        host: [item, confirmar()],
+        previa: { modo: 'previa', passos: simples().passos.map((p: any, ordem) => ({ ...p, ordem, politica_alvo: 1, modo_avanco_interacao: 'ao_clicar' })) },
+      })
+      await w.init()
+      await w.avancar(1000)
+      if (w.html().includes('data-up-tour-intro-comecar')) await w.botaoDoTour('[data-up-tour-intro-comecar]')
+      await w.avancar(6000)
+      if (isTrusted !== null) await w.disparar(item, 'click', isTrusted)
+      await w.avancar(1000)
+      assert.equal(w.snapshot().indice, 0, 'a prévia não avança sozinha')
+      item.getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 })
+      await w.botaoDoTour('[data-up-tour-next]')
+      assert.equal(w.snapshot().indice, esperado, String(isTrusted))
+      assert.equal(item.cliquesSinteticos, 0)
+      assert.deepEqual(w.eventos(), [])
+    }
+  })
 })
 
 // ─── Destino, alvo ambíguo e último passo ──────────────────────────────────
