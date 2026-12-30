@@ -15,6 +15,12 @@ export interface PrimeiraExibicao {
   campanha: { id: string; nome: string }
 }
 
+// GET /api/dashboard/primeiro-inicio-tour — primeiro evento `inicio` de tour do tenant (ONB-UX01).
+export interface PrimeiroInicioTour {
+  criado_em: string
+  tour: { id: string; nome: string }
+}
+
 export interface Campanha {
   id: string
   slug: string

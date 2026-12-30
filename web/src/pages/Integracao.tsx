@@ -196,8 +196,8 @@ export function IntegracaoPage() {
 
       <LinkConexoesMcp className="mx-4 mb-5 lg:mx-margin-desktop" />
 
-      <section className="grid gap-5 px-4 pb-8 lg:px-margin-desktop xl:grid-cols-[minmax(0,1fr)_360px]">
-        <div className="space-y-5">
+      <section className="grid grid-cols-1 gap-5 px-4 pb-8 lg:px-margin-desktop xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-5">
           <Secao icon="code" titulo="Instalação do script" subtitulo="Adicione esta tag ao HTML do sistema integrado." >
             <div id="instalacao" />
             <CodeBlock code={CODE_INSTALL_PROD} lang="html" />
@@ -208,6 +208,12 @@ export function IntegracaoPage() {
 
           <Secao icon="login" titulo="Inicialização" subtitulo="Chame UserPulse.init() logo após o login do usuário." >
             <CodeBlock code={codeInit(publicKey)} />
+            <p className="text-[14px] leading-[1.43] tracking-[-0.14px] text-[#444950]">
+              <strong>Como confirmar:</strong> publique uma campanha ou ative um tour e abra o seu sistema com um usuário que
+              atenda às regras. A visão geral do painel mostra a primeira exibição de campanha ou o primeiro início de tour
+              quando o widget o registrar. Se nada aparecer, acrescente
+              {' '}<code>?userpulse_debug=1</code> à URL do seu sistema e confira o console do navegador.
+            </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="relative overflow-hidden rounded-[24px] border-2 border-[#0064e0] bg-[#f4f9ff] p-5">
                 <div className="pointer-events-none absolute -right-10 -top-10 h-24 w-24 rounded-full bg-[#0064e0]/15" />
@@ -248,7 +254,7 @@ export function IntegracaoPage() {
           </Secao>
 
           <Secao icon="filter_alt" titulo="Segmentação" subtitulo="Use o contexto para controlar quem vê cada campanha, tour ou jornada." >
-            <div className="overflow-hidden rounded-[16px] border border-[#dee3e9]">
+            <div className="overflow-x-auto rounded-[16px] border border-[#dee3e9]">
               <table className="w-full">
                 <thead className="bg-[#f1f4f7]">
                   <tr>
@@ -282,7 +288,7 @@ export function IntegracaoPage() {
           </Secao>
         </div>
 
-        <aside className="space-y-5 xl:sticky xl:top-6 xl:self-start">
+        <aside className="min-w-0 space-y-5 xl:sticky xl:top-6 xl:self-start">
           <div className="rounded-[32px] bg-[#0064e0] p-8 text-white">
             <div className="flex items-center justify-between gap-3">
               <p className="text-[12px] font-bold uppercase tracking-[0.08em] text-white/60">Sua chave pública</p>
