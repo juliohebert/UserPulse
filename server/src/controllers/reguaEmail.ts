@@ -11,7 +11,7 @@ function enviar(rota, corpo, botao, ok) {
   botao.disabled = true;
   fetch('/api/regua-email/' + rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
     .then(function (r) {
-      if (r.ok) { botao.closest('section').textContent = ok; return }
+      if (r.ok) { var s = botao.closest('section'); s.textContent = ok; s.className = 'ok'; s.tabIndex = -1; s.focus(); return }
       botao.disabled = false;
       $('aviso').textContent = r.status === 400 ? 'Escreva um texto simples de até 2000 caracteres.' : 'Este link não está mais disponível.';
     })
@@ -22,14 +22,40 @@ $('enviar').onclick = function () { $('aviso').textContent = ''; enviar('respost
 $('sair').onclick = function () { $('aviso').textContent = ''; enviar('sair', { token: t }, this, 'Pronto. Você não receberá mais estes e-mails.') };
 `
 
+// Cores e marca do layout dos e-mails/painel. A CSP não permite imagens nem fontes remotas: só CSS inline.
+const ESTILOS = `
+*{box-sizing:border-box}
+body{margin:0;padding:32px 16px;background:#f1f4f7;color:#0a1317;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}
+main{max-width:560px;margin:0 auto;background:#fff;border:1px solid #dee3e9;border-radius:16px;overflow-wrap:break-word}
+header{padding:20px 36px;border-bottom:1px solid #dee3e9;color:#0064e0;font-size:20px;font-weight:800;letter-spacing:-.3px}
+.conteudo{padding:32px 36px}
+h1{margin:0 0 20px;font-size:24px;line-height:1.25}
+label{font-weight:700}
+.dica{margin:2px 0 8px;color:#5d6c7b;font-size:14px}
+textarea{display:block;width:100%;padding:12px;border:1px solid #8595a4;border-radius:8px;font:inherit;color:inherit;resize:vertical}
+textarea:focus{border-color:#0064e0}
+textarea:focus-visible,button:focus-visible,.ok:focus-visible{outline:3px solid #0064e0;outline-offset:2px}
+button{min-height:44px;font:inherit;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+#enviar{margin-top:16px;padding:12px 32px;border:0;border-radius:10px;background:#0064e0;color:#fff;font-weight:700}
+#aviso:not(:empty){margin:16px 0 0;padding:12px 16px;border-radius:8px;background:#ffe8ed;color:#9b1029}
+.secundario{margin-top:28px;padding-top:16px;border-top:1px solid #dee3e9;color:#5d6c7b;font-size:14px}
+.secundario p{margin:0}
+#sair{padding:0;border:0;background:none;color:inherit;text-decoration:underline}
+.ok{margin-top:16px;padding:16px;border-radius:8px;background:#e8f7ed;color:#0f3d1f;font-size:16px;font-weight:700}
+h1+.ok{margin-top:0}
+@media (max-width:480px){body{padding:16px 10px}header,.conteudo{padding-left:22px;padding-right:22px}#enviar{width:100%}}
+`
+
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Sobre o seu feedback</title>
-<style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:0 auto;padding:24px 16px;line-height:1.5}textarea{width:100%;box-sizing:border-box;font:inherit;padding:8px}button{font:inherit;min-height:44px;padding:8px 20px;margin-top:8px}</style></head>
-<body><h1>Sobre o seu feedback</h1>
-<section id="responder"><label for="texto">Sua resposta</label><textarea id="texto" rows="6" maxlength="2000"></textarea><button type="button" id="enviar">Enviar resposta</button></section>
-<section><p>Prefere não receber mais e-mails como este?</p><button type="button" id="sair">Não quero mais receber</button></section>
+<style>${ESTILOS}</style></head>
+<body><main><header>UserPulse</header><div class="conteudo"><h1>Sobre o seu feedback</h1>
+<section id="responder"><label for="texto">Sua resposta</label><p class="dica" id="dica">Escreva do seu jeito, em até 2000 caracteres.</p><textarea id="texto" rows="6" maxlength="2000" aria-describedby="dica"></textarea><button type="button" id="enviar">Enviar resposta</button></section>
 <p id="aviso" role="alert"></p>
+<section class="secundario"><p>Prefere não receber mais e-mails como este?</p><button type="button" id="sair">Não quero mais receber</button></section>
+</div></main>
 <script>${SCRIPT}</script></body></html>`
 
 const CSP = `default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-${crypto.createHash('sha256').update(SCRIPT).digest('base64')}'`
