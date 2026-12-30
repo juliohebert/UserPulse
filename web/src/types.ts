@@ -825,6 +825,17 @@ export interface JornadaResultados {
   feedback?: { habilitado: boolean, total: number, por_valor: Array<{ valor: 'nao_ajudou' | 'ajudou' | 'muito_util', rotulo: string, total: number }> }
 }
 
+// GET /jornadas?page=&pageSize= (listagem). Sem esses parâmetros a rota devolve Jornada[].
+export interface JornadaListaPaginada {
+  items: Jornada[]
+  total: number
+  page: number
+  per_page: number
+  total_pages: number
+  // Tenant inteiro, sem filtros.
+  resumo: { total: number; ativas: number; inativas: number; etapas: number }
+}
+
 export interface Jornada {
   id: string
   slug: string

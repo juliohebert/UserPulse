@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { get, del, post } from '../../services/api'
-import type { Jornada } from '../../types'
+import type { Jornada, JornadaListaPaginada } from '../../types'
 import { formatDateTime } from '../../utils/campanha'
 import { Pagination } from '../../components/ui/Pagination'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
@@ -17,6 +17,7 @@ import { TestarJornadaModal } from './TestarJornadaModal'
 import { mensagemLeituraApi } from '../../utils/erroApi'
 
 const PER_PAGE = 10
+const BUSCA_DEBOUNCE_MS = 300
 
 type SortKey = 'jornada' | 'status' | 'etapas' | 'atualizado'
 type SortDirection = 'asc' | 'desc'
@@ -53,8 +54,6 @@ const STATUS_FILTRO: Array<{ value: FiltroStatus; label: string }> = [
   { value: 'ativos', label: 'Ativas' },
   { value: 'inativos', label: 'Inativas' },
 ]
-
-const COLLATOR = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' })
 
 function MetricCard({ label, value, icon }: { label: string; value: string | number; icon: string }) {
   return (
@@ -108,24 +107,6 @@ function FilterSelect({
   )
 }
 
-function valorOrdenacao(j: Jornada, key: SortKey): string | number {
-  switch (key) {
-    case 'jornada': return j.titulo
-    case 'status': return j.ativo ? 'Ativa' : 'Inativa'
-    case 'etapas': return j._count?.etapas ?? 0
-    case 'atualizado': return new Date(j.atualizado_em).getTime()
-  }
-}
-
-function compararJornadas(a: Jornada, b: Jornada, key: SortKey, direction: SortDirection): number {
-  const valorA = valorOrdenacao(a, key)
-  const valorB = valorOrdenacao(b, key)
-  const resultado = typeof valorA === 'number' && typeof valorB === 'number'
-    ? valorA - valorB
-    : COLLATOR.compare(String(valorA), String(valorB))
-  return direction === 'asc' ? resultado : -resultado
-}
-
 // F04: vem do include do GET admin (sem N+1). Sistema inativo é sinalizado: a jornada não é exibida nem recebe eventos.
 function rotuloSistema(j: Jornada): string {
   if (!j.sistema) return 'Todos os sistemas'
@@ -150,7 +131,7 @@ export function JornadasIndex() {
   // criar/editar: exige GERENCIAR e continua limitado a ADMIN/SUPER_ADMIN,
   // mesmo com GERENCIAR personalizado (ver podeExcluirOuImportarModulo).
   const podeExcluir = podeExcluirOuImportarModulo(user, 'JORNADAS')
-  const [jornadas, setJornadas] = useState<Jornada[]>([])
+  const [resposta, setResposta] = useState<JornadaListaPaginada | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [lista, atualizarLista, origem] = useMemoriaLista('JORNADAS', LISTA_PADRAO)
@@ -174,16 +155,42 @@ export function JornadasIndex() {
   // Toda saída da listagem leva a referência dela, para o cadastro poder voltar ao mesmo estado.
   const abrir = (to: string) => navigate(to, origem)
 
-  const load = () => {
-    setLoading(true)
+  const parametros = new URLSearchParams({ page: String(page), pageSize: String(PER_PAGE) })
+  if (busca.trim()) parametros.set('busca', busca.trim())
+  if (filterAtivo !== 'todos') parametros.set('ativo', String(filterAtivo === 'ativos'))
+  if (filterEtapas !== 'todas') parametros.set('etapas', filterEtapas)
+  if (sort) { parametros.set('sortKey', sort.key); parametros.set('sortDirection', sort.direction) }
+  const consulta = parametros.toString()
+  // Ref: a exclusão chama load() de um render antigo e deve usar os filtros atuais.
+  const consultaRef = useRef(consulta)
+  consultaRef.current = consulta
+  const cargaRef = useRef(0)
+  const buscaAnteriorRef = useRef(busca)
+
+  const load = (silencioso = false) => {
+    const carga = ++cargaRef.current
+    if (!silencioso) setLoading(true)
     setError(null)
-    get<Jornada[]>('/jornadas')
-      .then(setJornadas)
-      .catch(e => setError(mensagemLeituraApi(e, 'as jornadas')))
-      .finally(() => setLoading(false))
+    get<JornadaListaPaginada>(`/jornadas?${consultaRef.current}`)
+      .then(dados => {
+        if (carga !== cargaRef.current) return
+        // Página além do fim (item excluído ou desativado, lista menor no retorno): vai para a última.
+        if (dados.page > dados.total_pages) { setPage(dados.total_pages); return }
+        setResposta(dados)
+      })
+      .catch(e => { if (carga === cargaRef.current) setError(mensagemLeituraApi(e, 'as jornadas')) })
+      .finally(() => { if (carga === cargaRef.current) setLoading(false) })
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => {
+    const digitando = buscaAnteriorRef.current !== busca
+    buscaAnteriorRef.current = busca
+    // Invalida o GET anterior já na espera, para não exibir resultado de outro filtro.
+    cargaRef.current++
+    setLoading(true)
+    const timer = window.setTimeout(() => load(), digitando ? BUSCA_DEBOUNCE_MS : 0)
+    return () => window.clearTimeout(timer)
+  }, [consulta])
 
   useEffect(() => {
     if (!colunasAberto) return
@@ -213,30 +220,11 @@ export function JornadasIndex() {
     }
   }, [filtrosAberto])
 
-  const q = busca.trim().toLowerCase()
-  const filtered = jornadas.filter(j => {
-    if (filterAtivo === 'ativos' && !j.ativo) return false
-    if (filterAtivo === 'inativos' && j.ativo) return false
-    if (filterEtapas === 'com' && (j._count?.etapas ?? 0) === 0) return false
-    if (filterEtapas === 'sem' && (j._count?.etapas ?? 0) > 0) return false
-    if (q && !`${j.titulo} ${j.slug}`.toLowerCase().includes(q)) return false
-    return true
-  })
-
-  const ordered = sort ? [...filtered].sort((a, b) => compararJornadas(a, b, sort.key, sort.direction)) : filtered
-  // Página além do fim (item excluído ou desativado, lista menor no retorno): corrige só depois de carregar com sucesso.
-  const ultimaPagina = Math.max(1, Math.ceil(filtered.length / PER_PAGE))
-  const pagina = !loading && !error ? Math.min(page, ultimaPagina) : page
-  useEffect(() => { if (pagina !== page) setPage(pagina) }, [pagina, page])
-  const paginated = ordered.slice((pagina - 1) * PER_PAGE, pagina * PER_PAGE)
-
-  const ativas = jornadas.filter(j => j.ativo).length
-  const inativas = jornadas.length - ativas
-  // Fase 6E — jornadas.length já é o TOTAL cadastrado do tenant (GET
-  // /jornadas sem filtro `ativo` não filtra por status, ver
-  // server/src/controllers/jornadas.ts listar()) — reaproveitado direto,
-  // sem endpoint novo.
-  const limiteJornadas = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_jornadas_ativas, jornadas.length, 'jornada')
+  const jornadas = resposta?.items ?? []
+  const totalFiltrado = resposta?.total ?? 0
+  const resumo = resposta?.resumo ?? { total: 0, ativas: 0, inativas: 0, etapas: 0 }
+  // Fase 6E — resumo.total é o TOTAL cadastrado do tenant, sem filtros.
+  const limiteJornadas = limiteTrial(user?.tenant.plano, user?.tenant.plano?.limite_jornadas_ativas, resumo.total, 'jornada')
   const clearFilters = () => {
     // igual a campanhas: "Limpar" remove também o status (o padrão Ativas só vale na entrada)
     atualizarLista({ busca: '', status: 'todos', etapas: 'todas', page: 1 })
@@ -289,7 +277,9 @@ export function JornadasIndex() {
     setMensagem(null)
     try {
       await del(`/jornadas/${jornada.id}`)
-      setJornadas(prev => prev.filter(j => j.id !== jornada.id))
+      setResposta(prev => prev && { ...prev, items: prev.items.filter(j => j.id !== jornada.id) })
+      // Contagens e próximos itens vêm do servidor.
+      load(true)
       setJornadaExcluir(null)
       setMensagem({ tipo: 'sucesso', texto: 'Jornada removida com sucesso.' })
     } catch (e) {
@@ -327,16 +317,17 @@ export function JornadasIndex() {
             } : undefined}
           />
 
-          {!loading && !error && (
+          {/* Resumo e filtros ficam montados durante a recarga: a busca não perde o foco. */}
+          {resposta && !error && (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
-              <MetricCard label="Total de jornadas" value={jornadas.length.toLocaleString('pt-BR')} icon="route" />
-              <MetricCard label="Jornadas ativas" value={ativas.toLocaleString('pt-BR')} icon="play_circle" />
-              <MetricCard label="Jornadas inativas" value={inativas.toLocaleString('pt-BR')} icon="pause_circle" />
-              <MetricCard label="Total de etapas" value={jornadas.reduce((total, j) => total + (j._count?.etapas ?? 0), 0).toLocaleString('pt-BR')} icon="format_list_numbered" />
+              <MetricCard label="Total de jornadas" value={resumo.total.toLocaleString('pt-BR')} icon="route" />
+              <MetricCard label="Jornadas ativas" value={resumo.ativas.toLocaleString('pt-BR')} icon="play_circle" />
+              <MetricCard label="Jornadas inativas" value={resumo.inativas.toLocaleString('pt-BR')} icon="pause_circle" />
+              <MetricCard label="Total de etapas" value={resumo.etapas.toLocaleString('pt-BR')} icon="format_list_numbered" />
             </div>
           )}
 
-          {!loading && !error && (
+          {resposta && !error && (
             <div className="flex flex-col gap-3 px-5 py-3 border-b border-outline-variant/30 bg-surface-container-lowest md:flex-row md:items-center md:justify-between">
               <div>
                 <p className="flex items-center gap-1.5 text-label-md font-bold uppercase tracking-wide text-on-surface-variant">
@@ -344,7 +335,7 @@ export function JornadasIndex() {
                   Localizadas
                 </p>
                 <p className="text-label-md text-outline">
-                  {filtered.length.toLocaleString('pt-BR')} de {jornadas.length.toLocaleString('pt-BR')} jornada{jornadas.length === 1 ? '' : 's'}
+                  {totalFiltrado.toLocaleString('pt-BR')} de {resumo.total.toLocaleString('pt-BR')} jornada{resumo.total === 1 ? '' : 's'}
                 </p>
               </div>
 
@@ -465,7 +456,7 @@ export function JornadasIndex() {
             </div>
           )}
 
-          {!loading && !error && hasFilters && (
+          {resposta && !error && hasFilters && (
             <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-b border-outline-variant/30 bg-surface-container-low/30">
               {busca && <FilterChip label={busca} onRemove={() => { setBusca(''); setPage(1) }} />}
               {filterAtivo !== 'todos' && (
@@ -482,17 +473,17 @@ export function JornadasIndex() {
 
           <div className="min-h-[420px]">
           {loading && <LoadingSpinner />}
-          {error && <ErrorState message={error} onRetry={load} />}
+          {error && <ErrorState message={error} onRetry={() => load()} />}
 
-          {!loading && !error && filtered.length === 0 && (
+          {!loading && !error && jornadas.length === 0 && (
             <EmptyState
               icon="route"
-              title={jornadas.length === 0 ? 'Nenhuma jornada criada ainda' : 'Nenhuma jornada encontrada'}
-              description={jornadas.length === 0 ? 'Crie a primeira jornada para guiar o onboarding dos seus usuários.' : hasFilters ? 'Nenhuma jornada corresponde aos filtros ativos. Remova ou limpe os filtros para ver as demais.' : 'Ajuste os filtros para ver outras jornadas.'}
+              title={resumo.total === 0 ? 'Nenhuma jornada criada ainda' : 'Nenhuma jornada encontrada'}
+              description={resumo.total === 0 ? 'Crie a primeira jornada para guiar o onboarding dos seus usuários.' : hasFilters ? 'Nenhuma jornada corresponde aos filtros ativos. Remova ou limpe os filtros para ver as demais.' : 'Ajuste os filtros para ver outras jornadas.'}
               action={
-                jornadas.length > 0 && hasFilters ? (
+                resumo.total > 0 && hasFilters ? (
                   <Button variant="secondary" size="md" onClick={clearFilters}>Limpar filtros</Button>
-                ) : jornadas.length === 0 && podeEscrever ? (
+                ) : resumo.total === 0 && podeEscrever ? (
                   <Button
                     onClick={() => abrir('/jornadas/novo')}
                     variant="gradient"
@@ -505,7 +496,7 @@ export function JornadasIndex() {
             />
           )}
 
-          {!loading && !error && filtered.length > 0 && (
+          {!loading && !error && jornadas.length > 0 && (
             <>
               <div className="hidden lg:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -531,7 +522,7 @@ export function JornadasIndex() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-outline-variant/20">
-                    {paginated.map(jornada => (
+                    {jornadas.map(jornada => (
                       <tr key={jornada.id} className={`group transition-colors ${!jornada.ativo ? 'opacity-60' : ''} hover:bg-surface-container-low/60`}>
                         {colunasVisiveis.jornada && <td className="px-4 py-4 align-middle max-w-[360px]">
                           {podeEscrever ? (
@@ -570,7 +561,7 @@ export function JornadasIndex() {
               </div>
 
               <div className="lg:hidden divide-y divide-outline-variant/20">
-                {paginated.map(jornada => (
+                {jornadas.map(jornada => (
                   <div key={jornada.id} className={`p-4 ${!jornada.ativo ? 'opacity-60' : ''}`}>
                     <div className="flex items-start justify-between gap-3 mb-1.5">
                       {podeEscrever ? (
@@ -606,7 +597,7 @@ export function JornadasIndex() {
                 ))}
               </div>
 
-              <Pagination page={pagina} total={filtered.length} perPage={PER_PAGE} onChange={setPage} />
+              <Pagination page={page} total={totalFiltrado} perPage={PER_PAGE} onChange={setPage} />
             </>
           )}
           </div>
