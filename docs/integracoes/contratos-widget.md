@@ -523,6 +523,10 @@ Continuação com `jornadaContexto` (todo tour aberto por etapa, exclusivo ou n�
 - Novo `init()` ou mudança de contexto (`updateContext`, navegação SPA) invalida resposta e repetições, sem apagar a continuação. Outro tour, prévia, painel aberto ou continuação substituída também impedem a retomada.
 - `execucao_id`, `execucaoJornadaId` e `contextoExtra` salvos são reaproveitados. Se o servidor já tiver registrado a conclusão antes do reload, a etapa vem concluída e a tela final não é reapresentada.
 
+## Popup do campo destacado no tour
+
+Com o popup do **próprio** campo aberto (`nz-select`, `nz-date-picker`, autocomplete), o balão sai de cima do popup ou some até ele fechar, o destaque com sombra é ocultado e o Escape não encerra o tour (`tourPopupDoCampo`/`tourAplicarPopup`). Dono por estrutura: único popup visível do tipo, select aberto/foco no campo e encostado nele; na dúvida, nada muda. Nesses campos a vigia dura o passo inteiro. Nada no DOM do host é alterado. Prova: `node web/scripts/tour-popup-browser.mjs` (validada em 1280×800 e 390×700).
+
 ## URLs de campanha (SEC-CTA-01)
 
 `GET /api/widget/campanha`, `/candidatas`, `/jornadas` (e a abertura interna `/central`, que o reaproveita) e o resgate da prévia autorizada de Jornada devolvem `url_botao`/`video_url` inválidos como `null` (inclusive em `conteudos` e `destaques`), sem alterar o banco; isso cobre widgets antigos em cache. O `widget.js` atual repete a checagem antes de criar botão/iframe e antes de `window.open`. Regra e efeitos em [campanhas](../funcionalidades/campanhas.md#urls-de-botão-e-vídeo-sec-cta-01).
