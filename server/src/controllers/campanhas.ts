@@ -227,13 +227,22 @@ function parseDominios(v: unknown): string[] {
   return parseArray(v).map(normalizarDominio).filter(Boolean)
 }
 
+// Projeção de Dashboard e busca global (?visao=resumo): só o que essas telas leem. Espelho: CampanhaResumo em web/src/types.ts.
+const SELECT_CAMPANHA_RESUMO = {
+  id: true, slug: true, nome_interno: true, titulo: true, subtitulo: true, tipo: true, sistema: true, tela: true,
+  status: true, data_inicio: true, data_fim: true, feedback_habilitado: true, atualizado_em: true,
+  _count: { select: { feedbacks: true } },
+} satisfies Prisma.CampanhaSelect
+
 export async function listar(req: Request, res: Response) {
   try {
-    const campanhas = await prisma.campanha.findMany({
-      where: { tenant_id: req.adminUser!.tenant_id },
-      orderBy: { criado_em: 'desc' },
-      include: { _count: { select: { feedbacks: true } }, conteudos: { orderBy: { ordem: 'asc' } }, regras: { orderBy: { ordem: 'asc' } } },
-    })
+    const consulta = { where: { tenant_id: req.adminUser!.tenant_id }, orderBy: { criado_em: 'desc' as const } }
+    const campanhas = req.query?.visao === 'resumo'
+      ? await prisma.campanha.findMany({ ...consulta, select: SELECT_CAMPANHA_RESUMO })
+      : await prisma.campanha.findMany({
+          ...consulta,
+          include: { _count: { select: { feedbacks: true } }, conteudos: { orderBy: { ordem: 'asc' } }, regras: { orderBy: { ordem: 'asc' } } },
+        })
     res.json(campanhas)
   } catch (err) {
     console.error(err)

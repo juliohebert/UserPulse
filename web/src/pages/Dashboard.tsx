@@ -4,7 +4,7 @@ import { get } from "../services/api";
 import { useAcaoStatusCampanha } from "./campanhas/useAcaoStatusCampanha";
 import { mesclarStatus } from "./campanhas/versaoCampanha";
 import { ConferenciasPendentes } from "./campanhas/ConferenciasPendentes";
-import type { AdminUser, Campanha, PrimeiraExibicao, PrimeiroInicioTour, Sistema, TourGuiado } from "../types";
+import type { AdminUser, CampanhaResumo, PrimeiraExibicao, PrimeiroInicioTour, Sistema, TourGuiado } from "../types";
 import { getStatus, formatDateTime } from "../utils/campanha";
 import {
   evidenciaAtivacao,
@@ -480,7 +480,7 @@ function ConteudoDashboard({ user }: { user: AdminUser }) {
   const criarCampanha = verCampanhas && podeOperar && podeGerenciarModulo(user, "CAMPANHAS");
   const criarTour = verTours && podeOperar && podeGerenciarModulo(user, "TOURS");
 
-  const campanhasReq = useRecurso<Campanha[]>(verCampanhas ? "/campanhas" : null);
+  const campanhasReq = useRecurso<CampanhaResumo[]>(verCampanhas ? "/campanhas?visao=resumo" : null);
   const toursReq = useRecurso<TourGuiado[]>(verTours ? "/tours" : null);
   const primeiraReq = useRecurso<{ primeira: PrimeiraExibicao | null }>(
     verCampanhas ? "/dashboard/primeira-exibicao" : null,

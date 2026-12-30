@@ -65,7 +65,8 @@ Validação confirmada pelo mentor (DASH-01), anterior aos ajustes de total desc
 - Destinos: campanha e tour abrem o dashboard; jornada abre edição com GERENCIAR e resultados com VISUALIZAR.
 - Enter carregando ou sem resultado não navega (não há mais desvio para `?busca=` das listagens).
 - Falha é informada por módulo, mantendo os resultados dos demais, e não aparece como vazio.
-- Limitações: campanhas e jornadas ainda baixam a lista completa do tenant a cada busca e filtram no navegador; até 5 por tipo e 12 no total. Escala exige busca paginada no servidor (outra tarefa, muda contrato).
+- Limitações: campanhas e jornadas ainda baixam a lista inteira do tenant a cada busca e filtram no navegador; até 5 por tipo e 12 no total. Escala exige busca paginada no servidor (outra tarefa, muda contrato).
+- Campanhas (busca e Dashboard) usam `GET /campanhas?visao=resumo`: mesmas linhas e ordem, sem conteúdos, regras nem campos pesados. Sem o parâmetro, o array completo não muda. Campo novo lido por essas telas entra em `SELECT_CAMPANHA_RESUMO` (server) e `CampanhaResumo` (web).
 
 Evidência informada pelo mentor na revisão final (não executada pelo executor): 355 testes web e build aprovados (regras em `web/src/utils/buscaGlobal.test.ts`). Chrome com dados fictícios em 390, 820 e 1366 sem overflow; 1 chamada por módulo autorizado; `onlyTours` e nenhum módulo; jornada abre edição para admin e resultados para viewer; Enter com termo antigo bloqueado e request abortada; Enter vazio; erro parcial 500; espaço e limpar/repetir termo; painel com scroll e 10 resultados em 390x390; downgrade e nova identidade/tenant após 403 descartam dados antigos. Esse descarte ocorre quando o `AuthContext` é revalidado (403 → `/auth/me`): troca de sessão em outra aba não é detectada instantaneamente, antes da revalidação.
 

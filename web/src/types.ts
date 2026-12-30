@@ -21,6 +21,11 @@ export interface PrimeiroInicioTour {
   tour: { id: string; nome: string }
 }
 
+// GET /campanhas?visao=resumo (Dashboard e busca global).
+export type CampanhaResumo = Pick<Campanha,
+  | 'id' | 'slug' | 'nome_interno' | 'titulo' | 'subtitulo' | 'tipo' | 'sistema' | 'tela'
+  | 'status' | 'data_inicio' | 'data_fim' | 'feedback_habilitado' | 'atualizado_em' | '_count'>
+
 export interface Campanha {
   id: string
   slug: string
