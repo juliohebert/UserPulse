@@ -215,7 +215,9 @@ async function processar(e: Reivindicada, claim: string, env: Env, email: EmailS
 
   const token = tokenSeguimento(e.id, env)
   const url = `${env.APP_URL!.replace(/\/+$/, '')}/email/regua#t=${token}`
-  const envio = email.prepararSeguimentoRegua(contato.email, { mensagem: e.mensagem, urlResposta: url, urlSair: `${url}&sair=1` })
+  const envio = email.prepararSeguimentoRegua(contato.email, {
+    mensagem: e.mensagem, sistemaNome: contato.sistemaNome, campanhaTitulo: contato.campanhaTitulo, urlResposta: url, urlSair: `${url}&sair=1`,
+  })
   // Retentativa só com o MESMO conteúdo (URL, segredo, remetente e template). Mudou depois de um envio ambíguo: encerra as
   // tentativas sem reenviar; continua PENDENTE para o link que possa ter chegado.
   const envioHash = hashSegredo(envio.impressao)

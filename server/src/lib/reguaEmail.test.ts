@@ -75,7 +75,7 @@ beforeEach(() => {
   naReserva = null
   const feedback = {
     campanha_id: 'c1', tipo_avaliacao: 'nps', nota: 3, observacao: null, usuario_id: 'u1', sistema: 'ERP', contexto: null,
-    criado_em: agora, campanha: { tenant_id: 'tA', sistema: 'ERP' },
+    criado_em: agora, campanha: { tenant_id: 'tA', sistema: 'ERP', titulo: 'Novo agendamento', nome_interno: 'interno-sentinela' },
   }
   db = {
     entregas: [], regras: [regra('EMAIL', 100)], supressoes: [],
@@ -84,7 +84,7 @@ beforeEach(() => {
       contato: {
         id: 'ct1', tenant_id: 'tA', usuario_id: 'u1', versao: 1, chave_id: 'k1', email: 'pessoa@exemplo.test',
         consentido_em: agora, consentimento_versao: '1', revogado_em: null,
-        sistema: { identificador: 'ERP', ativo: true, credencialIntegracao: { chave_id: 'k1' } },
+        sistema: { nome: 'Clínica Exemplo', identificador: 'ERP', ativo: true, credencialIntegracao: { chave_id: 'k1' } },
       },
     },
   }
@@ -214,14 +214,63 @@ describe('REG-06B envio', () => {
     assert.equal(m.to, 'pessoa@exemplo.test')
     assert.equal(o?.idempotencyKey, 'regua:e1')
     assert.match(m.text, /\/email\/regua#t=e1\./)
-    for (const pii of ['pessoa@', usuario, comentario]) assert.ok(!`${m.subject}${m.html}${m.text}`.includes(pii), pii)
-    // Texto exato: nada além da mensagem da regra, dos links e dos avisos fixos (nem nota).
+    for (const pii of ['pessoa@', usuario, comentario, 'interno-sentinela']) assert.ok(!`${m.subject}${m.html}${m.text}`.includes(pii), pii)
+    // Texto exato: nada além do contexto público, da mensagem da regra, dos links e dos avisos fixos (nem nota).
     const link = `https://painel.exemplo.test/email/regua#t=${tokenSeguimento('e1', ENV)}`
     assert.equal(m.text, [
-      'Olá.', '', 'Pode contar mais?', '', `Responder: ${link}`, '',
+      'Olá.', '', 'Você avaliou “Novo agendamento” no Clínica Exemplo.', '', 'Pode contar mais?', '', `Responder: ${link}`, '',
       'Você recebeu este e-mail porque autorizou contato sobre o seu feedback.', `Não quero mais receber estes e-mails: ${link}&sair=1`,
+      '', 'Enviado pela plataforma UserPulse.',
     ].join('\n'))
     assert.equal(db.entregas[0]!.estado, 'ENTREGUE')
+  })
+
+  test('contexto vem do cadastro: escapado no HTML, em uma linha no assunto e nunca do navegador', async () => {
+    Object.assign(db.prova.feedback, { contexto: { titulo: 'titulo do navegador', sistema_nome: 'sistema do navegador' } })
+    db.prova.feedback.campanha.titulo = ' Agenda <b>nova</b>\r\n& "rápida" '
+    contato().sistema.nome = "Clínica\nD'Ávila"
+    db.entregas = [entrega()]
+    await rodar()
+    const { m } = enviados[0]!
+    assert.equal(m.subject, "Sobre a sua avaliação no Clínica D'Ávila")
+    assert.ok(m.text.includes(`Você avaliou “Agenda <b>nova</b> & "rápida"” no Clínica D'Ávila.`))
+    assert.ok(m.html.includes('Você avaliou “Agenda &lt;b&gt;nova&lt;/b&gt; &amp; &quot;rápida&quot;” no Clínica D&#39;Ávila.'))
+    assert.doesNotMatch(m.html, /<b>|do navegador|Mensagens in-app/)
+    assert.match(m.html, />Clínica D&#39;Ávila<\/span>/)
+    assert.match(m.html, /Enviado pela plataforma UserPulse/)
+  })
+
+  test('sem título ou sem nome do sistema, o texto fica neutro', async () => {
+    const casos = [
+      ['', 'Clínica Exemplo', 'Sobre a sua avaliação no Clínica Exemplo', 'Você enviou uma avaliação no Clínica Exemplo.'],
+      ['Novo agendamento', ' ', 'Sobre o seu feedback', 'Você avaliou “Novo agendamento”.'],
+      [null, null, 'Sobre o seu feedback', null],
+    ] as const
+    for (const [titulo, nome, assunto, frase] of casos) {
+      enviados = []
+      db.prova.feedback.campanha.titulo = titulo as string
+      contato().sistema.nome = nome
+      db.entregas = [entrega()]
+      await rodar()
+      const { m } = enviados[0]!
+      assert.equal(m.subject, assunto)
+      assert.equal(m.text.split('\n')[2], frase ?? 'Pode contar mais?')
+      assert.doesNotMatch(m.subject + m.text + m.html, /null|undefined|“”/)
+    }
+  })
+
+  test('título ou sistema renomeado após envio ambíguo não reenvia corpo diferente', async () => {
+    for (const renomear of [() => { db.prova.feedback.campanha.titulo = 'Outro título' }, () => { contato().sistema.nome = 'Outro nome' }]) {
+      enviados = []
+      db.entregas = [entrega()]
+      falhar = true
+      await rodar()
+      falhar = false
+      renomear()
+      await rodar(depois(3_600_000))
+      assert.equal(enviados.length, 1)
+      assert.deepEqual([db.entregas[0]!.estado, db.entregas[0]!.tentativas], ['PENDENTE', 3])
+    }
   })
 
   test('falha do provider adia; a retentativa repete chave e corpo idênticos', async () => {

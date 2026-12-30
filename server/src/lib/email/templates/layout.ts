@@ -7,6 +7,7 @@
 // passa HTML pronto.
 export interface ConteudoEmail {
   titulo: string
+  marca?: string // e-mail em nome de outro sistema: vai no cabeçalho e o UserPulse fica só no rodapé, como plataforma
   saudacao: string
   paragrafos: string[]
   cta: { rotulo: string; url: string }
@@ -107,7 +108,7 @@ export function montarLayoutEmail(conteudo: ConteudoEmail): string {
 <!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" class="up-cartao" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="max-width:560px;background-color:#ffffff;border:1px solid #dee3e9;border-radius:16px;">
 <tr><td class="up-bloco up-linha" style="padding:20px 36px;border-bottom:1px solid #dee3e9;">
-<span class="up-marca" style="${FONTE}font-size:20px;line-height:24px;font-weight:800;letter-spacing:-0.3px;color:#0064e0;">UserPulse</span>
+<span class="up-marca" style="${FONTE}font-size:20px;line-height:24px;font-weight:800;letter-spacing:-0.3px;color:#0064e0;">${escaparHtml(conteudo.marca ?? 'UserPulse')}</span>
 </td></tr>
 <tr><td class="up-bloco" style="padding:32px 36px 0;">
 <h1 class="up-titulo" style="${FONTE}font-size:24px;line-height:31px;color:#0a1317;margin:0 0 18px;">${escaparHtml(conteudo.titulo)}</h1>
@@ -121,7 +122,7 @@ ${aviso}${link}
 <tr><td style="height:32px;font-size:0;line-height:0;">&nbsp;</td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
-<p class="up-suave" style="${FONTE}font-size:12px;line-height:18px;color:#5d6c7b;text-align:center;margin:18px 0 0;">UserPulse &middot; Mensagens in-app para o seu produto<br>Este é um e-mail automático.</p>
+<p class="up-suave" style="${FONTE}font-size:12px;line-height:18px;color:#5d6c7b;text-align:center;margin:18px 0 0;">${conteudo.marca ? 'Enviado pela plataforma UserPulse' : 'UserPulse &middot; Mensagens in-app para o seu produto'}<br>Este é um e-mail automático.</p>
 </td></tr>
 </table>
 </body>
