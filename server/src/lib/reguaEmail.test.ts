@@ -501,11 +501,24 @@ describe('REG-06C contexto na página de resposta', () => {
     const { els, chamadas, html, csp } = await abrir('#t=abc', { ok: true, corpo: { sistema: xss, titulo: xss, pergunta: null, avaliacao: { nota: 0, min: 0, max: 10 } } })
     assert.deepEqual(chamadas, ['/api/regua-email/contexto'])
     assert.equal(els['ctx-titulo']!.textContent, xss)
-    assert.equal(els['ctx-nota']!.textContent, 'Sua nota: 0 (escala de 0 a 10)')
+    assert.equal(els['ctx-valor']!.textContent, '0/10')
+    assert.equal(els['ctx-escala']!.textContent, 'Sua nota: 0, em uma escala de 0 a 10.')
+    assert.deepEqual([els.marca!.textContent, els.plataforma!.hidden, els.frase!.textContent], [xss, false, `Ajude a melhorar sua experiência com ${xss}.`])
+    assert.doesNotMatch(html, /Textos atuais/)
     assert.deepEqual([els.contexto!.hidden, els['ctx-pergunta']!.hidden], [false, true])
     assert.ok(html.indexOf('id="contexto"') < html.indexOf('id="texto"'))
     assert.doesNotMatch(html, /innerHTML/)
     assert.match(csp, /^default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-[^']+'$/)
+  })
+
+  test('render: CSAT sobre o máximo; sem sistema nem nota, marca neutra e nada inventado', async () => {
+    const csat = await abrir('#t=abc', { ok: true, corpo: { sistema: 'ERP', titulo: null, pergunta: null, avaliacao: { nota: 4, min: 1, max: 5 } } })
+    assert.equal(csat.els['ctx-valor']!.textContent, '4/5')
+    assert.equal(csat.els['ctx-escala']!.textContent, 'Sua nota: 4, em uma escala de 1 a 5.')
+    const vazio = await abrir('#t=abc', { ok: true, corpo: { sistema: null, titulo: null, pergunta: null, avaliacao: null } })
+    assert.deepEqual([vazio.els['ctx-nota']!.hidden, vazio.els['ctx-semnota']!.hidden, vazio.els.plataforma!.hidden, vazio.els.frase!.hidden], [true, false, true, true])
+    assert.equal(vazio.els.marca!.textContent, '')
+    assert.match(vazio.html, /<span id="marca">UserPulse<\/span>/)
   })
 
   test('render: indisponível fica genérico; saída e link sem token não pedem contexto', async () => {
