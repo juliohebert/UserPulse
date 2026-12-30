@@ -45,52 +45,56 @@ $('enviar').onclick = function () { $('aviso').textContent = ''; enviar('respost
 $('sair').onclick = function () { $('aviso').textContent = ''; enviar('sair', { token: t }, this, 'Pronto. Você não receberá mais estes e-mails.') };
 `
 
-// Cores e marca do layout dos e-mails/painel. A CSP não permite imagens nem fontes remotas: só CSS inline.
+// Cores e marca do layout dos e-mails/painel. Só CSS inline, sem fontes remotas; a única imagem é o favicon local.
 const ESTILOS = `
 *{box-sizing:border-box}
 body{margin:0;padding:32px 16px;background:#f1f4f7;color:#0a1317;font:16px/1.5 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}
 main{max-width:560px;margin:0 auto;background:#fff;border:1px solid #dee3e9;border-radius:16px;overflow-wrap:break-word}
 [hidden]{display:none!important}
-header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;padding:20px 36px;border-bottom:1px solid #dee3e9}
-#marca{min-width:0;color:#0064e0;font-size:22px;font-weight:800;letter-spacing:-.3px;overflow-wrap:anywhere}
-#marca.sistema{color:#0f5c63}
-#plataforma{color:#5d6c7b;font-size:12px}
-.conteudo{padding:32px 36px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;padding:14px 36px;border-bottom:1px solid #dee3e9}
+#marca{min-width:0;color:#0064e0;font-size:18px;font-weight:800;letter-spacing:-.3px;overflow-wrap:anywhere}
+#plataforma{margin-left:auto;color:#0064e0;font-size:12px}
+#plataforma a{color:inherit;font-weight:700;text-decoration:none}
+#plataforma img{margin-right:4px;vertical-align:-3px}
+.conteudo{padding:28px 36px}
 h1{margin:0 0 20px;font-size:24px;line-height:1.25}
 #frase{margin:-12px 0 20px;color:#5d6c7b}
 label{font-weight:700}
 .dica{margin:2px 0 8px;color:#5d6c7b;font-size:14px}
 textarea{display:block;width:100%;padding:12px;border:1px solid #8595a4;border-radius:8px;font:inherit;color:inherit;resize:vertical}
 textarea:focus{border-color:#0064e0}
-textarea:focus-visible,button:focus-visible,.ok:focus-visible{outline:3px solid #0064e0;outline-offset:2px}
+a:focus-visible,textarea:focus-visible,button:focus-visible,.ok:focus-visible{outline:3px solid #0064e0;outline-offset:2px}
 button{min-height:44px;font:inherit;cursor:pointer}
 button:disabled{opacity:.6;cursor:default}
 #enviar{width:100%;margin-top:16px;padding:12px 32px;border:0;border-radius:10px;background:#0064e0;color:#fff;font-weight:700}
 #aviso:not(:empty){margin:16px 0 0;padding:12px 16px;border-radius:8px;background:#ffe8ed;color:#9b1029}
-#contexto{display:flex;align-items:center;gap:16px;margin:0 0 20px;padding:14px 16px;border:1px solid #dee3e9;border-radius:12px;background:#f7f9fb}
+#contexto{display:flex;align-items:center;gap:14px;margin:0 0 20px;padding:14px;border-radius:10px;background:#0064e0;color:#fff}
 #contexto h2,#contexto p{margin:0 0 4px}
 .pesquisa{flex:1;min-width:0}
 .pesquisa p:last-child{margin-bottom:0}
-#contexto h2,#ctx-semnota,#ctx-falha,.rotulo{color:#5d6c7b;font-size:14px}
+#contexto h2,#ctx-semnota,#ctx-falha,.rotulo{font-size:14px}
+#ctx-falha{color:#5d6c7b}
+#contexto h2,.rotulo{color:#eaf3ff}
 #contexto h2{text-transform:uppercase;letter-spacing:.6px;font-size:12px}
 #ctx-titulo{font-weight:700}
-#ctx-nota,#contexto #ctx-semnota{flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:center;margin:0;padding-left:16px;border-left:1px solid #dee3e9;text-align:center}
+#ctx-nota,#contexto #ctx-semnota{flex:none;align-self:stretch;display:flex;flex-direction:column;justify-content:center;margin:0;padding-left:16px;border-left:1px solid rgba(255,255,255,.35);text-align:center}
 .rotulo{display:block}
-#ctx-valor{display:block;color:#0064e0;font-size:40px;font-weight:800;line-height:1.1}
+#ctx-valor{display:block;font-size:40px;font-weight:800;line-height:1.1}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #ctx-falha{margin:0}
 #ctx-falha:not(:empty){margin-bottom:16px}
-.secundario{margin-top:28px;padding-top:16px;border-top:1px solid #dee3e9;color:#5d6c7b;font-size:14px;text-align:center}
+.secundario{margin-top:20px;color:#5d6c7b;font-size:14px;text-align:center}
 #sair{padding:0;border:0;background:none;color:inherit;text-decoration:underline}
 .ok{margin-top:16px;padding:16px;border-radius:8px;background:#e8f7ed;color:#0f3d1f;font-size:16px;font-weight:700}
-@media (max-width:480px){body{padding:16px 10px}header,.conteudo{padding-left:22px;padding-right:22px}#contexto{flex-direction:column;align-items:stretch;gap:12px}#ctx-nota,#contexto #ctx-semnota{order:-1;padding:0 0 12px;border-left:0;border-bottom:1px solid #dee3e9}}
+@media (max-width:480px){body{padding:8px}header{padding:12px 24px}.conteudo{padding:24px}h1{font-size:18px}}
+@media (max-width:340px){#contexto{flex-direction:column;align-items:stretch;gap:12px}#ctx-nota,#contexto #ctx-semnota{order:-1;padding:0 0 12px;border-left:0;border-bottom:1px solid rgba(255,255,255,.35)}}
 `
 
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>Queremos ouvir você</title>
 <style>${ESTILOS}</style></head>
-<body><main><header><span id="marca">UserPulse</span><span id="plataforma" hidden>via UserPulse</span></header><div class="conteudo"><h1>Queremos ouvir você</h1><p id="frase" hidden></p>
+<body><main><header><span id="marca">UserPulse</span><span id="plataforma" hidden>via <a href="https://userpulse.com.br/apresentacao" target="_blank" rel="noopener noreferrer"><img src="/favicon.png" alt="" width="16" height="16">UserPulse</a></span></header><div class="conteudo"><h1>Queremos ouvir você</h1><p id="frase" hidden></p>
 <div aria-live="polite"><section id="contexto" aria-labelledby="ctx-h" hidden><div class="pesquisa"><h2 id="ctx-h">Pesquisa</h2><p id="ctx-titulo" hidden></p><p id="ctx-pergunta" hidden></p></div><div id="ctx-nota" hidden><span class="rotulo" aria-hidden="true">Sua nota</span><span id="ctx-valor" aria-hidden="true"></span><span class="sr" id="ctx-escala"></span><span class="rotulo">Registrada</span></div><p id="ctx-semnota" hidden>Nota não disponível.</p></section><p id="ctx-falha"></p></div>
 <section id="responder"><label for="texto">O que podemos melhorar?</label><p class="dica" id="dica">Conte um pouco mais sobre sua experiência.</p><textarea id="texto" rows="6" maxlength="2000" aria-describedby="dica" placeholder="Escreva seu comentário aqui…"></textarea><button type="button" id="enviar">Enviar feedback</button></section>
 <p id="aviso" role="alert"></p>
@@ -98,7 +102,7 @@ const HTML = `<!DOCTYPE html>
 </div></main>
 <script>${SCRIPT}</script></body></html>`
 
-const CSP = `default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-${crypto.createHash('sha256').update(SCRIPT).digest('base64')}'`
+const CSP = `default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-${crypto.createHash('sha256').update(SCRIPT).digest('base64')}'`
 
 export function paginaRegua(_req: Request, res: Response) {
   res.set({ 'Content-Security-Policy': CSP, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' })
