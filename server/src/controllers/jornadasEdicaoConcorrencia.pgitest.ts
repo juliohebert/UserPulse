@@ -213,3 +213,54 @@ describe('jornadas: edição concorrente', { skip: !url && 'CONS02_PG_URL não d
     assert.equal((await salvar('adminA', corpo)).code, 200)
   })
 })
+
+// P2028: jornada inativa, pacote existente com 1 etapa tour (9 passos) recebendo uma 2ª etapa tour opcional.
+describe('jornadas: transação lenta ao adicionar etapa tour', { skip: !url && 'CONS02_PG_URL não definido' }, () => {
+  const T = 'cons02-tP'
+  let prisma: any
+  let atualizar: any
+
+  const limparP = async () => {
+    await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS cons02_lento ON etapas_jornada')
+    await prisma.jornada.deleteMany({ where: { tenant_id: T } })
+    await prisma.tourGuiado.deleteMany({ where: { tenant_id: T } })
+    await prisma.tenant.deleteMany({ where: { id: T } })
+  }
+
+  before(async () => {
+    prisma = (await import('../lib/prisma')).default
+    atualizar = (await import('./jornadas')).atualizar
+  })
+  beforeEach(async () => {
+    await limparP()
+    await prisma.tenant.create({ data: { id: T, nome: T, slug: T, status: 'ACTIVE' } })
+    for (const id of [`${T}-t1`, `${T}-t2`]) {
+      await prisma.tourGuiado.create({ data: { id, tenant_id: T, slug: id, titulo: id, sistema: 'erp', passos: { create: Array.from({ length: 9 }, (_, i) => ({ ordem: i, titulo: `P${i}`, seletor: `p${i}` })) } } })
+    }
+    await prisma.jornada.create({ data: { id: `${T}-j`, tenant_id: T, slug: T, titulo: T, ativo: false, blocos: { create: [{ id: `${T}-b`, titulo: 'Pacote', etapas: { create: [{ id: `${T}-e`, titulo: 'Tour 1', tipo: 'tour', tour_id: `${T}-t1` }] } }] } } })
+  })
+  after(async () => { await limparP() })
+
+  const salvarComAtraso = async (segundos: number) => {
+    await prisma.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION cons02_lento() RETURNS trigger AS $f$ BEGIN PERFORM pg_sleep(${segundos}); RETURN NEW; END $f$ LANGUAGE plpgsql`)
+    await prisma.$executeRawUnsafe('CREATE TRIGGER cons02_lento BEFORE INSERT ON etapas_jornada FOR EACH ROW EXECUTE FUNCTION cons02_lento()')
+    const res: any = { code: 200, status(c: number) { res.code = c; return res }, json(b: unknown) { res.body = b; return res } }
+    const etapas = [{ id: `${T}-e`, titulo: 'Tour 1', tipo: 'tour', tour_id: `${T}-t1` }, { titulo: 'Tour 2', tipo: 'tour', tour_id: `${T}-t2`, obrigatoria: false }]
+    await atualizar({ params: { id: `${T}-j` }, body: { blocos: [{ id: `${T}-b`, titulo: 'Pacote', etapas }] }, adminUser: { tenant_id: T, tenant: { id: T, status: 'ACTIVE' } } }, res)
+    return res
+  }
+  const etapasGravadas = () => prisma.etapaJornada.findMany({ where: { bloco_id: `${T}-b` }, orderBy: { ordem: 'asc' } })
+
+  // Com o padrão antigo (5s) este caso falha com P2028.
+  test('6s de banco lento: grava a etapa nova e preserva o ID existente', async () => {
+    assert.equal((await salvarComAtraso(6)).code, 200)
+    const etapas = await etapasGravadas()
+    assert.deepEqual([etapas.length, etapas[0].id, etapas[1].obrigatoria], [2, `${T}-e`, false])
+  })
+  test('além do prazo: 503 e nenhuma alteração parcial (nem o token)', async () => {
+    const antes = await prisma.jornada.findUnique({ where: { id: `${T}-j` } })
+    assert.equal((await salvarComAtraso(16)).code, 503)
+    assert.equal((await etapasGravadas()).length, 1)
+    assert.deepEqual((await prisma.jornada.findUnique({ where: { id: `${T}-j` } })).atualizado_em, antes.atualizado_em)
+  })
+})

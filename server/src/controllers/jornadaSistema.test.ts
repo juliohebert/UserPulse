@@ -1,6 +1,8 @@
 import { test, describe, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
+import { atualizar } from './jornadas'
 import { registrarEventoTour, registrarEventoJornada } from './widget'
 import { listarJornadasComProgresso } from './widget/jornadas'
 import { criar as criarTour, duplicar as duplicarTour } from './tours'
@@ -14,6 +16,22 @@ import {
 // e os 3 caminhos de evento (evento direto, conclusão por Tour, conclusão por Campanha).
 
 const FILTRO_ERP = { OR: [{ sistema_id: null }, { sistema: { is: { ativo: true, identificador: 'erp' } } }] }
+
+describe('PUT /jornadas/:id: transação expirada (P2028)', () => {
+  test('responde 503 recuperável (não 500) e usa prazo maior que o padrão de 5s', async () => {
+    instalar({ 'jornada.findFirst': () => ({ id: 'j1', ativo: false, sistema_id: null, atualizado_em: new Date() }) })
+    let opcoes: any
+    p.$transaction = async (_fn: unknown, o: unknown) => {
+      opcoes = o
+      throw new Prisma.PrismaClientKnownRequestError('Transaction not found', { code: 'P2028', clientVersion: 'teste' })
+    }
+    const r = res()
+    await atualizar({ params: { id: 'j1' }, body: { titulo: 'x' }, adminUser: { tenant_id: 'tenantA', tenant: { id: 'tenantA', status: 'ACTIVE', licenca_fim: null, trial_fim: null } } } as any, r)
+    assert.equal(r.code, 503)
+    assert.match(r.body.erro, /tente salvar novamente/)
+    assert.equal(opcoes.timeout, 15_000)
+  })
+})
 
 describe('filtroSistemaJornada / sistemaInformado', () => {
   test('omitido, vazio ou não textual só enxerga jornadas globais (nunca a escopada)', () => {
