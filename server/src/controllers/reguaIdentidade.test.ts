@@ -84,6 +84,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const [k, v] of Object.entries(salvos)) Object.defineProperty(prisma, k, { value: v, configurable: true, writable: true })
   delete process.env.REGUA_FEEDBACK_EMAIL_ENABLED
+  delete process.env.REGUA_EMAIL_PILOT_SISTEMA_ID
 })
 
 async function chamar(handler: (q: Request, r: Response) => Promise<unknown>, req: Record<string, unknown>) {
@@ -101,7 +102,7 @@ const emitir = (segredo: string, body: Linha = {}) => chamar(emitirIdentidade, {
 })
 const revogar = (segredo: string) => emitir(segredo, { revogar: true })
 async function feedback(token: unknown, extra: Linha = {}, tenant = 'tA') {
-  const f = { id: `f${++sequencia}`, tipo_avaliacao: 'nps', usuario_id: 'u1', sistema: 'ERP', campanha: { tenant_id: tenant }, ...extra }
+  const f = { id: `f${++sequencia}`, tipo_avaliacao: 'nps', usuario_id: 'u1', sistema: 'ERP', campanha: { tenant_id: tenant, sistema: extra.sistema ?? 'ERP' }, ...extra }
   db.feedback.push(f)
   const vinculou = await vincularComprovacao(prisma as any, tenant, f, token)
   return { vinculou, email: (await contatoElegivel(tenant, f.id))?.email ?? null, id: f.id }
@@ -269,5 +270,37 @@ describe('versão do contato, revogação e opt-out', () => {
     assert.equal(atual.email, 'u1@exemplo.invalid')
     await chamar(revogarCredencial, { params: { id: 's1' }, adminUser: admin() })
     assert.equal(await emailDe(atual.id), null)
+  })
+})
+
+describe('piloto por sistema', () => {
+  const PILOTO = '11111111-1111-4111-8111-111111111111'
+  test('só o sistema do piloto opera; o outro do mesmo tenant só revoga; flag off ou ID inválido fecham', async () => {
+    db.sistema[0]!.id = PILOTO
+    // Antes do piloto o outro sistema já tinha credencial, prova consumida e prova pendente.
+    const erp = await gerar(PILOTO)
+    const crm = await gerar('s2')
+    const doCrm = { sistema: 'CRM' }
+    const usado = await feedback((await emitir(crm)).corpo.comprovacao, doCrm)
+    const pendente = (await emitir(crm)).corpo.comprovacao
+
+    process.env.REGUA_EMAIL_PILOT_SISTEMA_ID = PILOTO
+    assert.equal(await emailDe(usado.id), null)
+    assert.equal((await feedback(pendente, doCrm)).vinculou, false)
+    assert.equal(db.comprovacao[1]!.feedback_id, null, 'prova não consumida')
+    assert.equal((await emitir(crm)).status, 404)
+    assert.equal((await chamar(gerarCredencial, { params: { id: 's2' }, adminUser: admin() })).status, 404)
+    assert.equal((await revogar(crm)).status, 204)
+    const token = (await emitir(erp)).corpo.comprovacao
+    assert.equal((await feedback(token)).email, 'u1@exemplo.invalid')
+
+    delete process.env.REGUA_FEEDBACK_EMAIL_ENABLED
+    assert.equal((await emitir(erp)).status, 404)
+    process.env.REGUA_FEEDBACK_EMAIL_ENABLED = 'true'
+    for (const invalido of ['', 'ERP', 'tA', ` ${PILOTO}`]) {
+      process.env.REGUA_EMAIL_PILOT_SISTEMA_ID = invalido
+      assert.equal((await emitir(erp)).status, 404, JSON.stringify(invalido))
+      assert.equal((await chamar(gerarCredencial, { params: { id: PILOTO }, adminUser: admin() })).status, 404)
+    }
   })
 })

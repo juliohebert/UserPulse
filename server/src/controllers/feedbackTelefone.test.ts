@@ -24,7 +24,7 @@ beforeEach(() => {
   atualizacoes = []; erros = []
   console.error = (...a: unknown[]) => { erros.push(a) }
   const p = prisma as unknown as Record<string, any>
-  for (const k of ['feedback', 'tenant', 'campanha', 'eventoCampanha', 'confirmacaoLeitura', '$transaction', '$executeRaw']) salvos[k] = p[k]
+  for (const k of ['reguaComprovacao', 'feedback', 'tenant', 'campanha', 'eventoCampanha', 'confirmacaoLeitura', '$transaction', '$executeRaw']) salvos[k] = p[k]
   p.feedback = {
     findUnique: async (a: any) => feedbacks.find(f => f.id === a.where.id) ?? null,
     updateMany: async (a: any) => {
@@ -38,7 +38,7 @@ beforeEach(() => {
   }
   p.tenant = { findUnique: async (a: any) => (a.where.public_key === 'pk-A' ? { id: 'tenant-A', status: 'ACTIVE' } : null) }
   p.campanha = { findUnique: async (a: any) => (a.where.id === 'camp-A'
-    ? { id: 'camp-A', tenant_id: 'tenant-A', status: 'ATIVA', data_inicio: null, data_fim: null, politica_reexibicao: 'ate_responder_ou_confirmar', reexibir_apos_dias: null, intervalo_reexibicao_dias: null,
+    ? { id: 'camp-A', tenant_id: 'tenant-A', sistema: 'ERP', status: 'ATIVA', data_inicio: null, data_fim: null, politica_reexibicao: 'ate_responder_ou_confirmar', reexibir_apos_dias: null, intervalo_reexibicao_dias: null,
         exige_confirmacao_leitura: false, feedback_habilitado: true, tipo_avaliacao_feedback: 'nps', observacao_obrigatoria: false } : null) }
   p.eventoCampanha = { findFirst: async () => null }
   p.confirmacaoLeitura = { findFirst: async () => null }
@@ -49,6 +49,7 @@ afterEach(() => {
   console.error = errOriginal
   for (const [k, v] of Object.entries(salvos)) Object.defineProperty(prisma, k, { value: v, configurable: true, writable: true })
   delete process.env.WIDGET_FEEDBACK_TOKEN_SECRET
+  delete process.env.REGUA_FEEDBACK_EMAIL_ENABLED
 })
 
 const tokenPara = (feedbackId: string, tenantId: string, agora?: Date) => emitirTokenTelefone({ feedbackId, tenantId, agora })!.token
@@ -85,6 +86,19 @@ describe('registrarFeedback — emissão do token', () => {
     delete process.env.WIDGET_FEEDBACK_TOKEN_SECRET
     const r = await novo(); assert.equal(r.status, 201); assert.equal(r.corpo.telefone_token, undefined)
     assert.equal((await patch('fb-novo', { telefone_contato: '1', telefone_token: 'qualquer' })).status, 403)
+  })
+})
+
+describe('registrarFeedback — comprovação da régua (REG-06C)', () => {
+  test('só vincula quando o sistema informado é o da campanha; o feedback é gravado nos dois casos', async () => {
+    process.env.REGUA_FEEDBACK_EMAIL_ENABLED = 'true'
+    let consultas = 0
+    ;(prisma as any).reguaComprovacao = { findFirst: async () => { consultas++; return null } }
+    for (const [sistema, esperado] of [['CRM', 0], [undefined, 0], ['ERP', 1]] as const) {
+      const r = await chamar(registrarFeedback, { body: { public_key: 'pk-A', campanha_id: 'camp-A', usuario_id: 'u1', nota: 9, sistema, comprovacao: 'a'.repeat(43) } })
+      assert.equal(r.status, 201)
+      assert.equal(consultas, esperado, String(sistema))
+    }
   })
 })
 

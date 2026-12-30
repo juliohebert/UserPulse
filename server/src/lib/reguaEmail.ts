@@ -14,7 +14,7 @@ import {
 } from './reguaFeedback'
 import { PERFIL_SUPER_USUARIO } from './reguaFeedbackEnqueue'
 import { observacaoPosterior } from './reguaFeedbackEntrega'
-import { contatoElegivel, hashSegredo, registrarOptout, reguaEmailHabilitado } from './reguaIdentidade'
+import { contatoElegivel, hashSegredo, pilotoValido, registrarOptout, reguaEmailHabilitado, sistemaNoPiloto } from './reguaIdentidade'
 
 type Env = Record<string, string | undefined>
 
@@ -27,9 +27,9 @@ const LEASE_MS = 5 * 60_000
 const TIMEOUT_ENVIO_MS = 30_000
 const VALIDADE_PENDENCIA_MS = 24 * 3_600_000
 
-/** Estado real do ambiente: flag, provider, segredo do link e origem pública. Faltando um, nada é ativado nem enviado. */
+/** Estado real do ambiente: flag, piloto bem formado, provider, segredo do link e origem pública. Faltando um, nada é ativado nem enviado. */
 export function reguaEmailDisponivel(env: Env = process.env, email: Pick<EmailService, 'providerConfigurado'> = emailService): boolean {
-  return reguaEmailHabilitado(env) && email.providerConfigurado
+  return reguaEmailHabilitado(env) && pilotoValido(env) && email.providerConfigurado
     && (env.REGUA_EMAIL_TOKEN_SECRET?.length ?? 0) >= 32 && /^https?:\/\//.test(env.APP_URL ?? '')
 }
 
@@ -48,12 +48,12 @@ export async function sistemasIntegradosEmail(
   email: Pick<EmailService, 'providerConfigurado'> = emailService,
 ): Promise<Set<string>> {
   if (!reguaEmailDisponivel(env, email)) return new Set()
-  const linhas = await prisma.$queryRaw<{ identificador: string }[]>`
-    SELECT s.identificador FROM regua_credenciais c
+  const linhas = await prisma.$queryRaw<{ id: string; identificador: string }[]>`
+    SELECT s.id, s.identificador FROM regua_credenciais c
     JOIN sistemas s ON s.id = c.sistema_id AND s.tenant_id = c.tenant_id
     WHERE c.tenant_id = ${tenantId} AND s.ativo
       AND EXISTS (SELECT 1 FROM regua_contatos k WHERE k.tenant_id = c.tenant_id AND k.sistema_id = c.sistema_id AND k.chave_id = c.chave_id)`
-  return new Set(linhas.map(l => l.identificador))
+  return new Set(linhas.filter(l => sistemaNoPiloto(l.id, env)).map(l => l.identificador))
 }
 
 // ── Token do link: determinístico (mesmo corpo na retentativa) e sem PII. O segredo só GERA; a validação compara com o
