@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
-import type { Request, Response } from 'express'
-import { responderPorToken, sairPorToken } from '../lib/reguaEmail'
+import type { NextFunction, Request, Response } from 'express'
+import { contextoPorToken, responderPorToken, sairPorToken } from '../lib/reguaEmail'
 
 // REG-06B — página e ações do destinatário. O token viaja no fragmento (fora de logs de acesso) e o GET não grava nada:
 // scanners de e-mail que abrem links não respondem nem descadastram.
@@ -17,7 +17,22 @@ function enviar(rota, corpo, botao, ok) {
     })
     .catch(function () { botao.disabled = false; $('aviso').textContent = 'Sem conexão. Tente novamente.' });
 }
+function mostrarContexto(c) {
+  var linha = function (id, texto) { if (texto) { $(id).textContent = texto; $(id).hidden = false } };
+  var a = c.avaliacao;
+  linha('ctx-sistema', c.sistema);
+  linha('ctx-titulo', c.titulo);
+  linha('ctx-pergunta', c.pergunta);
+  linha('ctx-nota', a ? 'Sua nota: ' + a.nota + ' (escala de ' + a.min + ' a ' + a.max + ')' : 'Nota não disponível.');
+  if (c.titulo || c.pergunta) $('ctx-ressalva').hidden = false;
+  $('contexto').hidden = false;
+}
+// O link de saída não carrega contexto.
 if (p.get('sair')) $('responder').hidden = true;
+else if (t) fetch('/api/regua-email/contexto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) })
+  .then(function (r) { if (!r.ok) throw 0; return r.json() })
+  .then(mostrarContexto)
+  .catch(function () { $('ctx-falha').textContent = 'Não foi possível mostrar os detalhes desta avaliação.' });
 $('enviar').onclick = function () { $('aviso').textContent = ''; enviar('resposta', { token: t, resposta: $('texto').value }, this, 'Resposta enviada. Obrigado.') };
 $('sair').onclick = function () { $('aviso').textContent = ''; enviar('sair', { token: t }, this, 'Pronto. Você não receberá mais estes e-mails.') };
 `
@@ -39,11 +54,18 @@ button{min-height:44px;font:inherit;cursor:pointer}
 button:disabled{opacity:.6;cursor:default}
 #enviar{margin-top:16px;padding:12px 32px;border:0;border-radius:10px;background:#0064e0;color:#fff;font-weight:700}
 #aviso:not(:empty){margin:16px 0 0;padding:12px 16px;border-radius:8px;background:#ffe8ed;color:#9b1029}
+#contexto{margin:0 0 20px;padding:14px 16px;border:1px solid #dee3e9;border-radius:12px;background:#f7f9fb}
+#contexto h2,#contexto p{margin:0 0 4px}
+#contexto h2,#ctx-sistema,#ctx-ressalva,#ctx-falha{color:#5d6c7b;font-size:14px}
+#ctx-titulo,#ctx-nota{font-weight:700}
+#contexto p:last-child{margin-bottom:0}
+#ctx-falha{margin:0}
+#ctx-falha:not(:empty){margin-bottom:16px}
 .secundario{margin-top:28px;padding-top:16px;border-top:1px solid #dee3e9;color:#5d6c7b;font-size:14px}
 .secundario p{margin:0}
 #sair{padding:0;border:0;background:none;color:inherit;text-decoration:underline}
 .ok{margin-top:16px;padding:16px;border-radius:8px;background:#e8f7ed;color:#0f3d1f;font-size:16px;font-weight:700}
-h1+.ok{margin-top:0}
+h1+div+.ok{margin-top:0}
 @media (max-width:480px){body{padding:16px 10px}header,.conteudo{padding-left:22px;padding-right:22px}#enviar{width:100%}}
 `
 
@@ -52,6 +74,7 @@ const HTML = `<!DOCTYPE html>
 <meta name="robots" content="noindex"><title>Sobre o seu feedback</title>
 <style>${ESTILOS}</style></head>
 <body><main><header>UserPulse</header><div class="conteudo"><h1>Sobre o seu feedback</h1>
+<div aria-live="polite"><section id="contexto" aria-labelledby="ctx-h" hidden><h2 id="ctx-h">A avaliação que você enviou</h2><p id="ctx-sistema" hidden></p><p id="ctx-titulo" hidden></p><p id="ctx-pergunta" hidden></p><p id="ctx-nota" hidden></p><p id="ctx-ressalva" hidden>Textos atuais da pesquisa; podem ter mudado desde o seu envio.</p></section><p id="ctx-falha"></p></div>
 <section id="responder"><label for="texto">Sua resposta</label><p class="dica" id="dica">Escreva do seu jeito, em até 2000 caracteres.</p><textarea id="texto" rows="6" maxlength="2000" aria-describedby="dica"></textarea><button type="button" id="enviar">Enviar resposta</button></section>
 <p id="aviso" role="alert"></p>
 <section class="secundario"><p>Prefere não receber mais e-mails como este?</p><button type="button" id="sair">Não quero mais receber</button></section>
@@ -68,6 +91,24 @@ export function paginaRegua(_req: Request, res: Response) {
 const falha = (res: Response, err: unknown) => {
   console.error('[regua-email] página:', err instanceof Error ? err.name : 'erro')
   res.status(500).json({ erro: 'Erro ao registrar.' })
+}
+
+/** A resposta leva nota e avaliação: nada em cache. Montado antes do express.json() para cobrir os erros do parser. */
+export function semCacheContexto(_req: Request, res: Response, next: NextFunction) {
+  res.setHeader('Cache-Control', 'no-store')
+  next()
+}
+
+/** POST só de leitura: não consome o token nem grava. */
+export async function contextoPorEmail(req: Request, res: Response) {
+  try {
+    const contexto = await contextoPorToken(req.body?.token)
+    if (contexto) return res.json(contexto)
+    res.status(404).json({ erro: 'Link indisponível.' })
+  } catch (err) {
+    console.error('[regua-email] contexto:', err instanceof Error ? err.name : 'erro')
+    res.status(500).json({ erro: 'Link indisponível.' })
+  }
 }
 
 export async function responderPorEmail(req: Request, res: Response) {

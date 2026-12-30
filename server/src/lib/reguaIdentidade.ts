@@ -77,12 +77,15 @@ export async function contatoElegivel(
   tenantId: string,
   feedbackId: string,
   env: Record<string, string | undefined> = process.env,
-): Promise<{ contatoId: string; email: string; emailHash: string; sistemaNome: string; campanhaTitulo: string } | null> {
+): Promise<{
+  contatoId: string; email: string; emailHash: string; sistemaNome: string; campanhaTitulo: string
+  campanhaPergunta: string | null; tipoAvaliacao: string; nota: number | null
+} | null> {
   if (!reguaEmailHabilitado(env)) return null
   const c = await prisma.reguaComprovacao.findUnique({
     where: { feedback_id: feedbackId },
     include: {
-      feedback: { select: { usuario_id: true, sistema: true, campanha: { select: { tenant_id: true, sistema: true, titulo: true } } } },
+      feedback: { select: { usuario_id: true, sistema: true, tipo_avaliacao: true, nota: true, campanha: { select: { tenant_id: true, sistema: true, titulo: true, pergunta_feedback: true } } } },
       contato: { include: { sistema: { include: { credencialIntegracao: true } } } },
     },
   })
@@ -99,6 +102,9 @@ export async function contatoElegivel(
   const emailHash = hashEmail(email)
   if (!destinatarioNoPiloto(emailHash, env)) return null
   const suprimido = await prisma.reguaSupressao.findFirst({ where: { tenant_id: tenantId, email_hash: emailHash } })
-  // Contexto do e-mail: só o nome de exibição do sistema e o título público (nunca nome_interno nem dado do navegador).
-  return suprimido ? null : { contatoId: contato.id, email, emailHash, sistemaNome: contato.sistema.nome, campanhaTitulo: feedback.campanha.titulo }
+  // Contexto do e-mail e da página: nome de exibição, textos públicos e nota original (nunca nome_interno nem dado do navegador).
+  return suprimido ? null : {
+    contatoId: contato.id, email, emailHash, sistemaNome: contato.sistema.nome, campanhaTitulo: feedback.campanha.titulo,
+    campanhaPergunta: feedback.campanha.pergunta_feedback, tipoAvaliacao: feedback.tipo_avaliacao, nota: feedback.nota,
+  }
 }

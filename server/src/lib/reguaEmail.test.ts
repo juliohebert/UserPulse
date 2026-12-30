@@ -4,9 +4,13 @@ import prisma from './prisma'
 import { EmailService } from './email/EmailService'
 import type { EmailMessage, EnviarOpcoes } from './email/EmailProvider'
 import {
-  enfileirarEmailRegua, enviarEmailsRegua, reguaEmailDisponivel, responderPorToken, sairPorToken, sistemasIntegradosEmail, tokenSeguimento,
+  contextoPorToken, enfileirarEmailRegua, enviarEmailsRegua, reguaEmailDisponivel, responderPorToken, sairPorToken, sistemasIntegradosEmail, tokenSeguimento,
 } from './reguaEmail'
 import { hashEmail } from './reguaIdentidade'
+import { runInNewContext } from 'node:vm'
+import { contextoPorEmail, paginaRegua, semCacheContexto } from '../controllers/reguaEmail'
+import express from 'express'
+import type { AddressInfo } from 'node:net'
 
 // REG-06B — regras de negócio com provider falso e Prisma em memória (dados fictícios). Não prova SQL, locks nem
 // concorrência: isso está em reguaEmail.pgitest.test.ts.
@@ -384,6 +388,131 @@ describe('REG-06C destinatário do piloto', () => {
       assert.equal(db.entregas[0]!.estado, esperado, endereco)
       assert.equal(enviados.length, esperado === 'ENTREGUE' ? 2 : 1)
     }
+  })
+})
+
+describe('REG-06C contexto na página de resposta', () => {
+  const t = () => tokenSeguimento('e1', ENV)
+  const ler = (quando: Date = agora) => contextoPorToken(t(), env, quando)
+  async function enviar() {
+    db.entregas = [entrega()]
+    db.prova.feedback.campanha.pergunta_feedback = 'De 0 a 10, quanto recomenda?'
+    db.prova.feedback.nota = 4
+    await rodar()
+  }
+
+  test('link já enviado devolve só o contexto público e a nota original, sem gravar nada', async () => {
+    await enviar()
+    Object.assign(db.prova.feedback, { observacao: 'comentario sentinela', contexto: { titulo: 'do navegador' } })
+    const antes = structuredClone(db.entregas)
+    const esperado = { sistema: 'Clínica Exemplo', titulo: 'Novo agendamento', pergunta: 'De 0 a 10, quanto recomenda?', avaliacao: { nota: 4, min: 0, max: 10 } }
+    assert.deepEqual(await ler(), esperado)
+    assert.deepEqual(await ler(), esperado)
+    assert.deepEqual(db.entregas, antes)
+    assert.equal(db.supressoes.length, 0)
+    assert.equal(await responderPorToken(t(), 'ok', agora), 'ok')
+    assert.deepEqual(await ler(), esperado)
+  })
+
+  test('nota zero, escala CSAT e dados ausentes ou fora da escala', async () => {
+    await enviar()
+    const f = db.prova.feedback
+    f.nota = 0
+    assert.deepEqual((await ler())!.avaliacao, { nota: 0, min: 0, max: 10 })
+    Object.assign(f, { tipo_avaliacao: 'csat', nota: 5 })
+    assert.deepEqual((await ler())!.avaliacao, { nota: 5, min: 1, max: 5 })
+    for (const [tipo, nota] of [['nps', null], ['nps', 11], ['outro', 3]] as const) {
+      Object.assign(f, { tipo_avaliacao: tipo, nota })
+      assert.equal((await ler())!.avaliacao, null, `${tipo} ${nota}`)
+    }
+    Object.assign(f.campanha, { titulo: ' ', pergunta_feedback: null })
+    contato().sistema.nome = ''
+    assert.deepEqual(await ler(), { sistema: null, titulo: null, pergunta: null, avaliacao: null })
+  })
+
+  test('token inválido, entrega expirada ou encerrada, outro tenant/sistema ou consentimento perdido: nada', async () => {
+    await enviar()
+    for (const ruim of [`${t()}x`, t().replace('e1', 'e2'), '', undefined, { t: 1 }]) assert.equal(await contextoPorToken(ruim, env, agora), null)
+    assert.equal(await ler(depois(73 * 3_600_000)), null)
+    const casos: Array<() => void> = [
+      () => { db.entregas[0]!.estado = 'CANCELADO' },
+      () => { Object.assign(db.entregas[0]!, { estado: 'PENDENTE', tentativas: 0 }) },
+      () => { db.entregas[0]!.email_hash = hashEmail('outra@exemplo.test') },
+      () => { contato().tenant_id = 'tB' },
+      () => { db.prova.feedback.campanha.tenant_id = 'tB' },
+      () => { db.prova.feedback.campanha.sistema = 'CRM' },
+      () => { contato().sistema.ativo = false },
+      () => { contato().revogado_em = depois(1) },
+      () => { contato().versao = 2 },
+      () => { contato().sistema.credencialIntegracao = null },
+      () => { db.supressoes = [optout()] },
+      () => { delete env.REGUA_FEEDBACK_EMAIL_ENABLED },
+    ]
+    const limpo = structuredClone({ prova: db.prova, entregas: db.entregas })
+    for (const preparar of casos) {
+      Object.assign(db, structuredClone(limpo), { supressoes: [] })
+      env = { ...ENV }
+      preparar()
+      assert.equal(await ler(), null, String(preparar))
+    }
+  })
+
+  test('rota de contexto: no-store no 404, no erro interno e no corpo recusado pelo parser', async () => {
+    const app = express()
+    app.use('/api/regua-email/contexto', semCacheContexto)
+    app.use(express.json())
+    app.post('/api/regua-email/contexto', contextoPorEmail)
+    const servidor = app.listen(0, '127.0.0.1')
+    await new Promise(r => servidor.once('listening', r))
+    const url = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}/api/regua-email/contexto`
+    const pedir = async (body: string) => {
+      const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+      await r.text()
+      return [r.status, r.headers.get('cache-control')]
+    }
+    try {
+      assert.deepEqual(await pedir('{"token":"x"}'), [404, 'no-store'])
+      assert.deepEqual(await pedir('{'), [400, 'no-store'])
+      ;(prisma as any).reguaFeedbackEntrega.findFirst = async () => { throw new Error('banco') }
+      assert.deepEqual(await pedir(JSON.stringify({ token: t() })), [500, 'no-store'])
+    } finally {
+      servidor.close()
+    }
+  })
+
+  /** Executa o script real da página sobre um DOM mínimo. */
+  async function abrir(hash: string, resposta: { ok: boolean; corpo?: unknown }) {
+    let html = ''
+    let csp = ''
+    paginaRegua({} as never, { set: (h: Linha) => { csp = h['Content-Security-Policy'] }, type: () => ({ send: (s: string) => { html = s } }) } as never)
+    const els: Record<string, Linha> = {}
+    for (const [tag, id] of html.matchAll(/<[a-z0-9]+ [^>]*?id="([^"]+)"[^>]*>/g)) els[id!] = { textContent: '', hidden: / hidden/.test(tag) }
+    const chamadas: string[] = []
+    runInNewContext(/<script>([\s\S]*)<\/script>/.exec(html)![1]!, {
+      URLSearchParams, location: { hash }, document: { getElementById: (id: string) => els[id] },
+      fetch: async (url: string) => { chamadas.push(url); return { ok: resposta.ok, json: async () => resposta.corpo } },
+    })
+    await new Promise(r => setImmediate(r))
+    return { els, chamadas, html, csp }
+  }
+
+  test('render: card acima do campo, texto puro, sem ampliar a CSP', async () => {
+    const xss = '<img src=x onerror=alert(1)>'
+    const { els, chamadas, html, csp } = await abrir('#t=abc', { ok: true, corpo: { sistema: xss, titulo: xss, pergunta: null, avaliacao: { nota: 0, min: 0, max: 10 } } })
+    assert.deepEqual(chamadas, ['/api/regua-email/contexto'])
+    assert.equal(els['ctx-titulo']!.textContent, xss)
+    assert.equal(els['ctx-nota']!.textContent, 'Sua nota: 0 (escala de 0 a 10)')
+    assert.deepEqual([els.contexto!.hidden, els['ctx-pergunta']!.hidden], [false, true])
+    assert.ok(html.indexOf('id="contexto"') < html.indexOf('id="texto"'))
+    assert.doesNotMatch(html, /innerHTML/)
+    assert.match(csp, /^default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-[^']+'$/)
+  })
+
+  test('render: indisponível fica genérico; saída e link sem token não pedem contexto', async () => {
+    const falha = await abrir('#t=abc', { ok: false })
+    assert.equal(falha.els.contexto!.hidden, true)
+    assert.equal(falha.els['ctx-falha']!.textContent, 'Não foi possível mostrar os detalhes desta avaliação.')
+    for (const hash of ['#t=abc&sair=1', '']) assert.deepEqual((await abrir(hash, { ok: true })).chamadas, [], hash)
   })
 })
 

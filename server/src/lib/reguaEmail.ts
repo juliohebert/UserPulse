@@ -67,7 +67,7 @@ async function entregaDoToken(token: unknown) {
   if (typeof token !== 'string') return null
   const id = TOKEN_REGEX.exec(token)?.[1]
   if (!id) return null
-  const e = await prisma.reguaFeedbackEntrega.findFirst({ where: { id, canal: 'EMAIL' }, select: { id: true, tenant_id: true, email_hash: true, token_hash: true } })
+  const e = await prisma.reguaFeedbackEntrega.findFirst({ where: { id, canal: 'EMAIL' }, select: { id: true, tenant_id: true, feedback_id: true, email_hash: true, token_hash: true } })
   if (!e?.token_hash) return null
   const gravado = Buffer.from(e.token_hash)
   const recebido = Buffer.from(hashSegredo(token))
@@ -283,6 +283,31 @@ export async function enviarEmailsRegua(env: Env = process.env, email: EmailServ
 }
 
 // ── Destinatário (sem sessão; a autoridade é o token) ────────────────────────────────────────────────────────────────
+const ESCALAS: Record<string, { min: number; max: number }> = { nps: { min: 0, max: 10 }, csat: { min: 1, max: 5 } }
+
+/**
+ * Somente leitura: o que a página mostra sobre a avaliação original. Exige entrega na validade e contato ainda elegível
+ * (flag, piloto, tenant, sistema, consentimento, credencial, opt-out). Não há snapshot: textos são os atuais do cadastro.
+ */
+export async function contextoPorToken(token: unknown, env: Env = process.env, agora: Date = new Date()) {
+  const e = await entregaDoToken(token)
+  if (!e) return null
+  const vigente = await prisma.reguaFeedbackEntrega.findFirst({
+    where: { id: e.id, tenant_id: e.tenant_id, expira_em: { gt: agora }, OR: [{ estado: 'ENTREGUE' }, { estado: 'RESPONDIDO' }, { estado: 'PENDENTE', tentativas: { gt: 0 } }] },
+    select: { id: true },
+  })
+  const c = vigente ? await contatoElegivel(e.tenant_id, e.feedback_id, env) : null
+  if (!c || c.emailHash !== e.email_hash) return null
+  const escala = ESCALAS[c.tipoAvaliacao]
+  const notaValida = escala && c.nota !== null && c.nota >= escala.min && c.nota <= escala.max
+  return {
+    sistema: c.sistemaNome?.trim() || null,
+    titulo: c.campanhaTitulo?.trim() || null,
+    pergunta: c.campanhaPergunta?.trim() || null,
+    avaliacao: notaValida ? { nota: c.nota, ...escala } : null,
+  }
+}
+
 /** Grava só a resposta complementar (nunca Feedback/nota). Repetir não sobrescreve. */
 export async function responderPorToken(token: unknown, texto: unknown, agora: Date = new Date()): Promise<'ok' | 'indisponivel' | 'invalido'> {
   const e = await entregaDoToken(token)
