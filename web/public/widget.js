@@ -8316,7 +8316,6 @@
   // elemento do passo atual. Guarda em tourState.interacaoCleanup a função que
   // desfaz o que foi ligado — limparInteracao() chama isso ao trocar de passo.
   function bindInteracao(el, passo) {
-    if (tourState.preview) return; // prévia avança só pelos botões do próprio tour
     var modo = passo.modo_avanco_interacao || 'manual';
 
     // MOTOR-01C2: revalida no instante da ação. No passo estrito os listeners vão em captura, antes de o host reagir
@@ -8327,6 +8326,16 @@
       tourState.passoAgido = passo;
       return true;
     };
+
+    // Prévia avança só pelos botões do próprio tour. No passo estrito o clique real é apenas lembrado, para
+    // "Próximo" não exigir um alvo que sumiu por causa dele.
+    if (tourState.preview) {
+      if (!emCaptura) return;
+      var handlerPrevia = function (event) { if (!tourCliqueDeScript(event)) aceitar(); };
+      el.addEventListener('click', handlerPrevia, true);
+      tourState.interacaoCleanup = function () { el.removeEventListener('click', handlerPrevia, true); };
+      return;
+    }
 
     if (tourExigeCliqueReal(passo, el)) {
       var handlerCliqueReal = function (event) { if (!tourCliqueDeScript(event) && aceitar()) agendarAvancoInteracao(el); };
@@ -9968,8 +9977,8 @@
   // visível" do passo legado. Sem região comprovada o alvo fica bloqueado.
   var RECORDER_ROTULOS_NAVEGACAO = Object.create(null);
   ('agenda agendamentos ajuda atendimento atendimentos cadastro cadastros clientes compras configuracao configuracoes ' +
-  'dashboard estoque faturamento financeiro geral home indicadores inicio pacientes painel pedidos perfil produtos ' +
-  'relatorio relatorios resumo suporte usuarios vendas visao')
+  'dashboard estoque faturamento financeiro geral gerenciar home indicadores inicio pacientes painel pedidos perfil produtos ' +
+  'relatorio relatorios resumo suporte tratamentos usuarios vendas visao')
     .split(' ').forEach(function (palavra) { RECORDER_ROTULOS_NAVEGACAO[palavra] = true; });
   // Letras e os acentos do português, um espaço entre palavras. Em escape para não depender do charset do host.
   var RECORDER_ROTULO_REGEX = /^[A-Za-z\u00C0-\u00C3\u00C7\u00C9\u00CA\u00CD\u00D3-\u00D5\u00DA\u00DC\u00E0-\u00E3\u00E7\u00E9\u00EA\u00ED\u00F3-\u00F5\u00FA\u00FC]+( [A-Za-z\u00C0-\u00C3\u00C7\u00C9\u00CA\u00CD\u00D3-\u00D5\u00DA\u00DC\u00E0-\u00E3\u00E7\u00E9\u00EA\u00ED\u00F3-\u00F5\u00FA\u00FC]+)*$/;
@@ -10107,6 +10116,113 @@
     }
   }
 
+  // ─── Campo de escolha (select/data): o passo é do campo, nunca da opção ou do dia ────────
+  var RECORDER_COMPONENTES_ESCOLHA = 'nz-select, nz-date-picker';
+  var RECORDER_POPUP_OPCAO = '[role="option"], nz-option-item, nz-auto-option, .ant-select-dropdown-menu-item';
+  var RECORDER_POPUP_DATA = '.ant-calendar-picker-container';
+
+  function recorderCampoDeEscolha(el) {
+    return (recorderState.alvoUnico && el.closest && el.closest(RECORDER_COMPONENTES_ESCOLHA)) || null;
+  }
+
+  function recorderAlvoDoCampo(campo) {
+    return recorderTagDe(campo) === 'nz-date-picker' ? campo.querySelector('input') || campo : campo;
+  }
+
+  // Termos de estrutura aceitos só no nome de campo (formcontrolname, label[for], componente), além de
+  // RECORDER_VOCABULARIO. Fora da lista não é copiado, mesmo sendo só letras.
+  var RECORDER_TERMOS_CAMPO = Object.create(null);
+  'colorido hora picker procedimento time'.split(' ').forEach(function (palavra) { RECORDER_TERMOS_CAMPO[palavra] = true; });
+
+  function recorderNomeDeCampo(valor) {
+    if (typeof valor !== 'string' || valor.length > RECORDER_VALOR_SEGURO_MAX || !RECORDER_VALOR_SEGURO_REGEX.test(valor)) return '';
+    var palavras = valor.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase().split(/[-_]/);
+    return palavras.every(function (p) { return RECORDER_VOCABULARIO[p] === true || RECORDER_TERMOS_CAMPO[p] === true; }) ? valor : '';
+  }
+
+  // Sem posição, texto ou classe: formcontrolname, label[for] ou componente que envolve só este campo, sempre em
+  // formulário com ID seguro. Sem prova ou repetido → '' (não há recurso ao "campo sem nome").
+  function recorderSeletorDeCampo(el) {
+    var campo = recorderCampoDeEscolha(el);
+    if (!campo || el !== recorderAlvoDoCampo(campo) || recorderEmContextoDeDados(campo)) return '';
+    var form = campo.closest('form');
+    var formId = form && recorderIdSeguro(form);
+    if (!formId) return '';
+    var tag = recorderTagDe(campo);
+    var candidatos = [];
+    var nome = recorderNomeDeCampo(campo.getAttribute('formcontrolname'));
+    if (nome) candidatos.push(tag + '[formcontrolname="' + nome + '"]');
+    var item = campo.closest('nz-form-item');
+    var rotulo = item && item.querySelector('label[for]');
+    var para = rotulo && recorderNomeDeCampo(rotulo.getAttribute('for'));
+    if (para) candidatos.push('nz-form-item:has(label[for="' + para + '"]) ' + tag);
+    for (var atual = campo.parentElement; atual && atual !== form; atual = atual.parentElement) {
+      var componente = recorderTagDe(atual);
+      if (componente.indexOf('-') > 0 && !/^(nz|ng)-/.test(componente) && recorderNomeDeCampo(componente) &&
+        atual.querySelectorAll(RECORDER_COMPONENTES_ESCOLHA).length === 1) candidatos.push(componente + ' ' + tag);
+    }
+    for (var i = 0; i < candidatos.length; i++) {
+      var seletor = 'form#' + recorderCssEscapeSimples(formId) + ' ' + candidatos[i] + (el === campo ? '' : ' input');
+      if (recorderValidarSeletorCss(seletor) === 1 && document.querySelector(seletor) === el) return seletor;
+    }
+    return '';
+  }
+
+  // A pessoa escolhe o valor que quiser e segue pelo "Próximo": nada é selecionado nem gravado por ela.
+  function recorderMarcarEscolha(passo, data) {
+    passo.titulo = data ? 'Escolha uma data' : 'Escolha uma opção da lista';
+    passo.modo_avanco_interacao = 'manual';
+    passo.acao_ao_avancar = 'apenas_avancar';
+    passo.tooltip_posicao = 'top'; // abaixo do campo o balão cobre a lista
+    passo.descricao = data ? 'Escolha uma data e continue.' : 'Escolha uma opção e continue.';
+  }
+
+  function recorderGravarPendente(el) {
+    if (!el || !recorderState.inputTimers.has(el)) return;
+    window.clearTimeout(recorderState.inputTimers.get(el));
+    recorderState.inputTimers.delete(el);
+    if (!recorderCampoJaGravado(el)) recorderRegistrarPasso(el, recorderInferirModo(el));
+  }
+
+  // Passo do campo que continua sendo o último gravado.
+  function recorderDonoAtual() {
+    var dono = recorderState.dono;
+    return dono && dono.passo === recorderState.passos[recorderState.passos.length - 1] ? dono : null;
+  }
+
+  // O popup do ng-zorro/CDK não aponta para o campo: só há dono quando ele é o único possível (um dropdown na tela e,
+  // no select, um único campo aberto; no autocomplete, o campo em foco).
+  function recorderOpcaoDoCampo(campo, opcao) {
+    if (!opcao.closest('.ant-select-dropdown') || document.querySelectorAll('.ant-select-dropdown').length !== 1) return false;
+    var abertos = document.querySelectorAll('nz-select.ant-select-open');
+    var auto = Boolean(opcao.closest('nz-auto-option'));
+    if (campo.tagName === 'INPUT') return auto && abertos.length === 0 && campo === document.activeElement;
+    return !auto && abertos.length === 1 && abertos[0] === campo;
+  }
+
+  // true = clique em item temporário que já foi tratado. Opção sem dono comprovado segue como antes (passo
+  // bloqueado); dia de calendário sem dono vira um passo bloqueado, sem data. O calendário não marca quem o abriu:
+  // só vale com um popup na tela e o foco nele. `solto` = houve clique fora do campo depois dele.
+  function recorderEscolhaEmPopup(el) {
+    if (!recorderState.alvoUnico || !el.closest) return false;
+    var data = el.closest(RECORDER_POPUP_DATA);
+    if (!data && !el.closest(RECORDER_POPUP_OPCAO)) return false;
+    recorderGravarPendente(document.activeElement);
+    var dono = recorderDonoAtual();
+    if (data) {
+      var doCampo = dono && dono.data && !dono.solto &&
+        document.querySelectorAll(RECORDER_POPUP_DATA).length === 1 && data.contains(document.activeElement);
+      if (!doCampo && !recorderCampoJaGravado(data)) recorderRegistrarPasso(data, 'manual');
+      return true;
+    }
+    if (!dono || dono.data || dono.solto || !recorderOpcaoDoCampo(dono.el, el)) return false;
+    if (dono.el.tagName === 'INPUT') { // autocomplete: digitar não pode avançar antes da escolha
+      recorderMarcarEscolha(dono.passo, false);
+      recorderPersistir();
+    }
+    return true;
+  }
+
   // Fallback quando não há data-cy/id/name/aria-label/href: tag + classe
   // estável (pula classes conhecidas como frágeis — ver
   // RECORDER_CLASSES_FRAGEIS) + posição entre irmãos do mesmo tipo, só o
@@ -10151,6 +10267,14 @@
         }
         return resultado;
       }
+
+      var deCampo = recorderSeletorDeCampo(el);
+      if (deCampo) return { seletor_tipo: 'css', seletor: deCampo };
+      // Campo ou calendário sem prova: bloqueado, nunca um seletor por posição/classe que casaria outro campo.
+      if (recorderState.alvoUnico && el.closest && el.closest(RECORDER_POPUP_DATA)) {
+        return { seletor_tipo: 'css', seletor: RECORDER_POPUP_DATA, fragil: true, ambiguo: true };
+      }
+      if (recorderCampoDeEscolha(el)) return { seletor_tipo: 'css', seletor: recorderSeletorFallback(el), fragil: true, ambiguo: true };
 
       var deMenu = recorderSeletorDeMenu(el);
       if (deMenu) return { seletor_tipo: 'css', seletor: deMenu };
@@ -10695,6 +10819,7 @@
 
   // Tela atual como referência da próxima navegação. `origemSegura` (MOTOR-01D3) é null se ela não puder ser verificada.
   function recorderFixarRotaBase() {
+    recorderState.dono = null; // outra tela ou pausa: popup aberto depois não é do campo anterior
     recorderState.rotaBase = rotaChave();
     recorderState.origemSegura = recorderRotaSegura();
   }
@@ -10821,6 +10946,12 @@
     };
     // Só do gravador (fora do JSON): vale enquanto o seletor não for trocado.
     if (sel.ambiguo) passo.alvo_ambiguo = sel.seletor;
+    var campo = recorderCampoDeEscolha(el);
+    var data = Boolean(campo) && recorderTagDe(campo) === 'nz-date-picker';
+    // Autocomplete também é escolha: por teclado não há evento, então nunca avança sozinho ao digitar.
+    var auto = recorderState.alvoUnico && el.tagName === 'INPUT' && el.getAttribute('aria-autocomplete') === 'list';
+    if (campo || auto) recorderMarcarEscolha(passo, data);
+    recorderState.dono = { el: el, passo: passo, data: data };
     recorderMarcarPagina();
     passo.pagina = recorderState.pagina; // idem: fora do JSON
     recorderOrganizarTrecho(passo);
@@ -11795,6 +11926,8 @@
   // Para em qualquer landmark estrutural (body/html/main/section) sem achar
   // nada — retorna null, e o clique é ignorado.
   function recorderLocalizarAlvoRelevante(el) {
+    var campo = recorderCampoDeEscolha(el);
+    if (campo) return recorderAlvoDoCampo(campo);
     var atual = el;
     while (atual && atual.nodeType === 1) {
       var tag = atual.tagName ? atual.tagName.toLowerCase() : '';
@@ -11815,7 +11948,16 @@
     // MOTOR-01D2: fecha a navegação do clique anterior; este clique, gravado ou não, passa a ser o mais recente.
     recorderVerificarRota(false);
     recorderState.cliquePasso = null;
-    if (isEditableTarget(el) && !recorderEhInputBotao(el)) return; // campos vão por input/change, não por clique
+    if (recorderState.alvoUnico && tourCliqueDeScript(event)) return; // só a pessoa grava passo
+    if (recorderEscolhaEmPopup(el)) return;
+    // Clique fora do último campo (gravado ou não) solta o vínculo com o popup; reabrir o mesmo campo o restaura.
+    var ultimoCampo = recorderDonoAtual();
+    if (ultimoCampo) {
+      var doClicado = recorderCampoDeEscolha(el);
+      ultimoCampo.solto = el !== ultimoCampo.el && (!doClicado || recorderAlvoDoCampo(doClicado) !== ultimoCampo.el);
+    }
+    // Campos vão por input/change, não por clique; select e data abrem por clique e não emitem esses eventos.
+    if (isEditableTarget(el) && !recorderEhInputBotao(el) && !recorderCampoDeEscolha(el)) return;
     // Rótulo que vai mudar o controle: o "change" grava o próprio controle (sem passo duplicado). Radio já marcado não muda.
     var doRotulo = recorderControleDoRotulo(el);
     if (doRotulo && !(doRotulo.type === 'radio' && doRotulo.checked)) return;
@@ -11829,6 +11971,9 @@
       recorderMostrarAvisoBarra('Este item não foi gravado para proteger dados pessoais.');
       return;
     }
+
+    var dono = recorderDonoAtual();
+    if (dono && dono.el === alvo && recorderCampoDeEscolha(alvo)) return; // reabrir/fechar o mesmo campo
 
     var agora = Date.now();
     if (recorderState.ultimoEl === alvo && (agora - recorderState.ultimoElTimestamp) < RECORDER_CLIQUE_DEDUPE_MS) return; // duplo clique acidental
@@ -11851,6 +11996,8 @@
     var el = event.target;
     if (!(el instanceof Element) || recorderElementoNaBarra(el)) return;
     if (recorderCampoSensivel(el)) return;
+    // Busca dentro do select e campo do popup de data: o passo é o do campo, gravado no clique.
+    if (recorderCampoDeEscolha(el) || (recorderState.alvoUnico && el.closest(RECORDER_POPUP_DATA))) return;
 
     if (event.type === 'change') {
       if (recorderState.inputTimers.has(el)) {
