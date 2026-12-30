@@ -1,38 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { get, post, put } from '../../services/api'
-import type { Campanha } from '../../types'
 import { useAuth } from '../../hooks/useAuth'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { Button } from '../../components/ui/Button'
 import { Pagination } from '../../components/ui/Pagination'
 import { Select } from '../../components/ui/Select'
 import { DesignStatusBadge } from '../../components/ui/DesignStatusBadge'
-import type { DesignStatusBadgeVariant } from '../../components/ui/DesignStatusBadge'
+import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
+import { ICONE_CONTIDO } from '../../components/ui/iconeContido'
+import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
 import { CONFERENCIA_FALHOU, ERRO_INCERTO, type Resultado } from '../../utils/sistemas'
 import {
   CRIACAO_INCERTA, PAUSA_NAO_CONFIRMADA, REGRA_MUDOU, ROTULO_STATUS, camposDaRegra, conferirEdicaoRegra, ehConflitoRegra,
-  mensagemLeituraRegua, payloadCriacao, payloadEdicao, recusaRegra, regraDe, relatoPausa,
-  type CamposRegra, type CanalRegua, type Regra, type StatusRegra,
+  detalheDaRegra, mensagemLeituraRegua, payloadCriacao, payloadEdicao, recusaRegra, regraDe, relatoPausa,
+  ROTULO_CANAL, ROTULO_PUBLICO, VARIANTE_STATUS,
+  type CampanhaRegua, type CamposRegra, type CanalRegua, type Regra, type StatusRegra,
 } from '../../utils/reguaFeedback'
-import { ReguaResultados } from './ReguaResultados'
 
 // REG-03b — configuração da régua pós-feedback. Espelha o contrato de server/src/controllers/reguaFeedback.ts; as regras de
 // negócio (faixa, limites, capacidade de ativação, versão) são decididas e validadas no servidor, aqui só UX.
 
-type CampanhaRegua = Pick<Campanha, 'id' | 'nome_interno' | 'tipo_avaliacao_feedback' | 'feedback_habilitado'> & { email_integrado?: boolean; titulo?: string; sistema?: string } // título/sistema só com leitura de Campanhas
 interface Capacidades { in_app_ativavel: boolean; email_ativavel: boolean; whatsapp_ativavel: boolean }
 interface Lista { itens: Regra[]; total: number; pagina: number; limite: number; capacidades: Capacidades }
 
 const POR_PAGINA = 10
-const ROTULO_CANAL: Record<CanalRegua, string> = { IN_APP: 'In-app (no sistema)', EMAIL: 'E-mail', WHATSAPP: 'WhatsApp' }
-const VARIANTE_STATUS: Record<StatusRegra, DesignStatusBadgeVariant> = { RASCUNHO: 'promo', ATIVA: 'success', PAUSADA: 'neutral' }
+const LISTA_PADRAO = { pagina: 1 }
+const ACAO = 'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-on-surface-variant transition-colors disabled:cursor-not-allowed disabled:opacity-40'
 const CHAVE_CAPACIDADE: Record<CanalRegua, keyof Capacidades> = { IN_APP: 'in_app_ativavel', EMAIL: 'email_ativavel', WHATSAPP: 'whatsapp_ativavel' }
-const ROTULO_PUBLICO = { SEM_OBSERVACAO: 'Só quem não deixou comentário', TODOS_DA_FAIXA: 'Todos da faixa' }
 
 const FORM_NOVO: CamposRegra = {
   campanha_id: '', status: 'RASCUNHO', canal: 'IN_APP', nota_min: 0, nota_max: 6, publico: 'SEM_OBSERVACAO', mensagem: '',
@@ -75,11 +74,11 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
   const [lista, setLista] = useState<Lista | null>(null)
   const [campanhas, setCampanhas] = useState<CampanhaRegua[]>([])
   const [campanhasErro, setCampanhasErro] = useState<string | null>(null)
-  const [pagina, setPagina] = useState(1)
+  const navigate = useNavigate()
+  const [{ pagina }, atualizarLista, origem] = useMemoriaLista('REGUA_FEEDBACK', LISTA_PADRAO)
   const [recarga, setRecarga] = useState(0)
   const [leitura, setLeitura] = useState<string | null>(null) // página:recarga da última lista lida com sucesso
   const [erro, setErro] = useState<string | null>(null)
-  const [resultados, setResultados] = useState<Regra | null>(null) // REG-08: regra selecionada explicitamente (sobrevive à paginação)
   // Editor: `base` é a regra como foi aberta (versão e campos), imutável; `null` = criação.
   const [form, setForm] = useState<CamposRegra | null>(null)
   const [base, setBase] = useState<Regra | null>(null)
@@ -137,6 +136,9 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
   const listaPronta = erro === null && leitura === `${pagina}:${recarga}`
   const carregando = erro === null && !listaPronta
   const escritaBloqueada = ocupado || !listaPronta || !!form || !!pausando || !!pausaIncerta
+
+  // Resultados sai desta tela: não pode descartar rascunho nem aviso de envio incerto.
+  const resultadosBloqueados = ocupado || !!form || !!pausaIncerta || revisarLista
 
   const nomeCampanha = useMemo(() => new Map(campanhas.map(c => [c.id, c.nome_interno])), [campanhas])
   const elegiveis = useMemo(() => campanhas.filter(c => c.tipo_avaliacao_feedback === 'nps' && c.feedback_habilitado), [campanhas])
@@ -360,16 +362,6 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
         </section>
       )}
 
-      {resultados && (() => {
-        const regra = lista?.itens.find(r => r.id === resultados.id) ?? resultados
-        const campanha = campanhas.find(c => c.id === regra.campanha_id)
-        return (
-          <ReguaResultados key={regra.id} regraId={regra.id} canal={regra.canal} nome={campanha?.nome_interno ?? 'Campanha'}
-            titulo={campanha?.titulo} sistema={campanha?.sistema}
-            detalhe={`Notas ${regra.nota_min}–${regra.nota_max} · ${ROTULO_PUBLICO[regra.publico]} · ${ROTULO_CANAL[regra.canal]}`}
-            onFechar={() => setResultados(null)} />
-        )
-      })()}
       {avisoLista && (
         <p role="status" className={`rounded-2xl px-4 py-3 text-body-md text-on-surface ${avisoLista.tipo === 'sucesso' ? 'bg-primary/10' : 'bg-amber-100'}`}>{avisoLista.texto}</p>
       )}
@@ -395,21 +387,34 @@ function ReguaFeedback({ podeEscrever }: { podeEscrever: boolean }) {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="truncate text-body-md font-semibold text-on-surface">{nomeCampanha.get(r.campanha_id) ?? 'Campanha'}</p>
-                    <p className="text-label-md text-on-surface-variant">Notas {r.nota_min}–{r.nota_max} · {ROTULO_PUBLICO[r.publico]} · {ROTULO_CANAL[r.canal]}</p>
+                    <p className="text-label-md text-on-surface-variant">{detalheDaRegra(r)}</p>
                   </div>
-                  <DesignStatusBadge variant={VARIANTE_STATUS[r.status]}>{ROTULO_STATUS[r.status]}</DesignStatusBadge>
+                  <div className="ml-auto flex flex-wrap items-center justify-end gap-0.5">
+                    <span className="mr-1.5"><DesignStatusBadge variant={VARIANTE_STATUS[r.status]}>{ROTULO_STATUS[r.status]}</DesignStatusBadge></span>
+                    <TooltipIconButton label="Resultados" ariaLabel={`Ver resultados de ${nomeCampanha.get(r.campanha_id) ?? 'Campanha'}`} disabled={resultadosBloqueados}
+                      onClick={() => navigate(`/regua-feedback/${r.id}/resultados`, origem)} className={`${ACAO} hover:bg-secondary-fixed hover:text-secondary`}>
+                      <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>query_stats</span>
+                    </TooltipIconButton>
+                    {podeEscrever && (
+                      <TooltipIconButton label="Editar" ariaLabel={`Editar regra de ${nomeCampanha.get(r.campanha_id) ?? 'Campanha'}`} disabled={escritaBloqueada}
+                        onClick={() => { abrirEditor(r); window.scrollTo({ top: 0, behavior: 'smooth' }) }} className={`${ACAO} hover:bg-surface-container-high hover:text-primary`}>
+                        <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>edit</span>
+                      </TooltipIconButton>
+                    )}
+                    {podeEscrever && r.status !== 'PAUSADA' && (
+                      <TooltipIconButton label="Pausar" ariaLabel={`Pausar regra de ${nomeCampanha.get(r.campanha_id) ?? 'Campanha'}`} disabled={escritaBloqueada}
+                        onClick={() => { setAvisoLista(null); setPausando(r) }} className={`${ACAO} hover:bg-surface-container-high hover:text-primary`}>
+                        <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>pause</span>
+                      </TooltipIconButton>
+                    )}
+                  </div>
                 </div>
                 <p className="mt-2 break-words text-body-md text-on-surface-variant">{r.mensagem}</p>
                 <p className="mt-1 text-label-md text-outline">Após {r.atraso_minutos} min · válida por {r.validade_horas} h · {r.max_tentativas} tentativa(s) · prioridade {r.prioridade}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => setResultados(r)}>Resultados</Button>
-                  {podeEscrever && <Button size="sm" variant="secondary" disabled={escritaBloqueada} onClick={() => { abrirEditor(r); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Editar</Button>}
-                  {podeEscrever && r.status !== 'PAUSADA' && <Button size="sm" variant="ghost" disabled={escritaBloqueada} onClick={() => { setAvisoLista(null); setPausando(r) }}>Pausar</Button>}
-                </div>
               </li>
             ))}
           </ul>
-          <Pagination page={pagina} total={lista.total} perPage={POR_PAGINA} onChange={p => { if (!travaRef.current) setPagina(p) }} />
+          <Pagination page={pagina} total={lista.total} perPage={POR_PAGINA} onChange={p => { if (!travaRef.current) atualizarLista({ pagina: p }) }} />
         </>
       )}
       </div>
