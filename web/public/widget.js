@@ -54,6 +54,7 @@
     geracaoContexto: 0,
     drenando: false,
     coletasPorGeracao: {},
+    suspenso: null, // campanha/régua escondida enquanto a Central manual está em foco
   };
 
   function presentationComparar(a, b) {
@@ -95,6 +96,7 @@
 
   function presentationDrenar() {
     if (presentationState.drenando || presentationState.ativo) return;
+    if (presentationRestaurar()) return; // quem cedeu o foco à Central volta antes da fila
     if ((presentationState.coletasPorGeracao[presentationState.geracaoContexto] || 0) > 0) return;
     presentationState.drenando = true;
     try {
@@ -175,7 +177,79 @@
     return true;
   }
 
+  // Clique manual em "Ajuda": campanha, régua e tooltip de destaque cedem o foco na hora. A campanha/régua só é
+  // escondida (mesmo DOM, sem evento, request ou dispensa). Tour, preview e outro painel seguem a fila de sempre.
+  function presentationAbrirManual(item) {
+    var ativo = presentationState.ativo;
+    if (!ativo && state.open) ativo = { key: 'campanha:sem-foco', tipo: 'campanha' }; // na tela sem foco registrado
+    if (ativo && !presentationSuspender(ativo)) return presentationEnfileirar(item);
+    return presentationAssumirFoco(item);
+  }
+
+  function presentationSuspender(ativo) {
+    if (ativo.modoTeste || runtimeEmPreview()) return false;
+    if (ativo.tipo === 'destaque') {
+      destaqueElementoInstancias.forEach(function (instancia) {
+        if (!instancia.aberto) return;
+        instancia.aberto = false;
+        destaqueElementoRender(instancia);
+      });
+    } else {
+      var raiz = ativo.tipo === 'campanha' ? state.open && state.root
+        : ativo.tipo === 'regua' ? reguaState.modal && reguaState.modal.raiz : null;
+      if (!raiz) return false;
+      presentationDescartarSuspenso(); // só há uma vaga: régua ainda escondida não pode ficar órfã
+      presentationState.suspenso = { item: ativo, raiz: raiz, assinatura: reguaAssinatura() };
+      raiz.style.display = 'none';
+      if (ativo.tipo === 'campanha') document.body.style.overflow = state.bodyOverflow;
+    }
+    presentationState.ativo = null;
+    return true;
+  }
+
+  // Mesma identidade, URL e contexto efetivo; assinatura inconclusiva conta como mudança.
+  function presentationSuspensoValido() {
+    var assinatura = presentationState.suspenso.assinatura;
+    return assinatura !== null && assinatura === reguaAssinatura();
+  }
+
+  function presentationRestaurar() {
+    var suspenso = presentationState.suspenso;
+    if (!suspenso) return false;
+    if (!presentationSuspensoValido()) { presentationDescartarSuspenso(); return false; }
+    presentationState.suspenso = null;
+    suspenso.item.geracaoContexto = presentationState.geracaoContexto;
+    presentationState.ativo = suspenso.item;
+    suspenso.raiz.style.display = '';
+    if (suspenso.item.tipo === 'campanha') {
+      state.bodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
+    return true;
+  }
+
+  // Contexto obsoleto: desmonta sem registrar fechamento nem rolar a página.
+  function presentationDescartarSuspenso() {
+    var suspenso = presentationState.suspenso;
+    if (!suspenso) return;
+    if (suspenso.item.tipo === 'regua') {
+      presentationState.suspenso = null;
+      reguaFecharModal(true);
+      return;
+    }
+    state.open = false;
+    campanhaNovaExibicao(); // também encerra a suspensão
+    campanhaEsvaziarRaiz(suspenso.raiz);
+  }
+
+  // Desmonta sem render(), que ao fechar rola a página, restaura o overflow e reavalia o FAB.
+  function campanhaEsvaziarRaiz(raiz) {
+    raiz.className = 'up-widget-root';
+    raiz.innerHTML = '';
+  }
+
   function presentationNovoContexto() {
+    if (presentationState.suspenso && !presentationSuspensoValido()) presentationDescartarSuspenso();
     var novaGeracao = presentationState.geracaoContexto + 1;
     presentationState.geracaoContexto++;
     presentationState.aguardando = presentationState.aguardando.filter(function (item) {
@@ -210,11 +284,13 @@
     presentationState.geracaoContexto = 0;
     presentationState.drenando = false;
     presentationState.coletasPorGeracao = {};
+    presentationState.suspenso = null;
     reguaReiniciar(true);
     centralReiniciar();
   }
 
   function presentationReiniciarRuntime() {
+    presentationDescartarSuspenso();
     presentationState.ativo = null;
     presentationState.aguardando = [];
     presentationState.drenando = false;
@@ -512,6 +588,7 @@
     var m = reguaState.modal;
     if (!m) return false;
     reguaState.modal = null;
+    if (presentationState.suspenso && presentationState.suspenso.raiz === m.raiz) presentationState.suspenso = null;
     m.encerrado = true;
     if (m.timerFecho != null && typeof window.clearTimeout === 'function') window.clearTimeout(m.timerFecho);
     m.timerFecho = null;
@@ -800,7 +877,7 @@
     jornadaState.busca = '';
     jornadaState.blocoAtivo = null;
     centralCarga = 'idle';
-    presentationEnfileirar({
+    presentationAbrirManual({
       key: CENTRAL_FILA_KEY, tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
       prioridadeClasse: 1, prioridadeNegocio: 0,
       validar: function () { return state.config === config && centralState.modo !== 'indisponivel'; },
@@ -3960,6 +4037,11 @@
 
   function campanhaNovaExibicao() {
     campanhaExibicaoToken++;
+    var suspenso = presentationState.suspenso;
+    if (suspenso && suspenso.item.tipo === 'campanha') { // fechada ou substituída enquanto escondida
+      suspenso.raiz.style.display = '';
+      presentationState.suspenso = null;
+    }
     state.nota = null;
     state.observacao = '';
     state.confirmacaoMarcada = false;
@@ -4008,6 +4090,7 @@
       window.clearTimeout(state.timer);
       state.timer = null;
     }
+    var escondida = Boolean(presentationState.suspenso && presentationState.suspenso.item.tipo === 'campanha');
     campanhaNovaExibicao();
     if (fechamentoManual && state.campanha && state.campanha.id) {
       campanhaFechadaManualmente = {
@@ -4024,6 +4107,10 @@
         if (state.config.usuario_id) registrarEvento('fechamento_manual');
         else gravarTimestamp24hLocal(state.campanha, state.config);
       }
+    }
+    if (escondida) { // ex.: auto-close pós-telefone: a Central segue em foco, intocada
+      campanhaEsvaziarRaiz(state.root);
+      return;
     }
     render();
     presentationLiberar(null, aguardarDrenagem);
@@ -14927,7 +15014,7 @@
     jornadaState.blocoAtivo = null;
     jornadaElegibilidadeToken++;
     presentationRemoverAguardando(CENTRAL_FILA_KEY);
-    presentationEnfileirar({
+    presentationAbrirManual({
       key: CENTRAL_FILA_KEY, tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
       prioridadeClasse: 1, prioridadeNegocio: 0,
       validar: function () { return sessao === centralState.sessao && state.config === config && sessao.geracao === presentationState.geracaoContexto; },
@@ -15778,7 +15865,7 @@
     };
     jornadaElegibilidadeToken++;
     if (enfileirar) {
-      presentationEnfileirar({
+      presentationAbrirManual({
         key: CENTRAL_FILA_KEY, tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
         validar: function () { return !obsoleto() && jornadaContextoValido(); },
@@ -15872,7 +15959,7 @@
       // "Ajuda" ficava escondido mesmo com jornada elegível de verdade.
       jornadaState.fabDisponivel = jornadaState.jornadas.length > 0;
       if (!jornadaState.jornadas.length) return;
-      presentationEnfileirar({
+      presentationAbrirManual({
         tipo: 'jornada_panel', entidadeId: 'central', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
         validar: validarPainel,
@@ -15889,7 +15976,7 @@
       if (obsoleto()) return;
       jornadaState.jornadas = [];
       jornadaState.fabDisponivel = false;
-      presentationEnfileirar({
+      presentationAbrirManual({
         key: 'jornada_panel:central', tipo: 'jornada_panel', origem: 'usuario', gatilho: 'fab',
         prioridadeClasse: 1, prioridadeNegocio: 0,
         validar: validarPainel,
@@ -16037,6 +16124,7 @@
     presentationLiberar: presentationLiberar,
     presentationNovoContexto: presentationNovoContexto,
     presentationIniciarColeta: presentationIniciarColeta,
+    presentationAbrirManual: presentationAbrirManual,
     presentationGetTestSnapshot: presentationGetTestSnapshot,
     presentationResetTestState: presentationResetTestState,
     presentationReiniciarRuntime: presentationReiniciarRuntime,

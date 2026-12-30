@@ -10,6 +10,8 @@ Loader `/widget-loader.js` mantém fila anterior ao IIFE. API pública inclui `i
 
 `abrirCentral()` existe no runtime pronto, mas não no stub enfileirável do loader. `help_selector` opcional permite inserir botão próprio do widget ao lado do elemento do host; sem alvo válido usa FAB. `abrirJornadas()` no modo Central confirmado equivale a abrir a Central. Regras de carregamento lazy e opt-in no [guia especializado](../produto/central-ajuda-mvp.md).
 
+O clique manual em "Ajuda" não espera campanha, régua ou tooltip de destaque (`presentationAbrirManual`). Campanha e régua ficam escondidas, sem evento, request nem dispensa, e voltam ao fechar a Central se identidade, URL e contexto forem os mesmos; senão são descartadas. O tooltip de destaque só é fechado (o badge fica; novo clique reabre). Uma campanha escolhida dentro da Central substitui a escondida. Tour ativo e preview seguem a fila.
+
 Rotas públicas em `server/src/routes/widget.ts`:
 
 | Método | Rota | Função |

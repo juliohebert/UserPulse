@@ -22,11 +22,13 @@ const confirmacao = (id: string) => campanha(id, { exige_confirmacao_leitura: tr
 
 interface Envio { url: string; corpo: any; responder: (status: number, corpo: unknown) => void }
 
-function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: unknown[]; preview?: unknown } = {}) {
+function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: unknown[]; preview?: unknown; jornadasStatus?: number } = {}) {
   const envios: Envio[] = []
+  const chamadas: string[] = []
   const elementos: any[] = []
   const timers = new Map<number, () => void>()
   let sequencia = 0
+  const rolagens: unknown[] = []
   class Element {
     disabled = false
     constructor(private seletor: string, private atributos: Record<string, string> = {}) {}
@@ -54,6 +56,7 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
     console, URL, URLSearchParams, Element, history,
     fetch: (url: string, init?: { method?: string; body?: string }) => {
       const alvo = new URL(url)
+      chamadas.push(alvo.pathname)
       if (/\/(confirmacao|feedback|telefone)$/.test(alvo.pathname)) {
         return new Promise(resolve => envios.push({
           url: alvo.pathname, corpo: JSON.parse(init!.body!), responder: (status, corpo) => resolve(resposta(status, corpo)),
@@ -67,7 +70,7 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
         const autorizada = { sistema: 'erp', expira_em: new Date(Date.now() + 60_000).toISOString(), ...(opcoes.preview as object) }
         return Promise.resolve(resposta(200, autorizada))
       }
-      if (alvo.pathname.endsWith('/jornadas')) return Promise.resolve(resposta(200, opcoes.jornadas ?? []))
+      if (alvo.pathname.endsWith('/jornadas')) return Promise.resolve(resposta(opcoes.jornadasStatus ?? 200, opcoes.jornadas ?? []))
       if (alvo.pathname.endsWith('/evento')) return Promise.resolve(resposta(200, {}))
       return Promise.resolve(resposta(404, {}))
     },
@@ -82,7 +85,7 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
       location: local, history, localStorage: storage(), sessionStorage: storage(),
       addEventListener() {}, removeEventListener() {},
       setTimeout: (cb: () => void) => { timers.set(++sequencia, cb); return sequencia }, clearTimeout: (id: number) => { timers.delete(id) },
-      scrollTo() {}, requestAnimationFrame: (cb: () => void) => { cb(); return 0 },
+      scrollTo(...posicao: unknown[]) { rolagens.push(posicao) }, requestAnimationFrame: (cb: () => void) => { cb(); return 0 },
       CSS: { escape: (v: string) => v }, navigator: { userAgent: 'node:test' }, innerWidth: 1024, pageYOffset: 0,
     },
   }
@@ -107,7 +110,21 @@ function criarWidget(opcoes: { campanhas?: Record<string, unknown>; jornadas?: u
     modal().listeners.input({ target: { value: valor, matches: (s: string) => s === '[data-up-telefone]' } })
 
   return {
-    up, envios, drenar, html, clicar, digitarTelefone, history,
+    up, envios, drenar, html, clicar, digitarTelefone, history, chamadas, local, rolagens,
+    overflow: () => sandbox.document.body.style.overflow as string | undefined,
+    estilo: () => modal().style as { display?: string },
+    foco: () => up._internal.presentationGetTestSnapshot().ativo as string | null,
+    eventos: () => chamadas.filter(c => c.endsWith('/evento') && !c.includes('jornada')).length,
+    // Central confirmada + clique manual em "Ajuda".
+    async ajuda(extra: Record<string, unknown> = {}) {
+      up._internal.centralIniciarDecisao(Promise.resolve({ central_ajuda: true, ...extra }))
+      await tick()
+      up.abrirCentral()
+    },
+    async fecharAjuda() {
+      up._internal.fecharJornadaPainel()
+      await drenar()
+    },
     async init(usuario: string, publicKey = 'pk', tela = 'home') {
       up.init({ public_key: publicKey, sistema: 'erp', tela, usuario_id: usuario })
       await drenar()
@@ -283,5 +300,94 @@ describe('widget: resposta atrasada não atinge outra exibição', () => {
     assert.equal(w.envios.length, 0)
     assert.match(w.html(), /up-thanks/)
     assert.equal(dados.blocos[0].etapas[0].status, 'concluida')
+  })
+})
+
+describe('widget: Ajuda manual com campanha aberta', () => {
+  const CENTRAL = 'jornada_panel:central'
+
+  test('abre na hora (todas as abas e filtradas); fechar devolve a mesma exibição, sem evento novo e com o parcial', async () => {
+    for (const extra of [{}, { central_abas_com_conteudo: true }]) {
+      const w = criarWidget({ campanhas: { a: campanha('nps-a') } })
+      await w.init('a')
+      await w.clicar('[data-up-score]', { 'data-up-score': '8' })
+      const antes = { html: w.html(), eventos: w.eventos(), candidatas: w.chamadas.filter(c => c.endsWith('/candidatas')).length }
+      await w.ajuda(extra)
+      assert.equal(w.foco(), CENTRAL, 'sem esperar a campanha')
+      assert.equal(w.estilo().display, 'none', 'sem modal sobre o painel')
+      await w.drenar()
+      await w.fecharAjuda()
+      assert.match(w.foco()!, /^campanha:nps-a/)
+      assert.equal(w.estilo().display, '')
+      assert.equal(w.html(), antes.html)
+      assert.equal(w.eventos(), antes.eventos)
+      assert.equal(w.chamadas.filter(c => c.endsWith('/candidatas')).length, antes.candidatas)
+      await w.clicar('[data-up-submit]')
+      assert.equal(w.envios[0].corpo.nota, 8)
+    }
+  })
+
+  test('erro na Central: fechar ainda devolve a campanha', async () => {
+    const w = criarWidget({ campanhas: { a: confirmacao('ca') }, jornadasStatus: 500 })
+    await w.init('a')
+    await w.ajuda()
+    await w.drenar()
+    await w.fecharAjuda()
+    assert.equal(w.estilo().display, '')
+    assertIntacta(w.html())
+  })
+
+  test('contexto, URL ou usuário mudou: a campanha escondida não volta', async () => {
+    const mudancas: Array<(w: ReturnType<typeof criarWidget>) => unknown> = [
+      w => w.up.updateContext({ cliente_id: '2' }),
+      w => { w.local.href = 'http://localhost/app/outra'; w.local.pathname = '/app/outra' }, // sem evento de histórico
+      w => w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'b' }),
+    ]
+    for (const mudar of mudancas) {
+      const campanhas: Record<string, unknown> = { a: confirmacao('ca') }
+      const w = criarWidget({ campanhas })
+      await w.init('a')
+      await w.ajuda()
+      await w.drenar()
+      delete campanhas.a // o servidor não a devolve mais no contexto novo
+      mudar(w)
+      await w.drenar()
+      await w.fecharAjuda()
+      assert.equal(w.foco(), null)
+      assert.doesNotMatch(w.html(), /data-up-confirm-check/)
+    }
+  })
+
+  test('resposta que chega com a Central aberta fecha só a campanha', async () => {
+    // Só o envio do telefone tem auto-close; feedback e confirmação deixam o agradecimento na tela.
+    const w = criarWidget({ campanhas: { a: campanha('nps-a') } })
+    await w.init('a')
+    await w.votar()
+    await w.responder(0, 201, { id: 'fa', telefone_token: 't' })
+    w.digitarTelefone('84999999999')
+    await w.clicar('[data-up-telefone-submit]')
+    await w.ajuda()
+    const antes = { overflow: w.overflow(), rolagens: w.rolagens.length }
+    await w.responder(1, 200, {}) // drena também o auto-close
+    assert.equal(w.foco(), CENTRAL)
+    assert.equal(w.html(), '')
+    assert.equal(w.overflow(), antes.overflow)
+    assert.equal(w.rolagens.length, antes.rolagens, 'sem rolar a página atrás da Central')
+    await w.fecharAjuda()
+    assert.equal(w.foco(), null)
+  })
+
+  test('campanha ainda pendente espera a Central fechar', async () => {
+    const w = criarWidget({ campanhas: { a: confirmacao('ca') } })
+    w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'a' })
+    for (let i = 0; i < 5; i++) await tick() // candidata recebida; auto-open ainda no timer
+    await w.ajuda()
+    assert.equal(w.foco(), CENTRAL)
+    await w.drenar()
+    assert.equal(w.foco(), CENTRAL)
+    assert.equal(w.eventos(), 0)
+    await w.fecharAjuda()
+    assert.match(w.foco()!, /^campanha:ca/)
+    assert.equal(w.eventos(), 1)
   })
 })
