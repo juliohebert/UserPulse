@@ -5840,6 +5840,7 @@
     // consequência, gerar mais mutação de DOM) sem necessidade. Zerado toda
     // vez que a vigilância de um passo novo começa (tourLimparVigiaPosicionamento).
     vigiaUltimoRect: null,
+    popup: null, // rect do popup do campo destacado, enquanto aberto
     // Índice do passo pro qual o DOM atual (spotlight/#up-tour-tooltip-el) foi
     // de fato construído pela última vez via renderTourInterno() — usado só
     // por tourAtualizarPosicaoDOM() pra nunca confundir "reposicionar o
@@ -6679,6 +6680,7 @@
       tourState.vigiaThrottleTimer = null;
     }
     tourState.vigiaUltimoRect = null;
+    tourState.popup = null;
   }
 
   // Diferença mínima (px) pra considerar que o rect "mudou de verdade" —
@@ -6709,6 +6711,61 @@
   // avanço por clique/interação continuarem funcionando. Se o elemento e a
   // posição não mudaram de verdade (ver tourRectMudouSignificativamente),
   // pula renderTour() — nunca redesenha à toa.
+  // Popup do PRÓPRIO campo destacado (nz-select, nz-date-picker, autocomplete). O CDK não aponta para quem o abriu:
+  // só há dono quando é o único popup visível daquele tipo, do select/data/autocomplete certo e encostado no campo.
+  // Qualquer dúvida → null (nada é escondido por popup alheio). Só lê o DOM do host.
+  var TOUR_POPUP_DISTANCIA = 40;
+
+  function tourPopupDoCampo(el) {
+    if (!el || !el.closest || !el.querySelectorAll || !document.querySelectorAll) return null;
+    var campo = el.closest('nz-select, nz-date-picker') || (el.querySelectorAll('nz-select, nz-date-picker').length === 1
+      ? el.querySelector('nz-select, nz-date-picker') : null);
+    var input = !campo && (el.tagName === 'INPUT' ? el : el.querySelectorAll('input').length === 1 && el.querySelector('input'));
+    if (!campo && !input) return null;
+    var data = Boolean(campo) && campo.tagName === 'NZ-DATE-PICKER';
+    var popups = Array.prototype.filter.call(
+      document.querySelectorAll(data ? '.ant-calendar-picker-container' : '.ant-select-dropdown'), tourElementoVisivelEInterativo);
+    if (popups.length !== 1) return null;
+    var popup = popups[0];
+    var auto = Boolean(popup.querySelector('nz-auto-option'));
+    if (data) {
+      if (!campo.contains(document.activeElement) && !popup.contains(document.activeElement)) return null;
+    } else if (campo) {
+      var abertos = document.querySelectorAll('nz-select.ant-select-open');
+      if (auto || abertos.length !== 1 || abertos[0] !== campo) return null;
+    } else if (!auto || input !== document.activeElement || document.querySelector('nz-select.ant-select-open')) {
+      return null;
+    }
+    var r = popup.getBoundingClientRect();
+    var c = (campo || input).getBoundingClientRect();
+    var d = TOUR_POPUP_DISTANCIA;
+    return tourAreaSobreposta(r, { left: c.left - d, top: c.top - d, right: c.right + d, bottom: c.bottom + d }) ? r : null;
+  }
+
+  // Com o popup aberto o balão vai para fora dele e do campo; sem espaço, some até fechar. A sombra do destaque
+  // cobriria o popup, então some junto. Não toca em nada do host.
+  function tourAplicarPopup(rect, passo, spotlight, tooltipEl) {
+    var popup = tourPopupDoCampo(tourState.elementoAtual);
+    tourState.popup = popup;
+    if (!tooltipEl.style) return;
+    if (spotlight && spotlight.style) spotlight.style.visibility = popup ? 'hidden' : '';
+    var alvo = rect;
+    if (popup) {
+      alvo = {
+        top: Math.min(rect.top, popup.top), left: Math.min(rect.left, popup.left),
+        right: Math.max(rect.right, popup.right), bottom: Math.max(rect.bottom, popup.bottom),
+      };
+      alvo.width = alvo.right - alvo.left;
+      alvo.height = alvo.bottom - alvo.top;
+    }
+    var altura = tooltipEl.scrollHeight || tooltipEl.offsetHeight || 200;
+    var pos = calcularPosicaoTooltip(alvo, passo.tooltip_posicao || 'auto', 300, altura);
+    tourTooltipAplicar(tooltipEl, pos);
+    var cobre = popup && tourAreaSobreposta(alvo,
+      { left: pos.left, top: pos.top, right: pos.left + pos.width, bottom: pos.top + Math.min(altura, pos.maxHeight) });
+    tooltipEl.style.visibility = cobre ? 'hidden' : '';
+  }
+
   // Atualiza só a posição do spotlight/tooltip do passo JÁ renderizado (top/
   // left/width/height via style, direto nos nós existentes) — usada por
   // reposicionamentos que não mudam de passo nem de tela (vigilância de
@@ -6748,7 +6805,7 @@
     spotlight.style.left = (rect.left - 4) + 'px';
     spotlight.style.width = (rect.width + 8) + 'px';
     spotlight.style.height = (rect.height + 8) + 'px';
-    tourTooltipAplicar(tooltipEl, calcularPosicaoTooltip(rect, passo.tooltip_posicao || 'auto', 300, tooltipEl.scrollHeight || tooltipEl.offsetHeight || 200));
+    tourAplicarPopup(rect, passo, spotlight, tooltipEl);
     return true;
   }
 
@@ -6795,10 +6852,15 @@
       if (!tourNavegacao(passo)) bindInteracao(revalidado, passo);
     }
     var rectNovo = revalidado.getBoundingClientRect();
+    var popup = tourPopupDoCampo(revalidado);
+    var popupMudou = Boolean(popup || tourState.popup) && tourRectMudouSignificativamente(popup, tourState.popup);
+    // Abriu ou fechou: confere de novo depois que a animação do popup assentar.
+    if (Boolean(popup) !== Boolean(tourState.popup)) tourAgendarVigiaCurta();
     // Uma única recentralização por passo se, após o scroll (possivelmente
     // ainda em voo), o alvo ficou atrás de header/elemento fixo do host.
     // 'auto' cancela a animação smooth anterior.
-    if (!tourState.recentrou && tourAlvoObstruidoPeloHost(revalidado, rectNovo, true)) {
+    // Com o popup do campo aberto não rola a página (na data, o próprio popup cobre o campo).
+    if (!popup && !tourState.recentrou && tourAlvoObstruidoPeloHost(revalidado, rectNovo, true)) {
       tourState.recentrou = true;
       try {
         revalidado.scrollIntoView({ block: 'center', behavior: 'auto' });
@@ -6808,7 +6870,7 @@
     // Mesmo elemento e posição/tamanho praticamente iguais ao último render
     // — nada mudou de verdade, então não desenha de novo (evita trabalho à
     // toa e, por consequência, gerar mais mutação de DOM sem necessidade).
-    if (!trocouElemento && !tourRectMudouSignificativamente(rectNovo, tourState.vigiaUltimoRect)) return;
+    if (!trocouElemento && !popupMudou && !tourRectMudouSignificativamente(rectNovo, tourState.vigiaUltimoRect)) return;
     tourState.vigiaUltimoRect = rectNovo;
     if (!tourAtualizarPosicaoDOM(rectNovo, passo)) renderTour();
   }
@@ -6952,6 +7014,9 @@
     // MOTOR-01C2: no passo estrito a duplicidade pode surgir a qualquer momento; a vigília dura o passo inteiro
     // (recálculo espaçado por TOUR_VIGIA_ESTRITA_MS, encerrada na troca de passo).
     if (tourState.tour && tourAlvoEstrito(tourState.tour.passos[tourState.indice])) return;
+    // Campo com popup: a pessoa pode abri-lo a qualquer momento do passo.
+    var comPopup = 'nz-select, nz-date-picker, input';
+    if ((el.closest && el.closest(comPopup)) || (el.querySelector && el.querySelector(comPopup))) return;
     tourState.vigiaJanelaTimer = window.setTimeout(function () {
       tourState.vigiaJanelaTimer = null;
       tourLimparVigiaPosicionamento();
@@ -7350,6 +7415,7 @@
     // ramificação "passo normal" abaixo rodar até o fim; qualquer outro
     // estado (intro/concluído/aguardando/não encontrado) sai com -1.
     tourState.vigiaRootIndice = -1;
+    tourState.popup = null;
 
     if (tourState.tela === 'intro') {
       root.innerHTML = renderTourIntro();
@@ -7415,13 +7481,7 @@
 
     // Reposiciona com a altura real do tooltip (a estimativa acima evita flash fora da tela)
     var tooltipEl = root.querySelector('#up-tour-tooltip-el');
-    if (tooltipEl) {
-      var realH = tooltipEl.offsetHeight;
-      if (Math.abs(realH - tooltipH) > 4) {
-        var pos2 = calcularPosicaoTooltip(rect, passo.tooltip_posicao || 'auto', tooltipW, realH);
-        tourTooltipAplicar(tooltipEl, pos2);
-      }
-    }
+    if (tooltipEl) tourAplicarPopup(rect, passo, root.querySelector('.up-tour-spotlight'), tooltipEl);
   }
 
   function reposicionarTour() {
@@ -7460,7 +7520,8 @@
   }
 
   function tourKeydown(event) {
-    if (event.key !== 'Escape') return;
+    // Com o popup do campo aberto, o Escape é dele.
+    if (event.key !== 'Escape' || tourState.popup) return;
     if (tourState.tela === 'intro') { tourIntroDispensar(); return; }
     if (tourState.tela === 'concluido') { finalizarTour('escape_tela_concluido'); return; }
     tourPular();
