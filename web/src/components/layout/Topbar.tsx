@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { useSaidaProtegida } from '../../hooks/useProtecaoSaida'
-import type { Campanha, Jornada, ModuloPainel, TourGuiadoListaPaginada } from '../../types'
+import type { CampanhaResumo, Jornada, ModuloPainel, TourGuiadoListaPaginada } from '../../types'
 import { chaveAcessoBusca, destinoBusca, tiposBusca, type TipoBusca } from '../../utils/buscaGlobal'
 import { podeGerenciarModulo } from '../../utils/permissions'
 import { get } from '../../services/api'
@@ -141,7 +141,7 @@ export function Topbar({ collapsed, onOpenMobileSidebar }: Props) {
     const t = window.setTimeout(async () => {
       const q = termo.toLowerCase()
       const consultas: Record<TipoBusca, () => Promise<ResultadoBusca[]>> = {
-        campanha: async () => (await get<Campanha[]>('/campanhas', { signal }))
+        campanha: async () => (await get<CampanhaResumo[]>('/campanhas?visao=resumo', { signal }))
           .filter(c => [c.nome_interno, c.titulo, c.subtitulo ?? '', c.slug, c.sistema, c.tela, c.tipo]
             .some(v => v.toLowerCase().includes(q)))
           .slice(0, 5)

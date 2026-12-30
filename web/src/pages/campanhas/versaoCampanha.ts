@@ -32,7 +32,7 @@ export function versaoDoRascunho(rascunho: string | undefined, origem: OrigemSta
 }
 
 // Listagem, Dashboard e Prévia: nunca juntar conteúdo antigo com carimbo novo.
-export function mesclarStatus(registro: Campanha, dados: Partial<Campanha>, origem: OrigemStatus): Campanha {
+export function mesclarStatus<T extends Pick<Campanha, 'atualizado_em'>>(registro: T, dados: Partial<Campanha>, origem: OrigemStatus): T {
   // Conferência traz o registro completo: conteúdo e carimbo da mesma leitura.
   if (origem.tipo === 'conferencia') return { ...registro, ...origem.registro }
   const { enviado, retornado } = origem

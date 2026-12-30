@@ -1,4 +1,4 @@
-import type { AdminUser, Campanha, PlanoResumo } from '../types'
+import type { AdminUser, CampanhaResumo, PlanoResumo } from '../types'
 import { limiteTrial } from './limiteTrial'
 // Import direto (e não de ./campanha): aquele módulo usa import.meta.env no top-level e não roda em node:test.
 import { getStatus } from '../pages/campanhas/campanhaForm.utils'
@@ -29,8 +29,8 @@ export function avisoCriacao(
   return `Ainda não foi possível conferir o limite do teste grátis. Aguarde a consulta de ${entidadeSingular}s ou use "Tentar novamente" se ela falhar.`
 }
 
-export function resumoCampanhas(campanhas: Campanha[]) {
-  const respostas = (c: Campanha) => c._count?.feedbacks ?? 0
+export function resumoCampanhas(campanhas: CampanhaResumo[]) {
+  const respostas = (c: CampanhaResumo) => c._count?.feedbacks ?? 0
   const comStatus = campanhas.map(c => ({ c, status: getStatus(c) }))
   const ativasSemResposta = comStatus.filter(
     ({ c, status }) => status === 'ativa' && c.feedback_habilitado && respostas(c) === 0,

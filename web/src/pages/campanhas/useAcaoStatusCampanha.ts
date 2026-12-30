@@ -22,7 +22,10 @@ const SUCESSO: Record<AcaoStatus, string> = {
   encerrar: 'Campanha encerrada com sucesso.',
 }
 
-type Dialogo = { acao: AcaoStatus; alvo: Campanha; contexto: string }
+// O mínimo que a ação lê do alvo: serve à listagem completa e ao resumo do Dashboard.
+type Alvo = Pick<Campanha, 'id' | 'nome_interno' | 'status' | 'data_inicio' | 'data_fim' | 'atualizado_em'>
+
+type Dialogo = { acao: AcaoStatus; alvo: Alvo; contexto: string }
 
 const dadosStatus = ({ status, data_inicio, data_fim }: Campanha): DadosStatus =>
   ({ status, ativo: status === 'ATIVA', data_inicio, data_fim })
@@ -120,7 +123,7 @@ export function useAcaoStatusCampanha({ rota, podeEscrever, impedimento, aplicar
 
   const ocupada = () => dialogoRef.current !== null || enviandoRef.current !== null || conferindoRef.current
 
-  const solicitar = (acao: AcaoStatus, alvo: Campanha) => {
+  const solicitar = (acao: AcaoStatus, alvo: Alvo) => {
     if (!podeEscrever || ocupada()) return
     setAviso(null)
     abrir({ acao, alvo, contexto })
