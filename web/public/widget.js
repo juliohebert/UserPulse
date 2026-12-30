@@ -178,9 +178,15 @@
   }
 
   // Clique manual em "Ajuda": campanha, régua e tooltip de destaque cedem o foco na hora. A campanha/régua só é
-  // escondida (mesmo DOM, sem evento, request ou dispensa). Tour, preview e outro painel seguem a fila de sempre.
+  // escondida (mesmo DOM, sem evento, request ou dispensa). Tour iniciado, preview e outro painel seguem a fila.
   function presentationAbrirManual(item) {
     var ativo = presentationState.ativo;
+    // Convite automático de tour ainda não iniciado: o clique vale como "Agora não", sem drenar a fila antes.
+    if (ativo && ativo.tipo === 'tour' && ativo.origem === 'autonomo' && ativo.gatilho !== 'botao_ajuda'
+        && tourState.tela === 'intro' && !tourState.preview && !runtimeEmPreview()) {
+      finalizarTour('intro_dispensada', false, true);
+      return presentationAssumirFoco(item);
+    }
     if (!ativo && state.open) ativo = { key: 'campanha:sem-foco', tipo: 'campanha' }; // na tela sem foco registrado
     if (ativo && !presentationSuspender(ativo)) return presentationEnfileirar(item);
     return presentationAssumirFoco(item);

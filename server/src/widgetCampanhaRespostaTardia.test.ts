@@ -391,3 +391,53 @@ describe('widget: Ajuda manual com campanha aberta', () => {
     assert.equal(w.eventos(), 1)
   })
 })
+
+describe('widget: Ajuda manual com convite automático de tour', () => {
+  const CENTRAL = 'jornada_panel:central'
+  const tour = { id: 't1', titulo: 'Agendamento', passos: [{ titulo: 'P1', seletor: 'x', seletor_tipo: 'data_cy' }] }
+  // Mesma chamada de aguardarAparenciaEIniciarTour.
+  const convidar = (w: ReturnType<typeof criarWidget>, gatilho = 'entrada_tela') =>
+    w.up._internal.iniciarTour(tour, false, false, false, null, undefined, undefined, gatilho, null, false, 'autonomo')
+  const emTour = (w: ReturnType<typeof criarWidget>) => w.up._internal.tourGetTestSnapshot().ativo as boolean
+
+  test('intro não iniciada: Ajuda abre na hora, sem evento, e o tour pode ser oferecido de novo', async () => {
+    for (const extra of [{}, { central_abas_com_conteudo: true }]) {
+      const w = criarWidget()
+      await w.init('a')
+      convidar(w)
+      await w.ajuda(extra)
+      assert.equal(w.foco(), CENTRAL)
+      assert.equal(emTour(w), false)
+      assert.equal(w.eventos(), 0)
+      await w.drenar()
+      await w.fecharAjuda()
+      convidar(w)
+      assert.equal(emTour(w), true)
+    }
+  })
+
+  test('fila concorrente não passa na frente da Central; só volta depois de fechá-la', async () => {
+    const w = criarWidget()
+    await w.init('a')
+    convidar(w)
+    const abertos: unknown[] = []
+    w.up._internal.presentationEnfileirar({ key: 'outro', tipo: 'campanha', prioridadeClasse: 0, abrir() { abertos.push(w.foco()) } })
+    await w.ajuda()
+    assert.equal(w.foco(), CENTRAL)
+    assert.deepEqual(abertos, [])
+    await w.fecharAjuda()
+    assert.deepEqual(abertos, ['outro'])
+  })
+
+  test('tour iniciado, ou convite pedido pelo botão Ajuda, continua protegido', async () => {
+    for (const caso of ['iniciado', 'botao_ajuda']) {
+      const w = criarWidget()
+      await w.init('a')
+      convidar(w, caso === 'iniciado' ? 'entrada_tela' : caso)
+      if (caso === 'iniciado') w.up._internal.tourSetTestState({ tela: null })
+      await w.ajuda()
+      assert.equal(emTour(w), true, caso)
+      assert.notEqual(w.foco(), CENTRAL, caso)
+    }
+  })
+})
