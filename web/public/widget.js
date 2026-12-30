@@ -9215,9 +9215,8 @@
     passos: [],
     navegacoes: [],
     meta: null,
-    // null (padrão) = gravador aberto pra um Tour novo (TourGravador.tsx) ou
-    // sem contexto especial. 'editar_tour_existente' = aberto via "Editar
-    // fluxo no sistema" de um Tour já existente (rascunho.tour_existente) — só ajusta textos/CTA do painel final (recorderRenderPainelFinal);
+    // 'tour_novo_no_editor' / 'editar_tour_existente' = aberto pelo editor de Tour (rascunho.tour_existente booleano na
+    // autorização); null = sem essa origem. Só ajusta textos/CTA do painel final (recorderRenderPainelFinal);
     // nunca decide nada de captura, persistência ou dado em si.
     contexto: null,
     ultimoEl: null,
@@ -11932,7 +11931,7 @@
       ativo: recorderState.ativo,
       pausado: recorderState.pausado,
       totalPassos: recorderState.passos.length,
-      // null ou 'editar_tour_existente' — nunca id/token/dado do tour em si,
+      // null ou o rótulo de origem no editor — nunca id/token/dado do tour em si,
       // só o rótulo que controla texto do painel final (ver
       // recorderTextosPainelFinal).
       contexto: recorderState.contexto,
@@ -13233,24 +13232,29 @@
   // certos" direto, sem precisar montar um DOM completo. paraTourExistente
   // vem de recorderState.contexto === 'editar_tour_existente' (ver
   // recorderIniciarDoRascunho); totalPassos vem de recorderMontarJson().
-  function recorderTextosPainelFinal(paraTourExistente, totalPassos) {
+  function recorderTextosPainelFinal(paraTourExistente, totalPassos, doEditor) {
+    var novoNoEditor = Boolean(doEditor) && !paraTourExistente;
     return {
       titulo: paraTourExistente
         ? 'Passos prontos para atualizar o Tour — ' + totalPassos + ' passo(s)'
         : 'Passos prontos — ' + totalPassos + ' passo(s)',
       subtitulo: paraTourExistente
         ? 'Estes passos servem para ATUALIZAR o Tour existente no UserPulse — eles não criam um Tour novo.'
-        : 'Copie os passos e leve para a tela de Tours Guiados no UserPulse.',
+        : novoNoEditor
+          ? 'Copie os passos e volte para a aba do UserPulse onde você iniciou a gravação.'
+          : 'Copie os passos e leve para a tela de Tours Guiados no UserPulse.',
       instrucaoAtualizarHtml: paraTourExistente
         ? '<p class="up-rec-modal-sub">Depois de copiar, volte para a aba do UserPulse, cole em "Colar passos gravados", clique em "Substituir passos" e depois em "Revisar e salvar".</p>'
-        : '',
-      textoBotaoCopiar: paraTourExistente ? 'Copiar passos para atualizar o Tour' : 'Copiar passos',
+        : novoNoEditor
+          ? '<p class="up-rec-modal-sub">No editor, clique em "Colar passos gravados", dê um nome ao tour e depois clique em "Revisar e criar".</p>'
+          : '',
+      textoBotaoCopiar: paraTourExistente ? 'Copiar passos para atualizar o Tour'
+        : novoNoEditor ? 'Copiar passos para o editor' : 'Copiar passos',
+      textoCopiado: paraTourExistente || novoNoEditor ? 'Copiado! Volte ao editor' : 'Copiado!',
       classeBotaoCopiar: 'up-rec-btn up-rec-btn-primary',
-      // "Copiar e abrir importação" leva pra tela que CRIA um Tour novo — não
-      // faz sentido oferecer isso quando o objetivo é atualizar um já
-      // existente, então some do painel nesse contexto (em vez de só mudar o
-      // texto, pra não sugerir criar um Tour novo por engano).
-      mostrarBotaoImportar: !paraTourExistente,
+      // "Copiar e abrir importação" leva para outra tela que cria Tour: quem veio do editor (novo ou existente) já
+      // tem para onde voltar, então o botão só aparece sem essa origem.
+      mostrarBotaoImportar: !paraTourExistente && !novoNoEditor,
       classeBotaoFechar: 'up-rec-btn up-rec-btn-secondary',
     };
   }
@@ -13299,7 +13303,9 @@
     // restante do fluxo (Copiar JSON, Baixar JSON, Fechar) continuam
     // idênticos.
     var paraTourExistente = recorderState.contexto === 'editar_tour_existente';
-    var textos = recorderTextosPainelFinal(paraTourExistente, (json.tour.passos_v3 || json.tour.passos).length);
+    var textos = recorderTextosPainelFinal(
+      paraTourExistente, (json.tour.passos_v3 || json.tour.passos).length,
+      recorderState.contexto === 'tour_novo_no_editor');
     var textoBotaoCopiar = textos.textoBotaoCopiar;
     var expirado = recorderState.expirado === true;
     if (expirado) {
@@ -13382,7 +13388,7 @@
         var avisarFalha = function () { botaoCopiar.textContent = 'Texto selecionado: use Ctrl+C'; };
         var mostrarFeedback = function () {
           if (copiarTimer) window.clearTimeout(copiarTimer);
-          botaoCopiar.textContent = 'Copiado!';
+          botaoCopiar.textContent = textos.textoCopiado;
           copiarTimer = window.setTimeout(function () {
             copiarTimer = null;
             botaoCopiar.textContent = textoBotaoCopiar;
@@ -13649,7 +13655,8 @@
       prioridade: Number(rascunho.prioridade || 0),
       url_contem: recorderDestinoInicial(),
     };
-    recorderState.contexto = rascunho.tour_existente ? 'editar_tour_existente' : null;
+    recorderState.contexto = typeof rascunho.tour_existente !== 'boolean' ? null
+      : rascunho.tour_existente ? 'editar_tour_existente' : 'tour_novo_no_editor';
     // Passos já cadastrados aparecem de cara na lista lateral; gravação do zero começa com o painel desligado.
     recorderState.revisarTempoReal = passos.length > 0;
     recorderState.painelLateralIndiceSelecionado = passos.length ? passos.length - 1 : null;

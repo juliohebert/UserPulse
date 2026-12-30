@@ -8,6 +8,7 @@ import { Select } from '../../components/ui/Select'
 import { ToggleSwitch } from '../../components/ui/ToggleSwitch'
 import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
+import { OpcoesAvancadas } from '../../components/ui/OpcoesAvancadas'
 import { ICONE_CONTIDO } from '../../components/ui/iconeContido'
 import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorrente'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
@@ -17,7 +18,7 @@ import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { useProtecaoSaida, useSessaoEditor } from '../../hooks/useProtecaoSaida'
 import { limiteTrial } from '../../utils/limiteTrial'
 import { podeGerenciarModulo, podeVisualizarModulo } from '../../utils/permissions'
-import { assinaturaRascunho, impedeSalvar, itemDaMensagem, pendenciasJornada, podeVincularTourCriado, resumoQualidadeTour, rotuloPassosTour, rotuloSalvar, sistemaDoTourExclusivo, type Pendencia, type SistemaTourExclusivo } from './jornadaForm.utils'
+import { assinaturaRascunho, impedeSalvar, itemDaMensagem, pendenciasJornada, podeVincularTourCriado, resumoQualidadeTour, rotuloPassosTour, rotuloSalvar, sistemaDoTourExclusivo, tituloDaEtapa,type Pendencia, type SistemaTourExclusivo } from './jornadaForm.utils'
 import { TestarJornadaModal } from './TestarJornadaModal'
 
 interface FormState {
@@ -671,8 +672,10 @@ function JornadaEditor() {
       if (!montadoRef.current) return
       // Catálogo desconhecido continua desconhecido: uma lista só com o novo tour acusaria as outras etapas.
       setTours(prev => prev && [...prev, tour])
-      if (podeVincularTourCriado(blocosRef.current[blocoIndex]?.etapas[etapaIndex], noClique)) {
-        setEtapa(blocoIndex, etapaIndex, { tour_id: tour.id })
+      const alvo = blocosRef.current[blocoIndex]?.etapas[etapaIndex]
+      if (alvo && podeVincularTourCriado(alvo, noClique)) {
+        const anteriores = [tours?.find(t => t.id === alvo.tour_id)?.titulo]
+        setEtapa(blocoIndex, etapaIndex, { tour_id: tour.id, titulo: tituloDaEtapa(alvo.titulo, anteriores, tour.titulo) })
       } else {
         setAvisoTourCriado(`O Tour “${titulo}” foi criado como rascunho, mas não foi vinculado porque a etapa mudou durante a criação. Para usá-lo, abra a etapa de Tour guiado desejada, clique em “Atualizar lista de tours” e selecione-o.`)
       }
@@ -1278,9 +1281,11 @@ function PainelJornada({ form, slug, isEdit, segmentos, sistemas, sistemaVincula
         </p>
       </div>
       <SwitchRow checked={form.ativo} onChange={v => onSet('ativo', v)} title={form.ativo ? 'Jornada ativa' : 'Jornada inativa'} desc="Jornadas inativas não aparecem para os usuários." />
-      <SwitchRow checked={form.permitir_refazer} onChange={v => onSet('permitir_refazer', v)} title="Permitir refazer etapas" desc="Etapas concluídas continuam acessíveis para o usuário final." />
-      <SwitchRow checked={form.permitir_pacotes_fora_ordem} onChange={v => onSet('permitir_pacotes_fora_ordem', v)} title="Liberar pacotes fora de ordem" desc="Se desligado, o usuário precisa concluir o pacote anterior." />
-      <SwitchRow checked={form.feedback_habilitado} onChange={v => onSet('feedback_habilitado', v)} title="Pedir avaliação ao concluir" desc="Opcional para o usuário: 3 opções (não ajudou, ajudou, muito útil), sem texto livre. Uma resposta por usuário nesta jornada." />
+      <OpcoesAvancadas resumo="Refazer etapas, ordem dos pacotes e avaliação" abrirSe={form.permitir_refazer || !form.permitir_pacotes_fora_ordem || form.feedback_habilitado}>
+        <SwitchRow checked={form.permitir_refazer} onChange={v => onSet('permitir_refazer', v)} title="Permitir refazer etapas" desc="Etapas concluídas continuam acessíveis para o usuário final." />
+        <SwitchRow checked={form.permitir_pacotes_fora_ordem} onChange={v => onSet('permitir_pacotes_fora_ordem', v)} title="Liberar pacotes fora de ordem" desc="Se desligado, o usuário precisa concluir o pacote anterior." />
+        <SwitchRow checked={form.feedback_habilitado} onChange={v => onSet('feedback_habilitado', v)} title="Pedir avaliação ao concluir" desc="Opcional para o usuário: 3 opções (não ajudou, ajudou, muito útil), sem texto livre. Uma resposta por usuário nesta jornada." />
+      </OpcoesAvancadas>
       <button type="button" onClick={onOpenSegmentacao} className="flex w-full items-center justify-between rounded-2xl border border-outline-variant bg-surface-container-low/60 p-3 text-left transition-colors hover:border-primary">
         <span>
           <span className="block text-body-md font-bold text-on-surface">Público e segmentação</span>
@@ -1404,6 +1409,9 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
     </p>
   )
   const tourVinculado = todosTours?.find(t => t.id === etapa.tour_id)
+  const titulosAnteriores = [tourVinculado?.titulo, todasCampanhas?.find(c => c.id === etapa.campanha_id)?.titulo]
+  const selecionarReferencia = (patch: Partial<EtapaFormState>, titulo: string | undefined) =>
+    onPatch({ ...patch, titulo: tituloDaEtapa(etapa.titulo, titulosAnteriores, titulo) })
   // Fora de um catálogo lido com sucesso (excluído ou não liberado para jornadas), não há o que abrir.
   const podeAbrirPassos = podeGerenciarTours && Boolean(etapa.tour_id) && (todosTours === null || Boolean(tourVinculado))
   // aria-disabled (e não disabled) para o botão não perder o foco enquanto atualiza.
@@ -1422,6 +1430,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Título da etapa <span className="text-error">*</span></span>
         <input data-campo="etapa-titulo" required value={etapa.titulo} onChange={e => onPatch({ titulo: e.target.value })} placeholder="Ex: Conheça a agenda" className={field} />
+        {etapa.tipo !== 'link' && <span className="mt-1 block text-label-sm text-outline">Em branco, recebe o título do conteúdo escolhido abaixo.</span>}
       </label>
       <label className="block">
         <span className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Descrição</span>
@@ -1434,7 +1443,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
       {etapa.tipo === 'tour' && (
         <div data-campo="etapa-ref">
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Tour guiado <span className="text-error">*</span></label>
-           <Select ariaLabel="Tour guiado" size="sm" value={etapa.tour_id} onChange={v => onPatch({ tour_id: v })} placeholder="Selecione um tour existente" options={tours?.map(t => ({ value: t.id, label: `${t.titulo} · ${resumoQualidadeTour(t)}` })) ?? (etapa.tour_id ? [{ value: etapa.tour_id, label: 'Tour atual (catálogo indisponível)' }] : [])} />
+           <Select ariaLabel="Tour guiado" size="sm" value={etapa.tour_id} onChange={v => selecionarReferencia({ tour_id: v }, todosTours?.find(t => t.id === v)?.titulo)} placeholder="Selecione um tour existente" options={tours?.map(t => ({ value: t.id, label: `${t.titulo} · ${resumoQualidadeTour(t)}` })) ?? (etapa.tour_id ? [{ value: etapa.tour_id, label: 'Tour atual (catálogo indisponível)' }] : [])} />
            {podeAbrirPassos && (
              <div className="mt-3 rounded-2xl border border-outline-variant bg-surface-container-low/50 p-3">
                <Link to={`/tours/${encodeURIComponent(etapa.tour_id)}/editar?gravar=1`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-primary bg-surface px-4 text-label-md font-bold text-primary hover:bg-primary/5">
@@ -1474,7 +1483,7 @@ function PainelEtapa({ etapa, blocoIndex, etapaIndex, tours: todosTours, campanh
       {etapa.tipo === 'campanha' && (
         <div data-campo="etapa-ref">
           <label className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Campanha <span className="text-error">*</span></label>
-          <Select ariaLabel="Campanha" size="sm" value={etapa.campanha_id} onChange={v => onPatch({ campanha_id: v })} placeholder="Selecione uma campanha existente" options={campanhas?.map(c => ({ value: c.id, label: `${c.nome_interno} — ${c.titulo}${c.status === 'RASCUNHO' ? ' (rascunho)' : c.status === 'INATIVA' ? ' (inativa)' : ''}` })) ?? (etapa.campanha_id ? [{ value: etapa.campanha_id, label: 'Campanha atual (catálogo indisponível)' }] : [])} />
+          <Select ariaLabel="Campanha" size="sm" value={etapa.campanha_id} onChange={v => selecionarReferencia({ campanha_id: v }, todasCampanhas?.find(c => c.id === v)?.titulo)} placeholder="Selecione uma campanha existente" options={campanhas?.map(c => ({ value: c.id, label: `${c.nome_interno} — ${c.titulo}${c.status === 'RASCUNHO' ? ' (rascunho)' : c.status === 'INATIVA' ? ' (inativa)' : ''}` })) ?? (etapa.campanha_id ? [{ value: etapa.campanha_id, label: 'Campanha atual (catálogo indisponível)' }] : [])} />
           {podeVisualizarCampanhas && atualizarLista('campanhas')}
           {campanhas !== null && avisoSistema(campanhaIncompativel)}
           {campanhas === null && <p className="mt-1 text-label-sm text-outline">O catálogo de Campanhas não está disponível. A referência atual será preservada e validada pelo servidor.</p>}

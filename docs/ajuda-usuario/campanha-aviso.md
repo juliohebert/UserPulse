@@ -9,7 +9,7 @@ Uma campanha de aviso apresenta uma informação dentro do sistema. Use uma mens
 ## Criar o rascunho
 
 1. Abra **Campanhas** e clique em **Nova Campanha**.
-2. Preencha **Nome da campanha**. Esse nome é usado pela equipe para localizar o cadastro.
+2. Preencha **Nome da campanha**. Esse nome é usado pela equipe para localizar o cadastro. Se ficar em branco numa campanha nova, o UserPulse usa o título que você escrever.
 3. No card de conteúdo, confira **Sistema do design** e escolha o sistema correto.
 4. Preencha o título que a pessoa verá e escreva a explicação no conteúdo do card. A campanha nova começa sem botão. Para incluir um, clique em **Adicionar botão de ação**, ajuste o texto no próprio botão e informe o **Destino do botão (URL)** com o endereço completo, começando por `https://`. Para desistir, use **Remover botão**.
 5. Na etapa **Exibição**, escolha **Modal automática** para este exemplo. É o card que abre sobre a tela. Confira também **Com que frequência esta campanha deve aparecer?**.

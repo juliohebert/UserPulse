@@ -341,7 +341,7 @@ describe('gravador', () => {
   })
 
   test('tour_existente do rascunho define o contexto do painel final', async () => {
-    for (const [tourExistente, contexto] of [[true, 'editar_tour_existente'], [false, null]] as const) {
+    for (const [tourExistente, contexto] of [[true, 'editar_tour_existente'], [false, 'tour_novo_no_editor'], [undefined, null]] as const) {
       const w = criarWidget({ hash: PREVIA })
       await w.init()
       w.autorizacoes()[0].responder(200, { ...respostaGravador(), rascunho: { ...rascunho, tour_existente: tourExistente } })

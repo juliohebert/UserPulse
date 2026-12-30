@@ -351,6 +351,13 @@ export function validarCtaForm(
   return { indice, mensagem: `${onde}informe o link de destino do botão ou remova o botão.` }
 }
 
+// Nome interno em branco numa campanha nova: usa o título que o usuário escreveu (nunca o de exemplo).
+export function resolverNomeInterno(form: Pick<FormState, 'nome_interno' | 'titulo' | 'modo_exibicao' | 'destaques'>): string {
+  if (form.nome_interno.trim()) return form.nome_interno
+  const titulo = (form.modo_exibicao === FORMATO_DESTAQUE_ELEMENTO ? form.destaques[0]?.titulo ?? '' : form.titulo).trim()
+  return titulo === formInicial.titulo ? '' : titulo
+}
+
 // Alterações não salvas: compara o form com a base carregada/salva. Sem base
 // (carregando ou erro de carga) não há o que acusar.
 export function formDivergeDaBase(form: FormState, base: FormState | null): boolean {

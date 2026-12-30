@@ -109,7 +109,7 @@ Se o prazo terminar e houver passos capturados, a captura para e aparece a opç�
 1. Em **Revisar passos**, confira títulos, descrições, ordem e forma de avanço. Ajuste ou remova os passos que não devem fazer parte do tour.
 2. Se faltou algum passo, clique em **Voltar a gravar**. A barra retorna; se estiver pausada, use **Continuar**. Um passo removido pode ser gravado de novo e entra no fim da lista.
 3. Quando estiver pronto, clique em **Passos prontos**. Essa ação encerra a captura e apresenta o resultado; **não salva o tour no painel**.
-4. Clique em **Copiar passos** (na edição, **Copiar passos para atualizar o Tour**). Dá para copiar quantas vezes precisar. Em **Avançado** ficam o texto técnico e **Baixar arquivo**.
+4. Clique em **Copiar passos para o editor** (na edição, **Copiar passos para atualizar o Tour**). Dá para copiar quantas vezes precisar. Em **Avançado** ficam o texto técnico e **Baixar arquivo**.
 
 Se você clicar em **Fechar** no resultado, a barra **Passos prontos** oferece **Reabrir revisão** ou **Descartar**, que pede confirmação. Recarregar a página na mesma aba também recupera os passos, enquanto a sessão de 2 horas estiver válida e a pessoa, o sistema e o site forem os mesmos. Fechar a aba, abrir um novo link de gravação ou o fim do prazo descartam: copie antes. Se o navegador recusar a cópia, o texto aparece selecionado em **Avançado**: use **Ctrl+C** (ou **Cmd+C**). Depois de mudar de página ou recarregar, confira na revisão se algum campo ficou repetido e remova o que sobrar.
 
@@ -121,7 +121,7 @@ Depois de copiar:
 
 Colar os passos troca apenas a lista que está na tela. Nada é salvo nem publicado até você revisar e confirmar. Se sair antes, o painel avisa sobre as alterações não salvas.
 
-Se você usar **Copiar e abrir importação** no gravador, será levado à lista de tours. O caminho recomendado continua sendo voltar à aba do editor, onde está o seu rascunho. A importação por arquivo tem permissão mais restrita.
+O gravador aberto pelo editor não leva à importação: volte à aba de onde saiu, onde está o seu rascunho. A importação por arquivo continua na lista de tours, com permissão mais restrita.
 
 ## Testar um tour salvo no sistema real
 

@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assinaturaRascunho, erroLinkEtapa, impedeSalvar, itemDaMensagem, pendenciasJornada, podeVincularTourCriado, resumoQualidadeTour, rotuloPassosTour, rotuloSalvar, sistemaDoTourExclusivo, urlPermitidaNosDominios, type BlocoParaPendencias } from './jornadaForm.utils'
+import { assinaturaRascunho, erroLinkEtapa, impedeSalvar, itemDaMensagem, pendenciasJornada, podeVincularTourCriado, resumoQualidadeTour, rotuloPassosTour, rotuloSalvar, sistemaDoTourExclusivo, tituloDaEtapa, urlPermitidaNosDominios,type BlocoParaPendencias } from './jornadaForm.utils'
 import type { Campanha, TourGuiado } from '../../types'
 
 const tour = (patch: Partial<TourGuiado>): TourGuiado => ({
@@ -113,6 +113,15 @@ describe('pendências da Jornada', () => {
     assert.deepEqual(resumo(calcular([bloco([etapa()], { ativo: false }), bloco([etapa({ ativo: false })])])), [['publicar', 'bloco-ativo', 0, undefined]])
     assert.deepEqual(resumo(calcular([bloco([etapa({ ativo: false })])])), [['publicar', 'etapa-ativo', 0, 0]])
     assert.deepEqual(calcular([bloco([etapa()], { ativo: false }), bloco([etapa()])]), [])
+  })
+})
+
+describe('título derivado da etapa', () => {
+  test('preenche em branco ou derivado, sem sobrescrever o que foi digitado', () => {
+    assert.equal(tituloDaEtapa(' ', [undefined], 'Tour A'), 'Tour A')
+    assert.equal(tituloDaEtapa('Tour A', ['Tour A'], 'Tour B'), 'Tour B')
+    assert.equal(tituloDaEtapa('Meu título', ['Tour A'], 'Tour B'), 'Meu título')
+    assert.equal(tituloDaEtapa('Tour A', ['Tour A'], undefined), 'Tour A')
   })
 })
 

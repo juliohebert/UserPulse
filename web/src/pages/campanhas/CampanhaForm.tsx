@@ -66,7 +66,9 @@ import {
   corSistemaValida,
   getStatus,
   combinarDataHoraISO,
+  resolverNomeInterno,
 } from './campanhaForm.utils'
+import { OpcoesAvancadas } from '../../components/ui/OpcoesAvancadas'
 
 type SecaoDock = 'agendamento' | 'destino' | 'exibicao' | 'feedback' | 'segmentacao'
 
@@ -224,6 +226,7 @@ function PillDropdown({ label, value, options, onChange, placeholder = 'Selecion
 }
 
 const ID_LINK_CTA = 'campanha-cta-url'
+const ID_NOME_CAMPANHA = 'campanha-nome'
 
 // Link vazio só vira erro depois da tentativa de salvar (`cobrado`). Esquema não permitido impede
 // salvar (validarUrlsForm); caminho relativo continua só avisando.
@@ -755,7 +758,7 @@ function DockLateral({
 
       <div>
       <div className="mb-5 rounded-2xl border border-[#dee3e9] bg-[#f8f9ff] p-4">
-        <CampoDock label="Nome da campanha" hint="Usado apenas para identificar e buscar esta campanha na gestão." value={form.nome_interno} onChange={valor => setCampo('nome_interno', valor)} placeholder="Ex.: Onboarding - novo dashboard" />
+        <CampoDock id={ID_NOME_CAMPANHA} label="Nome da campanha" hint={editando ? 'Usado apenas para identificar e buscar esta campanha na gestão.' : 'Só para a gestão. Em branco, usamos o título que você escrever.'} value={form.nome_interno} onChange={valor => setCampo('nome_interno', valor)} placeholder="Ex.: Onboarding - novo dashboard" />
       </div>
       {secao === 'destino' && (
         <div className="space-y-5">
@@ -1210,7 +1213,9 @@ function DockLateral({
             )
           })()}
 
-          <CampoDock label="Tempo antes de aparecer (ms)" value={form.atraso_ms} onChange={valor => setCampo('atraso_ms', valor)} type="number" />
+          <OpcoesAvancadas resumo="Atraso antes de aparecer" abrirSe={form.atraso_ms !== formInicial.atraso_ms}>
+            <CampoDock label="Tempo antes de aparecer (milissegundos)" hint="1000 = 1 segundo." value={form.atraso_ms} onChange={valor => setCampo('atraso_ms', valor)} type="number" />
+          </OpcoesAvancadas>
           {/* Prioridade não é mais digitada aqui — ordenação visual (setas
               ↑/↓, mesmo componente ReordenarPrioridade.tsx usado na listagem
               de Campanhas, aberto aqui como overlay sobre o próprio
@@ -3052,6 +3057,12 @@ function CampanhaEditor() {
     }
     // Resultado incerto ou conflito: só o aviso decide o próximo passo.
     if (cadastroTravado) return
+    const nomeInterno = base ? form.nome_interno : resolverNomeInterno(form)
+    if (!nomeInterno.trim()) {
+      setErro('Dê um nome à campanha para encontrá-la depois.')
+      requestAnimationFrame(() => document.getElementById(ID_NOME_CAMPANHA)?.focus())
+      return
+    }
     const erroVigencia = validarVigenciaForm(form, base)
     if (erroVigencia) {
       setErro(erroVigencia)
@@ -3074,7 +3085,7 @@ function CampanhaEditor() {
       return
     }
     if (!base) {
-      await enviarCadastro(montarTentativa(montarPayloadCampanha(form), tentativaRef.current))
+      await enviarCadastro(montarTentativa(montarPayloadCampanha({ ...form, nome_interno: nomeInterno }), tentativaRef.current))
       return
     }
     salvandoRef.current = true

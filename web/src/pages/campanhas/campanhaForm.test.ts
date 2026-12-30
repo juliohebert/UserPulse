@@ -28,6 +28,7 @@ import {
   destinoPertenceAOutroSistema,
   avisoTelaForaDoCatalogo,
   montarPayloadEdicao,
+  resolverNomeInterno,
   vigenciaAlterada,
   aplicarFimPersistido,
   reconciliarVigencia,
@@ -1347,5 +1348,15 @@ describe('parseListaSegmentacao', () => {
   })
   test('remoção de um valor', () => {
     assert.deepEqual(parseListaSegmentacao('ADMINISTRADOR, GERENTE'), ['ADMINISTRADOR', 'GERENTE'])
+  })
+})
+
+describe('nome interno derivado', () => {
+  test('respeita o digitado, usa o título escrito e nunca o de exemplo', () => {
+    assert.equal(resolverNomeInterno({ ...formInicial, nome_interno: 'Meu nome', titulo: 'Outro' }), 'Meu nome')
+    assert.equal(resolverNomeInterno({ ...formInicial, titulo: ' Nova agenda ' }), 'Nova agenda')
+    assert.equal(resolverNomeInterno(formInicial), '')
+    const destaque = { data_cy: 'x', texto_badge: '', titulo: 'Filtro novo', descricao: '', cta_habilitado: false, texto_botao: '', url_botao: '' }
+    assert.equal(resolverNomeInterno({ ...formInicial, modo_exibicao: FORMATO_DESTAQUE_ELEMENTO, destaques: [destaque] }), 'Filtro novo')
   })
 })

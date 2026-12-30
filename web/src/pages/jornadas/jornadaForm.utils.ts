@@ -168,6 +168,11 @@ export function podeVincularTourCriado(
   return Boolean(atual) && atual!.tipo === 'tour' && atual!.id === noClique.id && atual!.tour_id === noClique.tour_id
 }
 
+// Título da etapa acompanha o conteúdo escolhido enquanto estiver em branco ou igual ao anterior.
+export function tituloDaEtapa(atual: string, anteriores: Array<string | undefined>, novo: string | undefined): string {
+  return novo && (!atual.trim() || anteriores.includes(atual)) ? novo : atual
+}
+
 // Sem contagem conhecida (catálogo indisponível), não afirmar se o Tour já tem passos.
 export function rotuloPassosTour(tour: TourGuiado | undefined): string {
   const total = tour?._count?.passos ?? tour?.passos?.length

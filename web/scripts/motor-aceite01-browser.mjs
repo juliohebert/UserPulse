@@ -270,7 +270,7 @@ async function revisarECopiar(gravador, { revisar }) {
     assert.equal((await cliquesHost(gravador)).length, cliques, 'o clique de apontar chegou ao sistema')
   }
   await gravador.clicar('Passos prontos')
-  await gravador.clicar('Copiar passos', { exato: true })
+  await gravador.clicar('Copiar passos para o editor', { exato: true })
   await pausa(300)
   const copiado = await gravador.js('navigator.clipboard.readText()')
   return copiado

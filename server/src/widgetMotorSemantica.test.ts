@@ -384,6 +384,9 @@ describe('MOTOR-01C2: captura com alvo único (só com o recurso ligado)', () =>
       await w.acionar('userpulse-recorder-painel', '[data-rev-gerar]')
       assert.match(w.html(), /userpulse\.tour\.v3/)
       assert.match(w.html(), /passos_v3/)
+      // UXR-TOUR-02: fluxo aberto pelo editor volta ao editor, sem o atalho de importação.
+      assert.match(w.html(), /Copiar passos para o editor/)
+      assert.doesNotMatch(w.html(), /data-up-rec-importar|abrir importação/)
     }
   })
 
