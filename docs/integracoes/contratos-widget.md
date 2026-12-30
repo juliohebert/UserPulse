@@ -79,6 +79,7 @@ Recusa única: 404 `{ codigo: "AUTORIZACAO_INVALIDA" }`. Toda resposta usa `no-s
 | Prévia de Jornada | `userpulse_autorizacao_jornada=<token>` |
 
 - Formas aceitas: `url#userpulse_autorizacao_tour=T`, `url#/rota?x=1&userpulse_autorizacao_tour=T` e `url#ancora&userpulse_autorizacao_tour=T`. O token vai sem reescapar (JWT). O painel deve preservar query e rota existentes e **não** enviar outros parâmetros: rascunho, título e passos vão no corpo da emissão.
+- Separador de rota (só Jornada): destino **sem query e sem rota hash** recebe `?up_preview_route=1#userpulse_autorizacao_jornada=T`, para routers de host que reconhecem a rota por `url.split('?')[0]`. Não é segredo, mas chega ao servidor/log do host. O nome é de propósito um `up_preview_*`: o widget já o remove junto do token. Se o fragmento se perder e o marcador ficar, a aba falha fechada com o aviso de link antigo, sem conteúdo real nem eventos até recarregar.
 - O widget lê no `init()`, remove só os próprios parâmetros (`history.replaceState`) e mantém o token apenas em memória.
 - São recusados e removidos: `userpulse_preview`, `userpulse_recorder`, `userpulse_jornada_preview`, `up_preview_*`, `up_rec_*` (query ou fragmento) e os parâmetros novos na query.
 - O `init()` precisa informar `public_key` e `sistema` (igual ao identificador emitido). Sem eles o conteúdo fica suspenso e um `init()` posterior pode completar. `modo_interno` ignora a URL.

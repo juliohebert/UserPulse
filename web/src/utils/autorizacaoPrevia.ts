@@ -51,14 +51,18 @@ export function montarUrlAutorizada(alvo: string, parametro: ParametroAutorizaca
   const fragmento = inicioHash < 0 ? '' : href.slice(inicioHash + 1)
   const inicioBusca = antes.indexOf('?')
   const busca = inicioBusca < 0 ? '' : semProprios(antes.slice(inicioBusca + 1))
-  const base = (inicioBusca < 0 ? antes : antes.slice(0, inicioBusca)) + (busca ? `?${busca}` : '')
+  const corte = fragmento.indexOf('?')
+  const rotaHash = /^!?\//.test(fragmento)
+  // Host com router que corta a URL no "?" para reconhecer a rota: sem query, o fragmento ficaria colado no caminho.
+  // Não é segredo; o nome casa com `up_preview_*`, que o widget (mesmo em cache) e este painel já removem.
+  const query = !busca && parametro === 'userpulse_autorizacao_jornada' && corte < 0 && !rotaHash ? 'up_preview_route=1' : busca
+  const base = (inicioBusca < 0 ? antes : antes.slice(0, inicioBusca)) + (query ? `?${query}` : '')
 
   const novo = `${parametro}=${token}`
-  const corte = fragmento.indexOf('?')
   const juntar = (params: string) => [semProprios(params), novo].filter(Boolean).join('&')
   if (corte >= 0) return `${base}#${fragmento.slice(0, corte)}?${juntar(fragmento.slice(corte + 1))}`
   // Rota hash ("#/x" ou "#!/x") recebe query própria; âncora ou parâmetros soltos recebem "&".
-  if (/^!?\//.test(fragmento)) return `${base}#${fragmento}?${novo}`
+  if (rotaHash) return `${base}#${fragmento}?${novo}`
   return `${base}#${juntar(fragmento)}`
 }
 
