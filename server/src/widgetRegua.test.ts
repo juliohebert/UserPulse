@@ -197,6 +197,26 @@ test('ack 404 fecha sem travar a fila; ação manual prioritária e reset remove
   assert.equal(outro.removed, true); assert.equal(h.reguaGetTestSnapshot().capaz, false)
 })
 
+test('Ajuda manual esconde a régua sem perder o texto nem repetir claim/ack; fechar devolve, contexto novo não', async () => {
+  for (const mudou of [false, true]) {
+    chamadas = []; bodyFilhos = []; h.presentationResetTestState(); configurar(); agora += 61_000
+    respostas.proxima = [{ status: 200, corpo: CLAIM }]
+    h.reguaDefinirCapacidade(aparencia(true)); await flush()
+    const raiz = modal()!; const textarea = achar(raiz, 'up-textarea')!
+    textarea.value = 'parcial'
+    h.presentationAbrirManual({ key: 'jornada_panel:central', tipo: 'jornada_panel', origem: 'usuario', prioridadeClasse: 1, abrir() {} })
+    assert.equal(h.presentationGetTestSnapshot().ativo, 'jornada_panel:central')
+    assert.equal(raiz.style.display, 'none'); assert.equal(raiz.removed, false)
+    if (mudou) janela.location.href = 'https://app.test/outra'
+    h.presentationLiberar('jornada_panel:central'); await flush()
+    assert.equal(raiz.removed, mudou)
+    assert.equal(h.presentationGetTestSnapshot().ativo, mudou ? null : 'regua:feedback')
+    assert.equal(textarea.value, 'parcial')
+    assert.equal(chamadasRegua('proxima').length, 1); assert.equal(chamadasRegua('exibida').length, 1)
+    janela.location.href = 'https://app.test/inicio'
+  }
+})
+
 test('resposta pós-ack não depende do lease: enviar após 120s funciona; 404 mostra indisponível', async () => {
   configurar(); respostas.proxima = [{ status: 200, corpo: { ...CLAIM, claim_expira_em: new Date(agora + 120_000).toISOString() } }]
   h.reguaDefinirCapacidade(aparencia(true)); await flush()
