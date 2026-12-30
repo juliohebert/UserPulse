@@ -52,6 +52,8 @@ export type { ResultadoEncerrarCampanha } from '../lib/campanhaVigencia'
 // Compatibilidade (REF-009): agrupamento e reordenação de prioridade extraídos para lib/campanhaReordenacao.
 export { chavesGrupoConcorrente, validarIdsReordenacao, calcularPrioridadesReordenadas }
 export type { CampanhaGrupoInput, RegraGrupoInput }
+import { SELECT_CAMPANHA_LISTAGEM, filtrarEOrdenarCampanhas, resumirListagemCampanhas } from '../lib/campanhaListagem'
+import { normalizarPaginacao } from '../lib/paginacao'
 
 // ─── Respostas (CSV) ─────────────────────────────────────────────────────────
 
@@ -234,14 +236,51 @@ const SELECT_CAMPANHA_RESUMO = {
   _count: { select: { feedbacks: true } },
 } satisfies Prisma.CampanhaSelect
 
+const INCLUDE_CAMPANHA_LISTA = {
+  _count: { select: { feedbacks: true } }, conteudos: { orderBy: { ordem: 'asc' } }, regras: { orderBy: { ordem: 'asc' } },
+} satisfies Prisma.CampanhaInclude
+
+// Opt-in por page/pageSize (mesmo contrato de /tours); só os itens da página vêm completos.
+async function listarPaginado(req: Request, res: Response) {
+  const tenantId = req.adminUser!.tenant_id
+  const query = req.query as Record<string, unknown>
+  const texto = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  const { page, perPage } = normalizarPaginacao(query.page, query.pageSize)
+  const todas = await prisma.campanha.findMany({
+    where: { tenant_id: tenantId },
+    orderBy: [{ criado_em: 'desc' }, { id: 'asc' }],
+    select: SELECT_CAMPANHA_LISTAGEM,
+  })
+  const agora = new Date()
+  const filtradas = filtrarEOrdenarCampanhas(todas, {
+    busca: texto(query.busca), status: texto(query.status), tipo: texto(query.tipo), sistema: texto(query.sistema),
+    respostas: texto(query.respostas), sortKey: texto(query.sortKey), sortDirection: texto(query.sortDirection),
+  }, agora)
+  const ids = filtradas.slice((page - 1) * perPage, page * perPage).map(c => c.id)
+  const completas = ids.length
+    ? await prisma.campanha.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, include: INCLUDE_CAMPANHA_LISTA })
+    : []
+  const porId = new Map(completas.map(c => [c.id, c]))
+  res.json({
+    items: ids.flatMap(id => porId.get(id) ?? []),
+    total: filtradas.length,
+    page,
+    per_page: perPage,
+    total_pages: Math.max(1, Math.ceil(filtradas.length / perPage)),
+    resumo: resumirListagemCampanhas(todas, agora),
+    sistemas: [...new Set(todas.map(c => c.sistema).filter(Boolean))],
+  })
+}
+
 export async function listar(req: Request, res: Response) {
   try {
+    if (req.query?.page != null || req.query?.pageSize != null) return await listarPaginado(req, res)
     const consulta = { where: { tenant_id: req.adminUser!.tenant_id }, orderBy: { criado_em: 'desc' as const } }
     const campanhas = req.query?.visao === 'resumo'
       ? await prisma.campanha.findMany({ ...consulta, select: SELECT_CAMPANHA_RESUMO })
       : await prisma.campanha.findMany({
           ...consulta,
-          include: { _count: { select: { feedbacks: true } }, conteudos: { orderBy: { ordem: 'asc' } }, regras: { orderBy: { ordem: 'asc' } } },
+          include: INCLUDE_CAMPANHA_LISTA,
         })
     res.json(campanhas)
   } catch (err) {

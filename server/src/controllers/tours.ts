@@ -21,6 +21,9 @@ import { normalizarDominio } from '../lib/dominio'
 import { gatilhoPermiteExecucao, gatilhosLegados, validarDistribuicaoTour, validarGatilhosTour, type GatilhoTour } from '../lib/tourContracts'
 import { validarBooleanosEstritos } from '../lib/validacao'
 import { ErroEdicaoConcorrente, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
+import { normalizarPaginacao as normalizarPaginacaoTours } from '../lib/paginacao'
+
+export { normalizarPaginacaoTours }
 
 const MENSAGEM_EDICAO_CONCORRENTE = 'Este tour foi alterado por outra pessoa ou em outra aba depois que você o abriu. Suas alterações não foram salvas.'
 
@@ -261,18 +264,6 @@ export function montarWhereListaTours(filtros: FiltrosListaTours): Prisma.TourGu
     ]
   }
   return where
-}
-
-const TOURS_PER_PAGE_PADRAO = 10
-const TOURS_PER_PAGE_MAXIMO = 100
-
-// Pura — mesmo padrão de clamp já usado em buscarDashboard (page mínimo 1,
-// per_page entre 1 e 100), só que isolada aqui pra não precisar tocar em
-// buscarDashboard/funil por causa desta feature.
-export function normalizarPaginacaoTours(page: unknown, perPage: unknown): { page: number; perPage: number } {
-  const pageNum = Math.max(1, Math.trunc(Number(page)) || 1)
-  const perPageNum = Math.min(TOURS_PER_PAGE_MAXIMO, Math.max(1, Math.trunc(Number(perPage)) || TOURS_PER_PAGE_PADRAO))
-  return { page: pageNum, perPage: perPageNum }
 }
 
 type SortKeyListaTours = 'tour' | 'sistema' | 'status' | 'passos' | 'atualizado'
