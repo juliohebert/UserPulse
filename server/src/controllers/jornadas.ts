@@ -10,6 +10,8 @@ import { adquirirLockTenant, OPCOES_TRANSACAO } from '../lib/campanhaCadastro'
 import { blocosParaValidacao, dadosJornadaCopia, tituloCopiaJornada } from '../lib/jornadaDuplicacao'
 import { motivoSistemaJornadaInvalido, referenciaCompativelComSistema } from '../lib/jornadaConclusao'
 import { ErroEdicaoConcorrente, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
+import { filtrarEOrdenarJornadas, resumirListagemJornadas, totalEtapas } from '../lib/jornadaListagem'
+import { normalizarPaginacao } from '../lib/paginacao'
 
 const TIPOS_ETAPA = ['tour', 'campanha', 'link']
 
@@ -326,8 +328,49 @@ const INCLUDE_BLOCOS = {
   },
 }
 
+const INCLUDE_LISTAGEM = {
+  sistema: SELECT_SISTEMA, // mesma query (join), sem N+1
+  blocos: { select: { _count: { select: { etapas: true } } } },
+} satisfies Prisma.JornadaInclude
+
+function comContagem<T extends { blocos: Array<{ _count: { etapas: number } }> }>(jornada: T) {
+  const { blocos, ...resto } = jornada
+  return { ...resto, _count: { blocos: blocos.length, etapas: totalEtapas(jornada) } }
+}
+
+// PERFORMANCE-03: opt-in por page/pageSize. Projeção leve do tenant; completas só as da página.
+async function listarPaginado(req: Request, res: Response) {
+  const tenantId = req.adminUser!.tenant_id
+  const query = req.query as Record<string, unknown>
+  const texto = (v: unknown) => (typeof v === 'string' ? v : undefined)
+  const { page, perPage } = normalizarPaginacao(query.page, query.pageSize)
+  const todas = await prisma.jornada.findMany({
+    where: { tenant_id: tenantId },
+    orderBy: [{ criado_em: 'desc' }, { id: 'asc' }],
+    select: { id: true, titulo: true, slug: true, ativo: true, atualizado_em: true, blocos: INCLUDE_LISTAGEM.blocos },
+  })
+  const filtradas = filtrarEOrdenarJornadas(todas, {
+    busca: texto(query.busca), ativo: texto(query.ativo), etapas: texto(query.etapas),
+    sortKey: texto(query.sortKey), sortDirection: texto(query.sortDirection),
+  })
+  const ids = filtradas.slice((page - 1) * perPage, page * perPage).map(j => j.id)
+  const completas = ids.length
+    ? await prisma.jornada.findMany({ where: { tenant_id: tenantId, id: { in: ids } }, include: INCLUDE_LISTAGEM })
+    : []
+  const porId = new Map(completas.map(j => [j.id, j]))
+  res.json({
+    items: ids.flatMap(id => { const j = porId.get(id); return j ? [comContagem(j)] : [] }),
+    total: filtradas.length,
+    page,
+    per_page: perPage,
+    total_pages: Math.max(1, Math.ceil(filtradas.length / perPage)),
+    resumo: resumirListagemJornadas(todas),
+  })
+}
+
 export async function listar(req: Request, res: Response) {
   try {
+    if (req.query?.page != null || req.query?.pageSize != null) return await listarPaginado(req, res)
     const { busca, ativo } = req.query as Record<string, string | undefined>
 
     const where: Prisma.JornadaWhereInput = { tenant_id: req.adminUser!.tenant_id }
@@ -347,17 +390,10 @@ export async function listar(req: Request, res: Response) {
     const jornadas = await prisma.jornada.findMany({
       where,
       orderBy: { criado_em: 'desc' },
-      include: {
-        sistema: SELECT_SISTEMA, // mesma query (join), sem N+1
-        blocos: { select: { _count: { select: { etapas: true } } } },
-      },
+      include: INCLUDE_LISTAGEM,
     })
 
-    const resultado = jornadas.map(j => {
-      const totalEtapas = j.blocos.reduce((soma, b) => soma + b._count.etapas, 0)
-      const { blocos, ...resto } = j
-      return { ...resto, _count: { blocos: blocos.length, etapas: totalEtapas } }
-    })
+    const resultado = jornadas.map(comContagem)
 
     res.json(resultado)
   } catch (err) {
