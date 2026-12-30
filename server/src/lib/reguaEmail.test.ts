@@ -496,7 +496,7 @@ describe('REG-06C contexto na página de resposta', () => {
     return { els, chamadas, html, csp }
   }
 
-  test('render: card acima do campo, texto puro, sem ampliar a CSP', async () => {
+  test('render: card acima do campo, texto puro, CSP só libera imagem local', async () => {
     const xss = '<img src=x onerror=alert(1)>'
     const { els, chamadas, html, csp } = await abrir('#t=abc', { ok: true, corpo: { sistema: xss, titulo: xss, pergunta: null, avaliacao: { nota: 0, min: 0, max: 10 } } })
     assert.deepEqual(chamadas, ['/api/regua-email/contexto'])
@@ -508,7 +508,8 @@ describe('REG-06C contexto na página de resposta', () => {
     assert.deepEqual([els.contexto!.hidden, els['ctx-pergunta']!.hidden], [false, true])
     assert.ok(html.indexOf('id="contexto"') < html.indexOf('id="texto"'))
     assert.doesNotMatch(html, /innerHTML/)
-    assert.match(csp, /^default-src 'none'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-[^']+'$/)
+    assert.match(html, /<a href="https:\/\/userpulse\.com\.br\/apresentacao" target="_blank" rel="noopener noreferrer">/)
+    assert.match(csp, /^default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-[^']+'$/)
   })
 
   test('render: CSAT sobre o máximo; sem sistema nem nota, marca neutra e nada inventado', async () => {
