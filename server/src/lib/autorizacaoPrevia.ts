@@ -29,7 +29,7 @@ export const ORIENTACAO_FLUXO_GRANDE =
 const URL_MAX = 2048
 
 const textoOpcional = z.string().nullable().optional()
-const passoSchema = z.strictObject({
+export const passoSchema = z.strictObject({
   titulo: z.string(),
   descricao: textoOpcional,
   seletor_tipo: textoOpcional,
@@ -72,10 +72,13 @@ const vinculo = {
   sistema_id: z.string().min(1),
   origin: z.string().min(1).max(URL_MAX),
 }
+// TOUR-RET01: ID da entrega temporária. Opcional: token sem ele segue só com copiar/colar.
+const entrega = { entrega_id: z.uuid().optional() }
 const registrados = { iat: z.number().int(), exp: z.number().int() }
 
 const tourSchema = z.strictObject({
   ...vinculo,
+  ...entrega,
   ...registrados,
   aud: z.literal(AUDIENCIA_TOUR),
   modo: z.enum(['previa', 'gravador']),
@@ -87,7 +90,7 @@ const tourSchema = z.strictObject({
     passos: z.array(z.strictObject({ ordem: z.number().int(), ...passoSchema.shape })).max(PASSOS_MAX),
   }),
 })
-const sessaoSchema = z.strictObject({ ...vinculo, ...registrados, aud: z.literal(AUDIENCIA_GRAVADOR_SESSAO), modo: z.literal('gravador') })
+const sessaoSchema = z.strictObject({ ...vinculo, ...entrega, ...registrados, aud: z.literal(AUDIENCIA_GRAVADOR_SESSAO), modo: z.literal('gravador') })
 const jornadaSchema = z.strictObject({ ...vinculo, ...registrados, aud: z.literal(AUDIENCIA_JORNADA), modo: z.literal('previa'), jornada_id: z.string().min(1) })
 
 export type ClaimsTour = z.infer<typeof tourSchema>

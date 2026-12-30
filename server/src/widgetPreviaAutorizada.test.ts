@@ -115,8 +115,10 @@ function criarWidget(opcoes: { hash?: string; search?: string; sessao?: Map<stri
     },
     painel: () => noDom('userpulse-recorder-painel'),
     clicarNoPainel: async (seletor: string) => {
-      noDom('userpulse-recorder-painel').listeners.click({ target: new ElementStub(seletor) })
+      const clicado: any = new ElementStub(seletor)
+      noDom('userpulse-recorder-painel').listeners.click({ target: clicado })
       await drenar()
+      return clicado as { disabled?: boolean; textContent?: string }
     },
     autorizacoes: () => pedidos.filter(p => p.url.includes('/autorizacao/')),
     conteudoReal: () => pedidos.filter(p => !p.url.includes('/autorizacao/')),
@@ -156,7 +158,7 @@ describe('lançamento', () => {
 
     const [pedido] = w.autorizacoes()
     assert.equal(w.autorizacoes().length, 1)
-    assert.match(pedido.url, /\/api\/widget\/autorizacao\/tour\?cap=nav1&alvo=1&nav=2$/)
+    assert.match(pedido.url, /\/api\/widget\/autorizacao\/tour\?cap=nav1&alvo=1&nav=2&ret=1$/)
     assert.equal(pedido.metodo, 'POST')
     assert.equal(pedido.cache, 'no-store')
     assert.deepEqual(pedido.corpo, { public_key: 'pk', token: 'tk.sintetico' })
@@ -387,6 +389,47 @@ describe('gravador', () => {
     await w.clicarNoPainel('[data-up-rec-fechar]')
     assert.equal(w.painel(), null)
     assert.equal(w.gravador().totalPassos, 0)
+  })
+
+  const painelFinal = async (resposta: Record<string, unknown> = {}) => {
+    const salvo = JSON.parse((await gravando()).sessao.get(GRAVADOR_KEY)!)
+    salvo.dados.fase = 'final'
+    const w = criarWidget({ sessao: new Map([[GRAVADOR_KEY, JSON.stringify(salvo)]]) })
+    await w.init()
+    w.autorizacoes()[0].responder(200, { modo: 'gravador', sistema: 'erp', expira_em: futuro(), ...resposta })
+    await w.drenar()
+    return w
+  }
+
+  test('sem retorno_direto (servidor antigo ou flag desligada) o painel segue só com copiar e baixar', async () => {
+    const html = (await painelFinal()).painel().innerHTML
+    assert.equal(html.includes('data-up-rec-enviar'), false)
+    assert.match(html, /data-up-rec-copiar/)
+  })
+
+  test('envio ao editor: só os passos, um por vez; não fecha nem descarta antes da resposta nem em falha', async () => {
+    for (const [status, bloqueia] of [[201, true], [200, true], [404, true], [409, true], [410, true], [413, false], [429, false], [500, false]] as const) {
+      const w = await painelFinal({ retorno_direto: true })
+      assert.match(w.painel().innerHTML, /data-up-rec-enviar[\s\S]*data-up-rec-copiar/)
+
+      const botao = await w.clicarNoPainel('[data-up-rec-enviar]')
+      await w.clicarNoPainel('[data-up-rec-enviar]')
+      await w.clicarNoPainel('[data-up-rec-fechar]')
+      const envios = w.autorizacoes().filter(p => p.url.endsWith('/autorizacao/tour/entrega'))
+      assert.equal(envios.length, 1)
+      assert.deepEqual(Object.keys(envios[0].corpo), ['public_key', 'token', 'passos'])
+      assert.equal(envios[0].corpo.token, 'sessao.sintetica')
+      assert.deepEqual(envios[0].corpo.passos.map((p: { titulo: string }) => p.titulo), ['Passo 1', 'Passo 2'])
+      assert.notEqual(w.painel(), null)
+
+      envios[0].responder(status, {})
+      await w.drenar()
+      assert.equal(botao.disabled, bloqueia, String(status))
+      assert.notEqual(w.painel(), null, String(status))
+      assert.equal(w.gravador().totalPassos, 2, String(status))
+      await w.clicarNoPainel('[data-up-rec-copiar]')
+      assert.equal(w.copiados.length, 1, String(status))
+    }
   })
 
   test('depois de expirar, logout, troca de usuário, tenant, sistema ou link antigo descartam os passos', async () => {

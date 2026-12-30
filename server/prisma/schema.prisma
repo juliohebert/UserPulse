@@ -1650,3 +1650,21 @@ model ChamadoSuporteEvento {
   @@index([autor_id])
   @@map("chamado_suporte_eventos")
 }
+
+// TOUR-RET01 — entrega temporária da gravação ao editor. Sem FK: expira junto com a sessão do gravador.
+// Consumida vira tombstone (passos NULL) até expirar, para o mesmo ID não ser recriado.
+model TourGravacaoEntrega {
+  id            String    @id
+  tenant_id     String
+  admin_user_id String
+  sistema_id    String
+  passos        Json?
+  passos_hash   String
+  consumida_em  DateTime?
+  expira_em     DateTime
+  criado_em     DateTime  @default(now())
+
+  @@index([admin_user_id, expira_em])
+  @@index([expira_em])
+  @@map("tour_gravacao_entregas")
+}

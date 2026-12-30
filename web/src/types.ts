@@ -838,6 +838,8 @@ export interface AutorizacaoPreviaResposta {
   sistema: string
   modo?: 'previa' | 'gravador'
   jornada_id?: string
+  // TOUR-RET02: só no modo gravador, com o retorno direto ligado.
+  entrega_id?: string
 }
 
 export type CriterioStatus = 'ok' | 'bloqueado' | 'aviso' | 'nao_aplicavel'
