@@ -42,6 +42,20 @@ describe('montarUrlAutorizada: token só no fragmento', () => {
   for (const [nome, entrada, saida] of casos) {
     test(nome, () => assert.equal(montarUrlAutorizada(entrada, P, 'T'), saida))
   }
+  test('Jornada sem query nem rota hash ganha separador não secreto; o split("?") do host devolve a rota', () => {
+    const J = 'userpulse_autorizacao_jornada'
+    const M = 'up_preview_route=1'
+    for (const [entrada, saida] of [
+      ['https://a.test/app/agenda', `https://a.test/app/agenda?${M}#${J}=T`],
+      ['https://a.test/p#secao', `https://a.test/p?${M}#secao&${J}=T`],
+      [`https://a.test/p?${M}#${J}=velho`, `https://a.test/p?${M}#${J}=T`],
+      ['https://a.test/p?x=1', `https://a.test/p?x=1#${J}=T`],
+      ['https://a.test/#/c', `https://a.test/#/c?${J}=T`],
+      ['https://a.test/#!/c?aba=1', `https://a.test/#!/c?aba=1&${J}=T`],
+    ]) assert.equal(montarUrlAutorizada(entrada, J, 'T'), saida, entrada)
+    // Marcador de um teste de Jornada anterior não vaza para a prévia de Tour.
+    assert.equal(montarUrlAutorizada(`https://a.test/p?${M}`, P, 'T'), `https://a.test/p#${P}=T`)
+  })
   test('recusa token fora do alfabeto de JWT', () => {
     assert.throws(() => montarUrlAutorizada('https://a.test', P, 'a&b=1'))
   })

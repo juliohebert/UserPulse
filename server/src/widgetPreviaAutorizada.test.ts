@@ -488,6 +488,19 @@ describe('prévia de Jornada', () => {
     }
   })
 
+  test('separador de rota na query sai junto do token; sozinho (fragmento perdido) falha fechado', async () => {
+    const w = criarWidget({ search: '?up_preview_route=1', hash: '#userpulse_autorizacao_jornada=tk.jornada' })
+    await w.init()
+    assert.deepEqual(w.autorizacoes()[0].corpo, { public_key: 'pk', token: 'tk.jornada' })
+    assert.deepEqual(w.urls, ['http://host/app'])
+
+    const semToken = criarWidget({ search: '?up_preview_route=1' })
+    await semToken.init()
+    assert.equal(semToken.pedidos.length, 0)
+    assert.equal(semToken.conteudoReal().length, 0)
+    assert.match(semToken.aviso(), /antigo/)
+  })
+
   test('clicar em link, etapa indisponível ou tour não abre URL, não registra nem persiste', async () => {
     const etapas = [
       { id: 'e1', tipo: 'link', titulo: 'Link', url: 'https://exemplo.test/ajuda', abrir_nova_aba: true },
