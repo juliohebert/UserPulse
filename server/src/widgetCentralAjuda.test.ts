@@ -28,7 +28,7 @@ const achar = (el: El, id: string): El | null => { if (el.id === id) return el; 
 let h: any; let janela: any; let chamadas: string[]; let seletores: Record<string, El | 'invalido'>
 let abortados = 0
 let catalogoResp: (url: string) => unknown; let segurarCatalogo: Array<() => void> | null
-let timers: Array<() => void>; let segurarJornadas: Array<() => void> | null; let jornadasResp: unknown[]
+let timers: Array<() => void>; let prazos: number[]; let segurarJornadas: Array<() => void> | null; let jornadasResp: unknown[]
 let statusResp: (url: string) => number; let retidos: Array<{ url: string; liberar: () => void }> | null
 let corpoErro: ((url: string) => unknown) | null; let doc: any // corpo das respostas não-2xx; document da VM
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)) }
@@ -39,7 +39,7 @@ const decidir = async (resp: unknown) => { h.centralIniciarDecisao(Promise.resol
 
 beforeEach(() => {
   catalogoResp = () => ({ itens: [], proximo_cursor: null }); segurarCatalogo = null
-  abortados = 0; chamadas = []; body = new El('body'); seletores = {}; timers = []; segurarJornadas = null; jornadasResp = []
+  abortados = 0; chamadas = []; body = new El('body'); seletores = {}; timers = []; prazos = []; segurarJornadas = null; jornadasResp = []
   statusResp = () => 200; retidos = null; corpoErro = null
   const fakeFetch = (url: string) => {
     chamadas.push(url)
@@ -59,7 +59,7 @@ beforeEach(() => {
   const window: Record<string, unknown> = {
     location: { origin: 'https://app.test', href: 'https://app.test/inicio', pathname: '/inicio', search: '', hash: '' },
     navigator: { userAgent: 'test' }, innerWidth: 1024, localStorage: { getItem: () => null, setItem() {} },
-    setTimeout: (fn: () => void) => { timers.push(fn); return timers.length }, clearTimeout(id: number) { timers[id - 1] = () => {} }, UserPulse: {},
+    setTimeout: (fn: () => void, ms: number) => { prazos.push(ms); timers.push(fn); return timers.length }, clearTimeout(id: number) { timers[id - 1] = () => {} }, UserPulse: {},
     AbortController: class { signal = {}; abort() { abortados++ } },
   }
   janela = window
@@ -103,6 +103,20 @@ test('pendente é limitado: sem resposta no timeout degrada para legado (uma dec
   await decidir({ central_ajuda: true }); assert.equal(h.centralGetTestSnapshot().timerPendente, false, 'decisão limpa o timer')
 })
 
+test('externo lento (cold start): resposta válida depois de 1200ms e antes de 10s abre a Central, sem consultar jornadas; recusa explícita decide na hora', async () => {
+  const vencerAte = async (ms: number) => { timers.forEach((fn, i) => { if (prazos[i] <= ms) { timers[i] = () => {}; fn() } }); await flush() }
+  configurar(); let resolver!: (v: unknown) => void
+  h.centralIniciarDecisao(new Promise((r) => { resolver = r }))
+  await vencerAte(9999)
+  assert.equal(h.centralGetTestSnapshot().modo, 'pendente'); assert.equal(chamadas.length, 0)
+  resolver({ central_ajuda: true }); await flush()
+  assert.equal(h.centralGetTestSnapshot().modo, 'central'); assert.ok(achar(body, FAB), 'botão de Ajuda em tela')
+  assert.equal(h.centralGetTestSnapshot().timerPendente, false); assert.equal(chamadas.length, 0)
+
+  h.presentationResetTestState(); configurar(); await decidir({ central_ajuda: false })
+  assert.equal(h.centralGetTestSnapshot().modo, 'legado'); assert.equal(h.centralGetTestSnapshot().timerPendente, false)
+})
+
 test('clique enquanto pendente guarda UMA intenção: sem consulta nem tour antes de saber o modo; central abre sem tour, legado segue o gatilho legado', async () => {
   configurar(); let resolver!: (v: unknown) => void
   h.centralIniciarDecisao(new Promise((r) => { resolver = r }))
@@ -143,18 +157,19 @@ test('cliques simultâneos: um fetch por clique; com o painel aberto novo clique
   assert.equal(qtd('/api/widget/jornadas'), 2, 'depois de fechar, novo clique consulta')
 })
 
-test('rede que nunca responde: o timeout libera novo clique, a resposta tardia é descartada e contexto novo também invalida', async () => {
-  jornadasResp = [{ id: 'j1', titulo: 'J', blocos: [] }]
+test('rede que nunca responde: o timeout vira erro com retry no painel, a resposta tardia é descartada e contexto novo também invalida', async () => {
+  jornadasResp = [{ id: 'j1', titulo: 'JORNADA-1', blocos: [] }]
   configurar(); await decidir({ central_ajuda: true }); segurarJornadas = []
   janela.UserPulse.abrirCentral(); await flush()
   assert.equal(h.centralGetTestSnapshot().emVoo, true)
   timers.at(-1)!(); await flush() // timeout do clique
   assert.equal(h.centralGetTestSnapshot().emVoo, false)
   assert.equal(abortados, 1, 'timeout aborta o fetch pendente')
+  assert.ok(html().includes('Tentar novamente'))
   janela.UserPulse.abrirCentral(); await flush()
   assert.equal(qtd('/api/widget/jornadas'), 2, 'novo clique após o timeout')
   segurarJornadas[0](); await flush() // resposta tardia do 1º clique
-  assert.deepEqual([h.presentationGetTestSnapshot().ativo, Array.from(h.presentationGetTestSnapshot().aguardando)], [null, []])
+  assert.ok(html().includes('Carregando') && !html().includes('JORNADA-1'))
   assert.equal(h.centralGetTestSnapshot().emVoo, true, 'o clique vigente (2º) segue em voo')
   h.presentationNovoContexto()
   assert.equal(h.centralGetTestSnapshot().emVoo, false, 'contexto novo libera e invalida o clique em voo')
@@ -165,10 +180,12 @@ test('rede que nunca responde: o timeout libera novo clique, a resposta tardia �
 
 test('resposta e item na fila obsoletos (SPA/contexto/reinit) nunca abrem o painel nem travam cliques', async () => {
   jornadasResp = [{ id: 'j1', titulo: 'J', blocos: [] }]
-  for (const mudar of [() => h.presentationNovoContexto(), () => h.presentationReiniciarRuntime()]) {
+  const reinit = () => janela.UserPulse.init({}) // init real (sem sistema/slug retorna cedo): fecha o painel e reinicia o runtime
+  for (const mudar of [() => h.presentationNovoContexto(), reinit]) {
     h.presentationResetTestState(); configurar(); await decidir({ central_ajuda: true }); segurarJornadas = []
     janela.UserPulse.abrirCentral(); await flush()
-    mudar()
+    mudar(); await flush()
+    assert.equal(achar(body, PAINEL), null, 'o painel carregando não sobrevive à troca')
     if (h.centralGetTestSnapshot().modo !== 'central') { configurar(); await decidir({ central_ajuda: true }) }
     segurarJornadas.forEach((liberar) => liberar()); await flush()
     assert.deepEqual([h.presentationGetTestSnapshot().ativo, Array.from(h.presentationGetTestSnapshot().aguardando)], [null, []])
@@ -182,6 +199,30 @@ test('resposta e item na fila obsoletos (SPA/contexto/reinit) nunca abrem o pain
   h.presentationNovoContexto()
   h.presentationLiberar('campanha:x'); await flush()
   assert.deepEqual([h.presentationGetTestSnapshot().ativo, Array.from(h.presentationGetTestSnapshot().aguardando)], [null, []])
+})
+
+test('painel na fila com jornadas já recebidas: novo clique não repete a consulta; erro e troca de contexto permitem nova', async () => {
+  const clicarAjuda = async () => { janela.UserPulse.abrirCentral(); await flush() }
+  const enfileirado = async (status: number) => {
+    h.presentationResetTestState(); chamadas = []; statusResp = () => status; configurar(); await decidir({ central_ajuda: true })
+    h.presentationEnfileirar({ key: 'campanha:x', tipo: 'campanha', abrir() {} })
+    await clicarAjuda()
+  }
+  const liberar = async () => { h.presentationLiberar('campanha:x'); await flush() }
+  jornadasResp = [{ id: 'j1', titulo: 'JORNADA-1', blocos: [] }]
+  await enfileirado(200); await clicarAjuda(); await clicarAjuda()
+  assert.equal(qtd('/api/widget/jornadas'), 1)
+  await liberar()
+  assert.ok(html().includes('JORNADA-1')); assert.equal(qtd('/jornada/evento'), 1)
+
+  clicar('data-up-jorn-fechar'); await enfileirado(500); statusResp = () => 200; await clicarAjuda()
+  assert.equal(qtd('/api/widget/jornadas'), 2, 'falha na fila: o clique tenta de novo')
+
+  await liberar(); clicar('data-up-jorn-fechar')
+  await enfileirado(200); h.presentationNovoContexto(); await clicarAjuda()
+  assert.equal(qtd('/api/widget/jornadas'), 2, 'contexto novo: dados antigos não seguram o clique')
+  await liberar()
+  assert.ok(html().includes('JORNADA-1'))
 })
 
 test('modo legado preservado: abrirJornadas() ainda dispara o gatilho botao_ajuda (tour) e abrirCentral() equivale a ele', async () => {
@@ -383,6 +424,46 @@ test('troca de aba/contexto/fechar invalidam pedidos obsoletos (abort + resposta
   janela.UserPulse.abrirCentral(); await flush()
   assert.ok(html().includes('aria-selected="true" data-up-central-aba="jornadas"'), 'reabrir começa em Jornadas, sem cache anterior')
   assert.equal(qtd('/ajuda/conteudos'), 4, 'abrir/navegar/fechar não disparam catálogo sozinhos (só as 4 escolhas explícitas acima)')
+})
+
+test('externo com resposta retida: o clique abre o painel carregando; dados e evento só com a resposta válida; fechar aborta, descarta e não reaproveita', async () => {
+  jornadasResp = [{ id: 'j1', titulo: 'JORNADA-1', blocos: [] }]
+  segurarJornadas = []; await abrirPainel()
+  assert.ok(html().includes('Carregando') && !html().includes('Nenhuma jornada') && !html().includes('data-up-jorn-busca'))
+  janela.UserPulse.abrirCentral(); janela.UserPulse.abrirJornadas(); await flush()
+  assert.deepEqual([qtd('/api/widget/jornadas'), qtd('/jornada/evento')], [1, 0])
+  segurarJornadas[0](); await flush()
+  assert.ok(html().includes('JORNADA-1')); assert.equal(qtd('/jornada/evento'), 1)
+
+  clicar('data-up-jorn-fechar'); janela.UserPulse.abrirCentral(); await flush()
+  assert.ok(html().includes('Carregando') && !html().includes('JORNADA-1'), 'reabrir não mostra a lista anterior')
+  clicar('data-up-jorn-fechar'); assert.equal(abortados, 1)
+  segurarJornadas[1](); await flush()
+  assert.equal(achar(body, PAINEL), null); assert.equal(qtd('/jornada/evento'), 1)
+})
+
+test('externo: erro HTTP, recusa e corpo inválido são erro com nova tentativa, nunca "vazio"', async () => {
+  for (const [status, corpo] of [[500, []], [403, []], [200, { erro: 'x' }]] as Array<[number, any]>) {
+    reiniciarCenario(); statusResp = () => status; jornadasResp = corpo
+    await abrirPainel()
+    assert.ok(html().includes('Tentar novamente') && !html().includes('Nenhuma jornada'), String(status))
+    assert.equal(qtd('/jornada/evento'), 0)
+    statusResp = () => 200; jornadasResp = [{ id: 'j1', titulo: 'JORNADA-1', blocos: [] }]
+    clicar('data-up-central-retry'); await flush()
+    assert.ok(html().includes('JORNADA-1')); assert.equal(qtd('/api/widget/jornadas'), 2)
+  }
+})
+
+test('externo: trocar de aba durante o carregamento preserva o pedido de Jornadas; o evento espera a aba estar em tela', async () => {
+  jornadasResp = [{ id: 'j1', titulo: 'JORNADA-1', blocos: [] }]
+  segurarJornadas = []; segurarCatalogo = []; await abrirPainel()
+  clicar('data-up-central-aba', 'DOCUMENTACAO'); clicar('data-up-central-aba', 'NOVIDADE'); await flush()
+  assert.equal(abortados, 1, 'só o catálogo anterior é abortado')
+  segurarJornadas[0](); await flush()
+  assert.ok(!html().includes('JORNADA-1')); assert.equal(qtd('/jornada/evento'), 0)
+  clicar('data-up-central-aba', 'jornadas'); await flush()
+  assert.ok(html().includes('JORNADA-1'))
+  assert.deepEqual([qtd('/api/widget/jornadas'), qtd('/jornada/evento')], [1, 1])
 })
 
 // ---- UX-AJUDA-04 etapa 2: somente abas com conteúdo ----
