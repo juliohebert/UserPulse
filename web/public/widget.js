@@ -4478,6 +4478,8 @@
     };
     // HELP-03: só presente quando informado (o formato legado da config não muda). Mera referência de elemento do host.
     if (typeof c.help_selector === 'string' && c.help_selector.trim()) normalizada.help_selector = c.help_selector.trim();
+    // REG-06A: opcional; o host devolve a comprovação emitida pelo backend DELE. Só é chamada ao enviar feedback.
+    if (typeof c.comprovar_identidade === 'function') normalizada.comprovar_identidade = c.comprovar_identidade;
     // Modo interno (só presente quando pedido — formato legado inalterado): ignora qualquer identidade/chave/contexto do host;
     // o servidor deriva tudo da sessão. usuario_id técnico só satisfaz as funções de jornada.
     if (c.modo_interno === true) {
@@ -4490,6 +4492,7 @@
       normalizada.usuario_email = '';
       normalizada.contexto = null;
       normalizada.contextProvider = null;
+      delete normalizada.comprovar_identidade;
     }
     return normalizada;
   }
@@ -4768,6 +4771,18 @@
     jornadaMarcarConcluida(jornada, bloco, etapa, { origem: 'campanha' }, resposta);
   }
 
+  // Nunca impede o feedback: erro, demora além do limite ou valor inesperado enviam sem comprovação.
+  function obterComprovacao(provedor) {
+    return new Promise(function (resolve) {
+      var limite = window.setTimeout(function () { resolve(undefined); }, 3000);
+      function fim(valor) {
+        window.clearTimeout(limite);
+        resolve(typeof valor === 'string' && valor.length <= 100 ? valor : undefined);
+      }
+      try { Promise.resolve(provedor()).then(fim, function () { fim(); }); } catch (_err) { fim(); }
+    });
+  }
+
   function submitFeedback() {
     var campanha = state.campanha;
     var config = state.config;
@@ -4806,27 +4821,38 @@
     var vigente = campanhaExibicaoCapturar();
     var origemJornada = campanhaJornadaCapturar();
     var contextoCapturado = contextoCampanhaAtual(config, campanha, origemJornada.contexto);
-    fetch(apiUrl('/api/widget/feedback'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        public_key: config.public_key || undefined,
-        campanha_id: campanha.id,
-        nota: state.nota,
-        observacao: state.observacao || undefined,
-        usuario_id: config.usuario_id,
-        usuario_nome: config.usuario_nome || undefined,
-        usuario_email: config.usuario_email || undefined,
-        sistema: config.sistema || undefined,
-        tela: config.tela || undefined,
-        navegador: window.navigator.userAgent,
-        dispositivo: getDevice(),
-        contexto: contextoCapturado,
-      }),
-    })
+    var urlFeedback = apiUrl('/api/widget/feedback');
+    // Só pede comprovação quando o servidor pode usá-la: NPS fora de Jornada e de contas internas/QA.
+    var pedirComprovacao = config.comprovar_identidade && campanha.tipo_avaliacao_feedback === 'nps'
+      && !origemJornada.contexto && !campanha.always_show_user
+      && !(contextoCapturado && contextoCapturado.usuario_tipo === 'SUPER_USUARIO');
+    var corpo = {
+      public_key: config.public_key || undefined,
+      campanha_id: campanha.id,
+      nota: state.nota,
+      observacao: state.observacao || undefined,
+      usuario_id: config.usuario_id,
+      usuario_nome: config.usuario_nome || undefined,
+      usuario_email: config.usuario_email || undefined,
+      sistema: config.sistema || undefined,
+      tela: config.tela || undefined,
+      navegador: window.navigator.userAgent,
+      dispositivo: getDevice(),
+      contexto: contextoCapturado,
+    };
+    function enviar(comprovacao) {
+      if (comprovacao) corpo.comprovacao = comprovacao;
+      return fetch(urlFeedback, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(corpo),
+      });
+    }
+    // Fora desse caso o envio continua síncrono, como antes.
+    (pedirComprovacao ? obterComprovacao(config.comprovar_identidade).then(enviar) : enviar())
       .then(function (response) {
         if (!response.ok) {
           return response.text().then(function (text) {

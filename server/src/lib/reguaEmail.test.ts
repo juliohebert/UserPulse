@@ -1,0 +1,313 @@
+import { test, describe, beforeEach, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import prisma from './prisma'
+import { EmailService } from './email/EmailService'
+import type { EmailMessage, EnviarOpcoes } from './email/EmailProvider'
+import {
+  enfileirarEmailRegua, enviarEmailsRegua, reguaEmailDisponivel, responderPorToken, sairPorToken, tokenSeguimento,
+} from './reguaEmail'
+import { hashEmail } from './reguaIdentidade'
+
+// REG-06B — regras de negócio com provider falso e Prisma em memória (dados fictícios). Não prova SQL, locks nem
+// concorrência: isso está em reguaEmail.pgitest.test.ts.
+type Linha = Record<string, any>
+const ENV = {
+  REGUA_FEEDBACK_EMAIL_ENABLED: 'true', REGUA_FEEDBACK_ENABLED: 'true', APP_URL: 'https://painel.exemplo.test',
+  REGUA_EMAIL_TOKEN_SECRET: 's'.repeat(32),
+}
+const agora = new Date('2026-12-30T12:00:00Z')
+const depois = (ms: number) => new Date(agora.getTime() + ms)
+const optout = () => ({ tenant_id: 'tA', email_hash: hashEmail('pessoa@exemplo.test') })
+
+let enviados: Array<{ m: EmailMessage; o?: EnviarOpcoes }>
+let falhar: boolean
+let env: Record<string, string | undefined>
+// Roda uma vez logo após a reserva, isto é, entre o claim e o provider.
+let naReserva: (() => void) | null
+const email = new EmailService({ enviar: async (m, o) => { enviados.push({ m, o }); if (falhar) throw new Error('provider') } })
+
+let db: { entregas: Linha[]; regras: Linha[]; supressoes: Linha[]; prova: Linha }
+const salvos: Record<string, unknown> = {}
+
+function casa(l: Linha, where: Linha): boolean {
+  return Object.entries(where).every(([k, v]) => {
+    if (k === 'OR') return (v as Linha[]).some(w => casa(l, w))
+    if (v === null) return l[k] == null
+    if (typeof v !== 'object' || v instanceof Date) return l[k] === v
+    if ('gt' in v) return l[k] != null && l[k] > v.gt
+    if ('not' in v) return l[k] !== v.not
+    if (k === 'regra') return db.regras.some(r => r.id === l.regra_id && casa(r, v as Linha)) // relação
+    return true
+  })
+}
+function aplicar(l: Linha, data: Linha) {
+  for (const [k, v] of Object.entries(data)) l[k] = v && typeof v === 'object' && 'increment' in v ? l[k] + v.increment : v
+}
+
+const contato = () => db.prova.contato
+const entrega = (extra: Linha = {}): Linha => ({
+  id: 'e1', regra_id: 'r-EMAIL', tenant_id: 'tA', feedback_id: 'f1', usuario_id: 'u1', sistema: 'ERP', canal: 'EMAIL', estado: 'PENDENTE', publico: 'TODOS_DA_FAIXA',
+  mensagem: 'Pode contar mais?', tentativas: 0, max_tentativas: 3, claim_hash: null, claim_expira_em: null, email_hash: null,
+  envio_iniciado_em: null, ultima_tentativa_em: null, token_hash: null, envio_hash: null, primeira_entrega_em: null, disponivel_em: agora, expira_em: depois(72 * 3_600_000), ...extra,
+})
+const regra = (canal: string, prioridade: number): Linha => ({
+  id: `r-${canal}`, status: 'ATIVA', canal, publico: 'TODOS_DA_FAIXA', nota_min: 0, nota_max: 10, prioridade, criado_em: agora,
+  versao: 1, mensagem: `msg ${canal}`, atraso_minutos: 0, validade_horas: 24, max_tentativas: 1,
+})
+
+/** Uma rodada do worker: o "claim" do fake devolve cada entrega pendente uma vez (a seleção real é SQL). */
+async function rodar(quando: Date = agora) {
+  const vistas = new Set<string>()
+  ;(prisma as any).$queryRaw = async (_sql: unknown, claim: string) => {
+    const e = db.entregas.find(x => x.canal === 'EMAIL' && x.estado === 'PENDENTE' && x.tentativas < x.max_tentativas && !vistas.has(x.id))
+    if (!e) return []
+    vistas.add(e.id)
+    Object.assign(e, { claim_hash: claim, claim_expira_em: new Date(quando.getTime() + 300_000) })
+    return [{ ...e, regra_versao_atual: db.regras.find(r => r.id === e.regra_id)?.versao }]
+  }
+  await enviarEmailsRegua(env, email, () => quando)
+}
+
+beforeEach(() => {
+  enviados = []
+  falhar = false
+  env = { ...ENV }
+  naReserva = null
+  const feedback = {
+    campanha_id: 'c1', tipo_avaliacao: 'nps', nota: 3, observacao: null, usuario_id: 'u1', sistema: 'ERP', contexto: null,
+    criado_em: agora, campanha: { tenant_id: 'tA' },
+  }
+  db = {
+    entregas: [], regras: [regra('EMAIL', 100)], supressoes: [],
+    prova: {
+      feedback_id: 'f1', email_pendente_em: agora, versao: 1, chave_id: 'k1', feedback,
+      contato: {
+        id: 'ct1', tenant_id: 'tA', usuario_id: 'u1', versao: 1, chave_id: 'k1', email: 'pessoa@exemplo.test',
+        consentido_em: agora, consentimento_versao: '1', revogado_em: null,
+        sistema: { identificador: 'ERP', ativo: true, credencialIntegracao: { chave_id: 'k1' } },
+      },
+    },
+  }
+  const entregas = {
+    updateMany: async (a: any) => { const alvos = db.entregas.filter(l => casa(l, a.where)); alvos.forEach(l => aplicar(l, a.data)); return { count: alvos.length } },
+    findFirst: async (a: any) => db.entregas.find(l => casa(l, a.where)) ?? null,
+    createMany: async (a: any) => {
+      for (const d of a.data) if (!db.entregas.some(l => l.feedback_id === d.feedback_id)) db.entregas.push(entrega({ ...d, id: 'novo' }))
+    },
+  }
+  const fake: Record<string, unknown> = {
+    reguaFeedbackEntrega: entregas,
+    feedback: { findFirst: async () => null },
+    reguaFeedbackRegra: { findMany: async (a: any) => db.regras.filter(r => a.where.canal.in.includes(r.canal)) },
+    reguaComprovacao: { findUnique: async () => db.prova, updateMany: async (a: any) => aplicar(db.prova, a.data) },
+    reguaSupressao: {
+      findFirst: async (a: any) => db.supressoes.find(l => casa(l, a.where)) ?? null,
+      createMany: async (a: any) => { db.supressoes.push(...a.data) },
+    },
+    tenant: { findUnique: async () => ({ id: 'tA', status: 'ACTIVE', trial_fim: null, licenca_fim: null, cancelamento_confirmado_em: null }) },
+    $queryRaw: async () => [],
+    $transaction: async (fn: any) => {
+      const r = await fn({ reguaFeedbackEntrega: entregas, $queryRaw: async () => [{ ok: true }] })
+      naReserva?.()
+      naReserva = null
+      return r
+    },
+  }
+  const p = prisma as unknown as Record<string, unknown>
+  for (const [k, v] of Object.entries(fake)) { salvos[k] = p[k]; Object.defineProperty(prisma, k, { value: v, configurable: true, writable: true }) }
+})
+afterEach(() => {
+  for (const [k, v] of Object.entries(salvos)) Object.defineProperty(prisma, k, { value: v, configurable: true, writable: true })
+})
+
+describe('REG-06B disponibilidade e token', () => {
+  test('exige flag, provider, segredo e URL', () => {
+    assert.equal(reguaEmailDisponivel(ENV, email), true)
+    for (const falta of ['REGUA_FEEDBACK_EMAIL_ENABLED', 'APP_URL', 'REGUA_EMAIL_TOKEN_SECRET']) {
+      assert.equal(reguaEmailDisponivel({ ...ENV, [falta]: undefined }, email), false, falta)
+    }
+    assert.equal(reguaEmailDisponivel(ENV, new EmailService(null)), false)
+  })
+
+  test('só o token enviado vale; o opt-out sobrevive à expiração', async () => {
+    db.entregas = [entrega()]
+    await rodar()
+    const t = tokenSeguimento('e1', ENV)
+    assert.equal(t, tokenSeguimento('e1', ENV))
+    const outroSegredo = tokenSeguimento('e1', { ...ENV, REGUA_EMAIL_TOKEN_SECRET: 'o'.repeat(32) })
+    for (const ruim of [t.replace('e1', 'e2'), `${t}x`, `${t}.x`, outroSegredo, 'e1', '', undefined]) assert.equal(await sairPorToken(ruim), false)
+    db.entregas[0]!.expira_em = depois(-1)
+    assert.equal(await sairPorToken(t), true)
+    assert.equal(db.supressoes.length, 1)
+  })
+})
+
+describe('REG-06B enqueue', () => {
+  const inApp = () => entrega({ canal: 'IN_APP', regra_id: 'r-IN_APP' })
+
+  test('regra de e-mail vencedora assume a in-app intocada', async () => {
+    db.regras = [regra('IN_APP', 100), regra('EMAIL', 200)]
+    db.entregas = [inApp()]
+    await enfileirarEmailRegua('f1', ENV, email)
+    assert.deepEqual(db.entregas.map(e => [e.canal, e.regra_id]), [['EMAIL', 'r-EMAIL']])
+    assert.equal(db.prova.email_pendente_em, null)
+  })
+
+  test('in-app permanece: prioridade maior, já reivindicada ou contato sem elegibilidade', async () => {
+    const casos: Array<() => void> = [
+      () => { db.regras = [regra('IN_APP', 300), regra('EMAIL', 200)] },
+      () => { db.entregas[0]!.claim_hash = 'lease' },
+      () => { db.supressoes = [optout()] },
+      () => { contato().versao = 2 },
+    ]
+    for (const preparar of casos) {
+      db.regras = [regra('EMAIL', 200)]
+      db.entregas = [inApp()]
+      db.supressoes = []
+      contato().versao = 1
+      db.prova.email_pendente_em = agora
+      preparar()
+      await enfileirarEmailRegua('f1', ENV, email)
+      assert.deepEqual(db.entregas.map(e => e.canal), ['IN_APP'])
+    }
+  })
+
+  test('sem in-app, cria uma única entrega de e-mail', async () => {
+    db.regras = [regra('EMAIL', 100)]
+    await enfileirarEmailRegua('f1', ENV, email)
+    db.prova.email_pendente_em = agora
+    await enfileirarEmailRegua('f1', ENV, email)
+    assert.equal(db.entregas.length, 1)
+  })
+})
+
+describe('REG-06B envio', () => {
+  test('envia ao contato atestado, com chave estável, sem PII no corpo, e nunca reenvia o aceito', async () => {
+    // Sentinelas que não surgem por acaso no HMAC do token.
+    const usuario = 'usuario-sentinela#1'
+    const comentario = 'comentario sentinela do cliente'
+    Object.assign(db.prova.feedback, { usuario_id: usuario, observacao: comentario })
+    contato().usuario_id = usuario
+    db.entregas = [entrega({ usuario_id: usuario })]
+    await rodar()
+    await rodar()
+    assert.equal(enviados.length, 1)
+    const { m, o } = enviados[0]!
+    assert.equal(m.to, 'pessoa@exemplo.test')
+    assert.equal(o?.idempotencyKey, 'regua:e1')
+    assert.match(m.text, /\/email\/regua#t=e1\./)
+    for (const pii of ['pessoa@', usuario, comentario]) assert.ok(!`${m.subject}${m.html}${m.text}`.includes(pii), pii)
+    // Texto exato: nada além da mensagem da regra, dos links e dos avisos fixos (nem nota).
+    const link = `https://painel.exemplo.test/email/regua#t=${tokenSeguimento('e1', ENV)}`
+    assert.equal(m.text, [
+      'Olá.', '', 'Pode contar mais?', '', `Responder: ${link}`, '',
+      'Você recebeu este e-mail porque autorizou contato sobre o seu feedback.', `Não quero mais receber estes e-mails: ${link}&sair=1`,
+    ].join('\n'))
+    assert.equal(db.entregas[0]!.estado, 'ENTREGUE')
+  })
+
+  test('falha do provider adia; a retentativa repete chave e corpo idênticos', async () => {
+    db.entregas = [entrega()]
+    falhar = true
+    await rodar()
+    assert.equal(db.entregas[0]!.estado, 'PENDENTE')
+    assert.equal(db.entregas[0]!.disponivel_em.getTime(), depois(3_600_000).getTime())
+    falhar = false
+    await rodar(depois(3_600_000))
+    assert.deepEqual(enviados[1], enviados[0])
+    assert.equal(db.entregas[0]!.tentativas, 2)
+    assert.equal(db.entregas[0]!.envio_iniciado_em, agora)
+  })
+
+  test('config diferente após envio ambíguo não reenvia; o link antigo ainda responde e registra a entrega', async () => {
+    for (const mudanca of [{ APP_URL: 'https://outro.exemplo.test' }, { REGUA_EMAIL_TOKEN_SECRET: 'o'.repeat(32) }]) {
+      enviados = []
+      env = { ...ENV }
+      db.entregas = [entrega()]
+      falhar = true
+      await rodar()
+      falhar = false
+      Object.assign(env, mudanca)
+      await rodar(depois(3_600_000))
+      assert.equal(enviados.length, 1)
+      assert.deepEqual([db.entregas[0]!.estado, db.entregas[0]!.tentativas], ['PENDENTE', 3])
+      assert.equal(await responderPorToken(tokenSeguimento('e1', ENV), 'chegou', depois(3_600_000)), 'ok')
+      assert.deepEqual(db.entregas[0]!.primeira_entrega_em, depois(3_600_000))
+    }
+  })
+
+  test('mudança entre a reserva e o provider não envia nem consome a tentativa', async () => {
+    const casos: Array<[string, () => void]> = [
+      ['PENDENTE', () => { db.regras[0]!.status = 'PAUSADA' }],
+      ['PENDENTE', () => { db.regras[0]!.versao = 2 }],
+      ['PENDENTE', () => { db.entregas[0]!.expira_em = depois(-1) }],
+      ['PENDENTE', () => { delete env.REGUA_FEEDBACK_EMAIL_ENABLED }],
+      ['CANCELADO', () => { db.supressoes = [optout()] }],
+      ['CANCELADO', () => { contato().email = null }],
+    ]
+    const limpo = structuredClone(contato())
+    for (const [estado, mudar] of casos) {
+      env = { ...ENV }
+      db.prova.contato = structuredClone(limpo)
+      db.supressoes = []
+      db.regras = [regra('EMAIL', 100)]
+      db.entregas = [entrega()]
+      naReserva = mudar
+      await rodar()
+      const e = db.entregas[0]!
+      assert.deepEqual([e.estado, e.tentativas, e.ultima_tentativa_em, e.email_hash, e.token_hash], [estado, 0, null, null, null], String(mudar))
+    }
+    assert.equal(enviados.length, 0)
+  })
+
+  test('lease tomado por outro worker: não envia nem mexe no claim alheio', async () => {
+    db.entregas = [entrega()]
+    naReserva = () => { db.entregas[0]!.claim_hash = 'outro' }
+    await rodar()
+    assert.equal(enviados.length, 0)
+    assert.equal(db.entregas[0]!.claim_hash, 'outro')
+  })
+
+  test('cancela sem enviar: revogação, troca de versão, credencial, opt-out, observação posterior', async () => {
+    const casos: Array<() => void> = [
+      () => { contato().email = null },
+      () => { contato().versao = 2; contato().email = 'outro@exemplo.test' },
+      () => { contato().sistema.credencialIntegracao = null },
+      () => { db.supressoes = [optout()] },
+      // Sem o feedback original (fake devolve null) a checagem de observação posterior falha fechada.
+      () => { db.entregas[0]!.publico = 'SEM_OBSERVACAO' },
+    ]
+    const limpo = structuredClone(contato())
+    for (const preparar of casos) {
+      db.prova.contato = structuredClone(limpo)
+      db.supressoes = []
+      db.entregas = [entrega()]
+      preparar()
+      await rodar()
+      assert.equal(db.entregas[0]!.estado, 'CANCELADO')
+    }
+    assert.equal(enviados.length, 0)
+  })
+
+  test('no máximo um e-mail por endereço no tenant dentro do intervalo', async () => {
+    db.entregas = [entrega(), entrega({ id: 'e2', feedback_id: 'f1' })]
+    await rodar()
+    assert.equal(enviados.length, 1)
+    assert.equal(db.entregas[1]!.estado, 'CANCELADO')
+  })
+})
+
+describe('REG-06B destinatário', () => {
+  test('resposta grava uma vez, sem sobrescrever; opt-out registra o endereço do envio', async () => {
+    db.entregas = [entrega()]
+    await rodar()
+    const t = tokenSeguimento('e1', ENV)
+    assert.equal(await responderPorToken(t, '  ', agora), 'invalido')
+    assert.equal(await responderPorToken(`${t}x`, 'oi', agora), 'indisponivel')
+    assert.equal(await responderPorToken(t, 'primeira', agora), 'ok')
+    assert.equal(await responderPorToken(t, 'segunda', agora), 'ok')
+    assert.equal(db.entregas[0]!.resposta_texto, 'primeira')
+    assert.equal(await sairPorToken(t), true)
+    assert.deepEqual(db.supressoes, [{ tenant_id: 'tA', email_hash: db.entregas[0]!.email_hash }])
+  })
+})

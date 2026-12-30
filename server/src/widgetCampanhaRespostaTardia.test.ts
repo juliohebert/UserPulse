@@ -316,6 +316,52 @@ describe('widget: resposta atrasada não atinge outra exibição', () => {
   })
 })
 
+describe('widget: comprovação de identidade (REG-06A)', () => {
+  const votarCom = async (comprovar_identidade?: () => unknown, extra: Record<string, unknown> = {}, config: Record<string, unknown> = {}) => {
+    const w = criarWidget({ campanhas: { a: campanha('nps-a', { tipo_avaliacao_feedback: 'nps', ...extra }) } })
+    w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'a', comprovar_identidade, ...config })
+    await w.drenar()
+    await w.votar()
+    assert.equal(w.envios.length, 1)
+    return w.envios[0].corpo
+  }
+
+  test('não é pedida fora de NPS elegível a e-mail', async () => {
+    let chamadas = 0
+    const provedor = () => { chamadas++; return 'tok-host' }
+    await votarCom(provedor, { tipo_avaliacao_feedback: 'csat' })
+    await votarCom(provedor, { always_show_user: true })
+    await votarCom(provedor, {}, { usuario_tipo: 'SUPER_USUARIO' })
+    assert.equal(chamadas, 0)
+  })
+
+  test('não é pedida para NPS respondido dentro de Jornada', async () => {
+    let chamadas = 0
+    const dados = jornada()
+    dados.blocos[0].etapas[0].campanha = campanha('nps-j', { tipo_avaliacao_feedback: 'nps' })
+    const w = criarWidget({ jornadas: [dados] })
+    w.up.init({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'a', comprovar_identidade: () => { chamadas++; return 'tok-host' } })
+    await w.drenar()
+    await w.abrirEtapa(0)
+    await w.votar()
+    assert.equal(w.envios[0].corpo.contexto.__up_jornada.etapa_id, 'e-a')
+    assert.equal('comprovacao' in w.envios[0].corpo, false)
+    assert.equal(chamadas, 0)
+  })
+
+  test('só é pedida no envio; falha, demora ou valor inválido nunca impedem o feedback', async () => {
+    let chamadas = 0
+    assert.equal((await votarCom(() => { chamadas++; return Promise.resolve('tok-host') })).comprovacao, 'tok-host')
+    assert.equal(chamadas, 1)
+    const falhas = [undefined, () => Promise.reject(new Error('x')), () => { throw new Error('x') }, () => new Promise(() => {}), () => ({ token: 'x' })]
+    for (const provedor of falhas) {
+      const corpo = await votarCom(provedor)
+      assert.equal(corpo.nota, 8)
+      assert.equal('comprovacao' in corpo, false)
+    }
+  })
+})
+
 describe('widget: Ajuda manual com campanha aberta', () => {
   const CENTRAL = 'jornada_panel:central'
 

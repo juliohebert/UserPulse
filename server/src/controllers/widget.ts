@@ -13,6 +13,8 @@ import {
 import { verificarHistorico, resolverChaveRegraFeedback } from '../lib/reexibicaoHistorico'
 import { avaliarGravacaoCampanha } from '../lib/campanhaGravacao'
 import { enfileirarReguaPosFeedback } from '../lib/reguaFeedbackEnqueue'
+import { vincularComprovacao } from '../lib/reguaIdentidade'
+import { enfileirarEmailRegua } from '../lib/reguaEmail'
 import { reguaInAppExposta } from '../lib/reguaFeedback'
 import { centralAjudaDoSistema, configCentralPublica } from '../lib/centralAjuda'
 import { resolverAparenciaDoSistema } from '../lib/aparenciaResolucao'
@@ -427,6 +429,16 @@ export async function registrarFeedback(req: Request, res: Response) {
       return { feedback, conclusao: conclusao.aplicada, progresso: conclusao.progresso }
     })
     if ('bloqueio' in resultado) return res.status(409).json({ erro: resultado.bloqueio })
+
+    // REG-06A: fora do tx de propósito. Falha aqui não desfaz o feedback; ele só não fica elegível a e-mail.
+    if (aplicaGuardaHistorico) {
+      try {
+        // REG-06B: só quem vinculou comprovação faz consulta extra; falha no enqueue é retomada pelo scheduler.
+        if (await vincularComprovacao(prisma, resolucao.tenantId, resultado.feedback, req.body.comprovacao)) await enfileirarEmailRegua(resultado.feedback.id)
+      } catch (err) {
+        console.error('Comprovação/e-mail da régua não processados:', err instanceof Error ? err.name : 'erro')
+      }
+    }
 
     // Token de curta duração que autoriza SOMENTE o PATCH de telefone deste feedback
     // (SAAS-006). Sem segredo configurado, nenhum token é emitido (falha fechada).

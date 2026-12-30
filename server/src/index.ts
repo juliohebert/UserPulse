@@ -39,6 +39,10 @@ import { montarMcpRemoto } from './mcpRemotoMontagem'
 import { criarRouterMcpConexoes } from './routes/mcpConexoes'
 import { montarParserSuporte, montarSuporte } from './routes/suporte'
 import { montarPainelWeb } from './painelMontagem'
+import { emitirIdentidade, revogarCredencial } from './controllers/reguaIdentidade'
+import { paginaRegua, responderPorEmail, sairPorEmail } from './controllers/reguaEmail'
+import { iniciarSchedulerReguaEmail } from './services/reguaEmailScheduler'
+import { requireGerenciarModuloConfiguracoes } from './middleware/requireEscritaTenant'
 
 dotenv.config()
 
@@ -162,6 +166,8 @@ app.use('/api/auth', corsAdmin, authRouter)
 app.use('/api/campanhas', corsAdmin, requireAdminAuth, requireAcessoOperacional, campanhasRouter)
 app.use('/api/regua-feedback', corsAdmin, requireAdminAuth, requireAcessoOperacional, reguaFeedbackRouter)
 app.use('/api/notificacoes', corsAdmin, requireAdminAuth, requireAcessoOperacional, notificacoesRouter)
+// REG-06A: revogar credencial vale mesmo com bloqueio comercial; por isso vem antes, sem requireAcessoOperacional.
+app.delete('/api/sistemas/:id/credencial-integracao', corsAdmin, requireAdminAuth, requireGerenciarModuloConfiguracoes, revogarCredencial)
 app.use('/api/sistemas', corsAdmin, requireAdminAuth, requireAcessoOperacional, sistemasRouter)
 app.use('/api/catalogo-telas', corsAdmin, requireAdminAuth, requireAcessoOperacional, catalogoTelasRouter)
 app.use('/api/tours', corsAdmin, requireAdminAuth, requireAcessoOperacional, toursRouter)
@@ -172,6 +178,12 @@ app.use('/api/aparencia-widget', corsAdmin, requireAdminAuth, requireAcessoOpera
 // MCP-REMOTO-01B — conexões do próprio usuário: same-origin (SEM CORS) e sem bloqueio operacional (revogar é sempre possível).
 app.use('/api/mcp', requireAdminAuth, criarRouterMcpConexoes(conexoesMcp, { producao: process.env.NODE_ENV === 'production' }))
 app.use('/api/widget', corsWidget, widgetRouter)
+// REG-06A: backend do host, autenticado pela credencial do sistema (sem CORS/sessão); flag default OFF (404).
+app.post('/api/integracao/identidade', emitirIdentidade)
+// REG-06B: destinatário do e-mail (sem sessão; a autoridade é o token assinado). GET não grava; same-origin, sem CORS.
+app.get('/email/regua', paginaRegua)
+app.post('/api/regua-email/resposta', responderPorEmail)
+app.post('/api/regua-email/sair', sairPorEmail)
 // SELF-03A — onboarding interno: same-origin (SEM CORS), cookie existente, flag default OFF (404). Contexto/identidade só do servidor.
 app.use('/api/onboarding/widget', requireAdminAuth, requireAcessoOperacional, onboardingWidgetRouter)
 app.use('/api/dashboard', corsAdmin, requireAdminAuth, requireAcessoOperacional, dashboardRouter)
@@ -211,6 +223,8 @@ iniciarSchedulerDowngrade()
 iniciarReprocessamentoAsaas() // eventos Asaas que chegaram antes do vínculo ou falharam
 iniciarSchedulerNotificacoes() // NOT-03: no-op sem NOTIFICACOES_ENABLED + NOTIFICACOES_PRODUTORES_ENABLED
 iniciarLimpezaGravacoes() // TOUR-RET01: apaga entregas vencidas
+
+iniciarSchedulerReguaEmail() // REG-06B: no-op sem flag + provider + segredo + APP_URL
 
 app.listen(PORT, () => {
   console.log(`Server rodando em http://localhost:${PORT}`)

@@ -32,7 +32,7 @@ interface LinhaClaim {
 }
 
 /** Observação posterior não vazia do MESMO usuário/campanha/sistema (tenant via campanha), só para o candidato SEM_OBSERVACAO. */
-async function observacaoPosterior(tx: Tx, feedbackId: string, id: IdentidadeRegua): Promise<boolean | null> {
+export async function observacaoPosterior(tx: Tx, feedbackId: string, id: IdentidadeRegua): Promise<boolean | null> {
   const original = await tx.feedback.findFirst({
     where: { id: feedbackId, usuario_id: id.usuarioId, sistema: id.sistema, campanha: { tenant_id: id.tenantId } },
     select: { campanha_id: true, criado_em: true },

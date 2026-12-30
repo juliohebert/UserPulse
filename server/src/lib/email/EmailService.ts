@@ -4,6 +4,7 @@ import { montarEmailBoasVindas, type DadosBoasVindas } from './templates/boasVin
 import { montarEmailRedefinicaoSenha, type DadosRedefinicaoSenha } from './templates/redefinirSenha'
 import { montarEmailAlertaTrial, type DadosAlertaTrial } from './templates/alertaTrial'
 import { montarEmailConviteUsuario, type DadosConviteUsuario } from './templates/conviteUsuario'
+import { montarEmailSeguimentoRegua, type DadosSeguimentoRegua } from './templates/seguimentoRegua'
 import type { MarcoAlertaTrial } from '../trialAlertas'
 
 // Camada de negócio: sabe qual template usar pra cada evento, nunca chama um
@@ -65,6 +66,18 @@ export class EmailService {
       return
     }
     await this.provider.enviar(mensagem, opcoes)
+  }
+
+  // REG-06B: monta antes de enviar para o worker comparar o conteúdo entre tentativas (`impressao` tem PII: só o hash
+  // pode ser guardado). Sem provider LANÇA (o worker nunca pode contar como enviado o que não saiu).
+  prepararSeguimentoRegua(destinatario: string, dados: DadosSeguimentoRegua) {
+    const provider = this.provider
+    if (!provider) throw new Error('Nenhum provider de e-mail configurado.')
+    const mensagem = montarEmailSeguimentoRegua(destinatario, dados)
+    return {
+      impressao: JSON.stringify([provider.remetente ?? null, mensagem.to, mensagem.subject, mensagem.html, mensagem.text]),
+      enviar: (opcoes: EnviarOpcoes) => provider.enviar(mensagem, opcoes),
+    }
   }
 
   // Convite de acesso self-service (ver controllers/usuarios.ts) — mesmo

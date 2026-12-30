@@ -38,6 +38,8 @@ Rotas públicas em `server/src/routes/widget.ts`:
 
 `/aparencia` pode incluir, só na Central externa confirmada e quando diferentes do padrão, `central_botao_posicao` (`"esquerda"`), `central_botao_inferior` (16–240; padrão 88), `central_botao_lateral` (16–160; padrão 24) e `central_abas_com_conteudo` (`true`). Ausência = padrão. Não entram no cache local de aparência. Com `central_abas_com_conteudo`, o clique que abre o painel faz, em paralelo, `GET /jornadas` e a primeira página de `/ajuda/conteudos` para `DOCUMENTACAO` e `NOVIDADE` (nada no init; trocar de aba não pede de novo). Regras no [guia da Central](../produto/central-ajuda-mvp.md#ux-ajuda-04--posição-do-botão-e-abas-com-conteúdo).
 
+`init({ comprovar_identidade })` (opcional, REG-06A): função chamada só ao enviar `POST /feedback` de campanha NPS, fora de Jornada e de contas internas/QA; a string devolvida vai no campo `comprovacao`. Falha ou mais de 3 s não bloqueia o envio. Endpoint servidor-servidor `/api/integracao/identidade` (fora do widget): [régua §9](../produto/regua-pos-feedback.md).
+
 Flags/opt-ins e estados de indisponibilidade: [inventário](../funcionalidades/inventario.md), [Central](../produto/central-ajuda-mvp.md) e [régua REG-05a/b](../produto/regua-pos-feedback.md). Não inferir ativação pelo fato de a rota estar montada.
 
 ## Autorização de prévia e gravador (SEC-PREVIEW-01)

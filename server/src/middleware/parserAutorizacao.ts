@@ -17,6 +17,8 @@ function corpoSemLog(req: Request, res: Response, next: NextFunction): void {
 /** Montar ANTES do express.json() global. CORS aberto só no resgate público; emissão mantém o CORS admin. */
 export function montarParserAutorizacao(app: Express, corsPublico: RequestHandler, corsAdmin: RequestHandler): void {
   app.use('/api/widget/autorizacao', corsPublico, corpoSemLog)
+  app.use('/api/integracao', corpoSemLog) // REG-06A: corpo com e-mail; servidor-servidor, sem CORS
+  app.use('/api/regua-email', corpoSemLog) // REG-06B: token e texto livre do destinatário; same-origin
   app.use('/api/tours/autorizacao', corsAdmin, corpoSemLog)
   app.use(/^\/api\/jornadas\/[^/]+\/autorizacao-previa/i, corsAdmin, corpoSemLog)
 }

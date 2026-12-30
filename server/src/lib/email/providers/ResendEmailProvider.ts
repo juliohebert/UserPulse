@@ -19,6 +19,10 @@ export class ResendEmailProvider implements EmailProvider {
     this.from = from
   }
 
+  get remetente(): string {
+    return this.from
+  }
+
   async enviar(mensagem: EmailMessage, opcoes?: EnviarOpcoes): Promise<void> {
     const resultado = await this.client.emails.send(
       {
