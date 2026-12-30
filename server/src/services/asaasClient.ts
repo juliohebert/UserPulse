@@ -1,45 +1,14 @@
 import { Prisma, TenantStatus } from '@prisma/client'
 import prisma from '../lib/prisma'
+import { configAsaas } from '../lib/asaasConfig'
 
-// ─── Asaas (gateway de pagamento) — fundação/sandbox ───────────────────────
-// Fase 1: vincular Tenant/Plano ao Asaas, criar cliente/assinatura em
-// sandbox e processar webhooks de pagamento/assinatura. Nunca usado em
-// produção nesta fase (ver obterConfigAsaas) — sem checkout público, sem
-// split, sem nota fiscal, sem reembolso, sem cobrança real.
-
-const BASE_URL_SANDBOX = 'https://api-sandbox.asaas.com/v3'
-
-interface ConfigAsaas {
-  apiKey: string
-  baseUrl: string
-}
-
-// Lida com a config só na hora de usar (nunca no boot do servidor) — a
-// integração Asaas é opcional nesta fase, um deploy sem nenhuma variável
-// configurada continua subindo normalmente; só as chamadas que de fato
-// precisam do Asaas falham, com uma mensagem clara.
-//
-// Produção fica deliberadamente bloqueada nesta fase (regra explícita da
-// tarefa: "sandbox apenas, nunca produção") — mesmo que alguém configure
-// ASAAS_ENV=production, a chamada nunca chega a sair pra api.asaas.com.
-function obterConfigAsaas(): ConfigAsaas {
-  const ambiente = (process.env.ASAAS_ENV?.trim().toLowerCase() || 'sandbox')
-  if (ambiente !== 'sandbox') {
-    throw new Error(
-      `ASAAS_ENV="${ambiente}" não é permitido nesta fase da integração (fundação sandbox apenas). Use ASAAS_ENV=sandbox ou deixe a variável vazia.`
-    )
-  }
-  const apiKey = process.env.ASAAS_API_KEY?.trim()
-  if (!apiKey) {
-    throw new Error('ASAAS_API_KEY não configurada. Defina no .env para usar a integração Asaas (ver .env.example).')
-  }
-  return { apiKey, baseUrl: BASE_URL_SANDBOX }
-}
+// ─── Asaas (gateway de pagamento) ──────────────────────────────────────────
+// Sem split, nota fiscal ou reembolso. Ambiente e credenciais: lib/asaasConfig.ts.
 
 // Nunca loga a API key — só o corpo de erro que o próprio Asaas devolveu
 // (que não contém a key de volta).
 async function asaasFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const { apiKey, baseUrl } = obterConfigAsaas()
+  const { apiKey, baseUrl } = configAsaas()
   const resposta = await fetch(`${baseUrl}${path}`, {
     ...init,
     // PGT-03A — sem teto, uma chamada presa segurava a requisição do cliente.
@@ -48,7 +17,7 @@ async function asaasFetch<T>(path: string, init?: RequestInit): Promise<T> {
     headers: {
       'Content-Type': 'application/json',
       access_token: apiKey,
-      'User-Agent': 'UserPulse-sandbox/1.0',
+      'User-Agent': 'UserPulse/1.0',
       ...(init?.headers as Record<string, string> | undefined),
     },
   })

@@ -11,6 +11,7 @@
 // Fora disso a operação segue ativa e bloqueia SÓ nova contratação/upgrade.
 import { Prisma, type EscopoOperacaoCobranca, type OperacaoCobranca, type Plano, type Tenant } from '@prisma/client'
 import prisma from '../lib/prisma'
+import { bloqueioContratacaoAsaas, problemaConfigAsaas } from '../lib/asaasConfig'
 import {
   criarClienteAsaas, criarAssinaturaAsaas, criarCobrancaAvulsaAsaas, listarCobrancasAsaas, buscarCobrancaAsaas,
   listarClientesAsaasPorTenant, listarAssinaturasDoClienteAsaas, listarCobrancasDoClienteAsaas,
@@ -49,6 +50,7 @@ export class ErroContratacao extends Error {
 export const MENSAGEM_EM_ANDAMENTO = 'Já existe uma solicitação de pagamento em andamento. Use "Verificar situação" antes de tentar de novo.'
 export const MENSAGEM_ASSINATURA_EM_CANCELAMENTO = 'Há um cancelamento desta assinatura registrado. Para voltar a contratar ou trocar de plano, fale com o suporte.'
 export const MENSAGEM_UPGRADE_BLOQUEIA_DOWNGRADE = 'Há um upgrade aguardando confirmação, e agendar um downgrade agora poderia conflitar com ele. Em Minha Assinatura, use "Verificar situação" (ou fale com o suporte) antes de agendar.'
+const MENSAGEM_NAO_LIBERADA = 'A contratação on-line ainda não está disponível. Nada foi cobrado; fale com o suporte.'
 const MENSAGEM_INCERTA = 'Não recebemos a confirmação do provedor de pagamento. Para não gerar cobrança em duplicidade, não repita o pedido: use "Verificar situação".'
 const MENSAGEM_AINDA_INCERTA = 'Ainda não foi possível confirmar no provedor se a cobrança foi criada. Nada novo será gerado. Verifique mais tarde ou fale com o suporte informando a referência.'
 const MENSAGEM_RECUSADA = 'O provedor de pagamento recusou a solicitação. Confira os dados de cobrança e tente novamente.'
@@ -83,9 +85,18 @@ export async function travarTenant(tx: Prisma.TransactionClient, tenantId: strin
   await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId} FOR UPDATE`
 }
 
+function recusarSe(motivo: string | null): void {
+  if (motivo) throw new ErroContratacao(503, MENSAGEM_NAO_LIBERADA, 'CONTRATACAO_NAO_LIBERADA', new Error(motivo))
+}
+
+// Chamar antes de reservar ou consultar o Asaas.
+export const exigirContratacaoLiberada = (tenantId: string) => recusarSe(bloqueioContratacaoAsaas(tenantId))
+export const exigirConfigAsaas = () => recusarSe(problemaConfigAsaas())
+
 async function reservar(
   tenantId: string, escopo: EscopoOperacaoCobranca, planoId: string, origemSaas = false,
 ): Promise<OperacaoCobranca> {
+  exigirContratacaoLiberada(tenantId)
   const emAndamento = new ErroContratacao(409, MENSAGEM_EM_ANDAMENTO, 'OPERACAO_EM_ANDAMENTO')
   try {
     return await prisma.$transaction(async tx => {

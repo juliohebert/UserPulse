@@ -78,6 +78,18 @@ describe('requireAsaasWebhookToken', () => {
     })
   })
 
+  test('em produção, o token do sandbox recebe 401 e o de produção passa', () => {
+    comEnv({ ASAAS_ENV: 'production', ASAAS_WEBHOOK_TOKEN: 'token-sandbox', ASAAS_PRODUCTION_WEBHOOK_TOKEN: 'token-producao' }, () => {
+      const { res, statusCode } = resFake()
+      let chamadas = 0
+      const next = (() => { chamadas++ }) as NextFunction
+      requireAsaasWebhookToken(reqComHeader('token-sandbox'), res, next)
+      assert.equal(statusCode(), 401)
+      requireAsaasWebhookToken(reqComHeader('token-producao'), res, next)
+      assert.equal(chamadas, 1)
+    })
+  })
+
   test('header com token correto, chama next()', () => {
     comEnv({ ASAAS_WEBHOOK_TOKEN: 'token-correto' }, () => {
       const { res, statusCode } = resFake()

@@ -1628,7 +1628,7 @@ export function AdminTenantsIndex() {
             <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
               <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl bg-amber-100 text-amber-900">
                 <span className="material-symbols-outlined text-[16px] shrink-0 mt-0.5">science</span>
-                <p className="text-[12px] font-medium">Integração em sandbox. Não usar em produção.</p>
+                <p className="text-[12px] font-medium">Ações aqui usam o Asaas configurado no servidor, que pode ser o de produção.</p>
               </div>
 
               {asaasError && <div className="p-3 bg-error-container text-on-error-container rounded-xl text-body-md">{asaasError}</div>}

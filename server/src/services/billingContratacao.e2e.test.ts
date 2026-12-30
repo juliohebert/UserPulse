@@ -28,6 +28,7 @@ const asaas = {
   clientes: [] as any[], assinaturas: [] as any[], cobrancas: [] as any[],
   falhas: {} as Record<string, Falha | undefined>, // chave: "POST /subscriptions"
   atrasoCriacaoMs: 0, seq: 0, truncar: false,
+  chamadas: [] as { host: unknown; chave: unknown }[],
 }
 const linkDe = (id: string) => `https://sandbox.asaas.com/i/${id}`
 function novaCobranca(dados: Record<string, unknown>) {
@@ -45,6 +46,7 @@ function iniciarSimulador(): Promise<http.Server> {
   const servidor = http.createServer(async (req, res) => {
     let bruto = ''
     for await (const parte of req) bruto += parte
+    asaas.chamadas.push({ host: req.headers['x-asaas-host'], chave: req.headers.access_token })
     const corpo = bruto ? JSON.parse(bruto) : {}
     const u = new URL(req.url!, 'http://x')
     const [, recurso, id] = u.pathname.split('/')
@@ -626,6 +628,68 @@ test('contratação e upgrade sem duplicidade, com recuperação segura', { time
       assert.equal(depois.asaas_subscription_id, alvoTenant.assinaturas()[0].id)
       assert.equal(depois.plano_pendente_id, null)
       assert.equal(depois.plano_pendente_payment_id, null)
+    })
+
+    // Por último: sobe uma terceira instância em modo produção, ainda contra o simulador local.
+    await cenario('produção: só o piloto contrata; bloqueio e credencial inválida não reservam nem chamam', async () => {
+      assert.ok(asaas.chamadas.length > 0 && asaas.chamadas.every(x => x.host === 'api-sandbox.asaas.com'))
+      // Evento pendente dos cenários acima seria reprocessado pela instância nova.
+      await prisma.asaasWebhookEvent.deleteMany({ where: { asaas_event_id: { startsWith: 'pgt03_' } } })
+
+      const piloto = await conta()
+      const outro = await conta()
+      const pagante = await contaPagante()
+      const comCliente = await conta({ asaas_customer_id: `cus_saas${n}` })
+      const superadmin = await conta({}, 'SUPER_ADMIN')
+      const chave = '$aact_prod_ficticia'
+      const token = 'token-producao-ficticio'
+      const envProducao: NodeJS.ProcessEnv = {
+        ...env, ASAAS_ENV: 'production', ASAAS_PRODUCTION_API_KEY: chave, ASAAS_PRODUCTION_WEBHOOK_TOKEN: token,
+        ASAAS_PRODUCTION_CONTRATACAO_LIBERADA: '', ASAAS_PRODUCTION_TENANT_PILOTO: piloto.tenant.id,
+      }
+      const PROD = instancias.length
+      instancias.push(await iniciarInstancia(envProducao))
+      asaas.chamadas.length = 0
+
+      const recusado = async (c: Conta, rota: string, corpo: unknown, por = c) => {
+        const r = await por.api('POST', rota, corpo, PROD)
+        assert.equal(r.status, 503, `${rota}: ${r.texto}`)
+        assert.equal(r.dados.codigo, 'CONTRATACAO_NAO_LIBERADA')
+        assert.equal((await c.operacoes()).length, 0, rota)
+      }
+      const todasRecusadas = async () => {
+        await recusado(outro, '/billing/assinatura', contratar)
+        await recusado(pagante, '/billing/upgrade', { plano_id: maior.id })
+        await recusado(comCliente, `/admin/tenants/${comCliente.tenant.id}/asaas/subscription`, {}, superadmin)
+        assert.equal(asaas.chamadas.length, 0)
+      }
+
+      // Gate geral fechado.
+      await todasRecusadas()
+
+      assert.equal((await piloto.api('POST', '/billing/assinatura', contratar, PROD)).status, 201)
+      assert.ok(asaas.chamadas.length > 0 && asaas.chamadas.every(x => x.host === 'api.asaas.com' && x.chave === chave))
+      assert.equal(piloto.assinaturas().length, 1)
+      const cobranca = asaas.cobrancas.find(p => p.subscription === piloto.assinaturas()[0].id)!
+      Object.assign(cobranca, { status: 'CONFIRMED', paymentDate: new Date().toISOString().slice(0, 10) })
+      const webhook = (tokenEnviado: string) => fetch(`${instancias[PROD].base}/api/webhooks/asaas`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'asaas-access-token': tokenEnviado },
+        body: JSON.stringify({ id: `pgt03_prod_${cobranca.id}`, event: 'PAYMENT_CONFIRMED', payment: cobranca }),
+      })
+      assert.equal((await webhook('token-ficticio')).status, 401, 'token do sandbox')
+      assert.equal((await piloto.banco()).status, 'TRIAL')
+      assert.equal((await webhook(token)).status, 200)
+      const ativo = await piloto.banco()
+      assert.deepEqual([ativo.status, ativo.plano_id, ativo.plano_pendente_id], ['ACTIVE', basico.id, null])
+      assert.ok(ativo.licenca_fim && ativo.licenca_fim.getTime() > Date.now())
+
+      // Mesmo com o gate geral aberto, chave ou token inválidos recusam.
+      for (const invalida of [{ ASAAS_PRODUCTION_API_KEY: 'chave-ficticia' }, { ASAAS_PRODUCTION_WEBHOOK_TOKEN: 'token-ficticio' }]) {
+        instancias[PROD].filho.kill()
+        instancias[PROD] = await iniciarInstancia({ ...envProducao, ASAAS_PRODUCTION_CONTRATACAO_LIBERADA: 'true', ...invalida })
+        asaas.chamadas.length = 0
+        await todasRecusadas()
+      }
     })
   } finally {
     instancias.forEach(i => i.filho.kill())

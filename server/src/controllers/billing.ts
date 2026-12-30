@@ -26,7 +26,7 @@ import { extrairDadosBilling, dadosCobrancaAsaas, type BillingBody } from './adm
 import {
   contratarAssinatura, contratarUpgrade, verificarPendencia, ErroContratacao,
   operacaoAtiva, estadoVisivel, referenciaOperacao, travarTenant, MENSAGEM_UPGRADE_BLOQUEIA_DOWNGRADE,
-  MENSAGEM_ASSINATURA_EM_CANCELAMENTO,
+  MENSAGEM_ASSINATURA_EM_CANCELAMENTO, exigirContratacaoLiberada,
 } from '../services/contratacao'
 import {
   solicitarCancelamento, verificarCancelamento, situacaoCancelamento, motivoCancelamentoIndisponivel,
@@ -646,6 +646,8 @@ export async function solicitarUpgrade(req: Request, res: Response) {
   try {
     const tenant = req.adminUser!.tenant
     const { plano_id } = req.body as { plano_id?: string }
+    // Antes da validação, que já consulta o Asaas.
+    exigirContratacaoLiberada(tenant.id)
     const resultado = await validarECalcularUpgrade(tenant, plano_id)
     if (!resultado.ok) { res.status(resultado.status).json({ erro: resultado.erro }); return }
 

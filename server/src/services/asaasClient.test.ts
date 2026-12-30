@@ -1672,15 +1672,15 @@ describe('asaasClient — nunca vaza a API key', () => {
     }
   })
 
-  test('ASAAS_ENV=production é sempre bloqueado, mesmo com API key configurada', async () => {
+  test('ASAAS_ENV inválido é sempre bloqueado, mesmo com API key configurada', async () => {
     const apiKeyOriginal = process.env.ASAAS_API_KEY
     const envOriginal = process.env.ASAAS_ENV
     process.env.ASAAS_API_KEY = 'qualquer-coisa'
-    process.env.ASAAS_ENV = 'production'
+    process.env.ASAAS_ENV = 'producao'
     try {
       await assert.rejects(
         () => criarClienteAsaas({ id: 't1' }, { nome: 'Tenant Teste', cpfCnpj: '00000000000' }),
-        /não é permitido nesta fase/
+        /inválido/
       )
     } finally {
       if (apiKeyOriginal === undefined) delete process.env.ASAAS_API_KEY
@@ -1690,13 +1690,13 @@ describe('asaasClient — nunca vaza a API key', () => {
     }
   })
 
-  test('buscarAssinaturaAsaas também bloqueia produção — usada pela sincronização manual (Fase 2)', async () => {
+  test('buscarAssinaturaAsaas também bloqueia ambiente inválido — usada pela sincronização manual (Fase 2)', async () => {
     const apiKeyOriginal = process.env.ASAAS_API_KEY
     const envOriginal = process.env.ASAAS_ENV
     process.env.ASAAS_API_KEY = 'qualquer-coisa'
-    process.env.ASAAS_ENV = 'production'
+    process.env.ASAAS_ENV = 'producao'
     try {
-      await assert.rejects(() => buscarAssinaturaAsaas('sub_1'), /não é permitido nesta fase/)
+      await assert.rejects(() => buscarAssinaturaAsaas('sub_1'), /inválido/)
     } finally {
       if (apiKeyOriginal === undefined) delete process.env.ASAAS_API_KEY
       else process.env.ASAAS_API_KEY = apiKeyOriginal
@@ -1705,15 +1705,15 @@ describe('asaasClient — nunca vaza a API key', () => {
     }
   })
 
-  test('atualizarClienteAsaas (edição de dados de cobrança) também bloqueia produção', async () => {
+  test('atualizarClienteAsaas (edição de dados de cobrança) também bloqueia ambiente inválido', async () => {
     const apiKeyOriginal = process.env.ASAAS_API_KEY
     const envOriginal = process.env.ASAAS_ENV
     process.env.ASAAS_API_KEY = 'qualquer-coisa'
-    process.env.ASAAS_ENV = 'production'
+    process.env.ASAAS_ENV = 'producao'
     try {
       await assert.rejects(
         () => atualizarClienteAsaas('cus_1', { nome: 'Tenant Teste', cpfCnpj: '00000000000' }),
-        /não é permitido nesta fase/
+        /inválido/
       )
     } finally {
       if (apiKeyOriginal === undefined) delete process.env.ASAAS_API_KEY
@@ -1723,13 +1723,13 @@ describe('asaasClient — nunca vaza a API key', () => {
     }
   })
 
-  test('listarCobrancasAsaas (seção Cobranças, Fase 3) também bloqueia produção', async () => {
+  test('listarCobrancasAsaas (seção Cobranças, Fase 3) também bloqueia ambiente inválido', async () => {
     const apiKeyOriginal = process.env.ASAAS_API_KEY
     const envOriginal = process.env.ASAAS_ENV
     process.env.ASAAS_API_KEY = 'qualquer-coisa'
-    process.env.ASAAS_ENV = 'production'
+    process.env.ASAAS_ENV = 'producao'
     try {
-      await assert.rejects(() => listarCobrancasAsaas('sub_1'), /não é permitido nesta fase/)
+      await assert.rejects(() => listarCobrancasAsaas('sub_1'), /inválido/)
     } finally {
       if (apiKeyOriginal === undefined) delete process.env.ASAAS_API_KEY
       else process.env.ASAAS_API_KEY = apiKeyOriginal
@@ -2010,15 +2010,15 @@ describe('criarCobrancaAvulsaAsaas / atualizarValorAssinaturaAsaas — upgrade s
     }
   })
 
-  test('criarCobrancaAvulsaAsaas também bloqueia produção, mesmo padrão das demais chamadas Asaas', async () => {
+  test('criarCobrancaAvulsaAsaas também bloqueia ambiente inválido, mesmo padrão das demais chamadas Asaas', async () => {
     const apiKeyOriginal = process.env.ASAAS_API_KEY
     const envOriginal = process.env.ASAAS_ENV
     process.env.ASAAS_API_KEY = 'qualquer-coisa'
-    process.env.ASAAS_ENV = 'production'
+    process.env.ASAAS_ENV = 'producao'
     try {
       await assert.rejects(
         () => criarCobrancaAvulsaAsaas('cus_1', { value: 40, dueDate: '2026-07-10', description: 'x' }),
-        /não é permitido nesta fase/
+        /inválido/
       )
     } finally {
       if (apiKeyOriginal === undefined) delete process.env.ASAAS_API_KEY
@@ -2028,13 +2028,13 @@ describe('criarCobrancaAvulsaAsaas / atualizarValorAssinaturaAsaas — upgrade s
     }
   })
 
-  test('atualizarValorAssinaturaAsaas também bloqueia produção, mesmo padrão das demais chamadas Asaas', async () => {
+  test('atualizarValorAssinaturaAsaas também bloqueia ambiente inválido, mesmo padrão das demais chamadas Asaas', async () => {
     const apiKeyOriginal = process.env.ASAAS_API_KEY
     const envOriginal = process.env.ASAAS_ENV
     process.env.ASAAS_API_KEY = 'qualquer-coisa'
-    process.env.ASAAS_ENV = 'production'
+    process.env.ASAAS_ENV = 'producao'
     try {
-      await assert.rejects(() => atualizarValorAssinaturaAsaas('sub_1', 200), /não é permitido nesta fase/)
+      await assert.rejects(() => atualizarValorAssinaturaAsaas('sub_1', 200), /inválido/)
     } finally {
       if (apiKeyOriginal === undefined) delete process.env.ASAAS_API_KEY
       else process.env.ASAAS_API_KEY = apiKeyOriginal
@@ -2074,13 +2074,13 @@ describe('cancelarCobrancaAsaas — cancelamento de upgrade pendente (correção
     }
   })
 
-  test('também bloqueia produção, mesmo padrão das demais chamadas Asaas', async () => {
+  test('também bloqueia ambiente inválido, mesmo padrão das demais chamadas Asaas', async () => {
     const apiKeyOriginal = process.env.ASAAS_API_KEY
     const envOriginal = process.env.ASAAS_ENV
     process.env.ASAAS_API_KEY = 'qualquer-coisa'
-    process.env.ASAAS_ENV = 'production'
+    process.env.ASAAS_ENV = 'producao'
     try {
-      await assert.rejects(() => cancelarCobrancaAsaas('pay_x'), /não é permitido nesta fase/)
+      await assert.rejects(() => cancelarCobrancaAsaas('pay_x'), /inválido/)
     } finally {
       if (apiKeyOriginal === undefined) delete process.env.ASAAS_API_KEY
       else process.env.ASAAS_API_KEY = apiKeyOriginal

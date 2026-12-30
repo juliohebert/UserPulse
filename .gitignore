@@ -27,3 +27,5 @@ docs/references/
 *.bak
 *.sql
 !server/prisma/migrations/**/*.sql
+!docs/operacao/sql/pgt06-confirmar-vinculos.sql
+!docs/operacao/sql/pgt06-desvincular-sandbox.sql

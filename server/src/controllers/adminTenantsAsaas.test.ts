@@ -2,8 +2,37 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   extrairDadosBilling, dadosCobrancaAsaas, condicoesEventosAsaas, validarTenantParaSync,
-  precisaBuscarCobrancas, normalizarCobranca, resolverBillingTypeGestaoSaas,
+  precisaBuscarCobrancas, normalizarCobranca, resolverBillingTypeGestaoSaas, criarAssinatura,
 } from './adminTenantsAsaas'
+import type { Request, Response } from 'express'
+import prisma from '../lib/prisma'
+
+test('POST /:id/asaas/subscription com operação aberta e produção mal configurada responde 503 sem consultar', async t => {
+  const env = { ...process.env }
+  const { findUnique } = prisma.tenant
+  const { findFirst } = prisma.operacaoCobranca
+  t.after(() => {
+    process.env = env
+    prisma.tenant.findUnique = findUnique
+    prisma.operacaoCobranca.findFirst = findFirst
+  })
+  Object.assign(process.env, { ASAAS_ENV: 'production', ASAAS_PRODUCTION_API_KEY: '' })
+  prisma.tenant.findUnique = (async () => ({
+    id: 't1', asaas_customer_id: 'cus_1', asaas_subscription_id: null, plano: { id: 'p1', asaas_subscription_value: 10 },
+  })) as unknown as typeof findUnique
+  prisma.operacaoCobranca.findFirst = (async () => (
+    { id: 'op1', escopo: 'ASSINATURA', estado: 'INCERTA', criado_em: new Date() }
+  )) as unknown as typeof findFirst
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => { throw new Error('sem rede') })
+  t.mock.method(console, 'error', () => {})
+  let status = 0
+  const res = { status(codigo: number) { status = codigo; return res }, json() { return res } }
+
+  await criarAssinatura({ params: { id: 't1' }, body: {} } as unknown as Request, res as unknown as Response)
+
+  assert.equal(status, 503)
+  assert.equal(fetchMock.mock.callCount(), 0)
+})
 
 // Fase 2 da integração Asaas (dados de cobrança/histórico/sync) — só funções
 // puras (sem banco/rede), mesmo padrão de tenantGuards.test.ts. Os fluxos que
