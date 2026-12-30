@@ -57,7 +57,7 @@ interface Internos {
   recorderPrepararTesteCaptura: () => void
   recorderGetTestSnapshot: () => Snapshot
   recorderSanitizarPassoInicial: (p: unknown) => PassoInicialSanitizado | null
-  recorderTextosPainelFinal: (paraTourExistente: boolean, totalPassos: number) => TextosPainelFinal
+  recorderTextosPainelFinal: (paraTourExistente: boolean, totalPassos: number, doEditor?: boolean) => TextosPainelFinal
 }
 
 function makeStyleStub() {
@@ -352,6 +352,16 @@ describe('painel final orientado a atualizar Tour existente', () => {
     assert.match(textos.classeBotaoFechar, /up-rec-btn-secondary/)
   })
 
+  test('tour novo aberto pelo editor: manda voltar e colar, sem caminho de importação', () => {
+    const textos = criarInstancia().recorderTextosPainelFinal(false, 3, true)
+
+    assert.match(textos.subtitulo, /volte para a aba do UserPulse/i)
+    assert.match(textos.instrucaoAtualizarHtml, /Colar passos gravados[\s\S]*Revisar e criar/)
+    assert.doesNotMatch(textos.subtitulo + textos.instrucaoAtualizarHtml, /atualizar|importa/i)
+    assert.equal(textos.textoBotaoCopiar, 'Copiar passos para o editor')
+    assert.equal(textos.mostrarBotaoImportar, false)
+  })
+
   test('recorderTextosPainelFinal(false, N) — linguagem leiga e copiar como ação principal', () => {
     const textos = criarInstancia().recorderTextosPainelFinal(false, 3)
 
@@ -360,7 +370,7 @@ describe('painel final orientado a atualizar Tour existente', () => {
     assert.equal(textos.instrucaoAtualizarHtml, '')
     assert.equal(textos.textoBotaoCopiar, 'Copiar passos')
     assert.match(textos.classeBotaoCopiar, /up-rec-btn-primary/)
-    assert.equal(textos.mostrarBotaoImportar, true, 'gravador de criação continua oferecendo "Copiar e abrir importação"')
+    assert.equal(textos.mostrarBotaoImportar, true, 'sem origem no editor, "Copiar e abrir importação" continua')
     assert.match(textos.classeBotaoFechar, /up-rec-btn-secondary/)
   })
 })

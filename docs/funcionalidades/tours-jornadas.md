@@ -131,6 +131,12 @@ Só frontend; sem mudança de API, payload, backend ou widget.
 
 Prova: `web/src/pages/tours/tourForm.utils.test.ts` (helpers). Suíte, typecheck, build e navegador desta revisão: não executados na implementação.
 
+**UXR-TOUR-01 (branch `feat/uxr-tour-simplicidade`, não publicado; só `pages/tours/Form.tsx`):** sem uso autônomo, a tela de início fica recolhida como opcional e sem asterisco; ao marcar autônomo ela abre. A revisão troca a contagem de seletores por "itens da tela" e o aviso de seletor CSS vira orientação neutra de teste, sem mudar validações, payload ou widget. Prova local com API simulada: `uxr08a-visual.mjs` (22/22), `motor01e-visual.mjs` (30/30), `motor-aceite01-browser.mjs` (6/6) e build/`tsc`; sem homologação em ambiente real.
+
+**UXR-TOUR-02 (mesma branch, não publicado; widget e textos do editor):** gravador aberto pelo editor (autorização com `tour_existente` booleano) não oferece mais **Copiar e abrir importação**. No tour novo, o botão é **Copiar passos para o editor** e o painel manda voltar à aba de origem, colar e usar **Revisar e criar**. Edição, clipboard com fallback, `/tours?importarJson=1`, backend e RBAC não mudaram. Hoje só o editor emite autorização de gravação; o ramo sem origem (com o botão) fica apenas como defesa. Prova: build web e sintaxe do widget aprovados; testes focados e navegador desta revisão **não executados**.
+
+**Decisão adiada ao PO: devolver a gravação sem copiar/colar.** Não há canal pronto: a aba do sistema nasce sem `opener`, o armazenamento do navegador não cruza origens, o token de sessão do gravador não autoriza escrita e o editor não tem rascunho local reutilizável. Desenho mínimo a avaliar: `POST` público que aceite só a sessão do gravador e guarde os passos validados por poucos minutos (uso único, mesmo tenant, usuário e origem), lido pelo editor com sessão e RBAC, sem salvar o tour. Cria escrita pública e armazenamento temporário; exige revisão de segurança antes de qualquer implementação.
+
 ## Editor de Jornada: organização (UX-CAD02, não publicado)
 
 Só frontend, em `web/src/pages/jornadas/Form.tsx`; sem mudança de API, payload, backend, widget, validação, 409 ou proteção de saída.

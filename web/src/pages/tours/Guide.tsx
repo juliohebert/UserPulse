@@ -97,7 +97,7 @@ const GRAVADOR_PASSO_A_PASSO = [
   { titulo: 'Revisar passos', desc: 'Ajuste título, descrição e ordem de cada passo antes de concluir. Posição do tooltip, como avançar e ação ao clicar em Próximo ficam em "Avançado".' },
   { titulo: 'Analisar passos', desc: 'Clique em "Analisar passos" para ver sugestões automáticas por passo: seletor CSS frágil, título genérico, descrição vazia, passo duplicado ou modo de avanço inadequado pro tipo de elemento.' },
   { titulo: 'Apontar novamente, se necessário', desc: 'Se um passo ficou no item errado, clique em "Apontar novamente" e clique no item certo na tela real. Se ele for reconhecido com segurança, a troca é feita na hora; se não for, clique em um controle que fica sempre na tela ou cancele a troca.' },
-  { titulo: 'Passos prontos', desc: 'Com os passos revisados, clique em "Passos prontos" e depois em "Copiar passos". Se fechar, dá para reabrir a revisão ou descartar na barra, enquanto a gravação estiver válida.' },
+  { titulo: 'Passos prontos', desc: 'Com os passos revisados, clique em "Passos prontos", copie os passos e cole no editor. Se fechar, dá para reabrir a revisão ou descartar na barra, enquanto a gravação estiver válida.' },
   { titulo: 'Copiar e voltar ao editor', desc: 'Use o botão de copiar do gravador e volte à aba do editor, onde o rascunho continua.' },
   { titulo: 'Colar, revisar e salvar', desc: 'Clique em "Colar passos gravados". Se já houver passos, o painel pede confirmação antes de substituir. Confira os passos e salve; nada é publicado sozinho.' },
 ]

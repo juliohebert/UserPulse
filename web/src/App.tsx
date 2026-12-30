@@ -19,6 +19,7 @@ import { CampanhaPreview } from './pages/campanhas/Preview'
 import { CatalogoTelasIndex } from './pages/catalogo/Index'
 import { IntegracaoPage } from './pages/Integracao'
 import { ApresentacaoPage } from './pages/Apresentacao'
+import { ProdutoPage } from './pages/Produto'
 import { ToursIndex } from './pages/tours/Index'
 import { TourForm } from './pages/tours/Form'
 import { TourPreview } from './pages/tours/Preview'
@@ -104,6 +105,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="apresentacao" element={<ApresentacaoPage />} />
+      <Route path="produto/:slug" element={<ProdutoPage />} />
+      <Route path="recursos/:slug" element={<ProdutoPage />} />
       <Route path="login" element={<LoginPage />} />
       {/* Fase 6B — cadastro público self-service. Pública pelo mesmo motivo
           de /login: é o próprio ato de criar a conta, sem sessão ainda (ver

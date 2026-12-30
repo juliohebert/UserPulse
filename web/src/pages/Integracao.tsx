@@ -84,7 +84,7 @@ const CODE_INSTALL_PROD = `<script src="${urlLoaderExemplo(window.location.hostn
 
 const codeInit = (publicKey: string) => `window.UserPulse.init({
   public_key: "${publicKey}",
-  sistema: "NomeDoSistema",
+  sistema: "NomeDoSistema", // troque pelo Identificador técnico (Configurações → Sistemas)
   usuario_id: "123",
   usuario_nome: "Maria Silva",
   usuario_email: "maria@empresa.com",
@@ -112,7 +112,7 @@ const CODE_TRACK = `window.UserPulse.track("usou_nova_agenda");`
 const codeFull = (publicKey: string) => `// 1. Após o login do usuário
 window.UserPulse.init({
   public_key: "${publicKey}",
-  sistema: "MeuSistema",
+  sistema: "MeuSistema", // troque pelo Identificador técnico (Configurações → Sistemas)
   usuario_id: usuario.id,
   usuario_nome: usuario.nome,
   usuario_email: usuario.email,

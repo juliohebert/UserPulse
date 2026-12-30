@@ -3,6 +3,8 @@ import type { ComponentType, KeyboardEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useCadastroConfig } from '../hooks/useCadastroConfig'
 import { urlLoaderExemplo } from '../utils/dominioPublico'
+import { APRESENTACAO, PAGINAS_PRODUTO, PAGINAS_RECURSOS } from '../data/paginasPublicas'
+import { useMetadadosPublicos } from '../hooks/useMetadadosPublicos'
 
 // Página pública de marketing (docs/arquitetura/frontend.md). Só o que está em
 // "Demonstração" é simulado; nada aqui chama a API além da config de cadastro.
@@ -10,14 +12,14 @@ import { urlLoaderExemplo } from '../utils/dominioPublico'
 // Mesma receita de classes do Button.tsx / Login.tsx (pill rounded-full, cobalt
 // primary), reescrita aqui porque os CTAs precisam ser <Link>/<a> e o
 // Button.tsx só renderiza <button>.
-const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
-const focusRingDark = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
-const pillBase = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-6 text-label-md font-bold tracking-[-0.14px] transition motion-reduce:transition-none'
-const pillPrimary = `${pillBase} bg-primary text-on-primary hover:bg-on-primary-fixed-variant ${focusRing}`
-const pillOutline = `${pillBase} border-2 border-outline-variant bg-white text-on-background hover:bg-surface-variant ${focusRing}`
-const linkTexto = `inline-flex min-h-11 items-center rounded-lg px-3 text-body-sm font-semibold text-on-surface-variant hover:text-on-background ${focusRing}`
-const tituloBase = 'text-[28px] sm:text-[40px] font-semibold leading-[1.15] tracking-tight'
-const tituloSecao = `${tituloBase} text-on-background`
+export const focusRing = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+export const focusRingDark = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+export const pillBase = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-6 text-label-md font-bold tracking-[-0.14px] transition motion-reduce:transition-none'
+export const pillPrimary = `${pillBase} bg-primary text-on-primary hover:bg-on-primary-fixed-variant ${focusRing}`
+export const pillOutline = `${pillBase} border-2 border-outline-variant bg-white text-on-background hover:bg-surface-variant ${focusRing}`
+export const linkTexto = `inline-flex min-h-11 items-center rounded-lg px-3 text-body-sm font-semibold text-on-surface-variant hover:text-on-background ${focusRing}`
+export const tituloBase = 'text-[28px] sm:text-[40px] font-semibold leading-[1.15] tracking-tight'
+export const tituloSecao = `${tituloBase} text-on-background`
 const secao = 'scroll-mt-20 px-4 py-16 sm:px-6 sm:py-24'
 
 const NAV_LINKS = [
@@ -80,7 +82,7 @@ function Icone({ nome, className = '' }: { nome: string; className?: string }) {
   return <span aria-hidden="true" className={`material-symbols-outlined ${className}`}>{nome}</span>
 }
 
-function Marca() {
+export function Marca() {
   return (
     <span className="flex items-center gap-2 text-[15px] font-bold tracking-tight text-on-background">
       <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary text-on-primary">
@@ -656,16 +658,15 @@ export function ApresentacaoPage() {
   // Sem config (carregando ou falha) o texto fica neutro, sem prometer duração.
   const textoTrial = config ? `Teste grátis por ${config.dias} ${config.dias === 1 ? 'dia' : 'dias'}` : 'Teste grátis'
 
+  useMetadadosPublicos(APRESENTACAO)
+
   useEffect(() => {
-    const tituloAnterior = document.title
-    document.title = 'UserPulse: comunique, oriente e ouça seus usuários dentro do produto'
     const raiz = document.documentElement
     const rolagemAnterior = raiz.style.scrollBehavior
     if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) raiz.style.scrollBehavior = 'smooth'
     // Acesso direto com #âncora: o alvo só existe depois do primeiro render.
     if (window.location.hash) document.getElementById(window.location.hash.slice(1))?.scrollIntoView()
     return () => {
-      document.title = tituloAnterior
       raiz.style.scrollBehavior = rolagemAnterior
     }
   }, [])
@@ -754,6 +755,12 @@ export function ApresentacaoPage() {
               </Pilar>
             </div>
             <p className="mt-4 text-center text-label-sm text-on-surface-variant">Miniaturas ilustrativas, com dados fictícios.</p>
+            <nav aria-label="Recursos em detalhe" className="mt-8 flex flex-wrap justify-center gap-3">
+              {PAGINAS_PRODUTO.map(p => <Link key={p.slug} to={p.caminho} className={pillOutline}>{p.nome}</Link>)}
+            </nav>
+            <nav aria-label="Guias práticos" className="mt-4 flex flex-wrap justify-center">
+              {PAGINAS_RECURSOS.map(p => <Link key={p.slug} to={p.caminho} className={linkTexto}>{p.nome}</Link>)}
+            </nav>
           </div>
         </section>
 

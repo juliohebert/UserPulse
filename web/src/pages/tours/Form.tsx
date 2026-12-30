@@ -205,7 +205,7 @@ function resolverModoSegmentacaoTour(regras: RegraSegmentacaoTour[]): ModoSegmen
 // passos — nunca troca titulo/descricao/destino já preenchidos aqui no
 // formulário. Mesma tolerância de formato do ImportarTourModal (aceita tanto
 // o envelope { tour: {...} } quanto o objeto do tour direto).
-const NAO_SAO_PASSOS = 'O conteúdo colado não são passos gravados. Na aba do gravador, clique em “Copiar passos” e cole novamente aqui.'
+const NAO_SAO_PASSOS = 'O conteúdo colado não são passos gravados. Na aba do gravador, use o botão de copiar passos e cole novamente aqui.'
 
 function extrairPassosDoJson(texto: string): { passos: PassoState[] } | { erro: string } {
   let json: unknown
@@ -358,8 +358,7 @@ function montarChecklist(form: FormState, passos: PassoState[], origemDestino: s
   const semTitulo = passos.filter(p => !p.titulo.trim()).length
   // MOTOR-01D2: passo de navegação não precisa de item da tela; a pendência dele é a rota não verificável.
   const comuns = passos.filter(p => !p.navegacao)
-  const comSeletor = comuns.filter(p => p.seletor.trim()).length
-  const semSeletor = comuns.length - comSeletor
+  const semSeletor = comuns.filter(p => !p.seletor.trim()).length
   const semRota = passos.filter(p => p.navegacao && !navegacaoVerificavel(p.navegacao)).length
   const algumIncompleto = passos.some(p => !p.titulo.trim() || (p.navegacao ? !navegacaoVerificavel(p.navegacao) : !p.seletor.trim()))
   const algumComCss = passos.some(p => p.seletor_tipo === 'css')
@@ -376,7 +375,7 @@ function montarChecklist(form: FormState, passos: PassoState[], origemDestino: s
     {
       label: 'Destino configurado',
       status: destinoConfigurado(form) ? 'ok' : 'critico',
-      detalhe: destinoConfigurado(form) ? (!form.permite_autonomo ? 'Tour só de Jornada: não precisa de tela de início.' : undefined) : 'Informe o sistema e a tela, data-cy ou URL, conforme o modo escolhido.',
+      detalhe: destinoConfigurado(form) ? (!form.permite_autonomo ? 'Tour só de Jornada: não precisa de tela de início.' : undefined) : 'Informe o sistema e a tela de início.',
     },
     {
       label: `${total} passo${total === 1 ? '' : 's'} cadastrado${total === 1 ? '' : 's'}`,
@@ -394,16 +393,12 @@ function montarChecklist(form: FormState, passos: PassoState[], origemDestino: s
       detalhe: semTitulo === 0 ? undefined : 'Título do passo é obrigatório para salvar o tour.',
     },
     {
-      label: `${comSeletor} de ${comuns.length} passo${comuns.length === 1 ? '' : 's'} com seletor definido`,
-      status: total === 0 ? 'neutro' : semSeletor === 0 ? 'ok' : 'aviso',
-    },
-    {
-      label: semSeletor === 0 ? 'Nenhum passo sem seletor' : `${semSeletor} passo${semSeletor === 1 ? '' : 's'} sem seletor`,
-      // Seletor vazio só bloqueia de verdade quando a exibição autônoma está
+      label: semSeletor === 0 ? 'Itens da tela identificados' : `${semSeletor} passo${semSeletor === 1 ? '' : 's'} sem item da tela`,
+      // Item vazio só bloqueia de verdade quando a exibição autônoma está
       // ativa (handleSubmit) — com ela inativa, é só um aviso: o tour ainda
       // pode ser salvo e usado como etapa de Jornada enquanto for revisado.
       status: semSeletor === 0 ? 'ok' : (form.ativo ? 'critico' : 'aviso'),
-      detalhe: semSeletor > 0 ? 'Necessário para o widget localizar o elemento na tela do usuário.' : undefined,
+      detalhe: semSeletor > 0 ? 'Grave o fluxo no sistema para o tour saber o que destacar.' : undefined,
     },
     {
       label: `Exibição autônoma: ${form.ativo ? 'ativa' : 'inativa'}`,
@@ -453,9 +448,9 @@ function montarChecklist(form: FormState, passos: PassoState[], origemDestino: s
 
   if (algumComCss) {
     items.push({
-      label: 'Seletor CSS em uso',
-      status: 'aviso',
-      detalhe: 'Prefira data-cy quando possível — seletores CSS quebram com mais facilidade quando o layout muda.',
+      label: 'Teste o tour no sistema',
+      status: 'neutro',
+      detalhe: 'Se a tela do sistema mudar, algum item pode deixar de ser encontrado.',
     })
   }
 
@@ -533,7 +528,7 @@ function InformacoesTour({ form, passos, segmentado }: { form: FormState; passos
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Tour</p><p className="mt-1 text-body-md font-bold text-on-surface">{form.titulo || 'Sem título'}</p><p className="text-[12px] text-on-surface-variant">{form.descricao || 'Sem descrição'}</p></div>
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Destino</p><p className="mt-1 text-body-md font-bold text-on-surface">{form.sistema || 'Sistema não informado'}</p><p className="text-[12px] text-on-surface-variant">{destino}</p></div>
       <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Distribuição</p><p className="mt-1 text-body-md font-bold text-on-surface">{distribuicao}</p><p className="text-[12px] text-on-surface-variant">Exibição autônoma {form.ativo ? 'ativa' : 'inativa'} ·{segmentado ? 'segmentado' : 'todos os contextos'}</p>{form.permite_autonomo && <p className="text-[12px] text-on-surface-variant">Gatilhos: {gatilhos || 'nenhum'}</p>}</div>
-      <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Passos</p><p className="mt-1 text-body-md font-bold text-on-surface">{passos.length} passo{passos.length === 1 ? '' : 's'}</p><p className="text-[12px] text-on-surface-variant">{passos.filter(p => !p.navegacao && p.seletor.trim()).length} com seletor configurado{passos.some(p => p.navegacao) ? ` · ${passos.filter(p => p.navegacao).length} de navegação` : ''}</p></div>
+      <div><p className="text-[10px] font-bold uppercase tracking-wider text-outline">Passos</p><p className="mt-1 text-body-md font-bold text-on-surface">{passos.length} passo{passos.length === 1 ? '' : 's'}</p><p className="text-[12px] text-on-surface-variant">{passos.filter(p => !p.navegacao && p.seletor.trim()).length} com item da tela{passos.some(p => p.navegacao) ? ` · ${passos.filter(p => p.navegacao).length} de navegação` : ''}</p></div>
     </div>
   )
 }
@@ -1527,7 +1522,7 @@ function TourEditor() {
     }
     if (!montadoRef.current) return
     if (!conteudo.trim()) {
-      setAvisoColar('A área de transferência está vazia. Na aba do gravador, clique em “Copiar passos” e tente novamente.')
+      setAvisoColar('A área de transferência está vazia. Na aba do gravador, use o botão de copiar passos e tente novamente.')
       setColarManualAberto(true)
       return
     }
@@ -2053,7 +2048,7 @@ function TourEditor() {
                     <ol className="list-inside list-decimal space-y-1">
                       <li>Clique em <strong>{temPassosGravados ? 'Editar fluxo no sistema' : 'Iniciar gravação no sistema'}</strong>: o seu sistema abre em uma nova aba.</li>
                       <li>{temPassosGravados ? `Ajuste lá os ${passos.length} passo${passos.length === 1 ? '' : 's'} deste tour` : 'Faça o caminho que quer ensinar'} e finalize a gravação.</li>
-                      <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>{isEdit ? 'Copiar passos para atualizar o Tour' : 'Copiar passos'}</strong> (não use “Copiar e abrir importação”).</li>
+                      <li>Na aba do gravador, clique em <strong>Passos prontos</strong> e depois em <strong>{isEdit ? 'Copiar passos para atualizar o Tour' : 'Copiar passos para o editor'}</strong>.</li>
                       <li>Volte a esta aba, clique em <strong>Colar passos gravados</strong>, revise{isEdit ? '' : ', dê um nome ao tour'} e salve.</li>
                     </ol>
                     <p className="mt-2 text-[11px]">
@@ -2364,10 +2359,15 @@ function TourEditor() {
                  </p>
                </div>
 
-              <div className="md:col-span-2">
-                <label className="block text-label-md text-on-surface-variant mb-2">
-                  Onde o tour deve iniciar? <span className="text-error">*</span>
-                </label>
+              {/* Só o uso autônomo exige a tela de início; no tour de Jornada ela fica recolhida. */}
+              <details open={form.permite_autonomo} className="md:col-span-2">
+                <summary className="min-h-11 cursor-pointer py-3 text-label-md font-bold text-on-surface">
+                  {form.permite_autonomo
+                    ? <>Onde o tour deve iniciar? <span className="text-error">*</span></>
+                    : 'Tela de início (opcional): o tour abre pela Jornada'}
+                </summary>
+              <div className="grid grid-cols-1 gap-4">
+              <div>
                  <div className="grid grid-cols-1 gap-2">
                   {MODOS.map(opt => {
                     const active = form.modo_identificacao === opt.value
@@ -2392,9 +2392,9 @@ function TourEditor() {
               </div>
 
                {form.modo_identificacao === 'sistema_tela' && (
-                 <div className="md:col-span-2">
+                 <div>
                    <label className="block text-label-md text-on-surface-variant mb-1.5">
-                     Tela cadastrada <span className="text-error">*</span>
+                     Tela cadastrada {form.permite_autonomo && <span className="text-error">*</span>}
                    </label>
                    {!sistemaSelecionado ? (
                      <p className="rounded-xl border border-dashed border-outline-variant bg-surface-container-low px-3 py-2.5 text-[12px] text-on-surface-variant">
@@ -2417,9 +2417,9 @@ function TourEditor() {
                )}
 
               {form.modo_identificacao === 'data_cy' && (
-                <div className="md:col-span-2">
+                <div>
                   <label className="block text-label-md text-on-surface-variant mb-1.5">
-                    Data-cy da tela <span className="text-error">*</span>
+                    Data-cy da tela {form.permite_autonomo && <span className="text-error">*</span>}
                   </label>
                   <input
                     value={form.data_cy}
@@ -2431,9 +2431,9 @@ function TourEditor() {
               )}
 
               {form.modo_identificacao === 'url_contem' && (
-                <div className="md:col-span-2">
+                <div>
                   <label className="block text-label-md text-on-surface-variant mb-1.5">
-                    Caminho da URL <span className="text-error">*</span>
+                    Caminho da URL {form.permite_autonomo && <span className="text-error">*</span>}
                   </label>
                   <input
                     value={form.url_contem}
@@ -2443,6 +2443,8 @@ function TourEditor() {
                   />
                 </div>
               )}
+              </div>
+              </details>
               </div>
               </div>
             </div>

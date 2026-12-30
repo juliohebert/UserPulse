@@ -37,6 +37,7 @@ import { iniciarSchedulerNotificacoes } from './services/notificacoesProdutorSch
 import { montarMcpRemoto } from './mcpRemotoMontagem'
 import { criarRouterMcpConexoes } from './routes/mcpConexoes'
 import { montarParserSuporte, montarSuporte } from './routes/suporte'
+import { montarPainelWeb } from './painelMontagem'
 
 dotenv.config()
 
@@ -194,13 +195,7 @@ app.use('/api/admin/planos', corsAdmin, requireAdminAuth, requireSuperAdmin, adm
 // header (ver requireAsaasWebhookToken).
 app.use('/api/webhooks/asaas', webhooksAsaasRouter)
 
-// Assets estáticos do frontend (CSS, JS bundles, favicons…)
-app.use(express.static(WEB_DIST))
-
-// SPA catch-all — todas as rotas não-API retornam index.html
-app.get('*', (_req, res) => {
-  res.sendFile(path.join(WEB_DIST, 'index.html'))
-})
+montarPainelWeb(app, WEB_DIST)
 
 // Fase 6D — alertas automáticos de trial por e-mail (7/3/1 dias restantes e
 // vencido). Scheduler interno (setInterval, sem serviço externo pago) — ver

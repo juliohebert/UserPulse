@@ -432,6 +432,35 @@ try {
     assert.equal(await temCampoCom('Passo gravado um'), true)
   })
 
+  await caso('Tour só de Jornada: tela de início recolhida e revisão sem jargão; autônomo abre e exige', async () => {
+    await abrir({ rota: '/tours/novo', sistemas: [ALFA] })
+    await temTexto('Configurações')
+    const config = () => js(`(() => {
+      const aside = document.querySelector('.tour-editor-config')
+      const visiveis = [...aside.querySelectorAll('input, textarea, button')].filter(e => e.checkVisibility())
+      return { controles: visiveis.length, modosDeTela: visiveis.filter(e => e.name === 'modo_identificacao').length }
+    })()`)
+    const antes = await config()
+    console.log('  medida /tours/novo (configurações):', JSON.stringify(antes))
+    await clicar(botao('Gravar fluxo'), 'Gravar fluxo')
+    await clicar(botao('Colar passos gravados'), 'colar')
+    await temTexto('2 passos no formulário')
+    await digitar('#tour-titulo', 'Tour fictício')
+    await clicar(botao('Revisar e criar'), 'revisar')
+    await temTexto('Revise antes de criar')
+    const revisao = await texto()
+    console.log('  revisão cita seletor/data-cy:', /seletor|data-cy/i.test(revisao))
+    assert.equal(antes.modosDeTela, 0, 'pede tela de início num tour só de Jornada')
+    assert.ok(!/seletor|data-cy/i.test(revisao), 'revisão com termo técnico')
+    assert.ok(revisao.includes('Tudo certo') || revisao.includes('Ajustes recomendados'), 'recorte sem pendência crítica')
+    await clicar(botaoExato('Continuar editando'), 'voltar ao editor')
+    await clicar(botao('Exibição e distribuição'), 'exibição')
+    await js(`[...document.querySelectorAll('label')].find(l => l.textContent.includes('Autônomo, fora de Jornada')).querySelector('input').click()`)
+    await clicar(botaoExato('Geral'), 'geral')
+    assert.equal((await config()).modosDeTela, 3, 'tour autônomo precisa mostrar a tela de início')
+    assert.ok(!cenario.chamadas.includes('POST /tours'))
+  })
+
   for (const largura of [390, 820, 1366]) {
     await caso(`Responsivo ${largura}px: painel sem estouro`, async () => {
       await abrir({ sistemas: [ALFA, GAMA], largura })

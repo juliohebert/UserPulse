@@ -123,6 +123,15 @@ Testes de regra: `web/src/utils/protecaoSaida.test.ts`.
 
 Prévia revisada pelo PO em 27/12/2026; validação local em 320/390/768/1024/1440 px, cinco demonstrações interativas, navegação por teclado, typecheck e build aprovados. A publicação é confirmada separadamente no ambiente Render.
 
+### Base de indexação (SEO-01)
+
+- `web/src/data/paginasPublicas.ts` é a fonte única das páginas indexáveis (`/apresentacao`, `/produto/<slug>` e `/recursos/<slug>`): caminho, título, descrição, canonical, conteúdo e sitemap. Página ou artigo novo entra só ali; `pages/Produto.tsx` é o componente comum e `hooks/useMetadadosPublicos.ts` mantém title, description e canonical na navegação, removendo-os ao sair. O texto só afirma o que o produto comprova.
+- O build roda `web/scripts/prerender-apresentacao.mjs`, que gera o HTML de cada página a partir do componente e o `dist/sitemap.xml`. O cliente usa `createRoot` e substitui esse HTML. O que a página ler de `window` fora de efeitos precisa existir no script. `web/public/robots.txt` libera o rastreio (para o crawler ler o `noindex`) e aponta o sitemap.
+- `server/src/painelMontagem.ts` entrega esses HTMLs e põe `X-Robots-Tag: noindex` no `/index.html` e no fallback SPA, exceto em `/`. Os endereços `.html` dessas páginas redirecionam (301) ao canônico. Seção nova de rota pública precisa ser registrado ali, em `App.tsx` e no script.
+- Sem Open Graph (não há imagem adequada). Endereço inexistente continua HTTP 200, agora com `noindex`.
+
+**Search Console (após publicação, ação manual do PO):** adicionar a propriedade de domínio `userpulse.com.br`; criar no DNS o registro TXT informado e verificar; em *Sitemaps*, enviar `https://userpulse.com.br/sitemap.xml`; em *Inspeção de URL*, testar `/apresentacao` e as páginas `/produto/*` e `/recursos/*` e solicitar indexação. A indexação não é imediata nem garantida.
+
 ## Componentes e responsividade
 
 Reutilizar componentes de `web/src/components/`, estilos de `index.css`, Tailwind e padrões da página antes de criar variantes/dependências. `DESIGN.md` descreve comércio Meta/e-commerce, não especifica o painel; direção visual é do PO.

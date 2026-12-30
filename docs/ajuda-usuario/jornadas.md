@@ -14,9 +14,9 @@ Uma jornada reúne atividades em pacotes. Cada etapa pode abrir um tour, uma cam
 4. Mantenha a jornada inativa enquanto prepara o conteúdo.
 5. Em **Estrutura da jornada**, clique em **Adicionar pacote** e preencha **Título do pacote** e **Descrição** no **Painel de edição**. O pacote já vem com uma etapa de link, que você pode ajustar ou remover.
 6. Dentro do pacote, em **Adicionar etapa**, escolha **Tour guiado**, **Campanha** ou **Link externo**.
-7. Preencha **Título da etapa** e selecione o **Tour guiado**, a **Campanha** ou a **URL**, conforme o tipo. Para links, use endereço HTTPS válido.
+7. Preencha **Título da etapa** e selecione o **Tour guiado**, a **Campanha** ou a **URL**, conforme o tipo. Para links, use endereço HTTPS válido. Em etapas de tour ou campanha, um título em branco é preenchido com o título do conteúdo escolhido.
 8. Confira quais pacotes e etapas ficam ativos e quais são obrigatórios.
-9. Revise **Permitir refazer etapas**, **Liberar pacotes fora de ordem** e **Público e segmentação**.
+9. Revise **Público e segmentação** e, se precisar, abra **Opções avançadas** para ajustar refazer etapas, ordem dos pacotes e avaliação.
 10. Com a jornada inativa, use **Salvar rascunho**. Confira a sequência pelo teste descrito abaixo. Para disponibilizá-la depois da revisão, edite, ligue a opção **Jornada ativa** e use **Salvar e publicar**.
 
 ## O que o botão de salvar faz
