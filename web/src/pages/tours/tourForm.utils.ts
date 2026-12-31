@@ -37,7 +37,7 @@ export function pendenciaPasso(p: PassoResumo): 'elemento' | 'confirmacao' | 'na
   return esperaOutro && !p.seletor_confirmacao.trim() ? 'confirmacao' : null
 }
 
-// Espelha o player (widget.js, tourExigeCliqueReal): ele nunca clica pela pessoa.
+// Espelha o player (widget.js): ele só clica na navegação assistida, em ação liberada pelo sistema hospedeiro.
 export function descreverAvancoPasso(p: PassoResumo): string {
   if (p.navegacao) {
     return navegacaoVerificavel(p.navegacao)
@@ -46,6 +46,9 @@ export function descreverAvancoPasso(p: PassoResumo): string {
   }
   const modo = p.modo_avanco_interacao || 'manual'
   if (modo === 'ao_alterar_valor') return 'O tour continua quando a pessoa preencher o campo destacado.'
+  if (modo === 'ao_clicar' && p.acao_ao_avancar === 'abrir_com_proximo') {
+    return 'Se o sistema liberar esta ação, Próximo abre o item e o tour continua quando a tela aparecer. Se não, a pessoa clica no item.'
+  }
   if (modo === 'ao_clicar' || (modo === 'manual' && p.acao_ao_avancar === 'clicar_elemento')) {
     return 'A pessoa clica no item destacado para continuar.'
   }

@@ -460,6 +460,31 @@ Cabeçalho é um `title` que não é par do item (tag ou classe diferente; as cl
 node web/scripts/motor01c3-browser.mjs   # na raiz; 0 passou, 1 falhou, 2 sem Chrome
 ```
 
+## Navegação assistida (Próximo abre)
+
+Implementação local (31/12/2026), não publicada. Sem migration: `acao_ao_avancar: abrir_com_proximo`, sempre com `modo_avanco_interacao: ao_clicar` (o servidor recusa outro par). Widget antigo ignora a ação e exige o clique real.
+
+**Liberação pelo hospedeiro** (só em código; o editor de tours não libera nada):
+
+```js
+window.UserPulse.init({
+  // ...chave, sistema, usuário
+  acoes_seguras: [
+    { alvo: '[data-cy="btn-novo-agendamento"]', resultado: '<seletor específico da gaveta aberta>' },
+  ],
+})
+```
+
+Cada `init()` substitui a lista; ausente ou vazia = nada liberado. O hospedeiro responde pelo que registra: `alvo` só pode abrir menu ou formulário, sem gravar nada, e `resultado` precisa existir **visível** apenas com ele aberto (gaveta fechada fora da tela não conta).
+
+**Condições para "Próximo" agir** (qualquer falha = passo comum de clique real): passo e registro apontam para o mesmo e único item visível; `button`, `summary` ou papel `button`/`menuitem`/`tab`; sem `type` diferente de `button`, sem atributo `form`, fora de formulário, link com `href`, campo, lista, grade ou área desabilitada; texto e identificadores sem termos de gravar, enviar, excluir, cancelar, fechar, pagar, concluir, selecionar, executar, importar/exportar ou sair; não é o último passo. No clique, o item também não pode estar coberto. O filtro por termos é defesa extra, não prova de que a ação é segura.
+
+**Execução:** só pelo botão "Próximo" do balão; nunca ao abrir, voltar, retomar ou recarregar. Um clique por passo em cada execução do tour. Avança quando o `resultado` aparece; após 8 s sem aparecer, não repete e pede o clique real. Com o resultado já visível (por exemplo, depois de "Voltar"), "Próximo" segue **sem clicar**. O clique real no item continua avançando como em qualquer `ao_clicar`. Vale no tour real, na prévia de usuário final e nos testes de tour e Jornada (a ação é real no sistema); a prévia de revisão apenas simula. Nenhum evento novo e nenhum dado de formulário é lido ou enviado.
+
+**Limites:** a memória de "já acionado" não sobrevive a recarga da página (um novo toque em "Próximo" pode acionar de novo); o gravador não cria nem oferece esta opção.
+
+Provas: `server/src/widgetNavegacaoAssistida.test.ts` e `web/scripts/tour-assistida-browser.mjs` (ainda não executadas).
+
 ## Gravação e avanço de tour (MOTOR-01A)
 
 Implementação local, não publicada. API, schema e formato `userpulse.tour.v1` não mudaram; tours salvos não são migrados.
@@ -476,7 +501,7 @@ Implementação local, não publicada. API, schema e formato `userpulse.tour.v1`
 
 **Player:**
 
-- Não há clique sintético. `acao_ao_avancar: clicar_elemento` (inclusive em tours antigos) espera o clique real no alvo; o rodapé não oferece "Próximo" nem "Pular passo". `ao_alterar_valor` e modos com `seletor_confirmacao` também esperam a ação (ver "Interação obrigatória"); `clicar_elemento` manual em campo editável mantém "Próximo".
+- Não há clique sintético, salvo na [navegação assistida](#navegação-assistida-próximo-abre). `acao_ao_avancar: clicar_elemento` (inclusive em tours antigos) espera o clique real no alvo; o rodapé não oferece "Próximo" nem "Pular passo". `ao_alterar_valor` e modos com `seletor_confirmacao` também esperam a ação (ver "Interação obrigatória"); `clicar_elemento` manual em campo editável mantém "Próximo".
 - `ao_aparecer_elemento`/`ao_sumir_elemento` só avançam depois de clique ou alteração no alvo.
 - A continuação gravada ao exibir um passo aponta para o **próprio passo**. Navegação, `replaceState`, hash, back e reload o mantêm; se o alvo saiu do DOM, é procurado de novo, sem novo evento. Enquanto houver continuação válida, a navegação não encerra o tour.
 - Clique disparado por script do host (`isTrusted=false`) não conta.
