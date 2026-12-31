@@ -94,7 +94,7 @@ Apontar novamente não muda a forma de avançar que você escolheu. Se o novo it
 
 ## Como o tour avança para quem usa
 
-O tour nunca clica na aplicação pela pessoa. No passo configurado para clicar no elemento destacado, é ela quem clica; **Pular passo** segue o tour sem executar a ação. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.
+O tour nunca clica na aplicação pela pessoa. Quando o passo pede uma ação (clicar no destaque, preencher um campo ou esperar um resultado aparecer ou sumir), **Próximo** e **Concluir** só aparecem depois que ela é feita, e não há como pular só essa etapa. Continuam disponíveis **Voltar**, que pede a ação de novo, e **Pular**, que encerra o tour sem contá-lo como concluído. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.
 
 ## Retomar e respeitar a validade da gravação
 
@@ -139,9 +139,9 @@ Não é preciso ativar o tour. Quem tem apenas permissão de visualizar vê o re
 1. No editor, abra **Gravar fluxo** ou **Editar fluxo** e clique em **Colar manualmente ou testar antes**.
 2. Confira o sistema ativo e o endereço e cole no campo o que você copiou no gravador.
 3. Clique em **Testar estes passos**. Aguarde a autorização e a nova aba.
-4. Leia as orientações do tour e use **Próximo** para simular o avanço. O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.
+4. Siga as orientações do tour, fazendo as ações que ele pedir (elas são reais na aplicação). O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.
 
-**Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.** Quando um passo depende de interação, o aviso orienta a simular o avanço pelo botão. No teste no sistema real, na visualização como usuário final e no teste de jornada, o tour também avança quando **você** faz a ação no item destacado; essa ação é real na aplicação e pode salvar ou enviar dados. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.
+**Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.** Na revisão do gravador e em **Testar passo**, um passo que depende de interação mostra **Simular avanço**: nada é feito na aplicação. No teste no sistema real, na visualização como usuário final e no teste de jornada não há simulação desse passo: o tour avança como para quem usa, quando **você** faz a ação no item destacado; essa ação é real na aplicação e pode salvar ou enviar dados. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.
 
 A abertura é válida por **10 minutos**, com horário informado no painel. Se recarregar a página, a prévia não é retomada: volte ao painel e abra um novo teste. Se a aba mostrar uma tela de login em vez da prévia, entre na aplicação e depois gere outra abertura pelo painel.
 

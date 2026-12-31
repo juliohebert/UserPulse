@@ -6001,6 +6001,8 @@
     // MOTOR-01C2: alvoIncerto = 'ambiguo' | 'ausente' | 'trocado' | null; passoAgido = passo em cujo alvo a pessoa agiu.
     alvoIncerto: null,
     passoAgido: null,
+    passoCumprido: null, // passo cuja ação (clique/valor) a pessoa concluiu
+    confirmacaoJaVista: false, // ao_sumir: o item existiu durante este passo
     // Nó destacado no passo estrito: outro nó com o mesmo seletor só vale com "Tentar novamente".
     alvoFixado: null,
     vigiaThrottleTimer: null,
@@ -6970,6 +6972,46 @@
     return !(tourState.elementoAtual && tourAlvoConfirmado(passo, tourState.elementoAtual));
   }
 
+  // Passo de interação obrigatória: só a ação real da pessoa libera Próximo/Concluir ou o passo seguinte. Modo que o
+  // alvo não consegue observar (legado: ao_clicar em campo, ao_alterar_valor sem campo editável, aparecer/sumir sem
+  // confirmação) continua manual.
+  function tourPassoObrigatorio(passo, el) {
+    if (!passo || tourNavegacao(passo)) return false;
+    var modo = passo.modo_avanco_interacao || 'manual';
+    if (tourConfirmacaoPorEstado(passo)) return true;
+    if (!el) return modo === 'ao_clicar' || modo === 'ao_alterar_valor' || passo.acao_ao_avancar === 'clicar_elemento';
+    if (tourPassoPedeClique(passo, el)) return true;
+    if (modo === 'ao_clicar') return !(isEditableTarget(el) || isComboboxTarget(el));
+    return modo === 'ao_alterar_valor' && tourValorObservavel(el);
+  }
+
+  function tourValorObservavel(el) {
+    if (el.readOnly) return false;
+    return isEditableTarget(el) || Boolean(el.querySelector && el.querySelector('input:not([readonly]), textarea, select, [contenteditable="true"]'));
+  }
+
+  function tourConfirmacaoPorEstado(passo) {
+    var modo = passo.modo_avanco_interacao;
+    return (modo === 'ao_aparecer_elemento' || modo === 'ao_sumir_elemento') && Boolean(passo.seletor_confirmacao);
+  }
+
+  // Confirmação: vale o estado de AGORA, e só depois de um gesto real no alvo. Já visível antes do gesto não avança
+  // sozinho (ver bindInteracao), mas libera o "Próximo".
+  function tourConfirmacaoAtendida(passo) {
+    if (!tourState.agiuNoPasso) return false;
+    if (passo.modo_avanco_interacao === 'ao_aparecer_elemento') return tourConfirmacaoVisivel(passo.seletor_confirmacao);
+    try { return tourState.confirmacaoJaVista && !document.querySelector(passo.seletor_confirmacao); } catch (_e) { return false; }
+  }
+
+  // Vale para o render E para os handlers. Só a prévia de revisão (simulação explícita) ignora.
+  function tourInteracaoPendente() {
+    var passo = tourState.tour && tourState.tour.passos[tourState.indice];
+    if (!passo || tourPreviaSoManual()) return false;
+    if (!tourPassoObrigatorio(passo, tourState.naoEncontrado ? null : tourState.elementoAtual)) return false;
+    if (tourConfirmacaoPorEstado(passo)) return !tourConfirmacaoAtendida(passo);
+    return tourState.passoCumprido !== passo;
+  }
+
   function tourRecomputarPosicaoAtual() {
     if (!tourState.ativo || tourState.naoEncontrado || !tourState.tour || !tourState.elementoAtual) return;
     var passo = tourState.tour.passos[tourState.indice];
@@ -6998,6 +7040,8 @@
       if (!tourNavegacao(passo)) limparInteracao();
       tourState.elementoAtual = revalidado;
       if (!tourNavegacao(passo)) bindInteracao(revalidado, passo);
+      // Host trocou o nó depois da ação aceita: o avanço agendado foi cancelado, o botão precisa voltar.
+      if (tourState.passoCumprido === passo) renderTour();
     }
     var rectNovo = revalidado.getBoundingClientRect();
     var popup = tourPopupDoCampo(revalidado);
@@ -7300,12 +7344,14 @@
     var candidatos = estrito ? tourCandidatosVisiveis(passo) : [];
     var ambiguo = candidatos.length > 1;
     var trocado = candidatos.length === 1 && tourAlvoTrocado(passo, candidatos[0]);
-    var agido = estrito && tourState.passoAgido === passo;
+    var pendente = tourInteracaoPendente();
+    var obrigatorio = !tourPreviaSoManual() && tourPassoObrigatorio(passo, null);
+    var agido = !pendente && (obrigatorio || (estrito && tourState.passoAgido === passo));
     var ultimoPasso = tourState.indice === total - 1;
     var naPrevia = tourState.preview && recorderState.ativo && !tourState.previewModoUsuarioFinal;
     // Último passo que já tinha sido exibido (ex.: o clique real levou a outra página): segue o "Concluir" manual.
     // MOTOR-01C2: no estrito, só depois da ação real no item; ter sido exibido não basta.
-    var podeConcluir = ultimoPasso && (estrito ? agido : tourState.passoExibido === passo);
+    var podeConcluir = ultimoPasso && !pendente && (estrito || obrigatorio ? agido : tourState.passoExibido === passo);
     var podeSeguir = !ultimoPasso && agido;
     return [
       '<div class="up-tour-tooltip up-tour-tooltip-central" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)">',
@@ -7322,7 +7368,9 @@
           ? 'Há mais de um item igual nesta tela e o tour não escolhe por você. Feche o que estiver aberto por cima e toque em Tentar novamente.'
           : (estrito
             ? 'O item deste passo não está à vista. Abra a tela, o menu ou a janela onde ele aparece e toque em Tentar novamente.'
-            : 'Elemento não encontrado nesta tela. Ele pode estar oculto, ter mudado ou estar em outra página.'))) + '</span></div>',
+            : (pendente
+              ? 'Este passo precisa de uma ação em um item que não está à vista. Volte ou abra a tela onde ele aparece e toque em Tentar novamente.'
+              : 'Elemento não encontrado nesta tela. Ele pode estar oculto, ter mudado ou estar em outra página.')))) + '</span></div>',
       (estrito && naPrevia
         ? '<p class="up-tour-desc">Para apontar de novo, toque em “Trocar elemento deste passo” e clique no item certo.</p>'
         : ''),
@@ -7342,8 +7390,8 @@
       (tourState.preview && recorderState.ativo && !tourState.previewModoUsuarioFinal
         ? '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-trocar-passo="true">Trocar elemento deste passo</button>'
         : ''),
-      // MOTOR-01C2: passo estrito não oferece Pular (fechar, voltar ou tentar de novo).
-      (podeConcluir || estrito ? '' : '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular este passo</button>'),
+      // Passo estrito ou com interação pendente não oferece Pular: o passo seguinte depende desta ação.
+      (podeConcluir || estrito || pendente ? '' : '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular este passo</button>'),
       '<button type="button" class="up-tour-btn up-tour-btn-text" data-up-tour-skip="true">' + rotuloEncerrar + '</button>',
       '</div>',
       '</div>',
@@ -7378,7 +7426,7 @@
     if (tourState.navExpirado) {
       botao = '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-retry="true">Tentar novamente</button>';
     } else if (!ultimo && (tourState.preview || tourState.navComprovada)) {
-      botao = '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">Próximo</button>';
+      botao = '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">' + (tourState.preview ? 'Simular chegada' : 'Próximo') + '</button>';
     }
     return [
       '<div class="up-tour-footer">',
@@ -7394,18 +7442,17 @@
   function tourFooter(total, ultimo) {
     var passo = tourState.tour.passos[tourState.indice];
     if (tourNavegacao(passo)) return tourFooterNavegacao(passo, ultimo);
-    var exigeClique = !ultimo && tourExigeCliqueReal(tourState.tour.passos[tourState.indice], tourState.elementoAtual);
-    var semAlvo = tourAvancoSemAlvo(); // MOTOR-01C2: procurando ou incerto — sem Próximo/Concluir
+    // Procurando, alvo incerto ou ação ainda não feita: sem Próximo/Concluir. "Pular" encerra o tour, nunca a etapa.
+    var bloqueado = tourAvancoSemAlvo() || tourInteracaoPendente();
+    var simulado = tourPreviaSoManual() && tourPassoObrigatorio(passo, tourState.elementoAtual);
     return [
       '<div class="up-tour-footer">',
       '<button type="button" class="up-tour-btn up-tour-btn-text" data-up-tour-skip="true">Pular</button>',
       '<div class="up-tour-nav">',
       '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-back="true"' + (tourState.indice === 0 ? ' disabled' : '') + '>Voltar</button>',
-      semAlvo ? '' : ultimo
-        ? '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-finish="true">Concluir</button>'
-        : exigeClique && tourAlvoEstrito(passo) ? '' : (exigeClique
-          ? '<button type="button" class="up-tour-btn up-tour-btn-secondary" data-up-tour-skip-passo="true">Pular passo</button>'
-          : '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">Próximo</button>'),
+      bloqueado ? '' : ultimo
+        ? '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-finish="true">' + (simulado ? 'Simular conclusão' : 'Concluir') + '</button>'
+        : '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-next="true">' + (simulado ? 'Simular avanço' : 'Próximo') + '</button>',
       '</div>',
       '</div>',
     ].join('');
@@ -7541,15 +7588,18 @@
       if (tourTransicao(passo)) return 'Abra a próxima tela para continuar. Se você já passou por ela, volte à tela anterior e faça o caminho de novo.';
       return 'Abra a próxima tela para continuar. O tour segue sozinho quando ela aparecer.';
     }
-    if (tourState.preview) {
-      var exigeInteracao = (modo && modo !== 'manual') || passo.acao_ao_avancar === 'clicar_elemento';
-      if (!exigeInteracao) return '';
-      if (tourPreviaSoManual()) return 'Este passo depende de uma interação. Na prévia, use o botão para simular o avanço.';
-      return 'Este passo depende de uma interação. Você pode agir no item destacado (a ação é real no sistema) ou usar o botão para simular o avanço. O tour não executa ações por você.';
+    var obrigatorio = tourPassoObrigatorio(passo, tourState.elementoAtual);
+    if (tourPreviaSoManual()) {
+      return obrigatorio ? 'Revisão: este passo depende de uma interação. O botão apenas simula o avanço; nada é feito no sistema.' : '';
     }
-    if (modo === 'ao_alterar_valor') return 'Preencha o campo destacado para continuar.';
-    if (modo === 'ao_clicar' || tourExigeCliqueReal(passo, tourState.elementoAtual)) return 'Clique no elemento destacado para continuar.';
-    return '';
+    if (!obrigatorio) return '';
+    if (!tourInteracaoPendente()) return 'Ação reconhecida. Toque em ' + (tourState.indice === tourState.tour.passos.length - 1 ? 'Concluir.' : 'Próximo.');
+    var texto = modo === 'ao_alterar_valor'
+      ? 'Preencha o campo destacado para continuar.'
+      : (tourConfirmacaoPorEstado(passo)
+        ? 'Faça a ação no item destacado para continuar. O tour segue quando o resultado aparecer na tela.'
+        : 'Clique no elemento destacado para continuar.');
+    return tourState.preview ? texto + ' A ação é real no sistema.' : texto;
   }
 
   function renderTourInterno() {
@@ -7700,6 +7750,7 @@
       if (target.closest('[data-up-tour-finish]')) {
         event.preventDefault();
         if (tourAvancoSemAlvo()) { tourRecomputarPosicaoAtual(); return; }
+        if (tourInteracaoPendente()) { renderTour(); return; }
         tourConcluir(); return;
       }
       if (target.closest('[data-up-tour-skip]')) { event.preventDefault(); tourPular(); return; }
@@ -8494,6 +8545,7 @@
   // enquanto já há um avanço pendente são ignoradas (clique/change/poll disparam
   // uma vez só, não precisam reiniciar a contagem).
   function agendarAvancoInteracao(el, reagendar) {
+    tourState.passoCumprido = tourState.tour.passos[tourState.indice];
     if (tourState.interacaoTimer) {
       if (!reagendar) return;
       window.clearTimeout(tourState.interacaoTimer);
@@ -8583,6 +8635,7 @@
         if (valorPreenchido(event.target)) {
           agendarAvancoInteracao(el, true);
         } else if (tourState.interacaoTimer) {
+          tourState.passoCumprido = null;
           tourState.suprimirAbandonoNavegacao = false;
           tourSalvarContinuacao(tourState.indice, false);
           window.clearTimeout(tourState.interacaoTimer);
@@ -8637,17 +8690,26 @@
       try { return Boolean(document.querySelector(seletorConfirmacao)); } catch (_e) { return false; }
     };
 
+    // Redesenha só quando o "Próximo" passa a valer (ou deixa de valer) sem avanço automático.
+    var eraPendente = tourInteracaoPendente();
+    var redesenharSeMudou = function () {
+      if (tourState.interacaoTimer || tourState.vigiaRootIndice !== tourState.indice) return;
+      var pendente = tourInteracaoPendente();
+      if (pendente !== eraPendente) { eraPendente = pendente; renderTour(); }
+    };
     if (modo === 'ao_aparecer_elemento') {
       poll = window.setInterval(function () {
         if (!agiu) return;
         if (!tourConfirmacaoVisivel(seletorConfirmacao)) viuAusente = true;
         else if (viuAusente) agendarAvancoInteracao(el);
+        redesenharSeMudou();
       }, TOUR_RETRY_INTERVAL_MS);
     } else if (modo === 'ao_sumir_elemento') {
-      var jaViuElemento = existe();
+      if (existe()) tourState.confirmacaoJaVista = true;
       poll = window.setInterval(function () {
-        if (existe()) { jaViuElemento = true; return; }
-        if (jaViuElemento && agiu) agendarAvancoInteracao(el);
+        if (existe()) tourState.confirmacaoJaVista = true;
+        else if (tourState.confirmacaoJaVista && agiu) agendarAvancoInteracao(el);
+        redesenharSeMudou();
       }, TOUR_RETRY_INTERVAL_MS);
     }
   }
@@ -8675,6 +8737,9 @@
     tourState.alvoIncerto = null;
     // "Já agiu" sobrevive à reexibição do MESMO passo (ex.: troca de rota causada pelo clique), não a outro passo.
     if (tourState.passoAgido !== (tourState.tour.passos || [])[indice]) tourState.passoAgido = null;
+    // Voltar (ou avançar) zera: o passo revisitado pede uma nova ação.
+    if (tourState.passoCumprido !== (tourState.tour.passos || [])[indice]) tourState.passoCumprido = null;
+    tourState.confirmacaoJaVista = false;
     if (tourState.alvoFixado && tourState.alvoFixado.passo !== (tourState.tour.passos || [])[indice]) tourState.alvoFixado = null;
     // Registra em que URL este passo está sendo buscado AGORA — usado só por
     // tourVoltar() num passo futuro, pra saber se precisa navegar de volta
@@ -8747,11 +8812,6 @@
 
   // MOTOR-01A: o player nunca clica no sistema do host. Passo "clicar_elemento" espera o clique REAL do usuário
   // (ver bindInteracao), salvo quando o modo de avanço já tem detector próprio ou o alvo é campo editável.
-  // Em qualquer prévia o botão "Próximo" continua disponível (tourExigeCliqueReal = false).
-  function tourExigeCliqueReal(passo, el) {
-    return !tourState.preview && tourPassoPedeClique(passo, el);
-  }
-
   // Só a prévia de revisão (e "Testar passo") ignora o gesto da pessoa.
   function tourPreviaSoManual() {
     return tourState.preview && !tourState.previewModoUsuarioFinal && !(jornadaState && jornadaState.modoTeste);
@@ -8785,8 +8845,8 @@
     var total = tourState.tour.passos.length;
     if (tourState.indice >= total - 1) return;
 
-    // Passo atual sem elemento localizado ("Elemento não encontrado") — avança direto.
-    if (!tourState.naoEncontrado && tourExigeCliqueReal(tourState.tour.passos[tourState.indice], tourState.elementoAtual)) return;
+    // Botão removido da tela ou forjado: a condição vale aqui também.
+    if (tourInteracaoPendente()) { renderTour(); return; }
 
     // MOTOR-01C2: alvo sumiu ou se repetiu desde o último render.
     if (tourAvancoSemAlvo()) { tourRecomputarPosicaoAtual(); return; }
@@ -8897,6 +8957,7 @@
     // MOTOR-01C2: passo estrito sem ação comprovada não se pula — a jornada seguiria como se tivesse sido feito.
     var atual = tourState.tour && tourState.tour.passos[tourState.indice];
     if (atual && tourAlvoEstrito(atual) && tourState.passoAgido !== atual) return;
+    if (tourInteracaoPendente()) return;
     // Sem tour carregado (fallback de "não foi possível retomar", exibido
     // quando fetchTourComRetry esgota o prazo em tourRetomarSeHouver) não há
     // passo nenhum pra pular ou concluir — só encerra.
@@ -9061,6 +9122,7 @@
       if (!tourState.ativo || tourState.execucao_id !== execucaoCapturada) return;
       if (!resultado || (jornadaCapturada && !resultado.etapa_concluida)) {
         tourState.concluindo = false;
+        renderTour();
         return;
       }
       if (tourState.tour) tourMarkShown(tourState.tour, 'concluido');
@@ -9140,6 +9202,7 @@
     tourState.urlPorPasso = {};
     tourState.alvoFixado = null;
     tourState.passoAgido = null;
+    tourState.passoCumprido = null;
     tourState.navDesde = {};
     tourState.navExpirado = false;
     tourState.navComprovada = false;

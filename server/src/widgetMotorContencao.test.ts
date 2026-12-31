@@ -143,6 +143,7 @@ function criar(opcoes: Opcoes = {}) {
         })
       }
       if (endereco.includes('/api/widget/tour?')) return responder(opcoes.tour)
+      if (endereco.includes('/api/widget/jornadas?') && opcoes.jornada) return responder([opcoes.jornada])
       return responder(endereco.includes('candidatas') ? [] : {})
     },
     document: {
@@ -379,10 +380,10 @@ describe('player: nunca clica pelo usuário', () => {
   test('menu Excluir: "Próximo" não clica nem avança; o clique real avança', async () => {
     const item = excluir()
     const w = await tocando(destrutivo(), [item, confirmar()])
-    assert.match(w.html(), /Pular passo/)
-    assert.doesNotMatch(w.html(), /data-up-tour-next/)
+    assert.doesNotMatch(w.html(), /data-up-tour-next|data-up-tour-skip-passo/)
 
     await w.botaoDoTour('[data-up-tour-next]') // forjado: o botão nem é renderizado
+    await w.botaoDoTour('[data-up-tour-skip-passo]')
     await w.avancar(1000)
     assert.equal(item.cliquesSinteticos, 0)
     assert.equal(w.snapshot().indice, 0)
@@ -487,10 +488,12 @@ describe('prévia: observa o gesto real sem agir nem registrar', () => {
 
   test('clique e alteração da pessoa avançam; clique de script, não', async () => {
     for (const [modo, tipo] of [['ao_clicar', 'click'], ['ao_alterar_valor', 'change'], ['manual', 'click']] as const) {
-      const item = excluir()
+      const item = modo === 'ao_alterar_valor' ? h('input', { 'data-cy': 'menu-excluir' }) : excluir()
       const extra = { modo_avanco_interacao: modo, ...(modo === 'manual' && { acao_ao_avancar: 'clicar_elemento' }) }
       const w = await testeReal(tourDe(passo('menu-excluir', extra), passo('confirmar')), [item, confirmar()])
-      assert.match(w.html(), /data-up-tour-next/, 'simulação manual continua disponível')
+      assert.doesNotMatch(w.html(), /data-up-tour-next/, 'teste real não simula a ação')
+      await w.botaoDoTour('[data-up-tour-next]')
+      assert.equal(w.snapshot().indice, 0, modo + ': botão forjado')
       await w.disparar(item, tipo, false)
       await w.avancar(1000)
       if (modo !== 'ao_alterar_valor') assert.equal(w.snapshot().indice, 0, modo + ': script')
@@ -682,6 +685,9 @@ describe('prévia', () => {
     await w.avancar(1000)
     assert.equal(w.snapshot().preview, true)
     await w.botaoDoTour('[data-up-tour-next]')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 0, 'teste real exige o gesto')
+    await w.disparar(item, 'click')
     await w.avancar(1000)
     assert.equal(w.snapshot().indice, 1)
     await w.botaoDoTour('[data-up-tour-finish]')
@@ -1669,5 +1675,152 @@ describe('gravador e player: o relato de ponta a ponta (MOTOR-01D3)', () => {
     const passos = await exportar(w)
     assert.deepEqual(passos[0].navegacao, { v: 2, origem: null, rota: DASH })
     assert.doesNotMatch(JSON.stringify([passos, [...w.sessao]]), /maria|souza/i)
+  })
+})
+
+// ─── Jornada ativa: passo de interação não se pula ──────────────────────────
+describe('jornada ativa: Próximo não substitui a ação da pessoa', () => {
+  const novo = () => h('button', { 'data-cy': 'btn-novo' }, [], 'Novo agendamento')
+  const profissional = () => h('div', { 'data-cy': 'profissional' })
+  const agendamento = () => tourDe(
+    passo('btn-novo', { modo_avanco_interacao: 'ao_clicar' }),
+    passo('profissional', { modo_avanco_interacao: 'ao_aparecer_elemento', seletor_confirmacao: '.escolhido' }),
+    passo('confirmar'),
+  )
+
+  // Entrada real: abrirJornadas() → clique na etapa. Sem autorização nem modo de teste.
+  async function naJornada(tour: ReturnType<typeof tourDe>, host: No[]) {
+    const jornada = {
+      id: 'j1', titulo: 'Jornada', progresso: { concluida: false, blocos_concluidos: 0, blocos_total: 1 },
+      blocos: [{ id: 'b1', titulo: 'Pacote', ativo: true, ordem: 0, progresso: { concluido: false, etapas_concluidas: 0, etapas_total: 1 }, etapas: [{ id: 'e1', tipo: 'tour', titulo: 'Tour', status: 'pendente', tour }] }],
+    }
+    const w = criar({ host, jornada })
+    await w.init()
+    w.up.abrirJornadas()
+    await w.avancar(1000)
+    w.clicarNaEtapa()
+    await w.avancar(1000)
+    if (w.html().includes('data-up-tour-intro-comecar')) await w.botaoDoTour('[data-up-tour-intro-comecar]')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().ativo, true, 'pré-condição: tour da jornada ativo')
+    assert.equal(w.snapshot().preview, false)
+    return w
+  }
+  const LIBERA = /data-up-tour-next|data-up-tour-finish|data-up-tour-skip-passo/
+  const forcar = async (w: Widget) => {
+    for (const botao of ['next', 'finish', 'skip-passo']) await w.botaoDoTour(`[data-up-tour-${botao}]`)
+    await w.avancar(1000)
+  }
+
+  test('sem o clique real não passa; depois dele avança; Voltar pede a ação de novo', async () => {
+    const botao = novo()
+    const w = await naJornada(agendamento(), [botao, profissional(), confirmar()])
+    assert.doesNotMatch(w.html(), LIBERA)
+    assert.match(w.html(), /Clique no elemento destacado/)
+    await forcar(w)
+    await w.disparar(botao, 'click', false)
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 0)
+
+    await w.disparar(botao, 'click')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    assert.doesNotMatch(w.html(), LIBERA)
+
+    await w.botaoDoTour('[data-up-tour-back]')
+    await w.avancar(3000)
+    assert.equal(w.snapshot().indice, 0)
+    assert.doesNotMatch(w.html(), LIBERA)
+    await forcar(w)
+    assert.equal(w.snapshot().indice, 0)
+
+    await w.disparar(botao, 'click')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    assert.equal(botao.cliquesSinteticos, 0)
+    assert.equal(w.eventos().includes('concluido'), false)
+  })
+
+  test('confirmação já visível sem gesto não libera; com gesto libera "Próximo" sem avançar sozinho', async () => {
+    const [botao, campo] = [novo(), profissional()]
+    const w = await naJornada(agendamento(), [botao, campo, confirmar(), h('div', { class: 'escolhido' })])
+    await w.disparar(botao, 'click')
+    await w.avancar(3000)
+    assert.equal(w.snapshot().indice, 1)
+    assert.doesNotMatch(w.html(), LIBERA)
+    await forcar(w)
+    assert.equal(w.snapshot().indice, 1)
+
+    await w.disparar(campo, 'click')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    assert.match(w.html(), /data-up-tour-next/)
+    await w.botaoDoTour('[data-up-tour-next]')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 2)
+  })
+
+  test('alvo ausente não oferece pular para o passo dependente', async () => {
+    const w = await naJornada(agendamento(), [profissional(), confirmar()])
+    await w.avancar(30_000)
+    assert.doesNotMatch(w.html(), LIBERA)
+    await forcar(w)
+    assert.equal(w.snapshot().indice, 0)
+  })
+
+  test('última etapa não conclui sem a ação; "Pular" encerra sem contar conclusão', async () => {
+    const w = await naJornada(tourDe(passo('btn-novo', { modo_avanco_interacao: 'ao_clicar' })), [novo()])
+    assert.doesNotMatch(w.html(), LIBERA)
+    await forcar(w)
+    await w.botaoDoTour('[data-up-tour-skip]')
+    assert.equal(w.snapshot().ativo, false)
+    assert.equal(w.eventos().includes('concluido'), false)
+    assert.ok(w.eventos().includes('pulado'))
+  })
+
+  test('ao_alterar_valor e ao_sumir esperam a ação', async () => {
+    const campo = h('input', { 'data-cy': 'btn-novo' })
+    const valor = await naJornada(tourDe(passo('btn-novo', { modo_avanco_interacao: 'ao_alterar_valor' }), passo('confirmar')), [campo, confirmar()])
+    assert.doesNotMatch(valor.html(), LIBERA)
+    await forcar(valor)
+    assert.equal(valor.snapshot().indice, 0)
+    await valor.disparar(campo, 'change')
+    await valor.avancar(1000)
+    assert.equal(valor.snapshot().indice, 1)
+
+    const botao = novo()
+    const carregando = h('div', { class: 'carregando' })
+    const sumir = await naJornada(tourDe(passo('btn-novo', { modo_avanco_interacao: 'ao_sumir_elemento', seletor_confirmacao: '.carregando' }), passo('confirmar')), [botao, carregando, confirmar()])
+    await forcar(sumir)
+    await sumir.disparar(botao, 'click')
+    await sumir.avancar(1000)
+    assert.equal(sumir.snapshot().indice, 0)
+    assert.doesNotMatch(sumir.html(), LIBERA)
+    carregando.isConnected = false
+    await sumir.avancar(1000)
+    assert.equal(sumir.snapshot().indice, 1)
+  })
+
+  test('configuração legada que o alvo não observa continua manual', async () => {
+    for (const extra of [{ modo_avanco_interacao: 'ao_clicar' }, { modo_avanco_interacao: 'ao_aparecer_elemento' }, {}]) {
+      const campo = h('input', { 'data-cy': 'btn-novo' })
+      const w = await naJornada(tourDe(passo('btn-novo', extra), passo('confirmar')), [campo, confirmar()])
+      await w.botaoDoTour('[data-up-tour-next]')
+      await w.avancar(1000)
+      assert.equal(w.snapshot().indice, 1, JSON.stringify(extra))
+    }
+  })
+
+  test('prévia de revisão simula, com rótulo explícito', async () => {
+    const w = criar({ host: [novo(), profissional(), confirmar()] })
+    await w.init()
+    w.up._internal.iniciarTour(agendamento(), true, true, false)
+    await w.avancar(1000)
+    assert.match(w.html(), /Simular avanço/)
+    assert.match(w.html(), /nada é feito no sistema/)
+    await w.botaoDoTour('[data-up-tour-next]')
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    assert.deepEqual(w.eventos(), [])
   })
 })

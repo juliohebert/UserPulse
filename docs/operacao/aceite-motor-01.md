@@ -31,6 +31,10 @@ Evidência complementar do pacote: 2.981 testes da suíte, 18/18 provas do edito
 
 O resultado acima vale para a versão anterior. Na branch `feat/motor01d2-navegacao`, o sexto caso passou a exigir sucesso: o passo de navegação espera sem avançar, sobrevive a um reload e segue depois do Voltar do navegador. Os casos 1, 3 e 5 passaram a ter sete passos, porque o botão "Voltar ao início" do host fictício usa `history.back()`. O mentor informou 6/6 na revisão v2; o painel mudou depois e o executor não rodou o script. O script complementar `web/scripts/motor-nav01d2-browser.mjs` ainda não foi executado. [Provas](../integracoes/contratos-widget.md#provas-motor-01d2).
 
+## Avanço obrigatório: casos da prévia e da Jornada revistos
+
+A linha "avançar pelo balão" da tabela vale para a versão anterior. Em `fix/tour-avanco-obrigatorio`, "Testar tour" é teste real: passo de interação não mostra "Próximo" e só o clique da pessoa no host avança, sem evento. O caso da Jornada também confere o bloqueio antes da ação e depois de "Voltar". Execução pendente. [Registro](../tour-avanco-obrigatorio-2026-12-31.md).
+
 ## Pontos para próximo recorte
 
 - Navegação explícita de ida e volta, com correspondência de destino segura, compatibilidade com widgets antigos e comportamento de timeout/pular definidos antes da implementação.

@@ -184,6 +184,10 @@ const resultados = []
 async function caso(nome, corpo) {
   try { await corpo(); resultados.push(['OK', nome]) } catch (e) { resultados.push(['FALHOU', `${nome}: ${e.message}`]) }
   console.log(...resultados.at(-1))
+  // Um caso que falha no meio não pode deixar aba do host aberta para o seguinte.
+  for (const t of (await cdp('Target.getTargets')).targetInfos) {
+    if (t.type === 'page' && t.url.startsWith(host.origem)) await cdp('Target.closeTarget', { targetId: t.targetId })
+  }
 }
 
 // ---------- Etapas do criador ----------
@@ -328,6 +332,33 @@ async function criarJornada(painel, tituloTour) {
   await foto(painel, '3-jornada')
 }
 
+// Passo de interação pendente: balão na tela, sem Próximo/Concluir/pular etapa, e o teclado (fora do host) não avança.
+async function semAvancoSemAcao(aba, n, total) {
+  const botoes = `document.querySelectorAll('[data-up-tour-next], [data-up-tour-finish], [data-up-tour-skip-passo]').length`
+  await noPasso(aba, n, total)
+  await aba.esperar(balao, 'balão do passo')
+  assert.equal(await aba.js(botoes), 0, `passo ${n}: botão de avanço antes da ação`)
+  // Foco no body: Enter/Espaço num controle do host seriam uma ação real da pessoa.
+  await aba.js('document.activeElement?.blur()')
+  for (const [key, code, vk, text] of [['Enter', 'Enter', 13, '\r'], [' ', 'Space', 32, ' '], ['ArrowRight', 'ArrowRight', 39]]) {
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text && { text }) }, aba.sessionId)
+    }
+  }
+  await pausa(1000)
+  await noPasso(aba, n, total)
+  assert.equal(await aba.js(botoes), 0, `passo ${n}: teclado liberou o avanço`)
+}
+// Toque emulado (isTrusted) no centro do elemento; a emulação vale só durante o gesto.
+async function tocar(aba, expr, rotulo) {
+  const p = await aba.pontoLivre(expr, rotulo)
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true }, aba.sessionId)
+  await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: p.x, y: p.y }] }, aba.sessionId)
+  await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, aba.sessionId)
+  await pausa(250)
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false }, aba.sessionId)
+}
+
 // Pessoa usuária: abre a Central, o pacote, a etapa e segue o balão clicando no sistema.
 async function abrirTourPelaJornada() {
   const usuarioFinal = await novaAba(`${host.origem}/app/inicio`)
@@ -371,7 +402,7 @@ try {
     assert.equal(banco.eventos.length, 0, 'gravar registrou uso')
   })
 
-  await caso('"Testar tour": abre o sistema em prévia; avança só pelo balão, sem clicar nem registrar', async () => {
+  await caso('"Testar tour": teste real sem Próximo; só o clique da pessoa no host avança, sem registrar', async () => {
     await painel.frente()
     await painel.clicar('Testar tour')
     await painel.clicar('Testar no sistema real')
@@ -380,10 +411,12 @@ try {
     await previa.clicar('Começar tour').catch(() => {})
     await previa.esperar(balao, 'balão da prévia')
     await previa.js(`window.name = '[]'`)
-    await noPasso(previa, 1, 7)
-    await previa.clicar('Próximo')
-    await noPasso(previa, 2, 7)
+    await semAvancoSemAcao(previa, 1, 7)
     assert.deepEqual(await cliquesHost(previa), [], 'a prévia clicou no sistema')
+    assert.equal(banco.eventos.length, 0)
+    await previa.clicarExpr(cy('btn-novo'), 'Novo cadastro')
+    await noPasso(previa, 2, 7)
+    assert.deepEqual(await cliquesHost(previa), ['btn-novo'], 'esperado só o clique real da pessoa')
     assert.equal(banco.eventos.length, 0)
     await foto(previa, '4-previa')
     await cdp('Target.closeTarget', { targetId: previa.targetId })
@@ -400,9 +433,15 @@ try {
 
   await caso('pessoa usuária segue o tour da jornada até o fim; só ela clica', async () => {
     const u = await abrirTourPelaJornada()
-    await noPasso(u, 1, 7)
+    await semAvancoSemAcao(u, 1, 7)
+    assert.deepEqual(await cliquesHost(u), [])
     await foto(u, '5-usuario-passo-1')
     await u.clicarExpr(cy('btn-novo'), 'Novo cadastro')
+    await noPasso(u, 2, 7)
+    // Retorno: o resultado do passo 1 já está na tela, mas revisitar pede a ação de novo.
+    await u.clicarExpr(`document.querySelector('[data-up-tour-back]')`, 'Voltar do balão')
+    await semAvancoSemAcao(u, 1, 7)
+    await tocar(u, cy('btn-novo'), 'Novo cadastro (toque)')
     await noPasso(u, 2, 7)
     await u.digitar(cy('campo-nome'), 'campo Nome', SENTINELA)
     await noPasso(u, 3, 7)
@@ -419,7 +458,7 @@ try {
     assert.ok(banco.eventos.some(e => e.tipo_evento === 'concluido' || e.tipo_evento === 'tour_concluido'), `sem conclusão: ${banco.eventos.map(e => e.tipo_evento)}`)
     const cliques = await cliquesHost(u)
     assert.deepEqual(cliques.filter(c => c.startsWith('SINTETICO')), [], 'o player clicou no sistema')
-    assert.deepEqual(cliques, ['btn-novo', 'campo-nome', 'menu-agenda', 'btn-filtros', 'btn-voltar', 'btn-salvar'])
+    assert.deepEqual(cliques, ['btn-novo', 'btn-novo', 'campo-nome', 'menu-agenda', 'btn-filtros', 'btn-voltar', 'btn-salvar'])
     assert.doesNotMatch(JSON.stringify(banco.eventos), PROIBIDO)
     await cdp('Target.closeTarget', { targetId: u.targetId })
   })
