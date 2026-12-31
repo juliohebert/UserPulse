@@ -21,13 +21,46 @@ export interface PaginaProduto extends PaginaPublica {
 export const APRESENTACAO: PaginaPublica = {
   caminho: '/apresentacao',
   titulo: 'UserPulse | Onboarding, tours guiados e feedback in-app',
-  descricao: 'UserPulse é uma plataforma de comunicação e adoção para produtos SaaS: publique avisos, crie tours guiados e jornadas e colete NPS dentro do produto.',
+  descricao: 'UserPulse é uma plataforma brasileira de onboarding e comunicação in-app para SaaS, com jornadas, tours guiados, NPS e feedback dentro do produto.',
 }
 
 export const atributoHtml = (texto: string) => texto.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
 
+// Entidades JSON-LD ligadas por @id. Só o que o conteúdo público sustenta: sem preço, avaliação, endereço ou redes.
+function gerarDadosEstruturados(nome: string) {
+  const raiz = `${ORIGEM_PUBLICA}/`
+  const organizacao = { '@id': `${raiz}#organization` }
+  const software = { '@id': `${raiz}#software` }
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { '@type': 'WebSite', '@id': `${raiz}#website`, name: nome, url: raiz, inLanguage: 'pt-BR', publisher: organizacao, about: software },
+      { '@type': 'Organization', ...organizacao, name: nome, url: raiz, logo: `${raiz}logo-userpulse.png` },
+      {
+        '@type': 'SoftwareApplication',
+        ...software,
+        name: nome,
+        description: APRESENTACAO.descricao,
+        url: urlCanonica(APRESENTACAO),
+        applicationCategory: 'BusinessApplication',
+        operatingSystem: 'Web',
+        inLanguage: 'pt-BR',
+        publisher: organizacao,
+        featureList: [
+          'Avisos e campanhas in-app com segmentação',
+          'Confirmação de leitura',
+          'Tours guiados',
+          'Jornadas com acompanhamento de progresso',
+          'NPS e feedback in-app',
+          'Central de ajuda, quando habilitada para a conta',
+        ],
+      },
+    ],
+  }
+}
+
 /**
- * Nome do site e Open Graph, só no HTML pré-renderizado da apresentação (servida também na raiz). O atributo
+ * Dados estruturados e Open Graph, só no HTML pré-renderizado da apresentação (servida também na raiz). O atributo
  * data-seo-site permite à SPA removê-los ao sair da página.
  */
 export function gerarHeadSite() {
@@ -39,11 +72,10 @@ export function gerarHeadSite() {
     url: urlCanonica(APRESENTACAO),
     locale: 'pt_BR',
   }
-  const site = { '@context': 'https://schema.org', '@type': 'WebSite', name: nome, url: `${ORIGEM_PUBLICA}/` }
   return [
     ...Object.entries(og).map(([chave, valor]) => `<meta data-seo-site property="og:${chave}" content="${atributoHtml(valor)}" />`),
     // \u003c impede que um texto feche a tag script.
-    `<script data-seo-site type="application/ld+json">${JSON.stringify(site).replace(/</g, '\\u003c')}</script>`,
+    `<script data-seo-site type="application/ld+json">${JSON.stringify(gerarDadosEstruturados(nome)).replace(/</g, '\\u003c')}</script>`,
   ].join('\n    ')
 }
 
@@ -52,6 +84,45 @@ function produto(slug: string, dados: Omit<PaginaProduto, 'slug' | 'caminho'>): 
 }
 
 export const PAGINAS_PRODUTO: PaginaProduto[] = [
+  produto('campanhas-in-app', {
+    nome: 'Campanhas in-app',
+    titulo: 'Campanhas in-app: avisos e novidades no SaaS | UserPulse',
+    descricao: 'Ferramenta de comunicação in-app para SaaS: publique avisos e novidades dentro do sistema, escolha público, período e frequência e acompanhe os resultados.',
+    h1: 'Campanhas in-app para avisar e ouvir quem usa o seu sistema',
+    intro: 'No UserPulse, uma campanha é uma mensagem que aparece dentro da sua aplicação, não um disparo de e-mail. Serve para anunciar uma novidade, avisar sobre uma mudança, confirmar que um comunicado foi lido ou pedir uma nota. Depois de integrar o widget, você a cria e publica pelo painel.',
+    relacionadas: ['/produto/feedback', '/produto/jornadas'],
+    secoes: [
+      {
+        titulo: 'Avisos e novidades dentro do sistema',
+        texto: 'Escolha o formato conforme a importância da mensagem.',
+        itens: [
+          'Modal automática: um card com texto, imagem ou vídeo e botão de ação opcional.',
+          'Vários conteúdos na mesma modal, em sequência vertical ou em slides.',
+          'Destaque em elemento: um selo “Novo” preso a uma parte da tela, que abre a explicação no clique.',
+        ],
+      },
+      {
+        titulo: 'Onde, quando e por quanto tempo aparece',
+        texto: 'A exibição pode começar ao abrir uma tela, em um caminho de URL, ao encontrar um elemento ou depois de uma ação enviada pelo seu sistema. O início é imediato ou agendado, e o fim pode ter data marcada ou ficar em aberto.',
+      },
+      {
+        titulo: 'Segmentação do público',
+        texto: 'Filtre por cliente, unidade, perfil, tipo de usuário, estado ou domínio. Os filtros comparam o contexto que a sua aplicação informa ao widget, então um dado que ela não envia não serve para segmentar.',
+      },
+      {
+        titulo: 'Frequência sem repetir à toa',
+        texto: 'Defina se a mensagem aparece uma vez, até haver resposta ou confirmação, de novo após um intervalo em dias ou, na modal, 24 horas depois de fechada. Sem a identificação do usuário, o controle depende do navegador em que a pessoa está.',
+      },
+      {
+        titulo: 'Comunicado com “Li e entendi”',
+        texto: 'Quando não basta exibir, a campanha pede confirmação de leitura de usuários identificados. O painel mostra o total e a taxa de confirmação.',
+      },
+      {
+        titulo: 'Resultados de cada campanha',
+        texto: 'Acompanhe exibições, cliques no botão, respostas e confirmações no período escolhido, e exporte respostas e confirmações em CSV. Exibição registrada não significa que a mensagem foi lida.',
+      },
+    ],
+  }),
   produto('tours-guiados', {
     nome: 'Tours guiados',
     titulo: 'Tours guiados dentro do seu produto | UserPulse',
@@ -180,11 +251,15 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
   }),
   produto('feedback', {
     nome: 'Feedback',
-    titulo: 'Feedback in-app e NPS no contexto de uso | UserPulse',
-    descricao: 'Pergunte dentro do produto com NPS de 0 a 10, comentário opcional ou obrigatório e confirmação de leitura, e acompanhe as respostas no painel.',
-    h1: 'Feedback perguntado enquanto a experiência está fresca',
+    titulo: 'Coletar feedback no produto com NPS in-app | UserPulse',
+    descricao: 'Colete feedback dentro do software com pesquisa NPS in-app de 0 a 10 e comentário, no momento e para o público escolhidos, e leia as respostas no painel.',
+    h1: 'Colete feedback dentro do produto, com a experiência ainda fresca',
     intro: 'Em vez de enviar a pessoa para outro lugar, a pesquisa aparece na própria aplicação, para o público e no momento que você definir.',
     secoes: [
+      {
+        titulo: 'A pergunta no momento do uso',
+        texto: 'A pesquisa pode surgir ao abrir uma tela ou depois de uma ação enviada pelo seu sistema, como o fim de uma tarefa. Assim a resposta se refere a algo que a pessoa acabou de fazer.',
+      },
       {
         titulo: 'NPS com espaço para o motivo',
         texto: 'A nota vai de 0 a 10 e o comentário pode ser opcional ou obrigatório.',
@@ -215,6 +290,41 @@ function artigo(slug: string, dados: Omit<PaginaProduto, 'slug' | 'caminho'>): P
 }
 
 export const PAGINAS_RECURSOS: PaginaProduto[] = [
+  artigo('como-coletar-feedback-in-app', {
+    nome: 'Como coletar feedback in-app',
+    titulo: 'Como coletar feedback in-app: quando perguntar | UserPulse',
+    descricao: 'Exemplos e decisões para pedir feedback dentro do software: o momento da pergunta, o público, o comentário aberto e a leitura do resultado.',
+    h1: 'Como coletar feedback in-app sem atrapalhar o usuário',
+    intro: 'Perguntar dentro do software aproxima a resposta da experiência, mas também interrompe. Antes de publicar uma pesquisa, decida o que você fará com a resposta: se nada puder mudar por causa dela, é melhor não perguntar.',
+    relacionadas: ['/produto/feedback', '/produto/campanhas-in-app'],
+    secoes: [
+      {
+        titulo: 'Quando perguntar',
+        texto: 'Prefira o fim de uma tarefa ao começo dela e associe o momento ao que você quer saber.',
+        itens: [
+          'Depois de emitir um relatório: o resultado atendeu ao que a pessoa procurava?',
+          'Depois de algumas semanas de uso: ela recomendaria o produto, na escala de 0 a 10?',
+          'Logo após uma mudança de tela: o novo caminho ficou claro? Explique na pergunta o que significa cada ponta da escala.',
+        ],
+      },
+      {
+        titulo: 'Para quem perguntar',
+        texto: 'Segmente por quem viveu a situação. Perguntar sobre uma função financeira a quem nunca a acessa gera notas sem informação. Limite também a repetição: a mesma pergunta a cada visita cansa e reduz a disposição de responder.',
+      },
+      {
+        titulo: 'Comentário opcional ou obrigatório',
+        texto: 'O comentário explica a nota. Obrigatório, ele traz mais contexto de quem responde, mas pode afastar quem só daria a nota. Comece opcional e ajuste a mensagem do campo à nota: a quem deu nota baixa, pergunte o que atrapalhou; a quem deu nota alta, o que mais ajudou.',
+      },
+      {
+        titulo: 'Como ler o resultado',
+        texto: 'Veja quantas pessoas responderam antes de olhar o índice. No NPS, subtraia a porcentagem de notas de 0 a 6 da porcentagem de notas 9 e 10. Depois, agrupe os comentários por assunto, separe o que é defeito do que é pedido e avise quem respondeu sobre o que mudou.',
+      },
+      {
+        titulo: 'Um exemplo hipotético',
+        texto: 'Um SaaS muda a tela de fechamento de caixa. A equipe pergunta apenas ao perfil que faz o fechamento, depois que a ação é concluída, com comentário opcional. Ao fim do período combinado, lê as notas baixas primeiro, corrige o que se repete e só então pergunta de novo.',
+      },
+    ],
+  }),
   artigo('onboarding-saas', {
     nome: 'Como montar o onboarding de um SaaS',
     titulo: 'Onboarding SaaS: como planejar o primeiro acesso | UserPulse',
