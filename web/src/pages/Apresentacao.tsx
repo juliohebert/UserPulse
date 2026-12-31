@@ -724,7 +724,7 @@ export function ApresentacaoPage() {
                 Comunique, oriente e ouça seus usuários <span className="text-primary">dentro do produto</span>
               </h1>
               <p className="mt-5 max-w-xl text-body-lg text-on-surface-variant">
-                O UserPulse é uma plataforma de comunicação e adoção para produtos SaaS. Publique avisos, crie tours e jornadas e colete NPS no contexto de uso; depois de integrar uma vez, o conteúdo é gerenciado pelo painel.
+                O UserPulse é uma plataforma brasileira de onboarding e comunicação in-app para produtos SaaS. Publique avisos, crie jornadas e tours guiados e colete NPS e feedback no contexto de uso; depois de integrar uma vez, o conteúdo é gerenciado pelo painel.
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <Link to="/cadastro" className={pillPrimary}>Testar grátis</Link>
