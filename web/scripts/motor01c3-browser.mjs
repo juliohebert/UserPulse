@@ -459,7 +459,7 @@ const cenarios = {
     }
   },
 
-  async 'prévia: módulo que some após o clique real não trava o "Próximo"'() {
+  async 'prévia de usuário final: o clique real avança mesmo com o módulo sumindo'() {
     await novaAba(`${host.origem}/inicio`)
     await aba.js(`window.name = ''; sessionStorage.clear(); host.desenhar();
       document.getElementById('moduleList').addEventListener('click', () => { document.getElementById('moduleSelector').style.display = 'none' })`)
@@ -468,8 +468,6 @@ const cenarios = {
     await verTela(t => t.sobre === 'modulo:Relatórios', 'passo 1')
     await pausa(4500) // passada a janela de vigia do destaque
     await clicarNoTexto(MODULO('Relatórios'))
-    assert.equal((await tela()).progresso, 'Passo 1 de 2', 'a prévia não avança sozinha')
-    await clicar('[data-up-tour-next]')
     await verTela(t => t.progresso === 'Passo 2 de 2' && t.sobre === 'Dashboard>Dashboard', 'passo 2')
     assert.equal(await aba.js(`window.name`), '|Relatórios', 'só o clique da pessoa')
   },
