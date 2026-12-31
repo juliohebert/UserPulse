@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useCadastroConfig } from '../hooks/useCadastroConfig'
-import { urlLoaderExemplo } from '../utils/dominioPublico'
+import { TELA_PADRAO, tagLoader } from '../utils/snippetIntegracao'
 import { APRESENTACAO, PAGINAS_PRODUTO, PAGINAS_RECURSOS } from '../data/paginasPublicas'
 import { useMetadadosPublicos } from '../hooks/useMetadadosPublicos'
 
@@ -62,7 +62,7 @@ const PASSOS_INTEGRACAO = [
   { icone: 'rocket_launch', titulo: 'Publique pelo painel', texto: 'Crie campanhas, tours e jornadas sem editar o snippet.' },
 ]
 
-const CODE_INTEGRACAO = `<script src="${urlLoaderExemplo(window.location.hostname)}" async></script>
+const CODE_INTEGRACAO = `${tagLoader(window.location.hostname)}
 
 <script>
   // Chame após o login, com o loader já carregado.
@@ -70,6 +70,7 @@ const CODE_INTEGRACAO = `<script src="${urlLoaderExemplo(window.location.hostnam
     window.UserPulse.init({
       public_key: "00000000-0000-0000-0000-000000000000", // fictícia
       sistema: "MeuProduto",
+      tela: "${TELA_PADRAO}", // nome da tela atual
       usuario_id: usuario.id,
       contexto: { perfil: usuario.perfil }
     });

@@ -1,7 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { LinkConexoesMcp } from '../components/ui/LinkConexoesMcp'
-import { urlLoaderExemplo } from '../utils/dominioPublico'
+import { get } from '../services/api'
+import type { Sistema } from '../types'
+import { podeVisualizarModulo } from '../utils/permissions'
+import { TELA_PADRAO, linhaSistema, sistemasDoEscopo, tagLoader } from '../utils/snippetIntegracao'
 
 const painel = 'rounded-[32px] border border-[#dee3e9] bg-white p-6 sm:p-8'
 const pill = 'inline-flex items-center rounded-[100px] border border-[#ced0d4] bg-white px-4 py-2 text-[14px] font-bold leading-[1.43] tracking-[-0.14px] text-[#1c1e21]'
@@ -80,11 +83,12 @@ function Campo({ nome, descricao, exemplo }: { nome: string; descricao: string; 
   )
 }
 
-const CODE_INSTALL_PROD = `<script src="${urlLoaderExemplo(window.location.hostname)}" async></script>`
+const CODE_INSTALL_PROD = tagLoader(window.location.hostname)
 
-const codeInit = (publicKey: string) => `window.UserPulse.init({
+const codeInit = (publicKey: string, sistema: string) => `window.UserPulse.init({
   public_key: "${publicKey}",
-  sistema: "NomeDoSistema", // troque pelo Identificador técnico (Configurações → Sistemas)
+  ${sistema}
+  tela: "${TELA_PADRAO}", // tela atual: o mesmo nome escolhido no destino da campanha
   usuario_id: "123",
   usuario_nome: "Maria Silva",
   usuario_email: "maria@empresa.com",
@@ -109,10 +113,11 @@ const CODE_UPDATE_CONTEXT = `window.UserPulse.updateContext({
 
 const CODE_TRACK = `window.UserPulse.track("usou_nova_agenda");`
 
-const codeFull = (publicKey: string) => `// 1. Após o login do usuário
+const codeFull = (publicKey: string, sistema: string) => `// 1. Após o login do usuário
 window.UserPulse.init({
   public_key: "${publicKey}",
-  sistema: "MeuSistema", // troque pelo Identificador técnico (Configurações → Sistemas)
+  ${sistema}
+  tela: "${TELA_PADRAO}", // tela atual: o mesmo nome escolhido no destino da campanha
   usuario_id: usuario.id,
   usuario_nome: usuario.nome,
   usuario_email: usuario.email,
@@ -168,6 +173,22 @@ export function IntegracaoPage() {
   const [chaveCopiada, setChaveCopiada] = useState(false)
   const timerChave = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // Sem permissão, falha ou carregando: fica o exemplo genérico. O backend filtra pelo tenant da sessão.
+  const escopo = user && podeVisualizarModulo(user, 'CONFIGURACOES') ? `${user.tenant.id}:${user.id}` : null
+  const [resposta, setResposta] = useState<{ escopo: string; sistemas: Sistema[] } | null>(null)
+  useEffect(() => {
+    if (!escopo) return
+    let atual = true
+    get<Sistema[]>('/sistemas?ativo=true')
+      .then(sistemas => { if (atual) setResposta({ escopo, sistemas }) })
+      .catch(() => {})
+    return () => {
+      atual = false
+      setResposta(null)
+    }
+  }, [escopo])
+  const sistema = linhaSistema(sistemasDoEscopo(resposta, escopo))
+
   const copiarChavePublica = () => {
     navigator.clipboard.writeText(publicKey).catch(() => {})
     setChaveCopiada(true)
@@ -198,16 +219,21 @@ export function IntegracaoPage() {
 
       <section className="grid grid-cols-1 gap-5 px-4 pb-8 lg:px-margin-desktop xl:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-5">
-          <Secao icon="code" titulo="Instalação do script" subtitulo="Adicione esta tag ao HTML do sistema integrado." >
+          <Secao icon="code" titulo="Instalação do script" subtitulo="Adicione esta tag ao HTML do sistema integrado, antes do código que chama UserPulse.init()." >
             <div id="instalacao" />
             <CodeBlock code={CODE_INSTALL_PROD} lang="html" />
             <p className="text-[14px] leading-[1.43] tracking-[-0.14px] text-[#5d6c7b]">
-              O script carrega de forma assíncrona e não bloqueia a renderização da página.
+              A tag é um carregador pequeno, que baixa o widget de forma assíncrona. Não acrescente async nem defer: o init() pode rodar antes de ele existir.
             </p>
           </Secao>
 
           <Secao icon="login" titulo="Inicialização" subtitulo="Chame UserPulse.init() logo após o login do usuário." >
-            <CodeBlock code={codeInit(publicKey)} />
+            <CodeBlock code={codeInit(publicKey, sistema)} />
+            <p className="text-[14px] leading-[1.43] tracking-[-0.14px] text-[#444950]">
+              Campanha com destino “Ao abrir uma tela” só aparece quando <code>tela</code> é igual ao nome escolhido nela
+              (sem escolha, “{TELA_PADRAO}”). Ao trocar de tela, chame init() de novo com o novo nome; updateContext()
+              não altera a tela. Se preferir não informar telas, use o destino “Em um caminho de URL”.
+            </p>
             <p className="text-[14px] leading-[1.43] tracking-[-0.14px] text-[#444950]">
               <strong>Como confirmar:</strong> publique uma campanha ou ative um tour e abra o seu sistema com um usuário que
               atenda às regras. A visão geral do painel mostra a primeira exibição de campanha ou o primeiro início de tour
@@ -284,7 +310,7 @@ export function IntegracaoPage() {
 
           <Secao icon="integration_instructions" titulo="Exemplo completo para SPA" subtitulo="Padrão recomendado para produtos com troca de contexto durante a sessão." >
             <div id="exemplo-completo" />
-            <CodeBlock code={codeFull(publicKey)} />
+            <CodeBlock code={codeFull(publicKey, sistema)} />
           </Secao>
         </div>
 
