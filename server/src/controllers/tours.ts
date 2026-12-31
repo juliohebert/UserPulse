@@ -36,7 +36,7 @@ const MODOS_IDENTIFICACAO = ['sistema_tela', 'data_cy', 'url_contem']
 // exigiu migration: seletor_tipo já era uma coluna String livre.
 const SELETOR_TIPOS = ['data_cy', 'id', 'css', 'area']
 const TOOLTIP_POSICOES = ['auto', 'top', 'bottom', 'left', 'right']
-const ACOES_AO_AVANCAR = ['apenas_avancar', 'clicar_elemento']
+const ACOES_AO_AVANCAR = ['apenas_avancar', 'clicar_elemento', 'abrir_com_proximo']
 const MODOS_AVANCO_INTERACAO = ['manual', 'ao_clicar', 'ao_alterar_valor', 'ao_aparecer_elemento', 'ao_sumir_elemento']
 const MODOS_AVANCO_COM_CONFIRMACAO = ['ao_aparecer_elemento', 'ao_sumir_elemento']
 // feedback_tour: clique numa das opções de feedback da tela final do Tour
@@ -188,6 +188,10 @@ export function validarPassos(passos: unknown, exigirSeletor: boolean): { erro: 
       return { erro: `Passo ${i + 1}: modo de avanço por interação inválido.`, lista: [] }
     }
     const modoAvanco = p.modo_avanco_interacao || 'manual'
+    // Par obrigatório: widget antigo ignora a ação nova e, com ao_clicar, continua exigindo o clique real.
+    if (p.acao_ao_avancar === 'abrir_com_proximo' && modoAvanco !== 'ao_clicar') {
+      return { erro: `Passo ${i + 1}: abrir pelo Próximo exige avanço ao clicar no item.`, lista: [] }
+    }
     if (exigirSeletor && !navegacao && MODOS_AVANCO_COM_CONFIRMACAO.includes(modoAvanco) && !p.seletor_confirmacao?.trim()) {
       return { erro: `Passo ${i + 1}: informe o seletor de confirmação para o modo de avanço escolhido.`, lista: [] }
     }

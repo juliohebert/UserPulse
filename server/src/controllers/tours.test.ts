@@ -448,6 +448,14 @@ describe('validarPassos — regra "seletor obrigatório só pra ativar" (Tour.at
     assert.equal(validarPassos([passoSemConfirmacao], false).erro, null)
     assert.match(validarPassos([passoSemConfirmacao], true).erro!, /seletor de confirmação/)
   })
+
+  test('abrir pelo Próximo só vale junto de ao_clicar, inclusive em rascunho', () => {
+    const abrir = { ...PASSO_OK, acao_ao_avancar: 'abrir_com_proximo' }
+    assert.equal(validarPassos([{ ...abrir, modo_avanco_interacao: 'ao_clicar' }], true).erro, null)
+    for (const modo of [undefined, 'manual', 'ao_alterar_valor']) {
+      assert.match(validarPassos([{ ...abrir, modo_avanco_interacao: modo }], false).erro!, /ao clicar/)
+    }
+  })
 })
 
 describe('normalizarPaginacaoTours — clamp de page/pageSize da listagem de Tours', () => {

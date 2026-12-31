@@ -167,6 +167,7 @@ function nomeGatilhoSugerido(g: GatilhoTour): string {
 const ACOES_AO_AVANCAR = [
   { value: 'apenas_avancar', label: 'Apenas avançar' },
   { value: 'clicar_elemento', label: 'A pessoa clica no item e avança' },
+  { value: 'abrir_com_proximo', label: 'O botão Próximo abre o item' },
 ]
 
 const MODOS_AVANCO_INTERACAO = [
@@ -784,7 +785,7 @@ function PassosEditor({
           </div>
           <div className="tour-campos-par grid grid-cols-1 gap-4">
             <div><label htmlFor="tour-passo-posicao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Posição do tooltip</label><Select id="tour-passo-posicao" value={passo.tooltip_posicao} onChange={definir('tooltip_posicao')} options={TOOLTIP_POSICOES} size="sm" /></div>
-            <div><label htmlFor="tour-passo-acao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Ação no item destacado</label><Select id="tour-passo-acao" value={passo.acao_ao_avancar} onChange={definir('acao_ao_avancar')} options={ACOES_AO_AVANCAR} size="sm" /><p className="mt-1 text-[11px] text-on-surface-variant">Avançar pelo botão Próximo ou esperar a pessoa clicar no item destacado.</p></div>
+            <div><label htmlFor="tour-passo-acao" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Ação no item destacado</label><Select id="tour-passo-acao" value={passo.acao_ao_avancar} onChange={definir('acao_ao_avancar')} options={ACOES_AO_AVANCAR} size="sm" /><p className="mt-1 text-[11px] text-on-surface-variant">{passo.acao_ao_avancar === 'abrir_com_proximo' ? 'Só abre menus e formulários liberados pela integração do seu sistema. Sem essa liberação, a pessoa precisa clicar no item.' : 'Avançar pelo botão Próximo ou esperar a pessoa clicar no item destacado.'}</p></div>
           </div>
           <div>
             <label htmlFor="tour-passo-modo" className="mb-1.5 block text-label-md font-bold text-on-surface-variant">Como avançar este passo?</label>
@@ -1314,6 +1315,9 @@ function TourEditor() {
     setPassos(prev => prev.map((p, i) => (i !== index ? p : {
       ...p,
       [key]: value,
+      // "Próximo abre" só existe junto de "ao clicar" (o servidor recusa o resto).
+      ...(key === 'acao_ao_avancar' && value === 'abrir_com_proximo' ? { modo_avanco_interacao: 'ao_clicar' } : {}),
+      ...(key === 'modo_avanco_interacao' && value !== 'ao_clicar' && p.acao_ao_avancar === 'abrir_com_proximo' ? { acao_ao_avancar: 'apenas_avancar' } : {}),
       ...(alvoUnico && key === 'seletor' && !p.id && !p.seletor ? { politica_alvo: 1 as const } : {}),
     })))
 

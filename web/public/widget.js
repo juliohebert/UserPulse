@@ -5053,6 +5053,8 @@
       debugLog('init() ignorado — o modo (interno/externo) não muda no mesmo documento', {});
       return;
     }
+    // Só o código do hospedeiro libera ações; cada init() substitui a lista (ausente = nada liberado).
+    tourAcoesSeguras = tourLerAcoesSeguras(config && config.acoes_seguras);
     // ── Re-init redundante (idempotência) ────────────────────────────────
     // SPAs (bootstrap remontado numa troca de rota) e loaders re-injetados
     // chamam init() de novo com a MESMA config efetiva. Sem este guard, a 2ª
@@ -5922,6 +5924,10 @@
     navSemProva: false,
     navComprovada: false,
     agiuNoPasso: false,
+    // Navegação assistida: passos já acionados nesta execução e a espera em curso.
+    assistidas: {},
+    assistidaTimer: null,
+    assistidaEstado: null,
     // Timer do fallback de tourVoltarNavegar() — ver TOUR_VOLTAR_FALLBACK_MS.
     // Também funciona como guarda contra clicar "Voltar" várias vezes
     // enquanto uma navegação já está em andamento.
@@ -7443,7 +7449,7 @@
     var passo = tourState.tour.passos[tourState.indice];
     if (tourNavegacao(passo)) return tourFooterNavegacao(passo, ultimo);
     // Procurando, alvo incerto ou ação ainda não feita: sem Próximo/Concluir. "Pular" encerra o tour, nunca a etapa.
-    var bloqueado = tourAvancoSemAlvo() || tourInteracaoPendente();
+    var bloqueado = (tourAvancoSemAlvo() || tourInteracaoPendente()) && !tourAssistida();
     var simulado = tourPreviaSoManual() && tourPassoObrigatorio(passo, tourState.elementoAtual);
     return [
       '<div class="up-tour-footer">',
@@ -7593,6 +7599,14 @@
       return obrigatorio ? 'Revisão: este passo depende de uma interação. O botão apenas simula o avanço; nada é feito no sistema.' : '';
     }
     if (!obrigatorio) return '';
+    if (tourState.assistidaEstado === 'aguardando') return 'Abrindo… aguarde a tela aparecer.';
+    if (tourState.assistidaEstado === 'coberto') return 'O item está coberto. Feche o que estiver por cima e toque em Próximo, ou clique no item.';
+    var assistida = tourInteracaoPendente() && tourAssistida();
+    if (assistida) {
+      return assistida.aberto ? 'A tela já está aberta. Toque em Próximo.'
+        : 'Toque em Próximo para abrir.' + (tourState.preview ? ' A ação é real no sistema.' : '');
+    }
+    if (tourState.assistidaEstado === 'falhou') return 'Não foi possível confirmar a abertura. Clique no elemento destacado para continuar.';
     if (!tourInteracaoPendente()) return 'Ação reconhecida. Toque em ' + (tourState.indice === tourState.tour.passos.length - 1 ? 'Concluir.' : 'Próximo.');
     var texto = modo === 'ao_alterar_valor'
       ? 'Preencha o campo destacado para continuar.'
@@ -7746,7 +7760,7 @@
       var target = event.target;
       if (!(target instanceof Element)) return;
       if (target.closest('[data-up-tour-back]')) { event.preventDefault(); tourVoltar(); return; }
-      if (target.closest('[data-up-tour-next]')) { event.preventDefault(); tourProximo(); return; }
+      if (target.closest('[data-up-tour-next]')) { event.preventDefault(); tourProximo(event); return; }
       if (target.closest('[data-up-tour-finish]')) {
         event.preventDefault();
         if (tourAvancoSemAlvo()) { tourRecomputarPosicaoAtual(); return; }
@@ -8724,6 +8738,7 @@
     if (pendente && pendente.indice === indice && tourState.tour && pendente.slug === tourState.tour.slug) voltarPara = indice - 1;
     limparBuscaTimer();
     limparInteracao();
+    limparAssistida();
     limparVoltarFallback();
     // Cancela a vigilância de reposicionamento do passo anterior (se havia)
     // ANTES de resolver o novo — nunca reaproveita observer/listener/timer
@@ -8840,13 +8855,128 @@
     return (modo === 'ao_aparecer_elemento' || modo === 'ao_sumir_elemento') && !passo.seletor_confirmacao;
   }
 
-  // Botão "Próximo": ação intencional no próprio tour, só avança o passo.
-  function tourProximo() {
+  // ─── Navegação assistida ─────────────────────────────────────────────────
+  // Única exceção ao "o player nunca clica": passo "abrir_com_proximo" + ação registrada pelo hospedeiro em
+  // init({ acoes_seguras: [{ alvo, resultado }] }). O editor de tours não libera nada sozinho. Fail-closed:
+  // qualquer dúvida cai no passo comum de clique real.
+  var TOUR_ASSISTIDA_PRAZO_MS = 8000;
+  var tourAcoesSeguras = [];
+  var TOUR_ASSISTIDA_TEXTO_PROIBIDO = /salvar|gravar|confirm|enviar|submit|save|send|exclu|remov|apag|delet|cancel|fechar|close|pagar|pagamento|finaliz|conclu|selecion|execut|aprov|logout|sair|importar|exportar/;
+  var TOUR_ASSISTIDA_DENTRO_DE = 'form, a[href], label, input, select, textarea, [contenteditable], [role="listbox"], [role="combobox"], [role="option"], [role="grid"], [inert], [aria-disabled="true"], fieldset[disabled]';
+
+  function tourLerAcoesSeguras(lista) {
+    if (!Array.isArray(lista)) return [];
+    return lista.slice(0, 50).filter(function (a) {
+      return a && typeof a.alvo === 'string' && a.alvo.trim() && typeof a.resultado === 'string' && a.resultado.trim();
+    }).map(function (a) { return { alvo: a.alvo, resultado: a.resultado }; });
+  }
+
+  // A ação registrada vale só se o passo e o registro apontam, cada um, para o mesmo e único item visível.
+  function tourAcaoRegistrada(passo, el) {
+    var doPasso = tourCandidatosVisiveis(passo);
+    if (passo.seletor_tipo === 'area' || doPasso.length !== 1 || doPasso[0] !== el) return null;
+    var registradas = tourAcoesSeguras.filter(function (a) {
+      var itens = tourCandidatosVisiveis({ seletor_tipo: 'css', seletor: a.alvo });
+      return itens.length === 1 && itens[0] === el;
+    });
+    return registradas.length === 1 ? registradas[0] : null;
+  }
+
+  // Defesa extra contra registro errado do hospedeiro: só botão simples, fora de formulário, livre na tela.
+  function tourAlvoAcionavel(el) {
+    try {
+      var tag = el.tagName;
+      var papel = el.getAttribute('role');
+      if (el.isConnected === false || el.disabled || el.hasAttribute('disabled') || el.hasAttribute('form')) return false;
+      if (tag !== 'BUTTON' && tag !== 'SUMMARY' && papel !== 'button' && papel !== 'menuitem' && papel !== 'tab') return false;
+      var tipo = el.getAttribute('type');
+      if (tipo && tipo.toLowerCase() !== 'button') return false;
+      if (el.closest(TOUR_ASSISTIDA_DENTRO_DE)) return false;
+      if (el.querySelector && el.querySelector('form, a[href], input, select, textarea, [contenteditable]')) return false;
+      var texto = [el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('name'),
+        el.getAttribute('data-cy'), el.getAttribute('data-testid'), el.id].join(' ').toLowerCase();
+      if (texto.normalize) texto = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      if (TOUR_ASSISTIDA_TEXTO_PROIBIDO.test(texto)) return false;
+      return window.getComputedStyle(el).pointerEvents !== 'none';
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  // Coberto por outra camada (modal, gaveta): a pessoa não conseguiria clicar, o tour também não. Conferido só no
+  // instante do clique, porque no desenho do passo a página ainda pode estar rolando.
+  function tourAlvoLivre(el) {
+    try {
+      var r = el.getBoundingClientRect();
+      var topo = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      while (topo && topo !== el) topo = topo.parentElement;
+      return topo === el;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  // null = passo comum. { acao, aberto } = "Próximo" pode agir (abrir uma vez, ou seguir se o resultado já está na tela).
+  function tourAssistida() {
+    var passos = tourState.tour && tourState.tour.passos;
+    var passo = passos && passos[tourState.indice];
+    var el = tourState.elementoAtual;
+    if (!passo || passo.acao_ao_avancar !== 'abrir_com_proximo' || passo.modo_avanco_interacao !== 'ao_clicar') return null;
+    if (tourPreviaSoManual() || tourState.indice >= passos.length - 1 || !el || tourState.naoEncontrado || tourState.alvoIncerto) return null;
+    var acao = tourAcaoRegistrada(passo, el);
+    if (!acao) return null;
+    if (tourConfirmacaoVisivel(acao.resultado)) return { acao: acao, aberto: true };
+    if (tourState.assistidas[tourState.indice] || !tourAlvoAcionavel(el)) return null;
+    return { acao: acao, aberto: false };
+  }
+
+  function limparAssistida() {
+    if (tourState.assistidaTimer) window.clearInterval(tourState.assistidaTimer);
+    tourState.assistidaTimer = null;
+    tourState.assistidaEstado = null;
+  }
+
+  // Um clique por passo em cada execução, sem repetição. O clique é de script (isTrusted=false): os ouvintes do passo
+  // o ignoram e quem avança é só a confirmação do resultado.
+  function tourExecutarAssistida(assistida) {
+    var indice = tourState.indice;
+    var passo = tourState.tour.passos[indice];
+    if (assistida.aberto) { irParaPasso(indice + 1); return; }
+    var el = tourState.elementoAtual;
+    if (!tourAlvoLivre(el)) { tourState.assistidaEstado = 'coberto'; renderTour(); return; }
+    var desde = Date.now();
+    tourState.assistidas[indice] = true;
+    tourState.assistidaEstado = 'aguardando';
+    tourState.passoAgido = passo; // a gaveta pode cobrir o alvo: não é erro
+    tourState.suprimirAbandonoNavegacao = true;
+    var encerrar = function () {
+      window.clearInterval(tourState.assistidaTimer);
+      tourState.assistidaTimer = null;
+      tourState.suprimirAbandonoNavegacao = false;
+      tourState.assistidaEstado = 'falhou';
+      renderTour();
+    };
+    tourState.assistidaTimer = window.setInterval(function () {
+      if (!tourState.ativo || tourState.indice !== indice) { limparAssistida(); return; }
+      if (tourConfirmacaoVisivel(assistida.acao.resultado)) { irParaPasso(indice + 1); return; }
+      if (Date.now() - desde >= TOUR_ASSISTIDA_PRAZO_MS) encerrar();
+    }, TOUR_RETRY_INTERVAL_MS);
+    renderTour();
+    try { el.click(); } catch (_e) { encerrar(); }
+  }
+
+  // Botão "Próximo": ação intencional no próprio tour. Só o passo de navegação assistida age no host.
+  function tourProximo(evento) {
     var total = tourState.tour.passos.length;
     if (tourState.indice >= total - 1) return;
 
     // Botão removido da tela ou forjado: a condição vale aqui também.
-    if (tourInteracaoPendente()) { renderTour(); return; }
+    if (tourInteracaoPendente()) {
+      // Agir no host exige gesto comprovado: isTrusted ausente também não vale.
+      var assistida = evento && evento.isTrusted === true ? tourAssistida() : null;
+      if (assistida) tourExecutarAssistida(assistida); else renderTour();
+      return;
+    }
 
     // MOTOR-01C2: alvo sumiu ou se repetiu desde o último render.
     if (tourAvancoSemAlvo()) { tourRecomputarPosicaoAtual(); return; }
@@ -9174,6 +9304,8 @@
   function finalizarTour(motivo, preservarContinuacao, manterApresentacao) {
     limparBuscaTimer();
     limparInteracao();
+    limparAssistida();
+    tourState.assistidas = {};
     limparVoltarFallback();
     limparFimTimer();
     tourLimparVigiaPosicionamento();

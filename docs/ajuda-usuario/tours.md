@@ -94,7 +94,9 @@ Apontar novamente não muda a forma de avançar que você escolheu. Se o novo it
 
 ## Como o tour avança para quem usa
 
-O tour nunca clica na aplicação pela pessoa. Quando o passo pede uma ação (clicar no destaque, preencher um campo ou esperar um resultado aparecer ou sumir), **Próximo** e **Concluir** só aparecem depois que ela é feita, e não há como pular só essa etapa. Continuam disponíveis **Voltar**, que pede a ação de novo, e **Pular**, que encerra o tour sem contá-lo como concluído. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.
+O tour não clica na aplicação pela pessoa, com uma única exceção: a opção **O botão Próximo abre o item**, para menus e formulários que a integração do seu sistema liberou. Nela, ao tocar em **Próximo**, o tour abre o item uma vez e só continua quando a tela aparece. Escolher profissional, data ou paciente e salvar ou confirmar continuam sendo ações da pessoa. Sem a liberação, o passo pede o clique no item.
+
+Quando o passo pede uma ação (clicar no destaque, preencher um campo ou esperar um resultado aparecer ou sumir), **Próximo** e **Concluir** só aparecem depois que ela é feita, e não há como pular só essa etapa. Continuam disponíveis **Voltar**, que pede a ação de novo, e **Pular**, que encerra o tour sem contá-lo como concluído. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.
 
 ## Retomar e respeitar a validade da gravação
 

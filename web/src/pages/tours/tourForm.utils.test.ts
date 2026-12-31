@@ -293,6 +293,7 @@ describe('orientação leiga do passo e do editor', () => {
     assert.match(descreverAvancoPasso(passo), /clica em Próximo/)
     assert.match(descreverAvancoPasso({ ...passo, acao_ao_avancar: 'clicar_elemento' }), /pessoa clica no item/)
     assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_clicar' }), /pessoa clica no item/)
+    assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_clicar', acao_ao_avancar: 'abrir_com_proximo' }), /Próximo abre/)
     assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_alterar_valor' }), /preencher/)
     assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_aparecer_elemento' }), /aparecer/)
     assert.match(descreverAvancoPasso({ ...passo, modo_avanco_interacao: 'ao_sumir_elemento' }), /sumir/)
