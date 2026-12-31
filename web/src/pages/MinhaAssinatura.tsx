@@ -10,6 +10,7 @@ import type {
 import { LoadingSpinner, ErrorState } from '../components/ui/EmptyState'
 import { Button } from '../components/ui/Button'
 import { CancelamentoAssinatura } from '../components/billing/CancelamentoAssinatura'
+import { UsoPlano } from '../components/billing/UsoPlano'
 import { formatDateCivil, formatarValorReais } from '../utils/campanha'
 import {
   formatarCpfCnpj, formatarTelefone, normalizarCpfCnpj, normalizarTelefone, normalizarEmail,
@@ -662,6 +663,8 @@ export function MinhaAssinatura() {
                 )}
               </div>
             )}
+
+            <UsoPlano />
 
             {/* Fase 8B — downgrade agendado, só aparece quando o backend
                 confirma AGENDAMENTO COMPLETO (downgradeAgendado != null,

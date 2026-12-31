@@ -21,6 +21,7 @@ const router = Router()
 router.use(bloquearBillingTenantInterno)
 
 router.get('/situacao', requireEscritaConfiguracao, billing.obterSituacao)
+router.get('/uso', requireEscritaConfiguracao, billing.obterUso)
 // Fase 6B — planos comerciais contratáveis (nunca o interno, nunca o de
 // trial). Mesmo guard das demais rotas deste router: ADMIN-only dentro do
 // próprio tenant, não uma rota pública.

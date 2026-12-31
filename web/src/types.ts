@@ -1337,6 +1337,17 @@ export interface CobrancaEmAbertoResumo {
 // precisa desses IDs técnicos (ver regra da tarefa em obterSituacao,
 // controllers/billing.ts). possuiAssinatura (booleano, não um ID) é o que
 // decide se a UI oferece "Assinar" ou "Reativar"/cobranças vencidas.
+export interface UsoPlanoResposta {
+  periodo: { fuso: 'UTC'; inicio: string; fim: string }
+  eventos: {
+    total: number
+    porOrigem: { campanhas: number; tours: number; jornadas: number; usuario: number }
+    limiteReferencia: number | null
+  }
+  usuarios: { ativos: number; usados: number; limite: number | null }
+  whiteLabelPrevisto: boolean
+}
+
 export interface SituacaoBillingResposta {
   possuiAssinatura: boolean
   // id/nivel entraram na Fase 8B — nivel é a hierarquia EXPLÍCITA (nunca
