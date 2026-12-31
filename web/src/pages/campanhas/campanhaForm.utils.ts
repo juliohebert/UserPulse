@@ -1,5 +1,6 @@
 import type { Campanha, CategoriaNps, ObservacaoCategoriaConfig, ObservacaoCategorias, StatusCampanha } from '../../types'
 import type { RichTextDocument } from '../../components/richText/types'
+import { TELA_PADRAO } from '../../utils/snippetIntegracao'
 
 // Lógica pura (sem React/JSX) do formulário canônico de campanhas — hidratação
 // (GET Campanha -> FormState), geração de payload (FormState -> POST/PUT) e
@@ -761,7 +762,7 @@ export function hidratarFormState(c: Campanha): FormState {
 export function montarRegrasExibicaoPayload(form: FormState): Array<{ modo_identificacao: string; tela: string | null; url_contem: string | null; data_cy: string | null }> {
   const base = {
     modo_identificacao: form.modo_identificacao || 'sistema_tela',
-    tela: form.modo_identificacao === 'sistema_tela' ? (form.tela.trim() || 'Geral') : null,
+    tela: form.modo_identificacao === 'sistema_tela' ? (form.tela.trim() || TELA_PADRAO) : null,
     url_contem: form.modo_identificacao === 'url_contem' ? (form.url_contem.trim() || null) : null,
     data_cy: form.modo_identificacao === 'data_cy' ? (form.data_cy.trim() || null) : null,
   }
@@ -968,7 +969,7 @@ export function montarPayloadCampanha(form: FormState): Record<string, unknown> 
     texto_botao: form.cta_habilitado ? (form.texto_botao.trim() || null) : null,
     url_botao: form.cta_habilitado ? (normalizarUrl(linkLegado) || null) : null,
     evento: form.evento || null,
-    tela: form.modo_identificacao === 'sistema_tela' ? (form.tela || 'Geral') : '',
+    tela: form.modo_identificacao === 'sistema_tela' ? (form.tela || TELA_PADRAO) : '',
     data_cy: form.data_cy || null,
     url_contem: normalizarUrlContem(form.url_contem) || null,
     // Múltiplas telas/URLs: regra base (campos principais) + extras. O backend
