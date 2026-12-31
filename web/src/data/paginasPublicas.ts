@@ -14,7 +14,7 @@ export interface PaginaProduto extends PaginaPublica {
   nome: string
   h1: string
   intro: string
-  secoes: { titulo: string; texto: string; itens?: string[] }[]
+  secoes: { titulo: string; texto: string; itens?: string[]; link?: { para: string; texto: string } }[]
   relacionadas?: string[]
 }
 
@@ -125,10 +125,11 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
   }),
   produto('tours-guiados', {
     nome: 'Tours guiados',
-    titulo: 'Tours guiados dentro do seu produto | UserPulse',
-    descricao: 'Grave um fluxo na sua própria aplicação, revise os passos, teste no sistema real e mostre o caminho na tela em que a tarefa acontece.',
-    h1: 'Tours guiados que ensinam a tarefa na própria tela',
+    titulo: 'Tours guiados e tutoriais interativos para SaaS | UserPulse',
+    descricao: 'Crie tutoriais interativos na sua própria aplicação: grave o fluxo, teste no sistema real e veja no funil em que passo as pessoas param.',
+    h1: 'Tours guiados: tutoriais interativos na própria tela',
     intro: 'Um tour apresenta orientações em sequência, destacando partes da sua aplicação. Funciona melhor para uma tarefa curta, com começo e fim claros, como filtrar um relatório ou concluir um cadastro.',
+    relacionadas: ['/produto/onboarding-de-usuarios', '/produto/jornadas'],
     secoes: [
       {
         titulo: 'Grave o fluxo em vez de montar passo a passo',
@@ -156,14 +157,30 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
         titulo: 'Teste antes e revise depois',
         texto: 'O modo teste abre o tour salvo na aplicação real sem registrar eventos nem conclusões. Quando a tela do seu produto mudar, revise os elementos destacados, porque um botão removido pode deixar o passo sem alvo.',
       },
+      {
+        titulo: 'Tutorial interativo, vídeo ou artigo?',
+        texto: 'O tour serve quando a pessoa precisa fazer algo agora, na tela dela. Um vídeo ajuda a mostrar a visão geral, e um artigo atende melhor quem quer consultar regras e exceções. Os três podem conviver.',
+        link: { para: '/recursos/criar-tours-sem-codigo', texto: 'Passo a passo para criar um tour sem programar cada etapa' },
+      },
+      {
+        titulo: 'Veja em que passo o tutorial trava',
+        texto: 'O painel de cada tour mostra um funil por passo. A queda é uma estimativa, baseada em quem viu um passo e não chegou ao seguinte, e não explica sozinha o motivo.',
+        itens: [
+          'Passos em que o elemento esperado não foi encontrado na tela.',
+          'Separação entre aberturas autônomas e feitas dentro de uma jornada.',
+          'Avaliação opcional na tela final: não ajudou, ajudou ou muito útil.',
+        ],
+        link: { para: '/recursos/reduzir-chamados-de-suporte', texto: 'Como usar tours contra dúvidas repetidas no suporte' },
+      },
     ],
   }),
   produto('onboarding-de-usuarios', {
     nome: 'Onboarding de usuários',
-    titulo: 'Onboarding de usuários dentro do SaaS | UserPulse',
+    titulo: 'Onboarding de usuários em SaaS, dentro do produto | UserPulse',
     descricao: 'Planeje o primeiro acesso do seu SaaS combinando aviso de boas-vindas, tour curto, jornada com progresso e uma pergunta de retorno.',
-    h1: 'Onboarding de usuários no lugar em que eles já estão',
+    h1: 'Onboarding de usuários em SaaS, no lugar em que eles já estão',
     intro: 'Onboarding é o caminho entre o primeiro acesso e a primeira tarefa que mostra valor. No UserPulse, você monta esse caminho com campanhas, tours e jornadas que aparecem dentro do seu produto.',
+    relacionadas: ['/produto/tours-guiados', '/produto/jornadas'],
     secoes: [
       {
         titulo: 'Comece pela primeira tarefa importante',
@@ -178,6 +195,16 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
           'Uma jornada com as próximas etapas, para retomar depois.',
           'Uma pergunta de retorno quando a pessoa já tiver usado o produto.',
         ],
+      },
+      {
+        titulo: 'Exemplo hipotético: primeiro acesso em um sistema de agendamento',
+        texto: 'A tarefa escolhida é marcar o primeiro horário. O restante fica para depois.',
+        itens: [
+          'No primeiro login, um aviso curto apresenta esse objetivo.',
+          'Na tela da agenda, um tour de poucos passos acompanha a marcação.',
+          'Uma jornada guarda as etapas seguintes, como convidar a equipe.',
+        ],
+        link: { para: '/recursos/onboarding-saas', texto: 'Método para escolher a primeira conquista e cortar etapas' },
       },
       {
         titulo: 'Mostre o conteúdo certo para cada perfil',
@@ -221,10 +248,11 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
   }),
   produto('central-de-ajuda', {
     nome: 'Central de ajuda',
-    titulo: 'Central de ajuda dentro da aplicação | UserPulse',
+    titulo: 'Central de ajuda dentro do produto SaaS | UserPulse',
     descricao: 'Reúna jornadas, links de documentação e novidades em um painel aberto de dentro do seu produto. Recurso configurável, sujeito a habilitação.',
-    h1: 'Central de ajuda a um clique, sem sair do produto',
+    h1: 'Central de ajuda dentro do produto, a um clique da dúvida',
     intro: 'A Central de Ajuda reúne jornadas, documentações e novidades em um só painel do widget. É um recurso configurável por sistema, disponível quando habilitado para a conta.',
+    relacionadas: ['/produto/jornadas', '/produto/tours-guiados'],
     secoes: [
       {
         titulo: 'Três abas, um só lugar',
@@ -240,6 +268,15 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
         texto: 'A Central não hospeda a sua documentação: ela organiza os links para o conteúdo que você já publica. Cada item pode ficar em rascunho, ser publicado ou arquivado.',
       },
       {
+        titulo: 'Busca em documentações e novidades',
+        texto: 'Nessas duas abas, a pessoa pesquisa por título, resumo ou categoria. O texto da página aberta pelo link não entra na busca, então escreva o título e o resumo com as palavras que o seu usuário usaria.',
+      },
+      {
+        titulo: 'Por onde começar o conteúdo',
+        texto: 'Publique primeiro as respostas para as dúvidas que o seu suporte mais repete, em vez de tentar documentar o sistema inteiro antes de abrir a Central.',
+        link: { para: '/recursos/reduzir-chamados-de-suporte', texto: 'Como levantar as dúvidas que se repetem' },
+      },
+      {
         titulo: 'Aberta sob demanda',
         texto: 'O acesso pode ser um ícone ao lado de um elemento do seu cabeçalho ou um botão flutuante. A consulta acontece quando a pessoa clica.',
       },
@@ -250,10 +287,10 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
     ],
   }),
   produto('feedback', {
-    nome: 'Feedback',
-    titulo: 'Coletar feedback no produto com NPS in-app | UserPulse',
+    nome: 'Pesquisa NPS e feedback',
+    titulo: 'Pesquisa NPS in-app para SaaS e feedback no produto | UserPulse',
     descricao: 'Colete feedback dentro do software com pesquisa NPS in-app de 0 a 10 e comentário, no momento e para o público escolhidos, e leia as respostas no painel.',
-    h1: 'Colete feedback dentro do produto, com a experiência ainda fresca',
+    h1: 'Pesquisa NPS in-app para coletar feedback dentro do produto',
     intro: 'Em vez de enviar a pessoa para outro lugar, a pesquisa aparece na própria aplicação, para o público e no momento que você definir.',
     secoes: [
       {
@@ -276,6 +313,15 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
       {
         titulo: 'Leia o número junto com o volume',
         texto: 'O NPS é a porcentagem de promotores menos a de detratores, e não a média das notas. Poucas respostas pedem cautela antes de concluir o que o público inteiro pensa.',
+      },
+      {
+        titulo: 'Compare períodos e perfis',
+        texto: 'Além do índice do período escolhido, o dashboard detalha o resultado para apoiar a leitura.',
+        itens: [
+          'Evolução do NPS por mês, trimestre ou ano, com comparação opcional entre anos.',
+          'NPS por perfil, quando a sua aplicação informa o tipo de usuário ao widget.',
+        ],
+        link: { para: '/recursos/como-medir-satisfacao-no-software', texto: 'Como escolher o que medir além do NPS' },
       },
       {
         titulo: 'Acompanhe no painel',
@@ -397,10 +443,10 @@ export const PAGINAS_RECURSOS: PaginaProduto[] = [
     ],
   }),
   artigo('reduzir-chamados-de-suporte', {
-    nome: 'Como reduzir chamados de suporte',
-    titulo: 'Como reduzir chamados de suporte no SaaS | UserPulse',
-    descricao: 'Classifique os chamados repetidos, trate a causa, leve ajuda ao contexto de uso e compare períodos para saber se funcionou.',
-    h1: 'Como reduzir chamados repetidos de suporte',
+    nome: 'Como reduzir chamados com tours',
+    titulo: 'Como reduzir chamados de suporte com tours guiados | UserPulse',
+    descricao: 'Classifique os chamados repetidos, veja quando um tour guiado ajuda, quando é melhor corrigir a tela e como comparar períodos.',
+    h1: 'Como reduzir chamados de suporte com tours e ajuda no produto',
     intro: 'O objetivo não é dificultar o contato, e sim evitar que a mesma dúvida precise virar chamado. Nem todo chamado é evitável, e o efeito de cada ação varia de produto para produto.',
     relacionadas: ['/produto/central-de-ajuda', '/produto/tours-guiados'],
     secoes: [
@@ -420,12 +466,62 @@ export const PAGINAS_RECURSOS: PaginaProduto[] = [
         ],
       },
       {
+        titulo: 'Quando um tour ajuda, e quando não',
+        texto: 'O tour atende dúvidas sobre como fazer. Ele não corrige erro, falta de permissão nem uma regra de negócio que precisa ser mudada.',
+        itens: [
+          'Bom candidato: tarefa curta, repetida nos chamados, com o mesmo caminho para quem pergunta.',
+          'Mau candidato: caso que depende de análise individual ou de dados que só o suporte vê.',
+        ],
+        link: { para: '/produto/tours-guiados', texto: 'Como funcionam os tours guiados do UserPulse' },
+      },
+      {
+        titulo: 'Um exemplo hipotético de recorte',
+        texto: 'Muitos chamados perguntam como exportar um relatório. A equipe cria um tour só para isso, restrito à tela de relatórios, e acompanha em que passo as pessoas param. Se muitas param no filtro, o rótulo do filtro é revisto antes de o tour ganhar mais texto.',
+      },
+      {
         titulo: 'Leve a ajuda para perto da dúvida',
         texto: 'Um link para o artigo certo dentro da aplicação poupa a pessoa de procurar. Mantenha visível o caminho para falar com o suporte quando o conteúdo não resolver.',
       },
       {
         titulo: 'Compare com cuidado',
         texto: 'Anote o volume do tema antes da mudança e compare períodos equivalentes, considerando a variação de usuários ativos. Observe também se a dúvida apenas mudou de canal.',
+      },
+    ],
+  }),
+  artigo('como-medir-satisfacao-no-software', {
+    nome: 'Como medir satisfação no software',
+    titulo: 'Como medir a satisfação dos usuários de um software | UserPulse',
+    descricao: 'Separe relacionamento, tarefa e conteúdo de ajuda, escolha a pergunta de cada um e compare resultados sem concluir demais com poucas respostas.',
+    h1: 'Como medir a satisfação dos usuários dentro do software',
+    intro: 'Uma única nota não diz se a pessoa gosta do produto, se conseguiu concluir uma tarefa ou se a explicação serviu. Medir satisfação começa por decidir qual dessas perguntas você quer responder.',
+    relacionadas: ['/produto/feedback', '/recursos/como-coletar-feedback-in-app'],
+    secoes: [
+      {
+        titulo: 'Três medidas que não se substituem',
+        texto: 'Cada uma tem pergunta, público e frequência próprios. Não some nem faça média entre elas.',
+        itens: [
+          'Relacionamento: a pessoa recomendaria o produto? O NPS, de 0 a 10, é uma forma usual de perguntar.',
+          'Tarefa: ela conseguiu fazer o que veio fazer? Combine uma pergunta curta com o registro de conclusão do seu sistema.',
+          'Ajuda: a orientação foi útil? Avalie o conteúdo logo depois do uso.',
+        ],
+      },
+      {
+        titulo: 'O que dá para registrar no UserPulse',
+        texto: 'A campanha coleta nota de 0 a 10 com comentário. Ao final de um tour, e opcionalmente de uma jornada, a pessoa pode responder se não ajudou, ajudou ou foi muito útil. Essas avaliações de conteúdo não entram no cálculo do NPS.',
+        link: { para: '/produto/feedback', texto: 'Conheça a pesquisa NPS in-app' },
+      },
+      {
+        titulo: 'Defina a linha de base antes de mudar',
+        texto: 'Anote o resultado atual, a quantidade de respostas, o público e o momento da pergunta. Se algum deles mudar, a comparação seguinte deixa de medir a mesma coisa.',
+      },
+      {
+        titulo: 'Cuidado com quem não respondeu',
+        texto: 'Quem responde pode ser diferente de quem ignora. Acompanhe a proporção entre respostas e exibições e procure outros sinais de uso e de suporte antes de decidir.',
+      },
+      {
+        titulo: 'Transforme o resultado em uma decisão',
+        texto: 'Escolha um problema recorrente nos comentários, diga quem vai tratar e combine quando perguntar de novo. Uma medição sem responsável vira só um número no painel.',
+        link: { para: '/recursos/como-coletar-feedback-in-app', texto: 'Quando perguntar e para quem pedir feedback' },
       },
     ],
   }),

@@ -59,6 +59,7 @@ export function ProdutoPage() {
                     {s.itens.map(item => <li key={item}>{item}</li>)}
                   </ul>
                 )}
+                {s.link && <p className="mt-2"><Link to={s.link.para} className={`${linkTexto} !px-0 underline`}>{s.link.texto}</Link></p>}
               </section>
             ))}
             <nav aria-label="Leia também" className="flex flex-wrap gap-3">
