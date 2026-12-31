@@ -1,5 +1,5 @@
 import { Navigate, Routes, Route, useLocation } from 'react-router-dom'
-import { lazy, Suspense, type ReactNode } from 'react'
+import { Component, lazy, Suspense, type ComponentType, type ReactNode } from 'react'
 import { Layout } from './components/layout/Layout'
 import { RequireAuth } from './components/auth/RequireAuth'
 import { RequireSuperAdmin } from './components/auth/RequireSuperAdmin'
@@ -13,88 +13,121 @@ import { RedefinirSenhaPage } from './pages/RedefinirSenha'
 import { TrocarSenhaPage } from './pages/TrocarSenha'
 import { MinhaContaPage } from './pages/MinhaConta'
 import { Dashboard } from './pages/Dashboard'
-import { CampanhasIndex } from './pages/campanhas/Index'
-import { CampanhaDashboard } from './pages/campanhas/CampanhaDashboard'
-import { CampanhaPreview } from './pages/campanhas/Preview'
-import { CatalogoTelasIndex } from './pages/catalogo/Index'
-import { IntegracaoPage } from './pages/Integracao'
 import { ApresentacaoPage } from './pages/Apresentacao'
 import { ProdutoPage } from './pages/Produto'
-import { ToursIndex } from './pages/tours/Index'
-import { TourForm } from './pages/tours/Form'
-import { TourPreview } from './pages/tours/Preview'
-import { TourDashboard } from './pages/tours/Dashboard'
-import { TourGuide } from './pages/tours/Guide'
-import { JornadasIndex } from './pages/jornadas/Index'
-import { JornadaForm } from './pages/jornadas/Form'
-import { AparenciaWidgetPage } from './pages/AparenciaWidget'
-import { SistemasPage } from './pages/Sistemas'
-import { MinhaAssinatura } from './pages/MinhaAssinatura'
-import { Usuarios } from './pages/Usuarios'
 import { AceitarConvitePage } from './pages/AceitarConvite'
-import { AdminTenantsIndex } from './pages/admin/Tenants'
-import { AdminPlanosIndex } from './pages/admin/Planos'
 
-const SuporteLista = lazy(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteLista })))
-const SuporteNovo = lazy(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteNovo })))
-const SuporteDetalhe = lazy(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteDetalhe })))
-const FilaLista = lazy(() => import('./pages/suporte/Fila').then(m => ({ default: m.FilaLista })))
-const FilaDetalhe = lazy(() => import('./pages/suporte/Fila').then(m => ({ default: m.FilaDetalhe })))
+class FalhaDeCarregamento extends Error {}
 
-const carregando = (tela: ReactNode) => (
-  <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>{tela}</Suspense>
-)
+// React.lazy guarda a rejeição: tentar de novo sem recarregar a página não adianta.
+function lazyTela<T extends ComponentType<any>>(carregar: () => Promise<{ default: T }>) {
+  return lazy(() => carregar().catch(() => { throw new FalhaDeCarregamento() }))
+}
 
-const CampanhaFormIndex = lazy(() => import('./pages/campanhas/CampanhaForm').then(modulo => ({ default: modulo.CampanhaFormIndex })))
+class LimiteDeCarregamento extends Component<{ caminho: string; children: ReactNode }, { erro: unknown }> {
+  state: { erro: unknown } = { erro: null }
 
-const ReguaFeedbackPage = lazy(() => import('./pages/regua/ReguaFeedback').then(modulo => ({ default: modulo.ReguaFeedbackPage })))
+  static getDerivedStateFromError(erro: unknown) {
+    return { erro }
+  }
 
-const ReguaResultadosPage = lazy(() => import('./pages/regua/ReguaResultados').then(modulo => ({ default: modulo.ReguaResultadosPage })))
+  // Ao navegar, libera o aviso sem remontar (via key) telas que estão funcionando.
+  componentDidUpdate(anterior: { caminho: string }) {
+    if (this.state.erro && anterior.caminho !== this.props.caminho) this.setState({ erro: null })
+  }
+
+  render() {
+    const { erro } = this.state
+    if (!erro) return this.props.children
+    // Só trata falha de importação; os demais erros seguem como antes.
+    if (!(erro instanceof FalhaDeCarregamento)) throw erro
+    return (
+      <div role="alert" className="px-4 py-8 text-body-md text-on-surface">
+        <p>Não foi possível carregar esta tela. O sistema pode ter sido atualizado ou a conexão falhou.</p>
+        <p className="mt-2 text-on-surface-variant">
+          Você pode navegar para outro módulo pelo menu. Para abrir esta tela, recarregue a página;
+          dados não salvos serão perdidos.
+        </p>
+        <button type="button" onClick={() => window.location.reload()} className="mt-4 rounded-lg bg-primary px-4 py-2 text-on-primary">
+          Recarregar página
+        </button>
+      </div>
+    )
+  }
+}
+
+function TelaProtegida({ texto, children }: { texto: string; children: ReactNode }) {
+  const { pathname } = useLocation()
+  return (
+    <LimiteDeCarregamento caminho={pathname}>
+      <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">{texto}</div>}>{children}</Suspense>
+    </LimiteDeCarregamento>
+  )
+}
+
+// Telas do painel saem do JS inicial; cada uma já vem embrulhada no Suspense de `carregando`.
+function telaSobDemanda(carregar: () => Promise<ComponentType>) {
+  const Tela = lazyTela(() =>carregar().then(componente => ({ default: componente })))
+  return () => carregando(<Tela />)
+}
+
+const CampanhasIndex = telaSobDemanda(() => import('./pages/campanhas/Index').then(m => m.CampanhasIndex))
+const CampanhaDashboard = telaSobDemanda(() => import('./pages/campanhas/CampanhaDashboard').then(m => m.CampanhaDashboard))
+const CampanhaPreview = telaSobDemanda(() => import('./pages/campanhas/Preview').then(m => m.CampanhaPreview))
+const CatalogoTelasIndex = telaSobDemanda(() => import('./pages/catalogo/Index').then(m => m.CatalogoTelasIndex))
+const IntegracaoPage = telaSobDemanda(() => import('./pages/Integracao').then(m => m.IntegracaoPage))
+const ToursIndex = telaSobDemanda(() => import('./pages/tours/Index').then(m => m.ToursIndex))
+const TourForm = telaSobDemanda(() => import('./pages/tours/Form').then(m => m.TourForm))
+const TourPreview = telaSobDemanda(() => import('./pages/tours/Preview').then(m => m.TourPreview))
+const TourDashboard = telaSobDemanda(() => import('./pages/tours/Dashboard').then(m => m.TourDashboard))
+const TourGuide = telaSobDemanda(() => import('./pages/tours/Guide').then(m => m.TourGuide))
+const JornadasIndex = telaSobDemanda(() => import('./pages/jornadas/Index').then(m => m.JornadasIndex))
+const JornadaForm = telaSobDemanda(() => import('./pages/jornadas/Form').then(m => m.JornadaForm))
+const AparenciaWidgetPage = telaSobDemanda(() => import('./pages/AparenciaWidget').then(m => m.AparenciaWidgetPage))
+const SistemasPage = telaSobDemanda(() => import('./pages/Sistemas').then(m => m.SistemasPage))
+const MinhaAssinatura = telaSobDemanda(() => import('./pages/MinhaAssinatura').then(m => m.MinhaAssinatura))
+const Usuarios = telaSobDemanda(() => import('./pages/Usuarios').then(m => m.Usuarios))
+const AdminTenantsIndex = telaSobDemanda(() => import('./pages/admin/Tenants').then(m => m.AdminTenantsIndex))
+const AdminPlanosIndex = telaSobDemanda(() => import('./pages/admin/Planos').then(m => m.AdminPlanosIndex))
+
+const SuporteLista = lazyTela(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteLista })))
+const SuporteNovo = lazyTela(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteNovo })))
+const SuporteDetalhe = lazyTela(() => import('./pages/suporte/Suporte').then(m => ({ default: m.SuporteDetalhe })))
+const FilaLista = lazyTela(() => import('./pages/suporte/Fila').then(m => ({ default: m.FilaLista })))
+const FilaDetalhe = lazyTela(() => import('./pages/suporte/Fila').then(m => ({ default: m.FilaDetalhe })))
+
+const carregando = (tela: ReactNode, texto = 'Carregando...') => <TelaProtegida texto={texto}>{tela}</TelaProtegida>
+
+const CampanhaFormIndex = lazyTela(() => import('./pages/campanhas/CampanhaForm').then(modulo => ({ default: modulo.CampanhaFormIndex })))
+
+const ReguaFeedbackPage = lazyTela(() => import('./pages/regua/ReguaFeedback').then(modulo => ({ default: modulo.ReguaFeedbackPage })))
+
+const ReguaResultadosPage = lazyTela(() => import('./pages/regua/ReguaResultados').then(modulo => ({ default: modulo.ReguaResultadosPage })))
 
 function ReguaResultadosLazy() {
-  return (
-    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
-      <ReguaResultadosPage />
-    </Suspense>
-  )
+  return carregando(<ReguaResultadosPage />)
 }
 
 function ReguaFeedbackLazy() {
-  return (
-    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
-      <ReguaFeedbackPage />
-    </Suspense>
-  )
+  return carregando(<ReguaFeedbackPage />)
 }
 
-const CentralAjudaPage = lazy(() => import('./pages/jornadas/CentralAjuda').then(modulo => ({ default: modulo.CentralAjudaPage })))
+const CentralAjudaPage = lazyTela(() => import('./pages/jornadas/CentralAjuda').then(modulo => ({ default: modulo.CentralAjudaPage })))
 
 function CentralAjudaLazy() {
-  return (
-    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
-      <CentralAjudaPage />
-    </Suspense>
-  )
+  return carregando(<CentralAjudaPage />)
 }
 
-const JornadaResultadosPage = lazy(() => import('./pages/jornadas/Resultados').then(modulo => ({ default: modulo.JornadaResultados })))
+const JornadaResultadosPage = lazyTela(() => import('./pages/jornadas/Resultados').then(modulo => ({ default: modulo.JornadaResultados })))
 
 function JornadaResultadosLazy() {
-  return (
-    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
-      <JornadaResultadosPage />
-    </Suspense>
-  )
+  return carregando(<JornadaResultadosPage />)
 }
 
-const ConexoesMcpPage = lazy(() => import('./pages/ConexoesMcp').then(modulo => ({ default: modulo.ConexoesMcpPage })))
+const ConexoesMcpPage = lazyTela(() => import('./pages/ConexoesMcp').then(modulo => ({ default: modulo.ConexoesMcpPage })))
 
 function ConexoesMcpLazy() {
-  return (
-    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando...</div>}>
-      <ConexoesMcpPage />
-    </Suspense>
-  )
+  return carregando(<ConexoesMcpPage />)
 }
 
 // A antiga tela do gravador virou o painel do editor; o link continua válido.
@@ -104,11 +137,7 @@ function GravadorNoEditor() {
 }
 
 function CampanhaFormLazy() {
-  return (
-    <Suspense fallback={<div className="px-4 py-8 text-body-md text-on-surface-variant">Carregando editor...</div>}>
-      <CampanhaFormIndex />
-    </Suspense>
-  )
+  return carregando(<CampanhaFormIndex />, 'Carregando editor...')
 }
 
 export default function App() {

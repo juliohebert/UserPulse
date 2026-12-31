@@ -25,6 +25,12 @@ Widget: versão determinística por build/instância deve corresponder ao `widge
 
 Antes de solicitar publicação, relatar arquivos, verificações realmente executadas, estado Git disponível, riscos, hipóteses e pendências; distinguir revisão inspecionada, integração e publicação. Se Git/infra estiverem inacessíveis ou fora do escopo, marcar “não verificado” em vez de inferir estado limpo/live.
 
+## Carregamento sob demanda do painel
+
+As telas pesadas do painel são carregadas por rota, mantendo entrada, dashboard e páginas públicas no carregamento inicial. Uma falha de importação (por exemplo, arquivo de uma versão anterior indisponível após deploy) mostra mensagem de recuperação e permite navegar pelo menu; recarregamento é explícito, com aviso sobre dados não salvos. Não há recarga automática. As permissões e o widget permanecem independentes da divisão de arquivos.
+
+Validação local de 31/12/2026: bundle inicial 1.138,82 kB → 432,26 kB (gzip 296,30 → 127,69 kB); build, acessos fictícios e navegação nas rotas de campanhas, tours, jornadas, configurações, usuários, assinatura e gestão SaaS. Simulação de arquivo ausente com recuperação após restauração; widget idêntico. Sem alteração de API ou migration nesta missão.
+
 ## Navegação em tour (MOTOR-01D2)
 
 Não publicado. `TOUR_NAVEGACAO_ENABLED` desligada por padrão. Ordem: migration, servidor, widget/painel; flag só após provas. Voltar ao servidor anterior só sem nenhuma navegação gravada; depois disso, desligar a flag e manter o servidor novo. Detalhes em [contratos](../integracoes/contratos-widget.md#passo-de-navegação-motor-01d2).
