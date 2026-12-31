@@ -46,6 +46,15 @@ test('páginas de conteúdo não são vazias nem repetem texto entre si', () => 
   assert.equal(new Set(textos).size, textos.length)
 })
 
+test('links contextuais apontam para outra página existente', () => {
+  const caminhos = PAGINAS_CONTEUDO.map(p => p.caminho)
+  for (const p of PAGINAS_CONTEUDO) {
+    for (const { link } of p.secoes) {
+      if (link) assert.ok(link.para !== p.caminho && caminhos.includes(link.para), `${p.caminho} → ${link.para}`)
+    }
+  }
+})
+
 test('campanhas, feedback e o artigo de coleta se interligam', () => {
   const caminhos = ['/produto/campanhas-in-app', '/produto/feedback', '/recursos/como-coletar-feedback-in-app']
   for (const caminho of caminhos) {
