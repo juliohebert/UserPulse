@@ -153,6 +153,17 @@ Implementado no código sobre a base `3304ed2`; sem commit, deploy, migration ap
 - **Limites:** vale na próxima abertura (ou reload); widget antigo em aba aberta não filtra jornadas; se a aparência não chegar a tempo, o init usa o legado, que mostra tudo; link direto continua acessível; a listagem pública de jornadas segue sem paginação.
 - **Testes no repositório:** `lib/centralVisibilidade.test.ts`, `lib/conteudoAjuda.test.ts`, `widgetCentralAjuda.test.ts`, `web/src/utils/exibicaoCentral.test.ts` (no `npm test`) e `controllers/centralVisibilidade.pgitest.ts` (PG descartável, fora do `npm test`).
 
+## Jornadas como pastas expansíveis
+
+Aprovado pelo PO; implementado só no widget (`web/public/widget.js`), sem API, banco ou dependências. Validação local do mentor em 31/12/2026: sintaxe `node --check`, 175 testes direcionados do widget e build web aprovados; prova visual sintética em 1366×768 e 390×844 (busca, voltar, teclado, bloqueio, pasta única, reabertura e legado).
+
+- **Onde vale:** Central nova (externa e interna) e prévia de jornada. O legado não muda.
+- **Lista:** uma pasta por jornada, inclusive quando há só uma, recolhida por padrão, com título e progresso compacto (pacotes concluídos). Dentro: Continuar, descrição, pacotes e avaliação. O pacote continua abrindo a tela de etapas.
+- **Acessibilidade:** botão em título, com `aria-expanded` e `aria-controls`; alternar não recria o painel.
+- **Estado:** só em memória. Abrir um pacote (pela pasta, por Continuar ou pela busca) deixa a pasta aberta na volta; a busca e a troca de aba preservam o que está aberto. Fechar e reabrir o painel recolhe tudo, inclusive após uma etapa que fecha o painel (tour ou campanha).
+- **Preservado:** regras de acesso, bloqueio por ordem, status, métricas/eventos, andamento, busca e `oculta_na_central`.
+- **Prova visual:** abrir `web/scripts/central-pastas-fixture.html` no navegador (dados sintéticos, `fetch` falso); `?unica=1` para uma só jornada e `?legado=1` para o legado. Conferir em desktop e em 390 px, também por teclado.
+
 ## Checklist
 
 - [x] HELP-02 URL HTTPS segura (backend + defesa no widget)
