@@ -96,6 +96,18 @@ Provas: `server/src/lib/edicaoConcorrente.test.ts`, `web/src/utils/edicaoConcorr
 - Reprodução do problema reexecutada: status 409, com título, ativo, etapa e evento de A preservados.
 - Navegador real em 390, 820 e 1366 px, com dois admins, sem rolagem horizontal: novo save de A usa o token novo; B é bloqueado com o rascunho intacto; outra aba; cancelar; GET 500 com nova tentativa; novo save de B.
 
+## Limites sob concorrência (Tours e Jornadas)
+
+Branch `fix/limites-tours-jornadas-concorrencia`; **testes não executados** pelo executor, sem publicação. Regras, mensagens e contratos de limite não mudaram.
+
+- Criar, duplicar e importar Tour, e ativar Tour ou Jornada, contam e gravam na mesma transação, sob o lock consultivo por tenant de `lib/campanhaCadastro` (o mesmo de campanhas e do cadastro de Jornada). O lock vem antes de travar a linha do Tour/Jornada.
+- Na ativação, a versão é relida sob o lock: se mudou, 409 `EDICAO_CONCORRENTE`, não "limite atingido".
+- A checagem anterior ao lock continua só para preservar a ordem das respostas.
+- Recursos já acima do limite não são desativados.
+- A proteção vale com todas as instâncias atualizadas.
+
+Provas preparadas: `controllers/limiteToursJornadas.test.ts` (cliente falso, no `npm test`) e `.pgitest.ts` (`CONS02_PG_URL`, banco local descartável).
+
 ## Editor de Tour: cadastro (UX-CAD-01)
 
 Só frontend e um texto do widget; sem mudança de API, schema ou regra de execução. Fonte: `web/src/pages/tours/{Form.tsx,tourForm.utils.ts}`.
@@ -178,7 +190,7 @@ Vale para `PUT /api/tours/:id`. Sem migration; mesmo token (`atualizado_em`) e h
 
 **Rollout:** como na CONS-02A, a proteção só vale com todas as instâncias atualizadas.
 
-**Fora do recorte:** dependência de Jornada criada entre a checagem de impacto e a gravação; corridas no limite de tours e no slug.
+**Fora do recorte:** dependência de Jornada criada entre a checagem de impacto e a gravação; corrida de slug na edição de título. O limite de tours é tratado abaixo.
 
 Prova: `server/src/controllers/toursEdicaoConcorrencia.pgitest.ts` (`CONS02_PG_URL`, banco local descartável).
 
