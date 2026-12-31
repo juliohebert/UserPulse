@@ -32,6 +32,7 @@ import {
   solicitarCancelamento, verificarCancelamento, situacaoCancelamento, motivoCancelamentoIndisponivel,
   cobrancaDeCicloNaoAdquirido, diaPago,
 } from '../services/cancelamento'
+import { obterUsoPlano } from '../lib/usoPlano'
 
 // ─── Fase 5 — pagamento self-service pelo próprio cliente (ADMIN do tenant) ─
 // Tenant SEMPRE resolvido por req.adminUser.tenant_id/tenant (sessão) — este
@@ -198,6 +199,17 @@ export async function obterSituacao(req: Request, res: Response) {
   } catch (err) {
     console.error('Erro ao obter situação de billing self-service:', err)
     res.status(500).json({ erro: 'Erro ao obter situação de billing.' })
+  }
+}
+
+// GET /billing/uso — observação de consumo, separada de /situacao pra nunca
+// atrasar a assinatura. Sem Asaas, sem escrita, sem parâmetro do cliente.
+export async function obterUso(req: Request, res: Response) {
+  try {
+    res.json(await obterUsoPlano(req.adminUser!.tenant))
+  } catch (err) {
+    console.error('Erro ao obter uso do plano:', err)
+    res.status(500).json({ erro: 'Erro ao obter o uso do plano.' })
   }
 }
 
