@@ -20,8 +20,31 @@ export interface PaginaProduto extends PaginaPublica {
 
 export const APRESENTACAO: PaginaPublica = {
   caminho: '/apresentacao',
-  titulo: 'UserPulse: comunique, oriente e ouça seus usuários dentro do produto',
-  descricao: 'Comunicação in-app para produtos SaaS: publique avisos, crie tours e jornadas e colete NPS no contexto de uso, com o conteúdo gerenciado pelo painel.',
+  titulo: 'UserPulse | Onboarding, tours guiados e feedback in-app',
+  descricao: 'UserPulse é uma plataforma de comunicação e adoção para produtos SaaS: publique avisos, crie tours guiados e jornadas e colete NPS dentro do produto.',
+}
+
+export const atributoHtml = (texto: string) => texto.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+
+/**
+ * Nome do site e Open Graph, só no HTML pré-renderizado da apresentação (servida também na raiz). O atributo
+ * data-seo-site permite à SPA removê-los ao sair da página.
+ */
+export function gerarHeadSite() {
+  const nome = 'UserPulse'
+  const og = {
+    site_name: nome,
+    title: APRESENTACAO.titulo,
+    description: APRESENTACAO.descricao,
+    url: urlCanonica(APRESENTACAO),
+    locale: 'pt_BR',
+  }
+  const site = { '@context': 'https://schema.org', '@type': 'WebSite', name: nome, url: `${ORIGEM_PUBLICA}/` }
+  return [
+    ...Object.entries(og).map(([chave, valor]) => `<meta data-seo-site property="og:${chave}" content="${atributoHtml(valor)}" />`),
+    // \u003c impede que um texto feche a tag script.
+    `<script data-seo-site type="application/ld+json">${JSON.stringify(site).replace(/</g, '\\u003c')}</script>`,
+  ].join('\n    ')
 }
 
 function produto(slug: string, dados: Omit<PaginaProduto, 'slug' | 'caminho'>): PaginaProduto {
