@@ -7543,7 +7543,9 @@
     }
     if (tourState.preview) {
       var exigeInteracao = (modo && modo !== 'manual') || passo.acao_ao_avancar === 'clicar_elemento';
-      return exigeInteracao ? 'Este passo depende de uma interação. Na prévia, use o botão para simular o avanço.' : '';
+      if (!exigeInteracao) return '';
+      if (tourPreviaSoManual()) return 'Este passo depende de uma interação. Na prévia, use o botão para simular o avanço.';
+      return 'Este passo depende de uma interação. Você pode agir no item destacado (a ação é real no sistema) ou usar o botão para simular o avanço. O tour não executa ações por você.';
     }
     if (modo === 'ao_alterar_valor') return 'Preencha o campo destacado para continuar.';
     if (modo === 'ao_clicar' || tourExigeCliqueReal(passo, tourState.elementoAtual)) return 'Clique no elemento destacado para continuar.';
@@ -8081,7 +8083,8 @@
   // navegação SPA e nunca sobrevive a reload.
   function tourSalvarContinuacao(indiceProximo, concluir, intencao) {
     if (!tourState.tour) return;
-    if (jornadaState && jornadaState.modoTeste) return;
+    // Teste de jornada é prévia: a continuação fica só em memória, nunca no storage.
+    if (jornadaState && jornadaState.modoTeste && !tourState.preview) return;
     try {
       var dados = {
         v: 1,
@@ -8536,9 +8539,10 @@
       return true;
     };
 
-    // Prévia avança só pelos botões do próprio tour. No passo estrito o clique real é apenas lembrado, para
-    // "Próximo" não exigir um alvo que sumiu por causa dele.
-    if (tourState.preview) {
+    // Prévia de revisão avança só pelos botões do próprio tour; no passo estrito o clique real é apenas lembrado, para
+    // "Próximo" não exigir um alvo que sumiu por causa dele. Teste real, prévia de usuário final e teste de jornada
+    // seguem adiante: observam o gesto da pessoa como o runtime, sem clicar por ela e sem eventos.
+    if (tourPreviaSoManual()) {
       if (!emCaptura) return;
       var handlerPrevia = function (event) { if (!tourCliqueDeScript(event)) aceitar(); };
       el.addEventListener('click', handlerPrevia, true);
@@ -8546,7 +8550,7 @@
       return;
     }
 
-    if (tourExigeCliqueReal(passo, el)) {
+    if (tourPassoPedeClique(passo, el)) {
       var handlerCliqueReal = function (event) { if (!tourCliqueDeScript(event) && aceitar()) agendarAvancoInteracao(el); };
       el.addEventListener('click', handlerCliqueReal, emCaptura);
       tourState.interacaoCleanup = function () { el.removeEventListener('click', handlerCliqueReal, emCaptura); };
@@ -8598,9 +8602,13 @@
     // back ou carregamento não avança o passo. Em 'manual' o botão Próximo segue valendo; o clique só registra
     // intenção (ver tourRegistrarIntencao).
     var agiu = false;
+    var seletorConfirmacao = passo.seletor_confirmacao;
+    // "Aparecer" exige transição: o que já estava visível no primeiro gesto (ex.: campo preenchido) não comprova nada.
+    var viuAusente = false;
     var handlerGesto = function (event) {
       if (event.type === 'click' && tourCliqueDeScript(event)) return;
       if (!aceitar()) return;
+      if (!agiu && modo === 'ao_aparecer_elemento' && seletorConfirmacao) viuAusente = !tourConfirmacaoVisivel(seletorConfirmacao);
       agiu = true;
       tourState.agiuNoPasso = true;
       if (event.type === 'click' && !isEditableTarget(event.target) && !isComboboxTarget(event.target)) tourRegistrarIntencao();
@@ -8624,7 +8632,6 @@
       if (poll) window.clearInterval(poll);
     };
 
-    var seletorConfirmacao = passo.seletor_confirmacao;
     if (!seletorConfirmacao) return; // sem seletor configurado — só o botão Próximo avança
     var existe = function () {
       try { return Boolean(document.querySelector(seletorConfirmacao)); } catch (_e) { return false; }
@@ -8632,7 +8639,9 @@
 
     if (modo === 'ao_aparecer_elemento') {
       poll = window.setInterval(function () {
-        if (agiu && existe()) agendarAvancoInteracao(el);
+        if (!agiu) return;
+        if (!tourConfirmacaoVisivel(seletorConfirmacao)) viuAusente = true;
+        else if (viuAusente) agendarAvancoInteracao(el);
       }, TOUR_RETRY_INTERVAL_MS);
     } else if (modo === 'ao_sumir_elemento') {
       var jaViuElemento = existe();
@@ -8738,8 +8747,34 @@
 
   // MOTOR-01A: o player nunca clica no sistema do host. Passo "clicar_elemento" espera o clique REAL do usuário
   // (ver bindInteracao), salvo quando o modo de avanço já tem detector próprio ou o alvo é campo editável.
+  // Em qualquer prévia o botão "Próximo" continua disponível (tourExigeCliqueReal = false).
   function tourExigeCliqueReal(passo, el) {
-    if (tourState.preview || !passo || passo.acao_ao_avancar !== 'clicar_elemento' || !el || isEditableTarget(el)) return false;
+    return !tourState.preview && tourPassoPedeClique(passo, el);
+  }
+
+  // Só a prévia de revisão (e "Testar passo") ignora o gesto da pessoa.
+  function tourPreviaSoManual() {
+    return tourState.preview && !tourState.previewModoUsuarioFinal && !(jornadaState && jornadaState.modoTeste);
+  }
+
+  // Presença no DOM não basta: gaveta fechada ou item escondido continuam lá. Exige tamanho, visibilidade e viewport.
+  function tourConfirmacaoVisivel(seletor) {
+    try {
+      var largura = window.innerWidth || document.documentElement.clientWidth;
+      var altura = window.innerHeight || document.documentElement.clientHeight;
+      return Array.prototype.some.call(document.querySelectorAll(seletor), function (el) {
+        var estilo = window.getComputedStyle ? window.getComputedStyle(el) : null;
+        if (estilo && (estilo.display === 'none' || estilo.visibility === 'hidden' || estilo.visibility === 'collapse')) return false;
+        var r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < largura && r.top < altura;
+      });
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function tourPassoPedeClique(passo, el) {
+    if (!passo || passo.acao_ao_avancar !== 'clicar_elemento' || !el || isEditableTarget(el)) return false;
     var modo = passo.modo_avanco_interacao || 'manual';
     if (modo === 'manual' || modo === 'ao_clicar') return true;
     return (modo === 'ao_aparecer_elemento' || modo === 'ao_sumir_elemento') && !passo.seletor_confirmacao;

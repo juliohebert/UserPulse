@@ -224,8 +224,9 @@ function TestarNoSistemaCard({ tour, onEditar }: { tour: TourGuiado; onEditar: (
       <div className="px-5 py-4 border-b border-outline-variant/30">
         <h3 className="text-title-lg font-bold text-on-surface">Testar no sistema real</h3>
         <p className="text-body-md text-on-surface-variant mt-1">
-          <strong>Modo teste:</strong> abre o tour na sua aplicação, em nova aba. Não exige ativação, não salva nada e não
-          registra eventos, cliques ou conclusões. Os controles do tour não clicam nem enviam nada na aplicação.
+          <strong>Modo teste:</strong> abre o tour na sua aplicação, em nova aba. Não exige ativação e o UserPulse não salva
+          nem registra eventos, cliques ou conclusões. Os controles do tour não clicam nem enviam nada na aplicação. Você
+          pode agir no item destacado para avançar: essa ação é real e pode salvar ou enviar dados.
         </p>
       </div>
 

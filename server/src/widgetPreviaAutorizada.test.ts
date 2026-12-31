@@ -30,10 +30,24 @@ function criarWidget(opcoes: { hash?: string; search?: string; sessao?: Map<stri
   const urls: string[] = []
   const efeitos = { cliques: 0, abertas: 0, voltas: 0, ouvintesNoHost: 0 }
   let sequencia = 0
+  // Ouvintes ATIVOS no alvo e no document do host: remover desfaz o registro.
+  const ouvintes: { no: string; tipo: string; fn: (event: unknown) => void; captura: boolean }[] = []
+  const ouvir = (no: string) => ({
+    addEventListener: (tipo: string, fn: (event: unknown) => void, captura?: boolean) => {
+      ouvintes.push({ no, tipo, fn, captura: Boolean(captura) })
+      if (no === 'alvo') efeitos.ouvintesNoHost++
+    },
+    removeEventListener: (tipo: string, fn: unknown, captura?: boolean) => {
+      const i = ouvintes.findIndex(o => o.no === no && o.tipo === tipo && o.fn === fn && o.captura === Boolean(captura))
+      if (i < 0) return
+      ouvintes.splice(i, 1)
+      if (no === 'alvo') efeitos.ouvintesNoHost--
+    },
+  })
   const alvo = {
     tagName: 'BUTTON', nodeType: 1, isContentEditable: false, closest: () => null, getAttribute: () => null,
     getBoundingClientRect: () => ({ top: 10, left: 10, width: 50, height: 20, bottom: 30, right: 60 }),
-    addEventListener: () => { efeitos.ouvintesNoHost++ }, removeEventListener() {}, scrollIntoView() {},
+    ...ouvir('alvo'), scrollIntoView() {},
     click: () => { efeitos.cliques++ }, parentElement: null,
   }
   const criarElemento = () => {
@@ -80,7 +94,7 @@ function criarWidget(opcoes: { hash?: string; search?: string; sessao?: Map<stri
     document: {
       currentScript: { src: 'http://localhost/widget.js' }, title: '', readyState: 'complete',
       getElementById: noDom, createElement: criarElemento, querySelectorAll: (s: string) => (s === '#alvo' ? [alvo] : []), querySelector: () => null,
-      addEventListener() {}, removeEventListener() {},
+      ...ouvir('document'),
       body: { appendChild() {}, style: {} }, head: { appendChild() {} },
       documentElement: { style: { removeProperty() {}, setProperty() {} }, clientWidth: 1024, clientHeight: 768 },
     },
@@ -104,7 +118,7 @@ function criarWidget(opcoes: { hash?: string; search?: string; sessao?: Map<stri
     await drenar()
   }
   return {
-    up, pedidos, sessao, local, urls, efeitos, drenar, init, copiados,
+    up, pedidos, sessao, local, urls, efeitos, drenar, init, copiados, ouvintes, alvo,
     // Dispara o temporizador mais longo pendente: a expiração da sessão do gravador.
     expirar: async () => {
       const [id] = [...timers.keys()].sort((a, b) => prazos.get(b)! - prazos.get(a)!)
@@ -238,7 +252,7 @@ describe('lançamento', () => {
 })
 
 describe('prévia de Tour', () => {
-  test('simula o avanço: sem clique, ouvinte no host, voltar do navegador, evento ou marca', async () => {
+  test('simula o avanço: só observa o host; sem clique, voltar do navegador, evento ou marca', async () => {
     const w = criarWidget({ hash: PREVIA })
     await w.init()
     w.autorizacoes()[0].responder(200, respostaPrevia())
@@ -250,9 +264,26 @@ describe('prévia de Tour', () => {
     assert.equal(w.tour().indice, 1)
     await w.clicarNoTour('[data-up-tour-back]')
     assert.equal(w.tour().indice, 0)
+
+    // Só o passo atual fica observado, e o observador não bloqueia nem refaz o gesto da pessoa.
+    assert.equal(w.efeitos.ouvintesNoHost, 1)
+    let bloqueios = 0
+    const bloquear = () => { bloqueios++ }
+    for (const o of [...w.ouvintes]) {
+      o.fn({ type: o.tipo, target: w.alvo, isTrusted: true, preventDefault: bloquear, stopPropagation: bloquear, stopImmediatePropagation: bloquear })
+    }
+    await w.drenar()
+    assert.equal(bloqueios, 0)
+
+    await w.clicarNoTour('[data-up-tour-skip]')
+    assert.equal(w.tour().ativo, false)
+    assert.deepEqual(w.ouvintes, [], 'encerrar remove os ouvintes do alvo e do document')
     assert.deepEqual(w.efeitos, { cliques: 0, abertas: 0, voltas: 0, ouvintesNoHost: 0 })
-    assert.equal(w.conteudoReal().length, 0)
+    assert.deepEqual(w.urls, ['http://host/app#/rota?aba=1'], 'só a limpeza do token; nenhuma navegação')
+    assert.equal(w.conteudoReal().length, 0, 'sem analytics nem gravação no servidor')
+    assert.equal(w.gravador().totalPassos, 0)
     assert.equal(w.local.size, 0)
+    assert.deepEqual([...w.sessao.keys()].filter(k => k !== 'userpulse:previa_marca:v1'), [])
   })
 
   test('passos do rascunho são sanitizados, sem ativar o gravador', async () => {

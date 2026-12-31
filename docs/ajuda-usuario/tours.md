@@ -141,7 +141,7 @@ Não é preciso ativar o tour. Quem tem apenas permissão de visualizar vê o re
 3. Clique em **Testar estes passos**. Aguarde a autorização e a nova aba.
 4. Leia as orientações do tour e use **Próximo** para simular o avanço. O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.
 
-**Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.** Quando um passo depende de interação, o aviso orienta a simular o avanço pelo botão. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.
+**Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.** Quando um passo depende de interação, o aviso orienta a simular o avanço pelo botão. No teste no sistema real, na visualização como usuário final e no teste de jornada, o tour também avança quando **você** faz a ação no item destacado; essa ação é real na aplicação e pode salvar ou enviar dados. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.
 
 A abertura é válida por **10 minutos**, com horário informado no painel. Se recarregar a página, a prévia não é retomada: volte ao painel e abra um novo teste. Se a aba mostrar uma tela de login em vez da prévia, entre na aplicação e depois gere outra abertura pelo painel.
 

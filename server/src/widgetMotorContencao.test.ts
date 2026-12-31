@@ -72,7 +72,7 @@ const h = (tag: string, attrs: Record<string, string> = {}, filhos: No[] = [], t
 const todos = (no: No): No[] => [no, ...no.children.flatMap(todos)]
 
 // ─── Harness ───────────────────────────────────────────────────────────────
-interface Opcoes { host?: No[]; sessao?: Map<string, string>; href?: string; tour?: unknown; previa?: { modo: string; passos: unknown[]; navegacao?: boolean; transicao?: boolean }; carga?: 'navigate' | 'reload' | 'back_forward'; referrer?: string }
+interface Opcoes { jornada?: unknown; host?: No[]; sessao?: Map<string, string>; href?: string; tour?: unknown; previa?: { modo: string; passos: unknown[]; navegacao?: boolean; transicao?: boolean }; carga?: 'navigate' | 'reload' | 'back_forward'; referrer?: string }
 
 function criar(opcoes: Opcoes = {}) {
   const body = h('body', {}, opcoes.host ?? [])
@@ -131,6 +131,9 @@ function criar(opcoes: Opcoes = {}) {
     navigator: { userAgent: 'node:test' },
     fetch: (endereco: string, init?: { body?: string }) => {
       pedidos.push({ url: endereco, corpo: init?.body ? JSON.parse(init.body) : null })
+      if (endereco.includes('/autorizacao/jornada')) {
+        return responder({ modo_teste: true, sistema: 'erp', expira_em: futuro(), jornada: opcoes.jornada })
+      }
       if (endereco.includes('/autorizacao/')) {
         const { modo, passos, navegacao, transicao } = opcoes.previa!
         return responder({
@@ -165,7 +168,7 @@ function criar(opcoes: Opcoes = {}) {
     clearInterval: (id: number) => { timers.delete(id) },
     requestAnimationFrame: (cb: () => void) => { cb(); return 0 },
     performance: { getEntriesByType: () => [{ type: opcoes.carga ?? 'navigate', name: urlDaCarga }] },
-    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    getComputedStyle: (el?: any) => ({ display: 'block', visibility: el?.getAttribute?.('data-visibility') ?? 'visible' }),
     CSS: { escape: (v: string) => v },
   }
   vm.createContext(sandbox)
@@ -202,8 +205,16 @@ function criar(opcoes: Opcoes = {}) {
     await avancar(100)
   }
 
+  const clicarNaEtapa = () => {
+    const atributos: Record<string, string> = { 'data-up-jorn-jornada': 'j1', 'data-up-jorn-bloco': 'b1', 'data-up-jorn-etapa': '0' }
+    const botao = { getAttribute: (n: string) => atributos[n] ?? null }
+    doWidget('userpulse-jornada-painel').listeners.click({
+      target: { closest: (s: string) => (s === '[data-up-jorn-etapa]' ? botao : null) }, preventDefault() {}, stopPropagation() {},
+    })
+  }
+
   return {
-    up, sessao, pedidos, body, avancar, disparar, botaoDoTour,
+    up, sessao, pedidos, body, avancar, disparar, botaoDoTour, clicarNaEtapa,
     confirmar: (resposta: boolean) => { confirma = resposta },
     // SPA troca o endereço e a aba sai antes de o poll do gravador rodar.
     trocarEnderecoESair: (destino: string) => { ir(destino); for (const fn of daJanela.pagehide ?? []) fn() },
@@ -383,14 +394,161 @@ describe('player: nunca clica pelo usuário', () => {
   })
 
   test('elemento que aparece sem o usuário agir não avança', async () => {
-    const tour = tourDe(passo('menu-excluir', { modo_avanco_interacao: 'ao_aparecer_elemento', seletor_confirmacao: '[data-cy="confirmar"]' }), passo('confirmar'))
+    const tour = tourDe(passo('menu-excluir', { modo_avanco_interacao: 'ao_aparecer_elemento', seletor_confirmacao: '.pronto' }), passo('confirmar'))
     const item = excluir()
-    const w = await tocando(tour, [item, confirmar()])
+    const alvo = confirmar()
+    const w = await tocando(tour, [item, alvo])
     await w.avancar(3000)
     assert.equal(w.snapshot().indice, 0)
     await w.disparar(item, 'click')
     await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 0, 'clique sem a confirmação não avança')
+    anexar(w.body, h('div', { class: 'pronto' }))
+    await w.avancar(1000)
     assert.equal(w.snapshot().indice, 1)
+  })
+})
+
+// ─── Confirmação por transição visível e prévias que observam o gesto ──────
+const anexar = (pai: No, filho: No) => { filho.parentElement = pai; pai.children.push(filho); return filho }
+const FORA = { top: 10, left: 2000, width: 40, height: 20, bottom: 30, right: 2040 }
+const ZERO = { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 }
+const DENTRO = { top: 10, left: 10, width: 40, height: 20, bottom: 30, right: 50 }
+
+const aparece = (seletor: string) => passo('menu-excluir', { modo_avanco_interacao: 'ao_aparecer_elemento', seletor_confirmacao: seletor })
+
+describe('confirmação: presença no DOM não basta', () => {
+  test('gaveta fechada fora da tela, sem tamanho ou invisível não confirma; visível depois do gesto, sim', async () => {
+    for (const [nome, esconder, mostrar] of [
+      ['fora da tela', (g: No) => { g.getBoundingClientRect = () => FORA }, (g: No) => { g.getBoundingClientRect = () => DENTRO }],
+      ['tamanho zero', (g: No) => { g.getBoundingClientRect = () => ZERO }, (g: No) => { g.getBoundingClientRect = () => DENTRO }],
+      ['invisível', (g: No) => { (g as any).attrs['data-visibility'] = 'hidden' }, (g: No) => { delete (g as any).attrs['data-visibility'] }],
+    ] as const) {
+      const item = excluir()
+      const gaveta = h('div', { class: 'ant-drawer-open' })
+      esconder(gaveta)
+      const w = await tocando(tourDe(aparece('.ant-drawer-open'), passo('confirmar')), [item, confirmar(), gaveta])
+      await w.disparar(item, 'click')
+      await w.avancar(2000)
+      assert.equal(w.snapshot().indice, 0, nome)
+      mostrar(gaveta)
+      await w.avancar(1000)
+      assert.equal(w.snapshot().indice, 1, nome)
+    }
+  })
+
+  test('campo já preenchido antes do gesto: abrir de novo não avança e "Próximo" continua', async () => {
+    for (const [seletor, pronto] of [
+      ['input.ng-dirty', () => h('input', { class: 'ng-valid ng-dirty', readonly: '' })],
+      ['nz-select .selected-value', () => h('nz-select', {}, [h('div', { class: 'selected-value' })])],
+    ] as const) {
+      const item = excluir()
+      const w = await tocando(tourDe(aparece(seletor), passo('confirmar')), [item, confirmar(), pronto()])
+      await w.disparar(item, 'click')
+      await w.avancar(3000)
+      assert.equal(w.snapshot().indice, 0, seletor)
+      assert.match(w.html(), /data-up-tour-next/)
+    }
+  })
+
+  test('Voltar não reavança sem gesto novo', async () => {
+    const item = excluir()
+    const w = await tocando(tourDe(aparece('.pronto'), passo('confirmar')), [item, confirmar()])
+    await w.disparar(item, 'click')
+    anexar(w.body, h('div', { class: 'pronto' }))
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    await w.botaoDoTour('[data-up-tour-back]')
+    await w.avancar(3000)
+    assert.equal(w.snapshot().indice, 0)
+  })
+})
+
+describe('prévia: observa o gesto real sem agir nem registrar', () => {
+  const passosDe = (tour: ReturnType<typeof tourDe>) => tour.passos.map((p: any, ordem) => ({ ...p, ordem }))
+  const semEfeito = (w: Widget, ...alvos: No[]) => {
+    assert.deepEqual(w.eventos(), [])
+    assert.deepEqual(alvos.map(a => a.cliquesSinteticos), alvos.map(() => 0))
+    assert.deepEqual([...w.sessao.keys()].filter(k => /tour/.test(k)), [], 'sem continuação nem marca de visto')
+  }
+  async function comecar(w: Widget) {
+    await w.avancar(1000)
+    if (w.html().includes('data-up-tour-intro-comecar')) await w.botaoDoTour('[data-up-tour-intro-comecar]')
+    await w.avancar(1000)
+  }
+  // Teste no sistema real (autorização do painel).
+  async function testeReal(tour: ReturnType<typeof tourDe>, host: No[]) {
+    const w = criar({ host, previa: { modo: 'previa', passos: passosDe(tour) } })
+    await w.init()
+    await comecar(w)
+    assert.equal(w.snapshot().preview, true)
+    return w
+  }
+
+  test('clique e alteração da pessoa avançam; clique de script, não', async () => {
+    for (const [modo, tipo] of [['ao_clicar', 'click'], ['ao_alterar_valor', 'change'], ['manual', 'click']] as const) {
+      const item = excluir()
+      const extra = { modo_avanco_interacao: modo, ...(modo === 'manual' && { acao_ao_avancar: 'clicar_elemento' }) }
+      const w = await testeReal(tourDe(passo('menu-excluir', extra), passo('confirmar')), [item, confirmar()])
+      assert.match(w.html(), /data-up-tour-next/, 'simulação manual continua disponível')
+      await w.disparar(item, tipo, false)
+      await w.avancar(1000)
+      if (modo !== 'ao_alterar_valor') assert.equal(w.snapshot().indice, 0, modo + ': script')
+      if (w.snapshot().indice === 0) await w.disparar(item, tipo)
+      await w.avancar(1000)
+      assert.equal(w.snapshot().indice, 1, modo)
+      semEfeito(w, item)
+    }
+  })
+
+  test('confirmação visível depois do gesto avança e a última etapa conclui sem eventos', async () => {
+    const item = excluir()
+    const botao = confirmar()
+    const tour = tourDe(aparece('.ant-drawer-open'), passo('confirmar', { modo_avanco_interacao: 'ao_clicar' }))
+    const w = await testeReal(tour, [item, botao])
+    await w.disparar(item, 'click')
+    anexar(w.body, h('div', { class: 'ant-drawer-open' }))
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    await w.disparar(botao, 'click')
+    await w.avancar(1000)
+    assert.match(w.html(), /Tour concluído/)
+    semEfeito(w, item, botao)
+  })
+
+  test('prévia de revisão (e "Testar passo") continua só manual', async () => {
+    const item = excluir()
+    const w = criar({ host: [item, confirmar()] })
+    await w.init()
+    w.up._internal.iniciarTour(tourDe(passo('menu-excluir', { modo_avanco_interacao: 'ao_clicar' }), passo('confirmar')), true, true, false)
+    await w.avancar(1000)
+    await w.disparar(item, 'click')
+    await w.avancar(2000)
+    assert.equal(w.snapshot().indice, 0)
+    semEfeito(w, item)
+  })
+
+  test('teste de jornada: gesto e navegação da pessoa avançam, sem progresso gravado', async () => {
+    for (const navega of [false, true]) {
+      const item = excluir()
+      const extra = navega ? {} : { modo_avanco_interacao: 'ao_clicar' }
+      const tour = tourDe(passo('menu-excluir', extra), passo('confirmar'))
+      const jornada = {
+        id: 'j1', titulo: 'Jornada', progresso: { concluida: false, blocos_concluidos: 0, blocos_total: 1 },
+        blocos: [{ id: 'b1', titulo: 'Pacote', ativo: true, ordem: 0, progresso: { concluido: false, etapas_concluidas: 0, etapas_total: 1 }, etapas: [{ id: 'e1', tipo: 'tour', titulo: 'Tour', tour }] }],
+      }
+      const w = criar({ host: [item, confirmar()], href: 'http://host/app#userpulse_autorizacao_jornada=tk.jornada', jornada })
+      await w.init()
+      w.clicarNaEtapa()
+      await comecar(w)
+      assert.equal(w.snapshot().preview, true)
+      await w.disparar(item, 'click')
+      if (navega) await w.navegar('pushState', '/destino')
+      await w.avancar(1000)
+      assert.equal(w.snapshot().indice, 1, String(navega))
+      assert.equal(w.snapshot().ativo, true)
+      semEfeito(w, item)
+    }
   })
 })
 
@@ -532,7 +690,7 @@ describe('prévia', () => {
     assert.deepEqual(w.eventos(), [])
   })
 
-  test('alvo único que some após o clique real: "Próximo" segue; sem clique ou com clique de script, não', async () => {
+  test('alvo único: o clique real avança o teste real; sem clique ou com clique de script, "Próximo" não passa sem alvo', async () => {
     for (const [isTrusted, esperado] of [[true, 1], [false, 0], [null, 0]] as const) {
       const item = excluir()
       const w = criar({
@@ -545,7 +703,7 @@ describe('prévia', () => {
       await w.avancar(6000)
       if (isTrusted !== null) await w.disparar(item, 'click', isTrusted)
       await w.avancar(1000)
-      assert.equal(w.snapshot().indice, 0, 'a prévia não avança sozinha')
+      assert.equal(w.snapshot().indice, esperado, 'só o gesto real avança')
       item.getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 })
       await w.botaoDoTour('[data-up-tour-next]')
       assert.equal(w.snapshot().indice, esperado, String(isTrusted))
