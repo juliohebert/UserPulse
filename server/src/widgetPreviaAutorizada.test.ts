@@ -259,10 +259,10 @@ describe('prévia de Tour', () => {
     await w.drenar()
     assert.equal(w.tour().preview, true)
     await w.clicarNoTour('[data-up-tour-intro-comecar]')
-    assert.match(w.html(), /simular o avanço/)
+    // Teste no sistema real: passo de interação não se simula.
+    assert.match(w.html(), /A ação é real no sistema/)
+    assert.doesNotMatch(w.html(), /data-up-tour-next/)
     await w.clicarNoTour('[data-up-tour-next]')
-    assert.equal(w.tour().indice, 1)
-    await w.clicarNoTour('[data-up-tour-back]')
     assert.equal(w.tour().indice, 0)
 
     // Só o passo atual fica observado, e o observador não bloqueia nem refaz o gesto da pessoa.

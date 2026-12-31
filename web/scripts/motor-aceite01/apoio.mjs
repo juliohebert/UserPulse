@@ -128,24 +128,34 @@ export function criarAba({ cdp }, targetId, sessionId) {
     return lista.find(el => norm(el.getAttribute('aria-label')) === t || nomeVisivel(el) === t)
       ?? (${exato} ? undefined : lista.find(el => nomeVisivel(el).includes(t) || norm(el.getAttribute('aria-label')).includes(t)))
   })()`
-  const clicarExpr = async (expr, rotulo) => {
-    await esperar(`!!(${expr}) && !(${expr}).disabled`, rotulo)
-    const ponto = await js(`(() => {
+  // Rola até o alvo e espera (até 2s) o hit-test real: o balão só se reposiciona no frame seguinte à rolagem.
+  const pontoLivre = async (expr, rotulo) => {
+    const ponto = await js(`(async () => {
       const el = ${expr}
       el.scrollIntoView({ block: 'center' })
-      const r = el.getBoundingClientRect()
-      const x = r.left + r.width / 2, y = r.top + r.height / 2
-      const topo = document.elementFromPoint(x, y)
-      return { x, y, livre: !!topo && (topo === el || el.contains(topo)), coberto: topo && topo.outerHTML.slice(0, 120) }
+      const limite = Date.now() + 2000
+      for (;;) {
+        await new Promise(ok => setTimeout(ok, 50))
+        const r = el.getBoundingClientRect()
+        const x = r.left + r.width / 2, y = r.top + r.height / 2
+        const topo = document.elementFromPoint(x, y)
+        const livre = !!topo && el.contains(topo)
+        if (livre || Date.now() >= limite) return { x, y, livre, coberto: topo && topo.outerHTML.slice(0, 120) }
+      }
     })()`)
     assert.ok(ponto.livre, `${rotulo} coberto por ${ponto.coberto}`)
+    return ponto
+  }
+  const clicarExpr = async (expr, rotulo) => {
+    await esperar(`!!(${expr}) && !(${expr}).disabled`, rotulo)
+    const ponto = await pontoLivre(expr, rotulo)
     for (const type of ['mousePressed', 'mouseReleased']) {
       await cdp('Input.dispatchMouseEvent', { type, x: ponto.x, y: ponto.y, button: 'left', clickCount: 1 }, sessionId)
     }
     await pausa(250)
   }
   return {
-    targetId, sessionId, js, esperar, porTexto, clicarExpr,
+    targetId, sessionId, js, esperar, porTexto, pontoLivre, clicarExpr,
     clicar: (texto, opcoes) => clicarExpr(porTexto(texto, opcoes), `"${texto}"`),
     // Digitação em campo identificado pelo que a pessoa vê (placeholder ou rótulo).
     digitar: async (expr, rotulo, texto) => {

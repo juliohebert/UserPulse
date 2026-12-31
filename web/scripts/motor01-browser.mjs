@@ -553,11 +553,10 @@ try {
     await nadaNoHost([])
   })
 
-  await caso('Excluir/option: "Pular passo" não aciona o host; o clique real avança', async () => {
+  await caso('Excluir/option: sem Próximo nem pular etapa; só o clique real avança', async () => {
     await abrir({ html: HTML_DESTRUTIVO, tour: destrutivo() })
     await iniciarTour()
-    assert.match(await rodape(), /Pular passo/)
-    assert.doesNotMatch(await rodape(), /data-up-tour-next/)
+    assert.doesNotMatch(await rodape(), /data-up-tour-next|data-up-tour-skip-passo/)
     await nadaNoHost([])
 
     await clicar('[data-cy="menu-excluir"]')
@@ -568,13 +567,11 @@ try {
     await passoAtual(2, 'clique real na opção')
     await nadaNoHost(['click:menu-excluir', 'click:opcao'])
 
-    await abrir({ html: HTML_DESTRUTIVO, tour: destrutivo() })
-    await iniciarTour()
-    await clicar('[data-up-tour-skip-passo]')
-    await passoAtual(1, 'Pular passo')
-    await clicar('[data-up-tour-skip-passo]')
-    await passoAtual(2, 'Pular passo na opção')
-    await nadaNoHost([])
+    await clicar('[data-up-tour-back]')
+    await passoAtual(1, 'Voltar')
+    await pausa(800)
+    await passoAtual(1, 'Voltar não reavança')
+    assert.doesNotMatch(await rodape(), /data-up-tour-next/)
   })
 
   await caso('replaceState, pushState, hash e voltar sem ação não pulam nem terminam', async () => {
@@ -650,16 +647,20 @@ try {
     await passoAtual(0, 'clique de script')
   })
 
-  await caso('prévia: avança e conclui sem evento nem efeito no host', async () => {
+  await caso('teste real: exige os cliques e conclui sem evento', async () => {
     const passos = destrutivo().passos.map((p, ordem) => ({ ...p, ordem }))
     await abrir({ html: HTML_DESTRUTIVO, previa: { modo: 'previa', passos } })
     if (await js(`!!document.querySelector('[data-up-tour-intro-comecar]')`)) await clicar('[data-up-tour-intro-comecar]')
     await passoAtual(0, 'prévia aberta')
     assert.equal((await snapshot()).preview, true)
-    for (const indice of [1, 2]) { await clicar('[data-up-tour-next]'); await passoAtual(indice, 'prévia Próximo') }
+    for (const [indice, alvo] of [[1, 'menu-excluir'], [2, 'opcao']]) {
+      assert.doesNotMatch(await rodape(), /data-up-tour-next/)
+      await clicar(`[data-cy="${alvo}"]`)
+      await passoAtual(indice, 'clique no teste real')
+    }
     await clicar('[data-up-tour-finish]')
     await pausa(800)
-    await nadaNoHost([])
+    await nadaNoHost(['click:menu-excluir', 'click:opcao'])
     assert.deepEqual(eventos(), [])
   })
 } finally {
