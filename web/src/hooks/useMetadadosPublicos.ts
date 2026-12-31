@@ -9,13 +9,17 @@ function obter<T extends 'meta' | 'link'>(tag: T, atributo: string, valor: strin
   return document.head.appendChild(novo)
 }
 
-// Ao sair, remove description/canonical (inclusive os do prerender) para não vazarem às telas privadas.
+// Ao sair, remove description/canonical e as tags do site (inclusive os do prerender) para não vazarem às telas privadas.
 export function useMetadadosPublicos(pagina: PaginaPublica | undefined) {
   useEffect(() => {
     document.title = pagina?.titulo ?? 'Página não encontrada | UserPulse'
     const descricao = obter('meta', 'name', 'description')
     const canonico = obter('link', 'rel', 'canonical')
-    const remover = () => { descricao.remove(); canonico.remove() }
+    const remover = () => {
+      descricao.remove()
+      canonico.remove()
+      document.head.querySelectorAll('[data-seo-site]').forEach(tag => tag.remove())
+    }
     if (pagina) {
       descricao.content = pagina.descricao
       canonico.href = urlCanonica(pagina)

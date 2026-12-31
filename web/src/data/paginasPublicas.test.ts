@@ -1,6 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PAGINAS_PUBLICAS, PAGINAS_CONTEUDO, gerarSitemap, urlCanonica } from './paginasPublicas'
+import { APRESENTACAO, PAGINAS_PUBLICAS, PAGINAS_CONTEUDO, gerarHeadSite, gerarSitemap, urlCanonica } from './paginasPublicas'
+
+test('head do site usa o nome UserPulse, a raiz no WebSite e o canonical da apresentação no Open Graph', () => {
+  const head = gerarHeadSite()
+  const json = JSON.parse(head.match(/<script data-seo-site type="application\/ld\+json">(.*?)<\/script>/)![1])
+  assert.deepEqual(json, { '@context': 'https://schema.org', '@type': 'WebSite', name: 'UserPulse', url: 'https://userpulse.com.br/' })
+  assert.ok(head.includes('property="og:site_name" content="UserPulse"'))
+  assert.ok(head.includes(`property="og:url" content="${urlCanonica(APRESENTACAO)}"`))
+  // Toda tag é marcada para a SPA conseguir removê-la.
+  assert.equal(head.match(/<(meta|script) data-seo-site /g)!.length, head.match(/<(meta|script) /g)!.length)
+})
 
 test('cada página pública tem caminho, título e descrição próprios', () => {
   for (const campo of ['caminho', 'titulo', 'descricao'] as const) {

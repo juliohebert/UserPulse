@@ -6,6 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AddressInfo } from 'node:net'
 import express from 'express'
+import cookieParser from 'cookie-parser'
+import { ADMIN_SESSION_COOKIE } from './lib/auth'
 import { montarPainelWeb } from './painelMontagem'
 
 // SEO-01/02 — servidor efêmero sobre um dist temporário, com o robots.txt real de web/public.
@@ -20,6 +22,7 @@ fs.mkdirSync(path.join(dist, 'recursos'))
 fs.writeFileSync(path.join(dist, 'recursos', 'onboarding-saas.html'), 'artigo')
 
 const app = express()
+app.use(cookieParser())
 montarPainelWeb(app, dist)
 
 let servidor: http.Server
@@ -65,6 +68,55 @@ describe('entrega pública do painel', () => {
     const r = await pedir('/')
     assert.equal(r.corpo, 'spa')
     assert.equal(r.robots, null)
+  })
+
+  // fetch não deixa definir Host; http.request deixa.
+  function pedirRaiz(host: string, cookie?: string, porta = (servidor.address() as AddressInfo).port) {
+    return new Promise<{ corpo: string; robots: unknown; vary: string; cache: string }>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: porta, path: '/', headers: { host, ...(cookie !== undefined && { cookie }) } }, r => {
+        let corpo = ''
+        r.on('data', parte => { corpo += parte })
+        r.on('end', () => resolve({ corpo, robots: r.headers['x-robots-tag'], vary: r.headers.vary ?? '', cache: r.headers['cache-control'] ?? '' }))
+      }).on('error', reject)
+    })
+  }
+
+  test('raiz do domínio próprio sem sessão entrega a apresentação, indexável', async () => {
+    const r = await pedirRaiz('userpulse.com.br')
+    assert.deepEqual([r.corpo, r.robots], ['apresentacao', undefined])
+    assert.match(r.vary, /Cookie/)
+    assert.doesNotMatch(r.cache, /private/)
+  })
+
+  for (const cookie of [`${ADMIN_SESSION_COOKIE}=qualquer`, `${ADMIN_SESSION_COOKIE}=`]) {
+    test(`raiz com cookie "${cookie}" mantém a SPA, fora de cache compartilhado`, async () => {
+      const r = await pedirRaiz('userpulse.com.br', cookie)
+      assert.deepEqual([r.corpo, r.robots, r.cache], ['spa', undefined, 'private, no-store'])
+      assert.match(r.vary, /Cookie/)
+    })
+  }
+
+  for (const host of ['www.userpulse.com.br', 'userpulse.com.br.exemplo.com', 'userpulse-866c.onrender.com']) {
+    test(`raiz em ${host} mantém a SPA`, async () => {
+      assert.equal((await pedirRaiz(host)).corpo, 'spa')
+    })
+  }
+
+  test('raiz sem apresentacao.html cai na SPA', async () => {
+    const semHtml = fs.mkdtempSync(path.join(os.tmpdir(), 'seo-marca-'))
+    fs.writeFileSync(path.join(semHtml, 'index.html'), 'spa')
+    const outro = express()
+    montarPainelWeb(outro, semHtml)
+    const s = outro.listen(0, '127.0.0.1')
+    try {
+      await new Promise(r => s.once('listening', r))
+      const r = await pedirRaiz('userpulse.com.br', undefined, (s.address() as AddressInfo).port)
+      assert.deepEqual([r.corpo, r.robots], ['spa', undefined])
+    } finally {
+      s.closeAllConnections()
+      s.close()
+      fs.rmSync(semHtml, { recursive: true, force: true })
+    }
   })
 
   for (const caminho of ['/index.html', '/login', '/cadastro', '/campanhas', '/admin/tenants', '/convite/abc', '/nao-existe', '/produto', '/produto/nao-existe', '/recursos/nao-existe']) {
