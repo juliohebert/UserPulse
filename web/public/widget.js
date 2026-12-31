@@ -2105,6 +2105,19 @@
       // seus pacotes (BlocoJornada); cada pacote abre pra sua própria lista de
       // etapas (reaproveita .up-jorn-etapas/.up-jorn-etapa já existentes).
       '.up-jorn-jornada + .up-jorn-jornada{margin-top:18px;padding-top:18px;border-top:1px solid #e0e2ef}',
+      '.up-jorn-pasta-titulo{margin:0;font-size:14px}',
+      '.up-jorn-pasta-btn{display:flex;align-items:center;gap:10px;width:100%;padding:12px;border:1px solid #e0e2ef;border-radius:12px;background:#f8f9ff;cursor:pointer;text-align:left;font-family:inherit}',
+      '.up-jorn-pasta-btn:hover{border-color:#0058be;background:#f6f9ff}',
+      '.up-jorn-pasta-btn:focus-visible{outline:2px solid #1d4ed8;outline-offset:2px}',
+      '.up-jorn-pasta-btn svg{width:20px;height:20px;flex-shrink:0;fill:#727785;transition:transform .15s ease}',
+      '.up-jorn-pasta-btn[aria-expanded="true"] svg{transform:rotate(180deg)}',
+      '.up-jorn-pasta-resumo{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px;overflow-wrap:anywhere}',
+      '.up-jorn-pasta-resumo .up-jorn-card-titulo{margin:0}',
+      '.up-jorn-pasta-resumo .up-jorn-progresso-barra{display:block;margin:0}',
+      '.up-jorn-pasta-resumo .up-jorn-progresso-fill{display:block}',
+      '.up-jorn-pasta-corpo{padding:10px 2px 0}',
+      '.up-jorn-pasta-corpo[hidden]{display:none}',
+      '.up-jorn-jornada.up-jorn-pasta + .up-jorn-pasta{margin-top:10px;padding-top:0;border-top:0}',
       '.up-jorn-jornada-concluida{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12px;font-weight:800;color:#006947}',
       '.up-jorn-jornada-concluida svg{width:14px;height:14px;fill:currentColor}',
       '.up-jorn-feedback{margin:0 0 12px}',
@@ -2235,6 +2248,9 @@
     }
     if (name === 'route') {
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v2H4zm0 5h10v2H4zm0 5h16v2H4z"/></svg>';
+    }
+    if (name === 'expand_more') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6Z"/></svg>';
     }
     if (name === 'arrow_back') {
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20Z"/></svg>';
@@ -14134,6 +14150,8 @@
     // Texto da busca da Central de ajuda — só se aplica na lista de pacotes
     // (some da tela quando dentro de um pacote específico).
     busca: '',
+    // Pastas de jornada expandidas (Central nova e prévia), por id; zeradas a cada abertura do painel.
+    pastasAbertas: {},
     execucoes: {},
     modoTeste: false,
   };
@@ -14798,16 +14816,50 @@
     }).catch(falhar);
   }
 
+  // Pastas expansíveis: só na Central nova e na prévia; o legado mantém a lista aberta.
+  function jornadaEmPastas() {
+    return centralState.modo === 'central' || Boolean(jornadaState.modoTeste);
+  }
+
+  function renderJornadaPastaHtml(jornada, progresso, conteudoHtml) {
+    var aberta = Boolean(jornadaState.pastasAbertas[jornada.id]);
+    var corpoId = 'up-jorn-pasta-' + escapeHtml(jornada.id);
+    var pct = progresso.concluida ? 100 : (progresso.blocos_total > 0 ? Math.round((progresso.blocos_concluidos / progresso.blocos_total) * 100) : 0);
+    var texto = progresso.concluida ? 'Jornada concluída' : progresso.blocos_concluidos + ' de ' + progresso.blocos_total + ' pacotes concluídos';
+    return (
+      '<div class="up-jorn-jornada up-jorn-pasta">' +
+        '<h4 class="up-jorn-pasta-titulo">' +
+          '<button type="button" class="up-jorn-pasta-btn" data-up-jorn-pasta="' + escapeHtml(jornada.id) + '"' +
+            ' aria-expanded="' + (aberta ? 'true' : 'false') + '" aria-controls="' + corpoId + '">' +
+            '<span class="up-jorn-pasta-resumo">' +
+              '<span class="up-jorn-card-titulo">' + escapeHtml(jornada.titulo) + '</span>' +
+              '<span class="up-jorn-progresso-barra"><span class="up-jorn-progresso-fill" style="width:' + pct + '%"></span></span>' +
+              '<span class="up-jorn-progresso-texto">' + texto + '</span>' +
+            '</span>' +
+            icon('expand_more') +
+          '</button>' +
+        '</h4>' +
+        '<div class="up-jorn-pasta-corpo" id="' + corpoId + '"' + (aberta ? '' : ' hidden') + '>' + conteudoHtml + '</div>' +
+      '</div>'
+    );
+  }
+
   function renderJornadaCardHtml(jornada) {
     var blocos = jornada.blocos || [];
     var progresso = jornada.progresso || { concluida: false, blocos_concluidos: 0, blocos_total: blocos.length };
     var pacotesHtml = blocos.map(function (b) { return renderJornadaPacoteCardHtml(jornada, b); }).join('');
     var proximo = progresso.concluida ? null : jornadaProximoPendente(jornada);
+    var descricaoHtml = jornada.descricao ? '<p class="up-jorn-card-desc">' + escapeHtml(jornada.descricao) + '</p>' : '';
+    var continuarHtml = proximo ? renderJornadaContinuarHtml(jornada, proximo) : '';
+    if (jornadaEmPastas()) {
+      return renderJornadaPastaHtml(jornada, progresso,
+        continuarHtml + descricaoHtml + '<div class="up-jorn-pacotes">' + pacotesHtml + '</div>' + renderJornadaFeedbackHtml(jornada));
+    }
     return (
       '<div class="up-jorn-jornada">' +
         '<h4 class="up-jorn-card-titulo">' + escapeHtml(jornada.titulo) + '</h4>' +
-        (jornada.descricao ? '<p class="up-jorn-card-desc">' + escapeHtml(jornada.descricao) + '</p>' : '') +
-        (proximo ? renderJornadaContinuarHtml(jornada, proximo) : '') +
+        descricaoHtml +
+        continuarHtml +
         (progresso.concluida
           ? '<p class="up-jorn-jornada-concluida">' + icon('check') + ' Jornada concluída</p>'
           : '<p class="up-jorn-progresso-texto" style="margin-bottom:8px">' + progresso.blocos_concluidos + ' de ' + progresso.blocos_total + ' pacotes concluídos</p>') +
@@ -15394,6 +15446,7 @@
     // O innerHTML inteiro é recriado a cada re-render (mesmo padrão do resto
     // do painel) — sem isso, o campo de busca perderia foco e posição do
     // cursor a cada tecla digitada.
+    if (!existente) jornadaState.pastasAbertas = {}; // painel (re)aberto: pastas recolhidas
     var buscaAntiga = existente ? existente.querySelector('[data-up-jorn-busca]') : null;
     var buscaTinhaFoco = Boolean(buscaAntiga) && document.activeElement === buscaAntiga;
     var buscaSelStart = buscaTinhaFoco ? buscaAntiga.selectionStart : null;
@@ -15526,6 +15579,7 @@
 
   function jornadaAbrirBloco(jornada, bloco) {
     jornadaState.blocoAtivo = { jornadaId: jornada.id, blocoId: bloco.id };
+    jornadaState.pastasAbertas[jornada.id] = true; // voltar do pacote (inclusive vindo da busca) mostra a pasta aberta
     if (!bloco._abertoRegistrado) {
       bloco._abertoRegistrado = true;
       registrarEventoJornada(jornada.id, bloco.id, null, 'bloco_aberto');
@@ -15599,6 +15653,18 @@
     var feedbackJornada = e.target.closest('[data-up-jorn-feedback]');
     if (feedbackJornada) {
       if (!feedbackJornada.disabled) enviarFeedbackJornada(feedbackJornada.getAttribute('data-up-jorn-jornada'), feedbackJornada.getAttribute('data-up-jorn-feedback'));
+      return;
+    }
+
+    var pasta = e.target.closest('[data-up-jorn-pasta]');
+    if (pasta) {
+      var pastaId = pasta.getAttribute('data-up-jorn-pasta');
+      var expandir = !jornadaState.pastasAbertas[pastaId];
+      jornadaState.pastasAbertas[pastaId] = expandir;
+      // Alterna no próprio DOM: foco e rolagem ficam onde estão.
+      pasta.setAttribute('aria-expanded', expandir ? 'true' : 'false');
+      pasta.parentNode.nextSibling.hidden = !expandir;
+      e.currentTarget.upCorpo = renderJornadaBuscaInputHtml() + renderJornadaPainelHtml(); // mesma composição do render
       return;
     }
 
