@@ -661,6 +661,17 @@ export async function atualizar(req: Request, res: Response) {
     // Slug é gerado só no POST e nunca muda depois — estável pra não quebrar
     // referências/URLs internas e debug, mesmo que o título seja editado.
     const jornada = await prisma.$transaction(async tx => {
+      // Reativação: lock por tenant ANTES de travar a linha da jornada; versão e limite relidos sob ele.
+      if (ativandoAgora) {
+        const tenantId = req.adminUser!.tenant_id
+        await adquirirLockTenant(tx, tenantId)
+        const atual = await tx.jornada.findFirst({ where: { id, tenant_id: tenantId }, select: { atualizado_em: true } })
+        if (atual) {
+          if (atual.atualizado_em.getTime() !== existente.atualizado_em.getTime()) throw new ErroEdicaoConcorrente()
+          const limite = await checarLimiteJornadasAtivas(tenantId, planoEfetivoParaLimite(tenant), id, tx)
+          if (limite) return { limite }
+        }
+      }
       // CONS-02: PRIMEIRA escrita — trava a linha e confere que ninguém salvou desde a leitura acima (o token, quando
       // enviado, é igual a ela; sem token vale a própria leitura). Perdeu: nada é tocado em pacotes e etapas.
       const carimbo = proximoCarimbo(existente.atualizado_em)
@@ -736,6 +747,7 @@ export async function atualizar(req: Request, res: Response) {
       })
     }, OPCOES_TRANSACAO) // uma escrita por pacote/etapa: o padrão de 5s do Prisma é curto com o banco lento
 
+    if ('limite' in jornada) return res.status(403).json({ erro: jornada.limite })
     res.json(jornada)
   } catch (err) {
     // Transação expirada ou perdida (P2028): falha temporária. Repetir é seguro, o token barra gravação em dobro.

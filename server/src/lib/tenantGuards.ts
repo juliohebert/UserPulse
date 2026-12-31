@@ -232,14 +232,14 @@ export async function checarLimiteCampanhasAtivas(tenantId: string, plano: Plano
   return motivoLimiteAtivosAtingido(plano.limite_campanhas_ativas, total, 'campanha(s) ativa(s)')
 }
 
-export async function checarLimiteToursAtivos(tenantId: string, plano: Plano | null, excluirId?: string): Promise<string | null> {
+export async function checarLimiteToursAtivos(tenantId: string, plano: Plano | null, excluirId?: string, db: Pick<Prisma.TransactionClient, 'tourGuiado'> = prisma): Promise<string | null> {
   if (plano?.limite_tours_ativos == null) return null
   const excluir = excluirId ? { id: { not: excluirId } } : {}
   if (plano.eh_plano_trial) {
-    const total = await prisma.tourGuiado.count({ where: { tenant_id: tenantId, ...excluir } })
+    const total = await db.tourGuiado.count({ where: { tenant_id: tenantId, ...excluir } })
     return motivoLimiteTrialAtingido(plano.limite_tours_ativos, total, 'tour')
   }
-  const total = await prisma.tourGuiado.count({ where: { tenant_id: tenantId, ativo: true, ...excluir } })
+  const total = await db.tourGuiado.count({ where: { tenant_id: tenantId, ativo: true, ...excluir } })
   return motivoLimiteAtivosAtingido(plano.limite_tours_ativos, total, 'tour(s) ativo(s)')
 }
 

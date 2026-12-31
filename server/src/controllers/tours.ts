@@ -16,7 +16,9 @@ import {
   motivoBloqueioEscrita,
   motivoRecursoNaoPermitido,
   planoEfetivoParaLimite,
+  type TenantComPlano,
 } from '../lib/tenantGuards'
+import { adquirirLockTenant, OPCOES_TRANSACAO } from '../lib/campanhaCadastro'
 import { normalizarDominio } from '../lib/dominio'
 import { gatilhoPermiteExecucao, gatilhosLegados, validarDistribuicaoTour, validarGatilhosTour, type GatilhoTour } from '../lib/tourContracts'
 import { validarBooleanosEstritos } from '../lib/validacao'
@@ -129,16 +131,35 @@ function gerarSlugBase(titulo: string): string {
     .replace(/-+/g, '-')
 }
 
-async function slugUnico(tenantId: string, base: string, ignorarId?: string): Promise<string> {
+async function slugUnico(tenantId: string, base: string, ignorarId?: string, db: Pick<Prisma.TransactionClient, 'tourGuiado'> = prisma): Promise<string> {
   let slug = base
   let contador = 1
   while (true) {
-    const existente = await prisma.tourGuiado.findFirst({
+    const existente = await db.tourGuiado.findFirst({
       where: { tenant_id: tenantId, slug, ...(ignorarId ? { NOT: { id: ignorarId } } : {}) },
     })
     if (!existente) return slug
     slug = `${base}-${contador++}`
   }
+}
+
+// Criar/duplicar/importar: lock por tenant (o mesmo das jornadas) → limite → slug → insert na mesma transação. A
+// checagem feita antes pelo chamador só antecipa a recusa; quem vale é a de dentro do lock.
+async function cadastrarTourNoLimite<T>(
+  tenantId: string,
+  tenant: TenantComPlano,
+  ativo: boolean,
+  titulo: string,
+  inserir: (tx: Prisma.TransactionClient, slug: string) => Promise<T>,
+): Promise<{ limite: string } | { tour: T }> {
+  return prisma.$transaction(async tx => {
+    await adquirirLockTenant(tx, tenantId)
+    if (deveChecarLimiteCadastro(ativo, tenant.plano)) {
+      const limite = await checarLimiteToursAtivos(tenantId, planoEfetivoParaLimite(tenant), undefined, tx)
+      if (limite) return { limite } as const
+    }
+    return { tour: await inserir(tx, await slugUnico(tenantId, gerarSlugBase(titulo), undefined, tx)) } as const
+  }, OPCOES_TRANSACAO)
 }
 
 function getCamposObrigatorios(modo: string): string[] {
@@ -455,9 +476,7 @@ export async function criar(req: Request, res: Response) {
     const { erro: erroSegmentacao, lista: listaSegmentacao } = validarSegmentacaoRegras(segmentacao_regras)
     if (erroSegmentacao) return res.status(400).json({ erro: erroSegmentacao })
 
-    const slug = await slugUnico(tenantId, gerarSlugBase(titulo))
-
-    const tour = await prisma.tourGuiado.create({
+    const cadastro = await cadastrarTourNoLimite(tenantId, tenant, ativoBool, titulo, (tx, slug) => tx.tourGuiado.create({
       data: {
         tenant_id: tenantId,
         slug,
@@ -484,9 +503,10 @@ export async function criar(req: Request, res: Response) {
         },
       },
       include: { passos: { orderBy: { ordem: 'asc' } } },
-    })
+    }))
+    if ('limite' in cadastro) return res.status(403).json({ erro: cadastro.limite })
 
-    res.status(201).json(tour)
+    res.status(201).json(cadastro.tour)
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao criar tour guiado.' })
@@ -635,6 +655,16 @@ export async function atualizar(req: Request, res: Response) {
     }
 
     const tour = await prisma.$transaction(async tx => {
+      // Reativação: lock por tenant ANTES de travar a linha do tour; versão e limite relidos sob ele.
+      if (ativandoAgora) {
+        await adquirirLockTenant(tx, tenantId)
+        const atual = await tx.tourGuiado.findFirst({ where: { id, tenant_id: tenantId }, select: { atualizado_em: true } })
+        if (atual) {
+          if (atual.atualizado_em.getTime() !== existente.atualizado_em.getTime()) throw new ErroEdicaoConcorrente()
+          const limite = await checarLimiteToursAtivos(tenantId, planoEfetivoParaLimite(tenant), id, tx)
+          if (limite) return { limite }
+        }
+      }
       // CONS-02: PRIMEIRA escrita — trava a linha e confere que ninguém salvou desde a leitura acima (o token, quando
       // enviado, é igual a ela; sem token vale a própria leitura). Perdeu: nenhum passo é tocado.
       const carimbo = proximoCarimbo(existente.atualizado_em)
@@ -678,9 +708,10 @@ export async function atualizar(req: Request, res: Response) {
         },
         include: { passos: { orderBy: { ordem: 'asc' } } },
       })
-    })
+    }, ativandoAgora ? OPCOES_TRANSACAO : undefined)
 
     if (!tour) return res.status(404).json({ erro: 'Tour guiado não encontrado.' })
+    if ('limite' in tour) return res.status(403).json({ erro: tour.limite })
     res.json(tour)
   } catch (err) {
     if (err instanceof ErroEdicaoConcorrente) {
@@ -761,12 +792,10 @@ export async function duplicar(req: Request, res: Response) {
     if (!alvoUnicoHabilitado() && temAlvoUnico(original.passos)) return res.status(403).json({ erro: MENSAGEM_ALVO_DESABILITADO })
 
     const tituloCopia = `Cópia de ${original.titulo}`
-    const slug = await slugUnico(tenantId, gerarSlugBase(tituloCopia))
-
     // Copia sistema/destino e passos do original. Fica inativo (rascunho) para
     // não publicar automaticamente, e não herda os EventoTour do original —
     // é um cadastro novo, sem histórico de exibição.
-    const copia = await prisma.tourGuiado.create({
+    const cadastro = await cadastrarTourNoLimite(tenantId, tenant, false, tituloCopia, (tx, slug) => tx.tourGuiado.create({
       data: {
         tenant_id: tenantId,
         slug,
@@ -804,9 +833,10 @@ export async function duplicar(req: Request, res: Response) {
         },
       },
       include: { passos: { orderBy: { ordem: 'asc' } } },
-    })
+    }))
+    if ('limite' in cadastro) return res.status(403).json({ erro: cadastro.limite })
 
-    res.status(201).json(copia)
+    res.status(201).json(cadastro.tour)
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao duplicar tour guiado.' })
@@ -942,9 +972,7 @@ export async function importar(req: Request, res: Response) {
       frequencia_intervalo_dias, ativo: false, segmentacao_regras }, { permite_autonomo: false, permite_jornada: true, publico_geral: !(listaSegmentacao?.length), gatilhos: [] })
     if (distribuicao.erro) return res.status(400).json({ erro: `${distribuicao.erro} (JSON importado)` })
 
-    const slug = await slugUnico(tenantId, gerarSlugBase(titulo))
-
-    const tour = await prisma.tourGuiado.create({
+    const cadastro = await cadastrarTourNoLimite(tenantId, tenant, false, titulo, (tx, slug) => tx.tourGuiado.create({
       data: {
         tenant_id: tenantId,
         slug,
@@ -969,9 +997,10 @@ export async function importar(req: Request, res: Response) {
         },
       },
       include: { passos: { orderBy: { ordem: 'asc' } } },
-    })
+    }))
+    if ('limite' in cadastro) return res.status(403).json({ erro: cadastro.limite })
 
-    res.status(201).json(tour)
+    res.status(201).json(cadastro.tour)
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao importar tour guiado.' })

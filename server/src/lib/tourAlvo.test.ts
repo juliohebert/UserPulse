@@ -88,6 +88,9 @@ function instalar(respostas: Record<string, (a: any) => unknown> = {}) {
     })
   }
   p.$transaction = async (fn: any) => fn(p)
+  // lockTransacional: SELECT current_setting + advisory lock, simulados sem banco.
+  p.$queryRaw = async () => [{ valor: '0' }]
+  p.$executeRaw = async () => 0
 }
 
 const flag = (ligada: boolean) => {
@@ -121,7 +124,7 @@ const editar = async (existente: unknown, body: Record<string, unknown>, query: 
 describe('controllers: painel antigo, gate, formato e concorrência', () => {
   beforeEach(() => {
     console.error = () => undefined
-    for (const m of [...MODELOS, '$transaction']) salvos[m] = p[m]
+    for (const m of [...MODELOS, '$transaction', '$queryRaw', '$executeRaw']) salvos[m] = p[m]
     flag(false)
   })
   afterEach(() => {
