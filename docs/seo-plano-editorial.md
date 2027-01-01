@@ -29,6 +29,31 @@ Antes de criar uma URL, conferir esta tabela: termo já coberto vira seção na 
 
 Cadastro originado da busca não é medido pelo Search Console; hoje não há essa medição neste recorte. Posição e indexação não são garantidas.
 
+## Recorte SEO05 (01/01/2027): campanhas, NPS e feedback
+
+Implementado em branch; não publicado. Rotas, canonicals, identidade e sitemap sem mudança. Não foi criado `/recursos/como-criar-campanha-nps`: cálculo, frequência, amostra e tratamento ficaram em `/produto/feedback`, porque uma URL separada disputaria a mesma intenção. Reavaliar se o Search Console mostrar consultas de “como criar” sem atendimento por essa página.
+
+Observação manual informada pelo PO (Google Brasil, não é métrica e varia por usuário): `userpulse` em 1º orgânico; campanhas in-app na primeira página, mais abaixo; NPS e feedback in-app fora da primeira; o AI Overview confunde homônimos. Search Console ainda sem métricas consolidadas. Não há garantia de posição.
+
+| URL | Termos a acompanhar (não marca) | Mudança |
+|---|---|---|
+| `/produto/campanhas-in-app` | campanhas in-app; comunicação in-app; avisos no sistema | exemplos; título e H1 preservados |
+| `/produto/feedback` | campanha de NPS; NPS in-app; como calcular NPS | título, H1, meta e conteúdo |
+| `/recursos/como-coletar-feedback-in-app` | coletar feedback in-app; feedback in-app | roteiro prático |
+| `/recursos/como-medir-satisfacao-no-software` | pesquisa de satisfação dentro do software | título, H1 e meta |
+
+### Registro de medição
+
+Comparar 7 dias (sinal inicial, ruidoso) e 28 dias (decisão) com o período anterior equivalente. Filtrar Brasil e registrar uma linha por URL e termo, separando **marca** (consultas com `userpulse` ou `user pulse`) de **não marca**. “—” significa sem dado, não zero.
+
+| Data | Janela | URL | Termo | Marca? | Impressões | Cliques | CTR | Posição média |
+|---|---|---|---|---|---|---|---|---|
+| — | 7d / 28d | — | — | — | — | — | — | — |
+
+### Autoridade legítima
+
+Perfis próprios com nome, descrição e domínio idênticos (ajuda a distinguir de homônimos), diretórios de software pertinentes, documentação pública de integração, artigos assinados e caso real somente com autorização. Sem compra ou troca de links, spam ou avaliações fabricadas.
+
 ## Backlog (depende de decisão ou material real)
 
 - Capturas de tela do produto com dados fictícios: funil de tour, dashboard de NPS, Central.
