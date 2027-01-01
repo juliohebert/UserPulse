@@ -70,6 +70,8 @@ O webhook do sandbox foi isolado (`enabled: false`, sem interrupção da fila), 
 
 **Suporte, telas (UX-SUP-01B):** `web/src/utils/suporte.test.ts` (puro; no diretório web, `../server/node_modules/.bin/tsx --test src/utils/suporte.test.ts`). Cobre envio idempotente, serialização/releitura (`criarSincronia`), preservação do carimbo ao paginar e a decisão de clique no menu; não cobre componentes. O checkpoint `6c4089e5` teve testes e build aprovados (3264, informado pelo mentor). Os ajustes da revisão UX-SUP-01B não tiveram testes, type-check, build nem navegador (320, 820 e 1366 px) executados na entrega do executor.
 
+**Dashboard de tour (PERF-03):** funil, origem e feedback são agregados em `server/src/lib/tourDashboardAgregacao.ts`, cujo SQL espelha o `whereComum` de `buscarDashboard`; ao mudar filtros, rodar `server/src/controllers/tourDashboard.pgitest.ts` (PostgreSQL local já migrado, nome com `descartavel`, variável `PERF03_PG_URL`; `PERF03_BENCH=1` compara 175k eventos; apaga só fixtures `perf03`). Verificado pelo mentor (informado ao executor): build, 80/80 testes dirigidos e diferencial PG 4/4 sem `PERF03_BENCH=1`. Benchmark HTTP independente, mesma massa de 175k antes/depois, 5 hashes de métricas iguais: misto 617,65→521,9 ms; legado 586,2→174,7 ms; origem 210,25→168,2 ms; filtro combinado 66,05→92,55 ms (residual de +26,5 ms, que precisa de avaliação antes da publicação). Sem promessa de desempenho em cloud; candidato não publicado.
+
 ## Referências
 
 `server/package.json`, tsconfigs, `server/src/**/*.test.ts`, `web/src/**/*.test.ts`, `AGENTS.md`.

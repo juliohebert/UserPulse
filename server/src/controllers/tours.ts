@@ -1,6 +1,7 @@
 import { Request, Response } from 'express'
 import { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
+import { agregarDashboardTour } from '../lib/tourDashboardAgregacao'
 import {
   declaraTransicao, edicaoDeclaraNavegacao, erroContinuidadeNavegacao, erroSequenciaNavegacao, introduzNavegacao, lerNavegacao, MENSAGEM_EDITOR_DESATUALIZADO,
   MENSAGEM_NAVEGACAO_DESABILITADA, navegacaoHabilitada, temNavegacao, type NavegacaoPasso,
@@ -1104,11 +1105,11 @@ export function montarFunilPorExecucoes(
     if (indices) indices.push(indice)
     else indicesPorOrdem.set(passo.ordem, [indice])
   })
-  const totais = funilLegado.map(legado => ({
-    visualizacoes: legado.visualizacoes,
-    elemento_nao_encontrado: legado.elemento_nao_encontrado,
-    avancos_estimados: legado.avancos_estimados,
-    abandonos_estimados: legado.abandonos_estimados,
+  const totais = passos.map(() => ({
+    visualizacoes: 0,
+    elemento_nao_encontrado: 0,
+    avancos_estimados: 0,
+    abandonos_estimados: 0,
   }))
 
   for (const grupo of modernos.values()) {
@@ -1137,9 +1138,21 @@ export function montarFunilPorExecucoes(
     }
   }
 
-  return passos.map((passo, indice) => {
+  return somarFunil(passos, funilLegado, totais)
+}
+
+// Soma o funil legado (por evento) aos totais por execução, alinhados por índice.
+function somarFunil(
+  passos: Array<{ ordem: number }>,
+  funilLegado: FunilPassoItem[],
+  modernos: Array<{ visualizacoes: number; elemento_nao_encontrado: number; avancos_estimados: number; abandonos_estimados: number }>,
+) {
+  return passos.map((_passo, indice) => {
     const legado = funilLegado[indice]
-    const { visualizacoes, elemento_nao_encontrado, avancos_estimados, abandonos_estimados } = totais[indice]
+    const visualizacoes = legado.visualizacoes + modernos[indice].visualizacoes
+    const elemento_nao_encontrado = legado.elemento_nao_encontrado + modernos[indice].elemento_nao_encontrado
+    const avancos_estimados = legado.avancos_estimados + modernos[indice].avancos_estimados
+    const abandonos_estimados = legado.abandonos_estimados + modernos[indice].abandonos_estimados
     const proximaOrdem = passos[indice + 1]?.ordem
     const taxa_continuidade = visualizacoes > 0 ? Math.round((avancos_estimados / visualizacoes) * 1000) / 10 : null
     return {
@@ -1201,8 +1214,13 @@ export function montarResumoPorOrigem(eventos: Array<{ id: string; tipo_evento: 
       if (tipos.has('concluido')) concluidos++
       if (tipos.has('pulado')) pulados++
     }
-    return { origem, execucoes: execucoes.size, iniciados, concluidos, pulados, taxa_conclusao: iniciados ? Math.round((concluidos / iniciados) * 1000) / 10 : 0 }
+    return itemPorOrigem({ origem, execucoes: execucoes.size, iniciados, concluidos, pulados })
   })
+}
+
+function itemPorOrigem(item: Omit<ResumoOrigemTour, 'taxa_conclusao'>): ResumoOrigemTour {
+  const { origem, execucoes, iniciados, concluidos, pulados } = item
+  return { origem, execucoes, iniciados, concluidos, pulados, taxa_conclusao: iniciados ? Math.round((concluidos / iniciados) * 1000) / 10 : 0 }
 }
 
 // Mesmos 3 valores/labels/emojis de TOUR_FEEDBACK_INFO em widget.js — mantidos
@@ -1230,7 +1248,10 @@ export function montarResumoFeedback(eventos: Array<{ contexto: unknown }>): Res
     if (typeof valor !== 'string' || !FEEDBACK_TOUR_INFO[valor]) continue
     contagem[valor] = (contagem[valor] ?? 0) + 1
   }
+  return resumirContagemFeedback(contagem)
+}
 
+function resumirContagemFeedback(contagem: Record<string, number>): ResumoFeedbackTour {
   const por_valor: FeedbackPorValorItem[] = Object.keys(FEEDBACK_TOUR_INFO)
     .filter(valor => contagem[valor] > 0)
     .map(valor => ({ valor, total: contagem[valor], ...FEEDBACK_TOUR_INFO[valor] }))
@@ -1399,8 +1420,7 @@ export async function buscarDashboard(req: Request, res: Response) {
     const perPageNum = Math.min(100, Math.max(1, Math.trunc(Number(per_page)) || PER_PAGE_PADRAO))
 
     const [
-      elementos_nao_encontrados, totalEventos, eventosRecentes,
-       feedbackEventos, eventosMetricas,
+      elementos_nao_encontrados, totalEventos, eventosRecentes, agregados,
     ] = await Promise.all([
       prisma.eventoTour.count({ where: { ...whereComum, tipo_evento: 'elemento_nao_encontrado' } }),
       // Total de eventos que casam com os filtros (incl. tipo_evento/busca),
@@ -1414,25 +1434,34 @@ export async function buscarDashboard(req: Request, res: Response) {
         skip: (pageNum - 1) * perPageNum,
         take: perPageNum,
       }),
-      // Funil por passo — sempre sobre whereComum (mesmos filtros de
-      // período/cliente/usuário/unidade dos cards, nunca a paginação/busca de
-      // whereEventos), como qualquer contagem agregada desta rota.
-      // Só o contexto (onde mora feedback_valor) — nunca usuario_id/demais
-      // colunas do evento; montarResumoFeedback já ignora qualquer campo do
-      // contexto além de feedback_valor.
-      prisma.eventoTour.findMany({
-        where: { ...whereComum, tipo_evento: 'feedback_tour' },
-        select: { contexto: true },
-      }),
-      prisma.eventoTour.findMany({
-        where: whereComum,
-        select: { id: true, tipo_evento: true, passo_ordem: true, execucao_id: true, origem: true },
-      }),
+      // Funil, origem e feedback agregados no banco — sempre com os filtros de
+      // whereComum (espelhados em SQL), nunca a paginação/busca de whereEventos.
+      // De contexto, só feedback_valor sai do banco.
+      agregarDashboardTour(prisma, {
+        tourId: id,
+        origem,
+        criadoEm: whereComum.criado_em as { gte?: Date; lte?: Date } | undefined,
+        passoOrdem: passoOrdemFiltro,
+        cliente: cliente?.trim(),
+        usuario: usuario?.trim(),
+        unidade: unidade?.trim(),
+      }, tour.passos.map(p => p.ordem), Object.keys(FEEDBACK_TOUR_INFO)),
     ])
 
-    const funil_por_passo = montarFunilPorExecucoes(tour.passos, eventosMetricas)
-    const feedback = montarResumoFeedback(feedbackEventos)
-    const por_origem = montarResumoPorOrigem(eventosMetricas)
+    const funilLegado = montarFunilPorPasso(
+      tour.passos,
+      Object.fromEntries(agregados.legado.map(l => [l.ordem, l.visualizacoes])),
+      Object.fromEntries(agregados.legado.map(l => [l.ordem, l.nao_encontrados])),
+      agregados.legado_concluidos,
+    )
+    const funil_por_passo = somarFunil(tour.passos, funilLegado, tour.passos.map((_, i) =>
+      agregados.modernos.find(m => m.indice === i)
+        ?? { visualizacoes: 0, elemento_nao_encontrado: 0, avancos_estimados: 0, abandonos_estimados: 0 }))
+    const feedback = resumirContagemFeedback(Object.fromEntries(agregados.feedback.map(f => [f.valor, f.total])))
+    const por_origem = (['autonomo', 'jornada', 'desconhecida'] as const).flatMap(chave => {
+      const item = agregados.origens.find(o => o.origem === chave)
+      return item ? [itemPorOrigem({ ...item, origem: chave })] : []
+    })
     const iniciadosPorExecucao = por_origem.reduce((total, item) => total + item.iniciados, 0)
     const concluidosPorExecucao = por_origem.reduce((total, item) => total + item.concluidos, 0)
     const puladosPorExecucao = por_origem.reduce((total, item) => total + item.pulados, 0)
