@@ -502,7 +502,7 @@ Implementação local, não publicada. API, schema e formato `userpulse.tour.v1`
 **Player:**
 
 - Não há clique sintético, salvo na [navegação assistida](#navegação-assistida-próximo-abre). `acao_ao_avancar: clicar_elemento` (inclusive em tours antigos) espera o clique real no alvo; o rodapé não oferece "Próximo" nem "Pular passo". `ao_alterar_valor` e modos com `seletor_confirmacao` também esperam a ação (ver "Interação obrigatória"); `clicar_elemento` manual em campo editável mantém "Próximo".
-- `ao_aparecer_elemento`/`ao_sumir_elemento` só avançam depois de clique ou alteração no alvo.
+- `ao_aparecer_elemento`/`ao_sumir_elemento` só avançam depois de clique, alteração ou clique direito (`contextmenu` com `isTrusted`) no alvo ou dentro dele.
 - A continuação gravada ao exibir um passo aponta para o **próprio passo**. Navegação, `replaceState`, hash, back e reload o mantêm; se o alvo saiu do DOM, é procurado de novo, sem novo evento. Enquanto houver continuação válida, a navegação não encerra o tour.
 - Clique disparado por script do host (`isTrusted=false`) não conta.
 - Em passo sem avanço automático, avança por navegação só com: clique real no alvo há até 5 s, sem clique posterior em outro lugar, URL diferente aberta por `pushState` ou link `#` (nunca só `replaceState`, voltar ou avançar) e próximo alvo encontrado (senão volta ao passo atual). Em carga completa de página, só quando o navegador a classifica como `navigate` (nunca `reload`/`back_forward`), sem a checagem de URL. Nunca conclui a última etapa sem ação configurada ou "Concluir".

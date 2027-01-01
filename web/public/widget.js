@@ -8691,9 +8691,14 @@
     // click em captura: lê a URL antes de o host navegar no próprio elemento.
     el.addEventListener('click', handlerGesto, true);
     el.addEventListener('change', handlerGesto, emCaptura);
+    // Menu de contexto próprio do host: o clique direito é a ação no alvo. Em captura, antes de o menu abrir.
+    var handlerMenuContexto = function (event) { if (!tourCliqueDeScript(event)) handlerGesto(event); };
+    var ouveMenuContexto = modo === 'ao_aparecer_elemento' || modo === 'ao_sumir_elemento';
+    if (ouveMenuContexto) el.addEventListener('contextmenu', handlerMenuContexto, true);
     if (document.addEventListener) document.addEventListener('click', handlerOutroClique, true);
     tourState.interacaoCleanup = function () {
       if (document.removeEventListener) document.removeEventListener('click', handlerOutroClique, true);
+      if (ouveMenuContexto) el.removeEventListener('contextmenu', handlerMenuContexto, true);
       el.removeEventListener('click', handlerGesto, true);
       el.removeEventListener('change', handlerGesto, emCaptura);
       if (poll) window.clearInterval(poll);
