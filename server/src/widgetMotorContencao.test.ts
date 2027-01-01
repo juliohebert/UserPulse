@@ -410,6 +410,46 @@ describe('player: nunca clica pelo usuário', () => {
   })
 })
 
+describe('player: clique direito no alvo em passos de aparecer/sumir', () => {
+  test('menu de contexto real no alvo ou dentro dele avança; sintético e fora do alvo não', async () => {
+    const dentro = h('span')
+    const item = h('li', { role: 'menuitem', 'data-cy': 'menu-excluir' }, [dentro])
+    const fora = confirmar()
+    const tour = tourDe(passo('menu-excluir', { modo_avanco_interacao: 'ao_aparecer_elemento', seletor_confirmacao: '.pronto' }), passo('confirmar'))
+    const w = await tocando(tour, [item, fora])
+    await w.disparar(item, 'contextmenu', false)
+    await w.disparar(fora, 'contextmenu')
+    const menu = h('div', { class: 'pronto' })
+    w.body.children.push(menu); menu.parentElement = w.body
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 0)
+    w.body.children.pop(); menu.parentElement = null
+
+    await w.disparar(dentro, 'contextmenu')
+    w.body.children.push(menu); menu.parentElement = w.body
+    await w.avancar(1000)
+    assert.equal(w.snapshot().indice, 1)
+    assert.equal((item.ouvintes.contextmenu ?? []).length, 0, 'listener removido ao trocar de passo')
+  })
+
+  test('confirmação já visível não avança; ao_sumir avança após o gesto; ao_clicar ignora', async () => {
+    for (const [modo, esperado] of [['ao_aparecer_elemento', 0], ['ao_sumir_elemento', 1], ['ao_clicar', 0]] as const) {
+      const item = excluir()
+      const marca = h('div', { class: 'pronto' })
+      const tour = tourDe(passo('menu-excluir', { modo_avanco_interacao: modo, seletor_confirmacao: '.pronto' }), passo('confirmar'))
+      const w = await tocando(tour, [item, confirmar(), marca])
+      await w.disparar(item, 'contextmenu')
+      await w.avancar(1000)
+      if (modo === 'ao_sumir_elemento') {
+        w.body.children.splice(w.body.children.indexOf(marca), 1)
+        marca.parentElement = null
+      }
+      await w.avancar(1000)
+      assert.equal(w.snapshot().indice, esperado, modo)
+    }
+  })
+})
+
 // ─── Confirmação por transição visível e prévias que observam o gesto ──────
 const anexar = (pai: No, filho: No) => { filho.parentElement = pai; pai.children.push(filho); return filho }
 const FORA = { top: 10, left: 2000, width: 40, height: 20, bottom: 30, right: 2040 }
