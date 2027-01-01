@@ -2,7 +2,7 @@ import { Request, Response } from 'express'
 import bcrypt from 'bcryptjs'
 import { AdminRole, Plano, Prisma, TenantStatus } from '@prisma/client'
 import prisma from '../lib/prisma'
-import { checarLimiteUsuariosAdmin, planoEfetivoParaLimite } from '../lib/tenantGuards'
+import { checarLimiteUsuariosAdmin, comLockDeCapacidade, planoEfetivoSobLock } from '../lib/tenantGuards'
 import { validarBooleanosEstritos } from '../lib/validacao'
 import { MENSAGEM_TENANT_INTERNO } from '../middleware/bloquearTenantInterno'
 
@@ -375,17 +375,17 @@ export async function listarAdmins(req: Request, res: Response) {
   }
 }
 
+// Relê tenant e plano (com downgrade agendado) dentro do lock de capacidade.
+async function checarCapacidadeSobLock(tx: Prisma.TransactionClient, tenantId: string): Promise<string | null> {
+  return checarLimiteUsuariosAdmin(tenantId, await planoEfetivoSobLock(tx, tenantId), tx)
+}
+
 // Cria um novo acesso pro cliente — role escolhida pelo super admin (ADMIN,
 // EDITOR ou VIEWER); substitui o antigo criar-admin (que só criava ADMIN).
 export async function criarAcesso(req: Request, res: Response) {
   try {
     const tenantId = req.params.id as string
-    // plano_downgrade entra no include (Fase 8B) só pra planoEfetivoParaLimite
-    // decidir a capacidade EFETIVA de admins — mesmo raciocínio do include
-    // ampliado em requireAdminAuth.ts, mas aqui local: esta rota (Gestão
-    // SaaS, criação de acesso por SUPER_ADMIN num tenant arbitrário) nunca
-    // passa por req.adminUser.tenant.
-    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, include: { plano: true, plano_downgrade: true } })
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } })
     if (!tenant) { res.status(404).json({ erro: 'Tenant não encontrado.' }); return }
 
     const { nome, email, senha, role } = req.body as { nome?: string; email?: string; senha?: string; role?: string }
@@ -403,25 +403,28 @@ export async function criarAcesso(req: Request, res: Response) {
       return
     }
 
-    const limiteErro = await checarLimiteUsuariosAdmin(tenantId, planoEfetivoParaLimite(tenant))
-    if (limiteErro) { res.status(400).json({ erro: limiteErro }); return }
-
     const password_hash = await bcrypt.hash(senha, SALT_ROUNDS)
-    const criado = await prisma.adminUser.create({
-      data: {
-        nome: nome.trim(),
-        email: email.trim().toLowerCase(),
-        password_hash,
-        role: roleNormalizada,
-        tenant_id: tenantId,
-        ativo: true,
-        // Senha definida pelo super admin, não pelo próprio usuário —
-        // troca obrigatória no primeiro login (ver POST /auth/trocar-senha).
-        senha_temporaria: true,
-      },
-      select: SELECAO_ADMIN,
+    const resultado = await comLockDeCapacidade(tenantId, async tx => {
+      const limiteErro = await checarCapacidadeSobLock(tx, tenantId)
+      if (limiteErro) return { limiteErro }
+      const criado = await tx.adminUser.create({
+        data: {
+          nome: nome.trim(),
+          email: email.trim().toLowerCase(),
+          password_hash,
+          role: roleNormalizada,
+          tenant_id: tenantId,
+          ativo: true,
+          // Senha definida pelo super admin, não pelo próprio usuário —
+          // troca obrigatória no primeiro login (ver POST /auth/trocar-senha).
+          senha_temporaria: true,
+        },
+        select: SELECAO_ADMIN,
+      })
+      return { criado }
     })
-    res.status(201).json(criado)
+    if ('limiteErro' in resultado) { res.status(400).json({ erro: resultado.limiteErro }); return }
+    res.status(201).json(resultado.criado)
   } catch (err) {
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
       res.status(400).json({ erro: 'E-mail já cadastrado.' })
@@ -453,12 +456,27 @@ export async function atualizarAcesso(req: Request, res: Response) {
       return
     }
 
-    const atualizado = await prisma.adminUser.update({
-      where: { id: adminId },
-      data: { nome: nome.trim(), role: roleNormalizada, ativo: ativo === true },
-      select: SELECAO_ADMIN,
+    const dados = { nome: nome.trim(), role: roleNormalizada, ativo: ativo === true }
+    if (!dados.ativo) {
+      // Desativar (ou editar inativo) nunca consome vaga.
+      res.json(await prisma.adminUser.update({ where: { id: adminId }, data: dados, select: SELECAO_ADMIN }))
+      return
+    }
+
+    // Estado relido sob o lock: `existente` pode estar desatualizado. O FOR
+    // UPDATE no acesso segura uma desativação concorrente, que não trava o tenant.
+    const resultado = await comLockDeCapacidade(tenantId, async tx => {
+      await tx.$queryRaw`SELECT id FROM admin_users WHERE id = ${adminId} AND tenant_id = ${tenantId} FOR UPDATE`
+      const atual = await tx.adminUser.findFirst({ where: { id: adminId, tenant_id: tenantId } })
+      if (!atual) return { status: 404, erro: 'Acesso não encontrado.' }
+      if (!atual.ativo) {
+        const limiteErro = await checarCapacidadeSobLock(tx, tenantId)
+        if (limiteErro) return { status: 400, erro: limiteErro }
+      }
+      return { atualizado: await tx.adminUser.update({ where: { id: adminId }, data: dados, select: SELECAO_ADMIN }) }
     })
-    res.json(atualizado)
+    if ('erro' in resultado) { res.status(resultado.status!).json({ erro: resultado.erro }); return }
+    res.json(resultado.atualizado)
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao atualizar acesso.' })

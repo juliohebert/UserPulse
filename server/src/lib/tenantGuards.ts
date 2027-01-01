@@ -268,23 +268,25 @@ export function deveChecarLimiteCadastro(ativo: boolean, plano: Plano | null): b
   return ativo || plano?.eh_plano_trial === true
 }
 
-// Usado só na criação de um novo acesso (ver criarAcesso em adminTenants.ts)
-// — reativar um acesso já existente ou editar nome/role não passa por aqui,
-// só a criação de um AdminUser novo consome uma "vaga" do plano.
-export async function checarLimiteUsuariosAdmin(tenantId: string, plano: Plano | null): Promise<string | null> {
+// Capacidade de acessos na Gestão SaaS (ver criarAcesso/atualizarAcesso em
+// adminTenants.ts): só criação e reativação consomem vaga. Mesma contagem do
+// self-service (ativos + convites pendentes), com a mensagem HTTP própria.
+// Chamar com o `tx` de comLockDeCapacidade.
+export async function checarLimiteUsuariosAdmin(
+  tenantId: string,
+  plano: Plano | null,
+  db: Prisma.TransactionClient | typeof prisma = prisma
+): Promise<string | null> {
   if (plano?.limite_usuarios_admin == null) return null
-  const total = await prisma.adminUser.count({ where: { tenant_id: tenantId, ativo: true } })
+  const total = await contarUsoAcessos(tenantId, db)
   if (total >= plano.limite_usuarios_admin) {
     return `Limite de ${plano.limite_usuarios_admin} usuário(s) admin do plano atingido.`
   }
   return null
 }
 
-// Uso de acessos do novo fluxo self-service de convite (ver
-// controllers/usuarios.ts) — DIFERENTE de checarLimiteUsuariosAdmin acima
-// (que só conta AdminUser ativo e é usada exclusivamente pela criação
-// direta via Gestão SaaS/SUPER_ADMIN, path separado, fora de escopo
-// unificar agora). Aqui a "vaga" é consumida tanto por um AdminUser já
+// Uso de acessos do tenant, comum ao self-service (controllers/usuarios.ts) e
+// à Gestão SaaS (checarLimiteUsuariosAdmin acima). A "vaga" é consumida tanto por um AdminUser já
 // ativo quanto por um convite ainda pendente (aceito_em/cancelado_em null,
 // não expirado — ver condicaoConvitePendente em lib/convites.ts) — sem
 // contar convites pendentes, dava pra estourar o limite do plano mandando
@@ -315,10 +317,8 @@ export async function contarUsoAcessos(
   return ativos + convitesPendentes
 }
 
-// Decisão de capacidade pro fluxo self-service de convite — usada SÓ por
-// POST /usuarios/convites (ver controllers/usuarios.ts), nunca pela criação
-// direta via Gestão SaaS (essa continua em checarLimiteUsuariosAdmin,
-// acima). limite nulo/undefined = sem limite, mesma convenção do resto
+// Decisão de capacidade pro fluxo self-service (ver controllers/usuarios.ts);
+// a Gestão SaaS usa checarLimiteUsuariosAdmin, acima. limite nulo/undefined = sem limite, mesma convenção do resto
 // deste arquivo.
 export async function checarLimiteAcessosComConvites(
   tenantId: string,
@@ -408,6 +408,13 @@ export function planoEfetivoParaLimite(tenant: {
     limite_jornadas_ativas: menorLimite(tenant.plano.limite_jornadas_ativas, tenant.plano_downgrade.limite_jornadas_ativas),
     limite_usuarios_admin: menorLimite(tenant.plano.limite_usuarios_admin, tenant.plano_downgrade.limite_usuarios_admin),
   }
+}
+
+// Plano efetivo relido no `tx` de comLockDeCapacidade: o tenant da sessão pode
+// estar desatualizado (troca de plano ou downgrade agendado após a autenticação).
+export async function planoEfetivoSobLock(tx: Prisma.TransactionClient, tenantId: string): Promise<Plano | null> {
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { plano: true, plano_downgrade: true } })
+  return planoEfetivoParaLimite(tenant)
 }
 
 export interface UsoRecursosTenant {

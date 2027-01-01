@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs'
 import { AdminRole, NivelAcessoModulo, Plano, Prisma, Tenant, TenantStatus } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { ADMIN_SESSION_COOKIE, SESSION_MAX_AGE, sessionCookieOptions, signSessionToken } from '../lib/auth'
-import { motivoBloqueioOperacionalTrial, motivoBloqueioOperacionalInadimplencia, diasRestantesTolerancia, diasRestantesTrial, obterSituacaoComercialTenant, resolverDuracaoTrialDias, resolverPlanoTrial } from '../lib/tenantGuards'
+import { motivoBloqueioOperacionalTrial, motivoBloqueioOperacionalInadimplencia, diasRestantesTolerancia, diasRestantesTrial, obterSituacaoComercialTenant, resolverDuracaoTrialDias, resolverPlanoTrial, comLockDeCapacidade } from '../lib/tenantGuards'
 import { MODULOS_PUBLICADOS, nivelAcessoEfetivo, type ModuloPublicado, type PermissaoModuloLinha } from '../lib/permissoesModulo'
 import { notificacoesHabilitadas, tiposVisiveis } from '../lib/notificacoes'
 import { emailService } from '../lib/email/EmailService'
@@ -820,12 +820,22 @@ export async function aceitarConvite(req: Request, res: Response) {
 
     const tokenHash = hashTokenConvite(token)
     const password_hash = await bcrypt.hash(senha, SALT_ROUNDS)
-    const agora = new Date()
 
     try {
-      await prisma.$transaction(async tx => {
+      // Leitura prévia só resolve o tenant a travar; a validade é decidida sob o lock.
+      const pendente = await prisma.conviteUsuario.findFirst({
+        where: { token_hash: tokenHash, ...condicaoConvitePendente() },
+        select: { tenant_id: true },
+      })
+      if (!pendente) throw new ConviteInvalido()
+
+      // Mesmo lock de capacidade do tenant: ninguém conta a vaga como livre entre
+      // o consumo do convite e a criação do AdminUser. Sem checar limite: o
+      // convite pendente já ocupa a vaga.
+      await comLockDeCapacidade(pendente.tenant_id, async tx => {
+        const agora = new Date()
         const consumo = await tx.conviteUsuario.updateMany({
-          where: { token_hash: tokenHash, ...condicaoConvitePendente(agora) },
+          where: { token_hash: tokenHash, tenant_id: pendente.tenant_id, ...condicaoConvitePendente(agora) },
           data: { aceito_em: agora },
         })
         if (consumo.count === 0) throw new ConviteInvalido()
