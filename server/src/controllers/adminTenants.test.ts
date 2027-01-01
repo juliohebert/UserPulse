@@ -1,6 +1,7 @@
-import { test, describe } from 'node:test'
+import { test, describe, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { dadosSistemaOnboarding, dadosTenantOnboarding, montarDadosResetSenhaAdministrativo, planoServeParaOnboarding } from './adminTenants'
+import prisma from '../lib/prisma'
+import { atualizarAcesso, criarAcesso, dadosSistemaOnboarding,dadosTenantOnboarding, montarDadosResetSenhaAdministrativo, planoServeParaOnboarding } from './adminTenants'
 
 import { bloquearBillingTenantInterno, tenantInternoBloqueado } from '../middleware/bloquearTenantInterno'
 import billingRouter from '../routes/billing'
@@ -50,6 +51,70 @@ describe('provisionamento onboarding interno — regras puras', () => {
     assert.deepEqual(t, { nome: 'UserPulse', slug: 'userpulse-onboarding', plano_id: 'plano-1', status: 'ACTIVE', onboarding_interno: true })
     for (const k of ['trial_inicio', 'trial_fim', 'licenca_inicio', 'licenca_fim', 'asaas_customer_id']) assert.ok(!(k in t), k)
     assert.deepEqual(dadosSistemaOnboarding('t1'), { tenant_id: 't1', nome: 'Painel UserPulse', slug: 'painel-userpulse', identificador: 'painel-userpulse', ativo: true, central_ajuda: true })
+  })
+})
+
+// CAP-02 — capacidade de acessos na Gestão SaaS. Prisma falso, sem banco: não
+// prova o lock no PostgreSQL, só o que é contado, quando e por qual cliente.
+describe('capacidade de acessos na Gestão SaaS', () => {
+  const p = prisma as any
+  const CHAVES = ['tenant', 'adminUser', '$transaction'] as const
+  const originais = CHAVES.map(k => [k, p[k]] as const)
+  afterEach(() => { for (const [k, original] of originais) p[k] = original })
+
+  function preparar({ limite = 2 as number | null, destino, ativos = 1, convites = 1, atualAtivo = false } = {}) {
+    const escritas: unknown[] = []
+    const tenant = {
+      plano: { limite_usuarios_admin: limite },
+      ...(destino === undefined ? {} : {
+        plano_downgrade: { limite_usuarios_admin: destino }, plano_downgrade_id: 'destino',
+        downgrade_efetivar_em: new Date(Date.now() + 86_400_000), downgrade_valor_origem: 349, downgrade_valor_destino: 149,
+      }),
+    }
+    const gravar = async ({ data }: { data: unknown }) => { escritas.push(data); return data }
+    const tx = {
+      $queryRaw: async () => [],
+      tenant: { findUniqueOrThrow: async () => tenant },
+      conviteUsuario: { count: async () => convites },
+      adminUser: { count: async () => ativos, findFirst: async () => ({ ativo: atualAtivo }), create: gravar, update: gravar },
+    }
+    p.tenant = { findUnique: async () => ({ id: 't1' }) }
+    // Leitura fora do lock diz "ativo" de propósito: quem decide é a relida no tx.
+    p.adminUser = { findFirst: async () => ({ ativo: true }), update: gravar }
+    p.$transaction = async (cb: (t: unknown) => unknown) => cb(tx)
+    return escritas
+  }
+
+  async function chamar(handler: typeof criarAcesso, body: object) {
+    const saida = { status: 200, corpo: undefined as any }
+    const res = { status(s: number) { saida.status = s; return this }, json(c: unknown) { saida.corpo = c; return this } }
+    await handler({ params: { id: 't1', adminId: 'a1' }, body } as never, res as never)
+    return saida
+  }
+  const novo = { nome: 'Ana', email: 'ana@exemplo.com', senha: 'senha-temporaria', role: 'EDITOR' }
+  const edicao = (ativo: boolean) => ({ nome: 'Ana', role: 'EDITOR', ativo })
+
+  test('criação conta convites pendentes; null é ilimitado; zero e downgrade bloqueiam', async () => {
+    let escritas = preparar()
+    assert.deepEqual(await chamar(criarAcesso, novo), { status: 400, corpo: { erro: 'Limite de 2 usuário(s) admin do plano atingido.' } })
+    for (const cenario of [{ limite: 0, ativos: 0, convites: 0 }, { limite: null, destino: 2 }]) {
+      preparar(cenario)
+      assert.equal((await chamar(criarAcesso, novo)).status, 400)
+    }
+    assert.equal(escritas.length, 0)
+    escritas = preparar({ limite: null })
+    assert.equal((await chamar(criarAcesso, novo)).status, 201)
+    assert.equal(escritas.length, 1)
+  })
+
+  test('reativação é barrada no limite; editar ativo ou desativar acima do limite não', async () => {
+    let escritas = preparar()
+    assert.equal((await chamar(atualizarAcesso, edicao(true))).status, 400)
+    assert.equal(escritas.length, 0)
+    escritas = preparar({ limite: 0, atualAtivo: true })
+    assert.equal((await chamar(atualizarAcesso, edicao(true))).status, 200)
+    assert.equal((await chamar(atualizarAcesso, edicao(false))).status, 200)
+    assert.equal(escritas.length, 2)
   })
 })
 

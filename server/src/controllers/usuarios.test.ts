@@ -1,6 +1,7 @@
-import { test, describe } from 'node:test'
+import { test, describe, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { validarPayloadConvite, validarPayloadCriacaoDireta, alvoIgualUsuarioLogado } from './usuarios'
+import prisma from '../lib/prisma'
+import { validarPayloadConvite, validarPayloadCriacaoDireta, alvoIgualUsuarioLogado, atualizarUsuario, criarConvite } from './usuarios'
 
 describe('validarPayloadConvite — validação pura do payload (sem Prisma/IO)', () => {
   test('email e role válidos passam, normalizando e-mail e role, sem permissões', () => {
@@ -136,5 +137,62 @@ describe('alvoIgualUsuarioLogado — bloqueio de auto-edição (PUT/DELETE /:id,
   })
   test('alvo diferente do usuário logado não é bloqueado', () => {
     assert.equal(alvoIgualUsuarioLogado('user-1', 'user-2'), false)
+  })
+})
+
+// CAP-02 — Prisma falso, sem banco: não prova o lock no PostgreSQL, só que a
+// decisão usa o estado e o plano relidos no tx, não os da sessão/pré-leitura.
+describe('capacidade self-service relida sob o lock', () => {
+  const p = prisma as any
+  const CHAVES = ['adminUser', 'conviteUsuario', '$transaction'] as const
+  const originais = CHAVES.map(k => [k, p[k]] as const)
+  afterEach(() => { for (const [k, original] of originais) p[k] = original })
+
+  function preparar({ limite = 1 as number | null, atual = { ativo: false, role: 'EDITOR' } as object | null } = {}) {
+    const escritas: unknown[] = []
+    const gravar = async ({ data }: { data: unknown }) => { escritas.push(data); return data }
+    const tx = {
+      $queryRaw: async () => [],
+      tenant: { findUniqueOrThrow: async () => ({ plano: { limite_usuarios_admin: limite } }) },
+      adminUser: { count: async () => 1, findFirst: async () => atual, update: gravar },
+      conviteUsuario: { count: async () => 0, create: gravar },
+    }
+    p.adminUser = { findFirst: async ({ where }: any) => (where.id ? { ativo: true, role: 'EDITOR' } : null), update: gravar }
+    p.conviteUsuario = { findFirst: async () => null }
+    p.$transaction = async (cb: (t: unknown) => unknown) => cb(tx)
+    return escritas
+  }
+
+  async function chamar(handler: typeof criarConvite, body: object) {
+    const saida = { status: 200, corpo: undefined as any }
+    const res = { status(s: number) { saida.status = s; return this }, json(c: unknown) { saida.corpo = c; return this } }
+    // Plano da sessão desatualizado de propósito (ilimitado).
+    const adminUser = { id: 'eu', tenant_id: 't1', tenant: { plano: { limite_usuarios_admin: null } } }
+    await handler({ params: { id: 'a1' }, body, adminUser } as never, res as never)
+    return saida
+  }
+  const edicao = (ativo: boolean) => ({ nome: 'Ana', role: 'EDITOR', ativo })
+  const limiteAtingido = { status: 400, corpo: { erro: 'Limite de 1 acesso(s) do plano atingido.' } }
+
+  test('reativação e convite usam o plano relido, não o da sessão', async () => {
+    const escritas = preparar()
+    assert.deepEqual(await chamar(atualizarUsuario, edicao(true)), limiteAtingido)
+    assert.deepEqual(await chamar(criarConvite, { email: 'a@b.com', role: 'EDITOR' }), limiteAtingido)
+    assert.equal(escritas.length, 0)
+  })
+
+  test('alvo removido ou promovido a SUPER_ADMIN antes do lock não é escrito', async () => {
+    for (const [atual, status] of [[null, 404], [{ ativo: false, role: 'SUPER_ADMIN' }, 403]] as const) {
+      const escritas = preparar({ limite: null, atual })
+      assert.equal((await chamar(atualizarUsuario, edicao(true))).status, status)
+      assert.equal(escritas.length, 0)
+    }
+  })
+
+  test('editar acesso ativo ou desativar acima do limite continua permitido', async () => {
+    const escritas = preparar({ limite: 0, atual: { ativo: true, role: 'EDITOR' } })
+    assert.equal((await chamar(atualizarUsuario, edicao(true))).status, 200)
+    assert.equal((await chamar(atualizarUsuario, edicao(false))).status, 200)
+    assert.equal(escritas.length, 2)
   })
 })

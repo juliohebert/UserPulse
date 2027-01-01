@@ -2,7 +2,7 @@ import { Request, Response } from 'express'
 import bcrypt from 'bcryptjs'
 import { AdminRole, Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
-import { checarLimiteAcessosComConvites, comLockDeCapacidade, contarUsoAcessos, planoEfetivoParaLimite } from '../lib/tenantGuards'
+import { checarLimiteAcessosComConvites, comLockDeCapacidade, contarUsoAcessos, planoEfetivoParaLimite, planoEfetivoSobLock } from '../lib/tenantGuards'
 import {
   calcularExpiracaoConvite, condicaoConvitePendente, condicaoConviteReenviavel,
   gerarTokenConvite, hashTokenConvite, CONVITE_VALIDADE_DIAS,
@@ -163,7 +163,7 @@ export async function criarConvite(req: Request, res: Response) {
       // da transaction que escreve, ou duas requisições concorrentes podem
       // ambas passar na checagem antes de qualquer uma commitar.
       convite = await comLockDeCapacidade(tenantId, async tx => {
-        const limiteErro = await checarLimiteAcessosComConvites(tenantId, planoEfetivoParaLimite(tenant), tx)
+        const limiteErro = await checarLimiteAcessosComConvites(tenantId, await planoEfetivoSobLock(tx, tenantId), tx)
         if (limiteErro) throw new LimiteCapacidadeAtingido(limiteErro)
         return tx.conviteUsuario.create({
           data: {
@@ -295,7 +295,7 @@ export async function criarUsuarioComSenha(req: Request, res: Response) {
       // qualquer uma commitar. Permissões aplicadas na MESMA transaction que
       // cria o AdminUser (mesmo raciocínio de aceitarConvite em auth.ts).
       criado = await comLockDeCapacidade(tenantId, async tx => {
-        const limiteErro = await checarLimiteAcessosComConvites(tenantId, planoEfetivoParaLimite(tenant), tx)
+        const limiteErro = await checarLimiteAcessosComConvites(tenantId, await planoEfetivoSobLock(tx, tenantId), tx)
         if (limiteErro) throw new LimiteCapacidadeAtingido(limiteErro)
         return tx.adminUser.create({
           data: {
@@ -372,7 +372,12 @@ export async function reenviarConvite(req: Request, res: Response) {
     let atualizado
     try {
       atualizado = await comLockDeCapacidade(tenantId, async tx => {
-        const limiteErro = await checarLimiteAcessosComConvites(tenantId, planoEfetivoParaLimite(tenant), tx, conviteId)
+        // Pode ter sido aceito/cancelado desde a leitura acima.
+        const reenviavel = await tx.conviteUsuario.findFirst({
+          where: { id: conviteId, tenant_id: tenantId, ...condicaoConviteReenviavel() },
+        })
+        if (!reenviavel) return null
+        const limiteErro = await checarLimiteAcessosComConvites(tenantId, await planoEfetivoSobLock(tx, tenantId), tx, conviteId)
         if (limiteErro) throw new LimiteCapacidadeAtingido(limiteErro)
         return tx.conviteUsuario.update({
           where: { id: conviteId },
@@ -383,6 +388,7 @@ export async function reenviarConvite(req: Request, res: Response) {
       if (err instanceof LimiteCapacidadeAtingido) { res.status(400).json({ erro: err.message }); return }
       throw err
     }
+    if (!atualizado) { res.status(404).json({ erro: 'Convite não encontrado.' }); return }
 
     const urlBase = process.env.APP_URL || 'http://localhost:5173'
     const urlConvite = `${urlBase}/convite/${token}`
@@ -409,7 +415,6 @@ export async function reenviarConvite(req: Request, res: Response) {
 export async function atualizarUsuario(req: Request, res: Response) {
   try {
     const tenantId = req.adminUser!.tenant_id
-    const tenant = req.adminUser!.tenant
     const adminId = req.params.id as string
 
     if (bloqueioAutoEdicao(req, adminId)) {
@@ -442,28 +447,28 @@ export async function atualizarUsuario(req: Request, res: Response) {
     const ativoNovo = ativo === true
     const dadosUpdate = { nome: nome.trim(), role: roleNormalizada, ativo: ativoNovo }
 
-    // Reativação (inativo -> ativo) consome uma vaga do plano — precisa da
-    // mesma checagem de capacidade que criarConvite, dentro do mesmo lock
-    // que grava a mudança (ver comLockDeCapacidade em tenantGuards.ts).
-    // Edição que não reativa (nome/role, ou desativação) não consome vaga
-    // nenhuma, nunca passa pelo lock.
-    if (existente.ativo === false && ativoNovo === true) {
-      try {
-        const atualizado = await comLockDeCapacidade(tenantId, async tx => {
-          const limiteErro = await checarLimiteAcessosComConvites(tenantId, planoEfetivoParaLimite(tenant), tx)
-          if (limiteErro) throw new LimiteCapacidadeAtingido(limiteErro)
-          return tx.adminUser.update({ where: { id: adminId }, data: dadosUpdate, select: SELECAO_USUARIO })
-        })
-        res.json(atualizado)
-      } catch (err) {
-        if (err instanceof LimiteCapacidadeAtingido) { res.status(400).json({ erro: err.message }); return }
-        throw err
-      }
+    // Desativar (ou editar inativo) nunca consome vaga, não passa pelo lock.
+    if (!ativoNovo) {
+      res.json(await prisma.adminUser.update({ where: { id: adminId }, data: dadosUpdate, select: SELECAO_USUARIO }))
       return
     }
 
-    const atualizado = await prisma.adminUser.update({ where: { id: adminId }, data: dadosUpdate, select: SELECAO_USUARIO })
-    res.json(atualizado)
+    // Estado, role e plano relidos sob o lock: `existente` pode estar
+    // desatualizado. O FOR UPDATE no acesso segura uma desativação concorrente,
+    // que não trava o tenant.
+    const resultado = await comLockDeCapacidade(tenantId, async tx => {
+      await tx.$queryRaw`SELECT id FROM admin_users WHERE id = ${adminId} AND tenant_id = ${tenantId} FOR UPDATE`
+      const atual = await tx.adminUser.findFirst({ where: { id: adminId, tenant_id: tenantId } })
+      if (!atual) return { status: 404, erro: 'Acesso não encontrado.' }
+      if (atual.role === 'SUPER_ADMIN') return { status: 403, erro: 'Este acesso não pode ser gerenciado por aqui.' }
+      if (!atual.ativo) {
+        const limiteErro = await checarLimiteAcessosComConvites(tenantId, await planoEfetivoSobLock(tx, tenantId), tx)
+        if (limiteErro) return { status: 400, erro: limiteErro }
+      }
+      return { atualizado: await tx.adminUser.update({ where: { id: adminId }, data: dadosUpdate, select: SELECAO_USUARIO }) }
+    })
+    if ('erro' in resultado) { res.status(resultado.status!).json({ erro: resultado.erro }); return }
+    res.json(resultado.atualizado)
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao atualizar acesso.' })
