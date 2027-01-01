@@ -102,6 +102,28 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
         ],
       },
       {
+        titulo: 'Como preparar um aviso',
+        texto: 'Um fluxo curto para um aviso que só precisa ser visto.',
+        itens: [
+          'Em Campanhas, clique em Nova Campanha, dê um nome, confira o sistema e escreva título e texto.',
+          'Em Exibição, escolha Modal automática e revise a frequência.',
+          'Defina Destino, Agendamento e vigência e Segmentação.',
+          'Em Feedback, selecione Apenas visualizar.',
+          'Clique em Criar campanha para salvar o rascunho. Depois de revisar, use Publicar e confirme.',
+        ],
+      },
+      {
+        titulo: 'Exemplos hipotéticos de avisos e novidades',
+        texto: 'Uma boa mensagem diz o que muda, para quem e o que fazer a seguir.',
+        itens: [
+          'Novidade: “Agora você pode exportar o relatório em planilha. O botão fica no topo da lista.” Público: quem usa relatórios.',
+          'Manutenção: “No sábado, das 22h às 23h, o sistema ficará indisponível. Salve o que estiver em andamento.” Com data de fim.',
+          'Mudança de regra: “O fechamento do mês passa a exigir a conferência do caixa.” Com confirmação de leitura para quem faz o fechamento.',
+          'Pergunta: “De 0 a 10, quanto você recomendaria o sistema a um colega?” Depois de algum tempo de uso.',
+        ],
+        link: { para: '/produto/feedback', texto: 'Como montar uma campanha de NPS dentro do produto' },
+      },
+      {
         titulo: 'Onde, quando e por quanto tempo aparece',
         texto: 'A exibição pode começar ao abrir uma tela, em um caminho de URL, ao encontrar um elemento ou depois de uma ação enviada pelo seu sistema. O início é imediato ou agendado, e o fim pode ter data marcada ou ficar em aberto.',
       },
@@ -288,14 +310,27 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
   }),
   produto('feedback', {
     nome: 'Pesquisa NPS e feedback',
-    titulo: 'Pesquisa NPS in-app para SaaS e feedback no produto | UserPulse',
-    descricao: 'Colete feedback dentro do software com pesquisa NPS in-app de 0 a 10 e comentário, no momento e para o público escolhidos, e leia as respostas no painel.',
-    h1: 'Pesquisa NPS in-app para coletar feedback dentro do produto',
-    intro: 'Em vez de enviar a pessoa para outro lugar, a pesquisa aparece na própria aplicação, para o público e no momento que você definir.',
+    titulo: 'Campanhas de NPS in-app e feedback no SaaS | UserPulse',
+    descricao: 'Faça uma campanha de NPS dentro do seu SaaS: nota de 0 a 10 com comentário, público e frequência definidos, cálculo explicado e respostas no painel.',
+    h1: 'Campanhas de NPS in-app e feedback para ouvir quem usa o seu produto',
+    intro: 'Uma campanha de NPS pergunta, em uma escala de 0 a 10, quanto a pessoa recomendaria o produto. No UserPulse, a pesquisa aparece na própria aplicação, para o público e no momento que você definir, depois que o widget é integrado.',
+    relacionadas: ['/recursos/como-coletar-feedback-in-app'],
     secoes: [
       {
         titulo: 'A pergunta no momento do uso',
         texto: 'A pesquisa pode surgir ao abrir uma tela ou depois de uma ação enviada pelo seu sistema, como o fim de uma tarefa. Assim a resposta se refere a algo que a pessoa acabou de fazer.',
+      },
+      {
+        titulo: 'Como criar uma campanha de NPS no UserPulse',
+        texto: 'O caminho abaixo é para quem tem permissão para gerenciar Campanhas.',
+        itens: [
+          'Em Campanhas, clique em Nova Campanha, confira o sistema e use Modal automática em Exibição.',
+          'Escreva o título e a pergunta no conteúdo, como “De 0 a 10, quanto você recomendaria o sistema a um colega?”.',
+          'Abra a etapa Feedback e escolha Enviar feedback. Decida se a observação junto com a nota será obrigatória e se a pessoa pode fechar sem responder.',
+          'Revise a frequência em Exibição, além de Destino, Segmentação e datas.',
+          'Clique em Criar campanha. Com o rascunho revisado, use Publicar e confirme.',
+          'Não use Destaque em elemento para esse fluxo: ele não oferece a mesma configuração de pesquisa NPS e confirmação.',
+        ],
       },
       {
         titulo: 'NPS com espaço para o motivo',
@@ -307,12 +342,38 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
         ],
       },
       {
-        titulo: 'Confirmação de leitura',
-        texto: 'Quando o que importa é saber que um comunicado foi visto, a campanha pode pedir confirmação em vez de nota.',
+        titulo: 'Como calcular o NPS',
+        texto: 'O NPS é a porcentagem de promotores menos a de detratores, e não a média das notas. O resultado vai de -100 a 100. Os neutros não são subtraídos, mas entram no total de respostas.',
+        itens: [
+          'Exemplo hipotético: 50 respostas, sendo 25 promotores, 15 neutros e 10 detratores.',
+          'Promotores são 50% e detratores, 20%: o NPS é 30.',
+        ],
       },
       {
-        titulo: 'Leia o número junto com o volume',
-        texto: 'O NPS é a porcentagem de promotores menos a de detratores, e não a média das notas. Poucas respostas pedem cautela antes de concluir o que o público inteiro pensa.',
+        titulo: 'Segmentação e frequência',
+        texto: 'Pergunte a quem já usou o produto o suficiente para opinar. É possível filtrar por dados que a sua aplicação informa ao widget, como cliente, unidade e perfil. Decida também se a pergunta aparece uma vez, até haver resposta ou de novo após um intervalo em dias. Sem a identificação do usuário, esse controle depende do navegador.',
+      },
+      {
+        titulo: 'Quantas respostas são suficientes',
+        texto: 'Não existe um mínimo que sirva para todo produto. Com 20 respostas, uma única pessoa que passa de promotora a detratora muda o índice em 10 pontos. Informe sempre a quantidade de respostas junto do NPS e lembre que quem respondeu pode pensar diferente de quem ignorou a pergunta.',
+      },
+      {
+        titulo: 'O que fazer com cada resposta',
+        texto: 'O tratamento é um trabalho da sua equipe. Combine antes quem lê os comentários e em que prazo.',
+        itens: [
+          'Detratores: procure o problema descrito e separe defeito, dificuldade de uso e pedido de melhoria.',
+          'Neutros: veja o que faltou para a experiência ser recomendável.',
+          'Promotores: registre o que a pessoa valoriza, para não piorar isso em uma mudança.',
+        ],
+      },
+      {
+        titulo: 'Limites desta medição',
+        texto: 'O NPS indica uma disposição a recomendar, mas não mostra sozinho a causa nem garante renovação. A pesquisa alcança apenas quem abre a aplicação, então quem deixou de usar o produto não é ouvido por ela.',
+      },
+      {
+        titulo: 'Confirmação de leitura',
+        texto: 'Quando o que importa é saber que um comunicado foi visto, a campanha pode pedir confirmação em vez de nota.',
+        link: { para: '/produto/campanhas-in-app', texto: 'Avisos e novidades em campanhas in-app' },
       },
       {
         titulo: 'Compare períodos e perfis',
@@ -344,6 +405,18 @@ export const PAGINAS_RECURSOS: PaginaProduto[] = [
     intro: 'Perguntar dentro do software aproxima a resposta da experiência, mas também interrompe. Antes de publicar uma pesquisa, decida o que você fará com a resposta: se nada puder mudar por causa dela, é melhor não perguntar.',
     relacionadas: ['/produto/feedback', '/produto/campanhas-in-app'],
     secoes: [
+      {
+        titulo: 'Roteiro prático em cinco passos',
+        texto: 'Escreva as respostas antes de publicar a primeira pergunta.',
+        itens: [
+          '1. Decisão: o que pode mudar com a resposta e quem é responsável.',
+          '2. Momento: depois de qual tela ou tarefa a pergunta aparece.',
+          '3. Público e repetição: quem viveu a situação e quando pode ser perguntado de novo.',
+          '4. Pergunta: uma só, com a escala explicada e espaço para comentário.',
+          '5. Retorno: quando ler, como agrupar os assuntos e como avisar sobre o que mudou.',
+        ],
+        link: { para: '/produto/feedback', texto: 'Calcular e tratar o resultado de uma campanha de NPS' },
+      },
       {
         titulo: 'Quando perguntar',
         texto: 'Prefira o fim de uma tarefa ao começo dela e associe o momento ao que você quer saber.',
@@ -490,9 +563,9 @@ export const PAGINAS_RECURSOS: PaginaProduto[] = [
   }),
   artigo('como-medir-satisfacao-no-software', {
     nome: 'Como medir satisfação no software',
-    titulo: 'Como medir a satisfação dos usuários de um software | UserPulse',
-    descricao: 'Separe relacionamento, tarefa e conteúdo de ajuda, escolha a pergunta de cada um e compare resultados sem concluir demais com poucas respostas.',
-    h1: 'Como medir a satisfação dos usuários dentro do software',
+    titulo: 'Pesquisa de satisfação dentro do software | UserPulse',
+    descricao: 'Como fazer pesquisa de satisfação dentro do software: separe produto, tarefa e ajuda, escolha cada pergunta e não conclua demais com poucas respostas.',
+    h1: 'Pesquisa de satisfação dentro do software: o que perguntar',
     intro: 'Uma única nota não diz se a pessoa gosta do produto, se conseguiu concluir uma tarefa ou se a explicação serviu. Medir satisfação começa por decidir qual dessas perguntas você quer responder.',
     relacionadas: ['/produto/feedback', '/recursos/como-coletar-feedback-in-app'],
     secoes: [

@@ -64,6 +64,22 @@ test('campanhas, feedback e o artigo de coleta se interligam', () => {
   }
 })
 
+test('cada intenção de busca tem o termo no título da sua URL', () => {
+  const intencoes = {
+    '/produto/campanhas-in-app': /campanhas in-app/i,
+    '/produto/feedback': /campanhas de NPS in-app e feedback/i,
+    '/recursos/como-coletar-feedback-in-app': /coletar feedback in-app/i,
+    '/recursos/como-medir-satisfacao-no-software': /pesquisa de satisfação dentro do software/i,
+  }
+  for (const [caminho, termo] of Object.entries(intencoes)) {
+    assert.match(PAGINAS_CONTEUDO.find(p => p.caminho === caminho)!.titulo, termo, caminho)
+  }
+})
+
+test('conteúdo público não promete métricas que o produto não oferece aqui', () => {
+  assert.doesNotMatch(JSON.stringify(PAGINAS_PUBLICAS), /\b(CSAT|CES)\b/)
+})
+
 test('sitemap lista exatamente as URLs canônicas públicas', () => {
   const locs = [...gerarSitemap().matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1])
   assert.deepEqual(locs, PAGINAS_PUBLICAS.map(urlCanonica))
