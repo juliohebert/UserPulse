@@ -9,6 +9,7 @@ import { ListPageHeader } from '../../components/ui/PageHeader'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Button } from '../../components/ui/Button'
 import { Tooltip } from '../../components/ui/Tooltip'
+import { MenuAcoes } from '../../components/ui/MenuAcoes'
 import { useAuth } from '../../hooks/useAuth'
 import { useMemoriaLista } from '../../hooks/useMemoriaLista'
 import { memoriaListas } from '../../utils/memoriaListas'
@@ -73,9 +74,9 @@ const STATUS_FILTRO: Array<{ value: StatusFiltro; label: string }> = [
 
 function MetricCard({ label, value, icon }: { label: string; value: string | number; icon: string }) {
   return (
-    <div className="rounded-3xl border border-outline-variant bg-surface px-6 py-5">
+    <div className="min-w-0 break-words rounded-3xl border border-outline-variant bg-surface px-3 py-4 sm:px-6 sm:py-5">
       <div className="flex items-center gap-2">
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
           <span className="material-symbols-outlined text-[16px]">{icon}</span>
         </span>
         <p className="text-label-md font-bold text-on-surface-variant">{label}</p>
@@ -549,7 +550,7 @@ export function ToursIndex() {
             } : undefined}
           />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 p-3 sm:gap-4 sm:p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
             <MetricCard label="Total de tours" value={resumo.total.toLocaleString('pt-BR')} icon="map" />
             <MetricCard label="Exibição autônoma ativa" value={resumo.ativos.toLocaleString('pt-BR')} icon="play_circle" />
             <MetricCard label="Exibição autônoma inativa" value={resumo.inativos.toLocaleString('pt-BR')} icon="pause_circle" />
@@ -735,7 +736,7 @@ export function ToursIndex() {
                         const active = sort?.key === col.sortKey
                         const align = col.key === 'acoes' ? ' text-right' : col.key === 'status' || col.key === 'uso' || col.key === 'passos' ? ' text-center' : ''
                         return (
-                          <th key={col.key} className={`px-4 py-3 text-[11px] text-on-surface-variant font-bold uppercase tracking-wide whitespace-nowrap${align}`}>
+                          <th key={col.key} className={`px-3 py-3 text-[11px] text-on-surface-variant font-bold uppercase tracking-wide${align}`}>
                             {col.sortKey ? (
                               <button type="button" onClick={() => ordenarPor(col.sortKey!)} className="inline-flex items-center gap-1 rounded-lg transition-colors hover:text-primary">
                                 {col.label}
@@ -752,7 +753,8 @@ export function ToursIndex() {
                   <tbody className="divide-y divide-outline-variant/20">
                     {items.map(tour => (
                       <tr key={tour.id} className="group transition-colors hover:bg-surface-container-low/60">
-                        {colunasVisiveis.tour && <td className="px-4 py-4 align-middle max-w-[360px]">
+                        {colunasVisiveis.tour && <td className="px-3 py-4 align-middle">
+                          <div className="max-w-[220px] break-words 2xl:max-w-[360px]">
                           {podeEscrever ? (
                             <button
                               onClick={() => abrir(`/tours/${tour.id}/editar`)}
@@ -764,25 +766,27 @@ export function ToursIndex() {
                             <span className="text-body-md font-bold text-on-surface">{tour.titulo}</span>
                           )}
                           {tour.descricao && (
-                            <p className="text-label-sm text-on-surface-variant truncate max-w-xs">{tour.descricao}</p>
+                            <p className="text-label-sm text-on-surface-variant truncate">{tour.descricao}</p>
                           )}
+                          </div>
                         </td>}
-                        {colunasVisiveis.sistema && <td className="px-4 py-4 align-middle min-w-[170px]">
-                          <p className="text-body-md font-semibold text-on-surface">{tour.sistema}</p>
-                          <p className="mt-0.5 max-w-[220px] truncate text-[12px] text-on-surface-variant" title={destinoTour(tour)}>{destinoTour(tour)}</p>
+                        {colunasVisiveis.sistema && <td className="px-3 py-4 align-middle">
+                          <p className="max-w-[160px] break-words text-body-md font-semibold text-on-surface 2xl:max-w-[220px]">{tour.sistema}</p>
+                          <p className="mt-0.5 max-w-[160px] truncate text-[12px] text-on-surface-variant 2xl:max-w-[220px]" title={destinoTour(tour)}>{destinoTour(tour)}</p>
                         </td>}
-                        {colunasVisiveis.status && <td className="px-4 py-4 align-middle text-center whitespace-nowrap">
+                        {colunasVisiveis.status && <td className="px-3 py-4 align-middle text-center whitespace-nowrap">
                           <StatusControl tour={tour} podeEscrever={podeEscrever} alternando={alternandoId === tour.id} bloqueado={alternandoId !== null} onChange={ativo => alternarAtivo(tour, ativo)} />
                         </td>}
-                        {colunasVisiveis.uso && <td className="px-4 py-4 align-middle text-center whitespace-nowrap">
+                        {colunasVisiveis.uso && <td className="px-3 py-4 align-middle text-center">
                           <UsoBadge tour={tour} />
                         </td>}
-                        {colunasVisiveis.passos && <td className="px-4 py-4 align-middle text-body-md font-bold text-center text-on-surface whitespace-nowrap">
+                        {colunasVisiveis.passos && <td className="px-3 py-4 align-middle text-body-md font-bold text-center text-on-surface whitespace-nowrap">
                           {tour._count?.passos ?? tour.passos?.length ?? 0} passo(s)
                         </td>}
-                        {colunasVisiveis.acoes && <td className="px-4 py-4 align-middle whitespace-nowrap">
+                        {colunasVisiveis.acoes && <td className="px-3 py-4 align-middle whitespace-nowrap">
                           <div className="flex items-center justify-end opacity-70 group-hover:opacity-100 transition-opacity">
                             <TourActions
+                              compacto
                               tour={tour}
                               abrir={abrir}
                               duplicandoId={duplicandoId}
@@ -945,7 +949,7 @@ function StatusBadge({ ativo }: { ativo: boolean }) {
 }
 
 function TourActions({
-  tour, abrir, duplicandoId, onDuplicar, exportandoId, onExportar, removendoId, onRemover, consultandoImpactoId, podeEscrever, podeExcluir, size = 'md',
+  tour, abrir, duplicandoId, onDuplicar, exportandoId, onExportar, removendoId, onRemover, consultandoImpactoId, podeEscrever, podeExcluir, size = 'md', compacto = false,
 }: {
   tour: TourGuiado
   abrir: (to: string) => void
@@ -959,16 +963,20 @@ function TourActions({
   podeEscrever: boolean
   podeExcluir: boolean
   size?: 'md' | 'lg'
+  // Tabela: só Dashboard e Editar visíveis; o restante vai para o menu.
+  compacto?: boolean
 }) {
   const btnPad = size === 'lg' ? 'h-11 w-11 shrink-0' : 'h-10 w-10 shrink-0'
   const btnCls = `${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high transition-colors`
   return (
     <>
-      <Tooltip label={podeEscrever ? 'Testar tour' : 'Ver resumo'}>
-        <button onClick={() => abrir(`/tours/${tour.id}/preview`)} aria-label={`${podeEscrever ? 'Testar tour' : 'Ver resumo de'} ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
-          <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>{podeEscrever ? 'play_circle' : 'visibility'}</span>
-        </button>
-      </Tooltip>
+      {!compacto && (
+        <Tooltip label={podeEscrever ? 'Testar tour' : 'Ver resumo'}>
+          <button onClick={() => abrir(`/tours/${tour.id}/preview`)} aria-label={`${podeEscrever ? 'Testar tour' : 'Ver resumo de'} ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-primary-fixed transition-colors`}>
+            <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>{podeEscrever ? 'play_circle' : 'visibility'}</span>
+          </button>
+        </Tooltip>
+      )}
       <Tooltip label="Ver dashboard">
         <button onClick={() => abrir(`/tours/${tour.id}/dashboard`)} aria-label={`Abrir dashboard de ${tour.titulo}`} className={`${btnPad} inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-secondary hover:bg-secondary-fixed transition-colors`}>
           <span aria-hidden="true" className={`${ICONE_CONTIDO} text-[18px]`}>query_stats</span>
@@ -981,6 +989,24 @@ function TourActions({
           </button>
         </Tooltip>
       )}
+      {compacto ? (
+        <MenuAcoes
+          ariaLabel={`Mais ações de ${tour.titulo}`}
+          itens={[
+            { label: podeEscrever ? 'Testar tour' : 'Ver resumo', icon: podeEscrever ? 'play_circle' : 'visibility', onSelect: () => abrir(`/tours/${tour.id}/preview`) },
+            ...(podeEscrever ? [{ label: 'Duplicar', icon: 'content_copy', disabled: duplicandoId === tour.id, carregando: duplicandoId === tour.id, onSelect: () => onDuplicar(tour) }] : []),
+            { label: 'Exportar JSON', icon: 'download', disabled: exportandoId === tour.id, carregando: exportandoId === tour.id, onSelect: () => onExportar(tour) },
+            ...(podeExcluir ? [{
+              label: 'Remover',
+              icon: 'delete',
+              perigo: true,
+              disabled: removendoId === tour.id || consultandoImpactoId === tour.id,
+              carregando: removendoId === tour.id || consultandoImpactoId === tour.id,
+              onSelect: () => onRemover(tour),
+            }] : []),
+          ]}
+        />
+      ) : (<>
       {podeEscrever && (
         <Tooltip label="Duplicar">
           <button onClick={() => onDuplicar(tour)} disabled={duplicandoId === tour.id} aria-label={`Duplicar ${tour.titulo}`} className={`${btnCls} disabled:opacity-40`}>
@@ -1011,6 +1037,7 @@ function TourActions({
           </button>
         </Tooltip>
       )}
+      </>)}
     </>
   )
 }

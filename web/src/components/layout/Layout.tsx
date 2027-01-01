@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
@@ -16,6 +16,14 @@ export function Layout() {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem(STORAGE_KEY) === '1' } catch { return false }
   })
+
+  // Ao cruzar o breakpoint lg (em qualquer sentido), o menu mobile volta fechado.
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1024px)')
+    const fechar = () => setSidebarMobileAberta(false)
+    desktop.addEventListener('change', fechar)
+    return () => desktop.removeEventListener('change', fechar)
+  }, [])
 
   const toggle = () =>
     setCollapsed(v => {

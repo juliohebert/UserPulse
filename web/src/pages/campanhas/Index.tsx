@@ -19,6 +19,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Tooltip } from '../../components/ui/Tooltip'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
 import { StatusBadge } from '../../components/ui/StatusBadge'
+import { MenuAcoes } from '../../components/ui/MenuAcoes'
 import { CampanhaQuickView } from './CampanhaQuickView'
 import { ReordenarPrioridade } from './ReordenarPrioridade'
 import { agruparCampanhasConcorrentes } from './grupoConcorrente'
@@ -82,9 +83,9 @@ const gruposDe = (lista: Campanha[]) => agruparCampanhasConcorrentes(lista.filte
 
 function MetricCard({ label, value, icon }: { label: string; value: string | number; icon: string }) {
   return (
-    <div className="rounded-3xl border border-outline-variant bg-surface px-6 py-5">
+    <div className="min-w-0 break-words rounded-3xl border border-outline-variant bg-surface px-3 py-4 sm:px-6 sm:py-5">
       <div className="flex items-center gap-2">
-        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
           <span className="material-symbols-outlined text-[16px]">{icon}</span>
         </span>
         <p className="text-label-md font-bold text-on-surface-variant">{label}</p>
@@ -804,7 +805,7 @@ export function CampanhasIndex() {
 
         {/* Resumo e filtros ficam montados durante a recarga: a busca não perde o foco. */}
         {resposta && !error && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 p-3 sm:gap-4 sm:p-5 border-b border-outline-variant/30 bg-surface-container-low/30">
             <MetricCard label="Total de campanhas" value={resumo.total.toLocaleString('pt-BR')} icon="campaign" />
             <MetricCard label="Campanhas ativas" value={resumo.ativas.toLocaleString('pt-BR')} icon="play_circle" />
             <MetricCard label="Total de respostas" value={resumo.respostas.toLocaleString('pt-BR')} icon="forum" />
@@ -1040,7 +1041,7 @@ export function CampanhasIndex() {
                         <th
                           key={col.label}
                           aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}
-                          className={`px-4 py-3 text-[11px] text-on-surface-variant font-bold uppercase tracking-wide whitespace-nowrap${align}${visibility}`}
+                          className={`px-3 py-3 text-[11px] text-on-surface-variant font-bold uppercase tracking-wide whitespace-nowrap${align}${visibility}`}
                         >
                           {col.sortKey ? (
                             <button
@@ -1075,9 +1076,9 @@ export function CampanhasIndex() {
                           }`}
                         >
                           {colunasVisiveis.campanha && (
-                            <td className="px-4 py-4 align-middle max-w-[320px]">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <p className="text-body-md font-bold text-on-surface truncate">{c.nome_interno}</p>
+                            <td className="px-3 py-4 align-middle">
+                              <div className="flex items-center gap-2 min-w-0 max-w-[220px] 2xl:max-w-[320px]">
+                                <p className="min-w-0 break-words text-body-md font-bold text-on-surface" title={c.nome_interno}>{c.nome_interno}</p>
                                 {(c.prioridade ?? 0) > 0 && (
                                   <Tooltip label={`Prioridade ${c.prioridade}`}>
                                     <span role="img" aria-label={`Prioridade ${c.prioridade}`} className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full border border-primary/20 bg-primary/5 px-1.5 text-[10px] font-bold leading-none text-primary">
@@ -1087,7 +1088,7 @@ export function CampanhasIndex() {
                                   </Tooltip>
                                 )}
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5 max-w-[220px] 2xl:max-w-[320px]">
                                 {(c.segmentar_cliente_ids?.length > 0 || c.segmentar_unidade_ids?.length > 0 ||
                                   c.segmentar_perfis?.length > 0 || c.segmentar_usuario_tipos?.length > 0 ||
                                   c.segmentar_estados?.length > 0) && (
@@ -1120,45 +1121,37 @@ export function CampanhasIndex() {
 
                           {/* Tipo */}
                           {colunasVisiveis.tipo && (
-                            <td className="px-4 py-4 align-middle text-center whitespace-nowrap hidden md:table-cell">
+                            <td className="px-3 py-4 align-middle text-center whitespace-nowrap hidden md:table-cell">
                               <TypeBadge tipo={c.tipo} />
                             </td>
                           )}
 
                           {/* Sistema / Tela */}
                           {colunasVisiveis.sistema && (
-                            <td className="px-4 py-4 align-middle hidden lg:table-cell">
-                              <p className="text-body-md text-on-surface">{c.sistema}</p>
-                              <p className="text-[12px] text-on-surface-variant">{c.tela}</p>
+                            <td className="px-3 py-4 align-middle hidden lg:table-cell">
+                              <p className="max-w-[160px] break-words text-body-md text-on-surface 2xl:max-w-[240px]">{c.sistema}</p>
+                              <p className="max-w-[160px] break-words text-[12px] text-on-surface-variant 2xl:max-w-[240px]">{c.tela}</p>
                             </td>
                           )}
 
                           {/* Status */}
                           {colunasVisiveis.status && (
-                            <td className="px-4 py-4 align-middle text-center">
+                            <td className="px-3 py-4 align-middle text-center">
                               <StatusBadge status={status} dataInicio={c.data_inicio} />
                             </td>
                           )}
 
                           {/* Respostas */}
                           {colunasVisiveis.respostas && (
-                            <td className="px-4 py-4 align-middle text-body-md font-bold text-center hidden sm:table-cell">
+                            <td className="px-3 py-4 align-middle text-body-md font-bold text-center hidden sm:table-cell">
                               {(c._count?.feedbacks ?? 0).toLocaleString('pt-BR')}
                             </td>
                           )}
 
                           {/* Ações */}
                           {colunasVisiveis.acoes && (
-                            <td className="px-4 py-4 align-middle text-right" onClick={e => e.stopPropagation()}>
+                            <td className="px-3 py-4 align-middle text-right" onClick={e => e.stopPropagation()}>
                               <div className="flex items-center justify-end gap-0.5 opacity-70 group-hover:opacity-100 transition-opacity">
-                              <TooltipIconButton
-                                label="Prévia e teste de elegibilidade"
-                                onClick={() => abrir(`/campanhas/${c.id}/preview`)}
-                                ariaLabel={`Abrir prévia e teste de elegibilidade de ${c.nome_interno}`}
-                                className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary-fixed rounded-full transition-all"
-                              >
-                                <span className="material-symbols-outlined text-[18px]">visibility</span>
-                              </TooltipIconButton>
                               <TooltipIconButton
                                 label="Ver dashboard"
                                 onClick={() => abrir(`/campanhas/${c.id}/dashboard`)}
@@ -1177,60 +1170,23 @@ export function CampanhasIndex() {
                                   <span className="material-symbols-outlined text-[18px]">edit</span>
                                 </TooltipIconButton>
                               )}
-                              {podeEscrever && (
-                                <TooltipIconButton
-                                  label="Duplicar"
-                                  onClick={() => duplicarCampanha(c)}
-                                  ariaLabel={`Duplicar ${c.nome_interno}`}
-                                  className="p-2 text-on-surface-variant hover:text-primary hover:bg-surface-container-high rounded-full transition-all"
-                                >
-                                  <span className={`material-symbols-outlined text-[18px] ${duplicandoId === c.id ? 'animate-spin' : ''}`}>
-                                    {duplicandoId === c.id ? 'progress_activity' : 'content_copy'}
-                                  </span>
-                                </TooltipIconButton>
-                              )}
-                              {podeEscrever && (
-                                c.status === 'RASCUNHO' ? (
-                                  <TooltipIconButton
-                                    label="Publicar"
-                                    onClick={() => solicitarPublicacao(c.id)}
-                                    ariaLabel={`Publicar ${c.nome_interno}`}
-                                    className="p-2 text-on-surface-variant hover:text-tertiary hover:bg-tertiary/10 rounded-full transition-all"
-                                  >
-                                    <span className="material-symbols-outlined text-[18px]">publish</span>
-                                  </TooltipIconButton>
-                                ) : c.status === 'ATIVA' ? (
-                                  <>
-                                    <TooltipIconButton
-                                      label="Desativar"
-                                      onClick={() => solicitarInativacao(c.id)}
-                                      ariaLabel={`Desativar ${c.nome_interno}`}
-                                      className="p-2 text-on-surface-variant hover:text-error hover:bg-error-container rounded-full transition-all"
-                                    >
-                                      <span className="material-symbols-outlined text-[18px]">block</span>
-                                    </TooltipIconButton>
-                                    {status === 'ativa' && (
-                                      <TooltipIconButton
-                                        label="Encerrar"
-                                        onClick={() => solicitarEncerramento(c.id)}
-                                        ariaLabel={`Encerrar ${c.nome_interno}`}
-                                        className="p-2 text-on-surface-variant hover:text-outline hover:bg-surface-container-high rounded-full transition-all"
-                                      >
-                                        <span className="material-symbols-outlined text-[18px]">event_busy</span>
-                                      </TooltipIconButton>
-                                    )}
-                                  </>
-                                ) : (
-                                  <TooltipIconButton
-                                    label="Reativar"
-                                    onClick={() => solicitarPublicacao(c.id)}
-                                    ariaLabel={`Reativar ${c.nome_interno}`}
-                                    className="p-2 text-on-surface-variant hover:text-tertiary hover:bg-tertiary/10 rounded-full transition-all"
-                                  >
-                                    <span className="material-symbols-outlined text-[18px]">check_circle</span>
-                                  </TooltipIconButton>
-                                )
-                              )}
+                              <MenuAcoes
+                                ariaLabel={`Mais ações de ${c.nome_interno}`}
+                                itens={[
+                                  { label: 'Prévia e teste de elegibilidade', icon: 'visibility', onSelect: () => abrir(`/campanhas/${c.id}/preview`) },
+                                  ...(!podeEscrever ? [] : [
+                                    { label: 'Duplicar', icon: 'content_copy', carregando: duplicandoId === c.id, onSelect: () => duplicarCampanha(c) },
+                                    ...(c.status === 'RASCUNHO'
+                                      ? [{ label: 'Publicar', icon: 'publish', onSelect: () => solicitarPublicacao(c.id) }]
+                                      : c.status === 'ATIVA'
+                                        ? [
+                                            { label: 'Desativar', icon: 'block', onSelect: () => solicitarInativacao(c.id) },
+                                            ...(status === 'ativa' ? [{ label: 'Encerrar', icon: 'event_busy', onSelect: () => solicitarEncerramento(c.id) }] : []),
+                                          ]
+                                        : [{ label: 'Reativar', icon: 'check_circle', onSelect: () => solicitarPublicacao(c.id) }]),
+                                  ]),
+                                ]}
+                              />
                               </div>
                             </td>
                           )}
