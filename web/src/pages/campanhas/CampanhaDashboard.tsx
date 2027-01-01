@@ -9,7 +9,7 @@ import { TypeBadge } from '../../components/ui/TypeBadge'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
-import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, variacaoPercentual, type IndicadorResumoDef } from './dashboardBlocos'
+import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, SEM_BASE_EXIBICOES, taxaSobreExibicoes, variacaoPercentual, type IndicadorResumoDef } from './dashboardBlocos'
 import { conteudoEventoIdentificado, rotuloConteudoEvento, type ConteudoInfo } from './interacoesConteudo'
 import { mensagemLeituraApi } from '../../utils/erroApi'
 
@@ -517,7 +517,7 @@ export function CampanhaDashboard() {
   const kpiTotal = data?.total_periodo ?? data?.total ?? 0
   const kpiMedia: number | null = data?.media ?? null
   const kpiDistribuicao: Record<string, number> = data?.distribuicao ?? {}
-  const kpiTaxaClique = kpiVisualizacoes > 0 ? Math.round((kpiCliques / kpiVisualizacoes) * 1000) / 10 : 0
+  const kpiTaxaClique = taxaSobreExibicoes(kpiCliques, kpiVisualizacoes)
   // total real de interações no período (visualizações + cliques, contagens completas do backend)
   const totalEventosPeriodo = kpiVisualizacoes + kpiCliques
 
@@ -531,7 +531,7 @@ export function CampanhaDashboard() {
   const kpiInteracoes = periodoAtivo
     ? (data?.destaque_resumo_periodo.interacoes ?? 0)
     : desempenhoDestaques.reduce((s, i) => s + i.interacoes, 0)
-  const kpiTaxaInteracao = kpiVisualizacoes > 0 ? Math.round((kpiInteracoes / kpiVisualizacoes) * 1000) / 10 : 0
+  const kpiTaxaInteracao = taxaSobreExibicoes(kpiInteracoes, kpiVisualizacoes)
   const kpiDispensas = periodoAtivo
     ? (data?.destaque_resumo_periodo.dispensas ?? 0)
     : desempenhoDestaques.reduce((s, i) => s + i.dispensas, 0)
@@ -555,7 +555,7 @@ export function CampanhaDashboard() {
     cliquesCta: kpiCliques.toLocaleString('pt-BR'),
     clicadoresUnicos: kpiCliquesUnicos.toLocaleString('pt-BR'),
     dispensas: kpiDispensas.toLocaleString('pt-BR'),
-    taxaClique: `${kpiTaxaClique.toLocaleString('pt-BR')}%`,
+    taxaClique: formatarTaxa(kpiTaxaClique),
   }
 
   const activeCols = COLUNAS.filter(c => visibleCols.has(c.id))
@@ -626,9 +626,7 @@ export function CampanhaDashboard() {
   const npsPorPerfil = data?.nps_por_perfil ?? []
 
   // % de visualizações que resultaram em resposta — usado no funil (Visualizações → Respostas)
-  const taxaRespostaPorVisualizacao = kpiVisualizacoes > 0
-    ? Math.round((kpiTotal / kpiVisualizacoes) * 1000) / 10
-    : 0
+  const taxaRespostaPorVisualizacao = taxaSobreExibicoes(kpiTotal, kpiVisualizacoes)
 
   const atalhos = [
     {
@@ -778,14 +776,14 @@ export function CampanhaDashboard() {
               <KpiCard
                 icon="touch_app" iconColor="text-secondary" iconBg="bg-secondary/10"
                 label="Interações" value={kpiInteracoes.toLocaleString('pt-BR')}
-                sub={`${kpiTaxaInteracao.toLocaleString('pt-BR')}% das exibições`}
+                sub={kpiTaxaInteracao === null ? SEM_BASE_EXIBICOES : `${formatarTaxa(kpiTaxaInteracao)} das exibições`}
                 subTooltip="Interações = cliques no badge para abrir ou fechar os detalhes de um destaque. Taxa = interações ÷ exibições registradas (total de eventos). O cálculo respeita o período selecionado."
               />
               <KpiCard
                 icon="ads_click" iconColor="text-tertiary" iconBg="bg-tertiary/10"
                 label="Cliques CTA" value={kpiCliques.toLocaleString('pt-BR')}
                 trend={variacaoCliques}
-                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários distintos com ID · ${kpiTaxaClique.toLocaleString('pt-BR')}% das exibições`}
+                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários distintos com ID · ${kpiTaxaClique === null ? SEM_BASE_EXIBICOES : `${formatarTaxa(kpiTaxaClique)} das exibições`}`}
                 subTooltip="Taxa de clique = cliques no CTA ÷ exibições registradas dos destaques (total de eventos, não por usuários distintos). Usuários distintos com ID = IDs presentes no registro; eventos sem ID não entram. O cálculo respeita o período selecionado."
               />
               <KpiCard
@@ -809,14 +807,14 @@ export function CampanhaDashboard() {
                 icon="forum" iconColor="text-secondary" iconBg="bg-secondary/10"
                 label="Respostas" value={kpiTotal.toLocaleString('pt-BR')}
                 trend={variacaoRespostas}
-                sub={`Taxa de resposta de ${taxaRespostaPorVisualizacao.toLocaleString('pt-BR')}%`}
+                sub={taxaRespostaPorVisualizacao === null ? SEM_BASE_EXIBICOES : `Taxa de resposta de ${formatarTaxa(taxaRespostaPorVisualizacao)}`}
                 subTooltip="Taxa de resposta = respostas ÷ exibições registradas pelo widget (total de eventos, não por usuários distintos). O cálculo respeita o período selecionado."
               />
               <KpiCard
                 icon="ads_click" iconColor="text-tertiary" iconBg="bg-tertiary/10"
                 label="Cliques CTA" value={kpiCliques.toLocaleString('pt-BR')}
                 trend={variacaoCliques}
-                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários distintos com ID · ${kpiTaxaClique.toLocaleString('pt-BR')}% das exibições`}
+                sub={`${kpiCliquesUnicos.toLocaleString('pt-BR')} usuários distintos com ID · ${kpiTaxaClique === null ? SEM_BASE_EXIBICOES : `${formatarTaxa(kpiTaxaClique)} das exibições`}`}
                 subTooltip="Taxa de clique = cliques no CTA ÷ exibições registradas da campanha (total de eventos, não por usuários distintos). Usuários distintos com ID = IDs presentes no registro; eventos sem ID não entram. O cálculo respeita o período selecionado."
               />
               {kpiTotal > 0 ? (
@@ -873,8 +871,8 @@ export function CampanhaDashboard() {
                 label="Confirmações de leitura" value={data.total_confirmacoes.toLocaleString('pt-BR')}
                 sub="usuários confirmaram" large />
               <KpiCard icon="percent" iconColor="text-primary" iconBg="bg-primary/10"
-                label="Taxa de confirmação" value={`${data.percentual_confirmacao.toLocaleString('pt-BR')}%`}
-                sub={data.visualizacoes > 0 ? `${data.total_confirmacoes} de ${data.visualizacoes}` : 'sem exibições registradas'} large />
+                label="Taxa de confirmação" value={data.visualizacoes > 0 ? `${data.percentual_confirmacao.toLocaleString('pt-BR')}%` : '—'}
+                sub={data.visualizacoes > 0 ? `${data.total_confirmacoes} de ${data.visualizacoes}` : SEM_BASE_EXIBICOES} large />
             </div>
           )}
 
@@ -1909,11 +1907,11 @@ function ImpressionChart({ serie, serieAnterior, mediaDiaria, titulo = 'Exibiç�
   )
 }
 
-function EngagementFunnel({ visualizacoes, respostas, cliques, taxaResposta, taxaClique }: { visualizacoes: number; respostas: number; cliques: number; taxaResposta: number; taxaClique: number }) {
+function EngagementFunnel({ visualizacoes, respostas, cliques, taxaResposta, taxaClique }: { visualizacoes: number; respostas: number; cliques: number; taxaResposta: number | null; taxaClique: number | null }) {
   const etapas = [
     { icon: 'visibility', nome: 'Exibições registradas', valor: visualizacoes, badge: 'Base total', cor: '#0064e0', fundo: '#f8fafc', descricao: 'Total de exibições da campanha registradas pelo widget no período selecionado.', largura: 100 },
-    { icon: 'forum', nome: 'Respostas', valor: respostas, badge: `${taxaResposta.toLocaleString('pt-BR')}%`, cor: '#7a5af8', fundo: '#f4f0ff', descricao: 'Respostas (nota ou feedback) no período; a taxa é respostas ÷ exibições registradas.', largura: taxaResposta },
-    { icon: 'ads_click', nome: 'Cliques CTA', valor: cliques, badge: `${taxaClique.toLocaleString('pt-BR')}%`, cor: '#12b76a', fundo: '#ecfdf3', descricao: 'Ação paralela: cliques no botão configurado, sem depender do envio de resposta.', largura: taxaClique },
+    { icon: 'forum', nome: 'Respostas', valor: respostas, badge: formatarTaxa(taxaResposta), cor: '#7a5af8', fundo: '#f4f0ff', descricao: 'Respostas (nota ou feedback) no período; a taxa é respostas ÷ exibições registradas.', largura: taxaResposta },
+    { icon: 'ads_click', nome: 'Cliques CTA', valor: cliques, badge: formatarTaxa(taxaClique), cor: '#12b76a', fundo: '#ecfdf3', descricao: 'Ação paralela: cliques no botão configurado, sem depender do envio de resposta.', largura: taxaClique },
   ]
   return (
     <article className="overflow-hidden rounded-[22px] border border-[#e7ebf2] bg-white shadow-sm">
@@ -1926,7 +1924,7 @@ function EngagementFunnel({ visualizacoes, respostas, cliques, taxaResposta, tax
             <span className="mb-2.5 text-[12px] font-extrabold text-[#475467]">{etapa.nome}</span>
             <div className="mb-2.5 flex flex-wrap items-end gap-2.5"><strong className="text-[36px] leading-none tracking-[-0.05em] text-[#101828] sm:text-[40px]">{etapa.valor.toLocaleString('pt-BR')}</strong><span className="rounded-[10px] px-2 py-1 text-[12px] font-extrabold" style={{ color: etapa.cor, backgroundColor: etapa.fundo }}>{etapa.badge}</span></div>
             <p className="mb-4 text-[13px] font-semibold leading-[1.55] text-[#667085]">{etapa.descricao}</p>
-            <div className="mt-auto h-2 overflow-hidden rounded-full bg-[#eef2f6]"><span className="block h-full rounded-full" style={{ width: `${Math.min(100, Math.max(etapa.valor > 0 ? 4 : 0, etapa.largura))}%`, backgroundColor: etapa.cor }} /></div>
+            <div className="mt-auto h-2 overflow-hidden rounded-full bg-[#eef2f6]"><span className="block h-full rounded-full" style={{ width: `${etapa.largura === null ? 0 : Math.min(100, Math.max(etapa.valor > 0 ? 4 : 0, etapa.largura))}%`, backgroundColor: etapa.cor }} /></div>
           </div>)}
         </div>
       </div>
@@ -1956,10 +1954,6 @@ function NpsDeepDive({ score, promotores, neutros, detratores, pctProm, pctNeut,
   </div></article>
 }
 
-function taxaDestaque(valor: number, visualizacoes: number) {
-  return visualizacoes > 0 ? Math.round(valor / visualizacoes * 1000) / 10 : 0
-}
-
 function UtilidadeBar({ sim, nao, compacta = false }: { sim: number; nao: number; compacta?: boolean }) {
   const total = sim + nao
   const percentualSim = total > 0 ? sim / total * 100 : 0
@@ -1979,9 +1973,9 @@ function UtilidadeBar({ sim, nao, compacta = false }: { sim: number; nao: number
 
 function DestaquePerformanceCard({ item, liderUtilidade }: { item: DesempenhoDestaqueItem; liderUtilidade: boolean }) {
   const metricas = [
-    { rotulo: 'Interações', valor: item.interacoes, unicos: item.interacoes_unicas, taxa: taxaDestaque(item.interacoes, item.visualizacoes), cor: 'text-[#6941c6]', fundo: 'bg-[#f4f0ff]' },
-    { rotulo: 'Cliques CTA', valor: item.cliques_cta, unicos: item.cliques_cta_unicos, taxa: taxaDestaque(item.cliques_cta, item.visualizacoes), cor: 'text-[#027a48]', fundo: 'bg-[#ecfdf3]' },
-    { rotulo: 'Dispensas', valor: item.dispensas, unicos: item.dispensas_unicas, taxa: taxaDestaque(item.dispensas, item.visualizacoes), cor: 'text-[#b42318]', fundo: 'bg-[#fff1f0]' },
+    { rotulo: 'Interações', valor: item.interacoes, unicos: item.interacoes_unicas, taxa: taxaSobreExibicoes(item.interacoes, item.visualizacoes), cor: 'text-[#6941c6]', fundo: 'bg-[#f4f0ff]' },
+    { rotulo: 'Cliques CTA', valor: item.cliques_cta, unicos: item.cliques_cta_unicos, taxa: taxaSobreExibicoes(item.cliques_cta, item.visualizacoes), cor: 'text-[#027a48]', fundo: 'bg-[#ecfdf3]' },
+    { rotulo: 'Dispensas', valor: item.dispensas, unicos: item.dispensas_unicas, taxa: taxaSobreExibicoes(item.dispensas, item.visualizacoes), cor: 'text-[#b42318]', fundo: 'bg-[#fff1f0]' },
   ]
 
   return (
@@ -2007,7 +2001,7 @@ function DestaquePerformanceCard({ item, liderUtilidade }: { item: DesempenhoDes
         {metricas.map(metrica => (
           <div key={metrica.rotulo} className={`min-w-0 rounded-2xl p-3 ${metrica.fundo}`}>
             <p className="truncate text-[10px] font-extrabold uppercase tracking-[.03em] text-[#667085]" title={metrica.rotulo}>{metrica.rotulo}</p>
-            <div className="mt-2 flex items-end gap-1.5"><strong className={`text-[20px] leading-none ${metrica.cor}`}>{metrica.valor.toLocaleString('pt-BR')}</strong><span className={`text-[10px] font-extrabold ${metrica.cor}`}>{metrica.taxa.toLocaleString('pt-BR')}%</span></div>
+            <div className="mt-2 flex flex-wrap items-end gap-1.5"><strong className={`text-[20px] leading-none ${metrica.cor}`}>{metrica.valor.toLocaleString('pt-BR')}</strong><span className={`text-[10px] font-extrabold ${metrica.cor}`}>{formatarTaxa(metrica.taxa, 'Sem exibições')}</span></div>
             <p className="mt-1.5 truncate text-[10px] font-semibold text-[#98a2b3]">{metrica.unicos.toLocaleString('pt-BR')} distintos com ID</p>
           </div>
         ))}
@@ -3069,7 +3063,7 @@ function KpiCard({ icon, iconColor, iconBg, label, value, sub, large, trend, too
   return (
     <div className="min-h-[146px] min-w-0 rounded-[22px] border border-[#e7ebf2] bg-white p-5 shadow-sm transition-colors hover:border-primary/30">
       <div className="mb-3.5 flex items-center justify-between gap-3">
-          <p className="flex min-w-0 items-center gap-1 truncate text-[13px] font-bold text-[#475467]">
+          <p className="flex min-w-0 items-center gap-1 break-words text-[13px] font-bold leading-tight text-[#475467]">
             {label}
             {tooltip && (
               <span className="material-symbols-outlined text-[13px] text-outline/50 cursor-help shrink-0" title={tooltip}>

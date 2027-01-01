@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto'
 import prisma from './prisma'
+import { resolverAparenciaDoSistema } from './aparenciaResolucao'
 import { emailService, type EmailService } from './email/EmailService'
 import { tentarBloquearPorChave } from './bloqueioIdempotencia'
 import { motivoBloqueioAtivacao } from './tenantGuards'
@@ -283,6 +284,49 @@ export async function enviarEmailsRegua(env: Env = process.env, email: EmailServ
 }
 
 // ── Destinatário (sem sessão; a autoridade é o token) ────────────────────────────────────────────────────────────────
+const luminancia = (hex: string) => [0.2126, 0.7152, 0.0722].reduce((soma, peso, n) => {
+  const v = parseInt(hex.slice(1 + n * 2, 3 + n * 2), 16) / 255
+  return soma + peso * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+}, 0)
+
+/** Só imagem estática HTTPS da própria origem do painel (a CSP não libera outra). Devolve o caminho; nada é buscado aqui. */
+function logoLocal(url: string | null | undefined, appUrl: string | undefined): string | null {
+  if (!url || !appUrl || /[?#\\]/.test(url)) return null
+  try {
+    const u = new URL(url)
+    const seguro = u.protocol === 'https:' && u.origin === new URL(appUrl).origin && !u.username && !u.password
+      && /^\/(?!api\/)(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.(?:png|jpe?g|webp|gif)$/i.test(u.pathname)
+    return seguro ? u.pathname : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * White label da página: exige o plano EM VIGOR do tenant (nunca o pendente). `texto` é o preto ou branco de maior
+ * contraste sobre `cor`; `destaque` é a cor usada sobre fundo branco (marca e foco), escura se `cor` não alcançar 4,5:1.
+ * Falha aqui não derruba o contexto: a página fica no padrão.
+ */
+async function aparenciaDaPagina(tenantId: string, sistema: string, env: Env) {
+  try {
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { plano: { select: { permite_white_label: true } } } })
+    if (tenant?.plano?.permite_white_label !== true) return null
+    const { aparencia } = await resolverAparenciaDoSistema(tenantId, sistema)
+    const cor = /^#[0-9a-f]{6}$/i.test(aparencia?.cor_principal ?? '') ? aparencia!.cor_principal!.toLowerCase() : null
+    const logo = logoLocal(aparencia?.logo_url, env.APP_URL)
+    if (!cor && !logo) return null
+    const l = cor ? luminancia(cor) : 0
+    const comBranco = 1.05 / (l + 0.05)
+    return {
+      ...(cor && { cor, texto: (l + 0.05) / 0.05 >= comBranco ? '#000000' : '#ffffff', destaque: comBranco >= 4.5 ? cor : '#0a1317' }),
+      ...(logo && { logo }),
+    }
+  } catch (err) {
+    console.error('[regua-email] aparência:', err instanceof Error ? err.name : 'erro')
+    return null
+  }
+}
+
 /**
  * Somente leitura: o que a página mostra sobre a avaliação original. Exige entrega na validade e contato ainda elegível
  * (flag, piloto, tenant, sistema, consentimento, credencial, opt-out). Não há snapshot: textos são os atuais do cadastro.
@@ -296,11 +340,14 @@ export async function contextoPorToken(token: unknown, env: Env = process.env, a
   })
   const c = vigente ? await contatoElegivel(e.tenant_id, e.feedback_id, env) : null
   if (!c || c.emailHash !== e.email_hash) return null
+  const sistema = c.sistemaNome?.trim() || null
+  const aparencia = sistema ? await aparenciaDaPagina(e.tenant_id, c.sistemaIdentificador, env) : null
   return {
-    sistema: c.sistemaNome?.trim() || null,
+    sistema,
     titulo: c.campanhaTitulo?.trim() || null,
     pergunta: c.campanhaPergunta?.trim() || null,
     avaliacao: avaliacaoComEscala(c.tipoAvaliacao, c.nota),
+    ...(aparencia && { aparencia }),
   }
 }
 

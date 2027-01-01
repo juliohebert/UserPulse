@@ -104,7 +104,7 @@ export async function contatoElegivel(
   feedbackId: string,
   env: Record<string, string | undefined> = process.env,
 ): Promise<{
-  contatoId: string; email: string; emailHash: string; sistemaNome: string; campanhaTitulo: string
+  contatoId: string; email: string; emailHash: string; sistemaNome: string; sistemaIdentificador: string; campanhaTitulo: string
   campanhaPergunta: string | null; tipoAvaliacao: string; nota: number | null
 } | null> {
   if (!reguaEmailHabilitado(env)) return null
@@ -124,7 +124,7 @@ export async function contatoElegivel(
   const suprimido = await prisma.reguaSupressao.findFirst({ where: { tenant_id: tenantId, email_hash: emailHash } })
   // Contexto do e-mail e da página: nome de exibição, textos públicos e nota original (nunca nome_interno nem dado do navegador).
   return suprimido ? null : {
-    contatoId: contato.id, email, emailHash, sistemaNome: contato.sistema.nome, campanhaTitulo: feedback.campanha.titulo,
+    contatoId: contato.id, email, emailHash, sistemaNome: contato.sistema.nome, sistemaIdentificador: contato.sistema.identificador, campanhaTitulo: feedback.campanha.titulo,
     campanhaPergunta: feedback.campanha.pergunta_feedback, tipoAvaliacao: feedback.tipo_avaliacao, nota: feedback.nota,
   }
 }
