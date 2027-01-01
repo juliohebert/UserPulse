@@ -39,6 +39,17 @@ export function variacaoPercentual(atual: number, anterior: number | null | unde
   return Math.round(((atual - anterior) / anterior) * 100)
 }
 
+export const SEM_BASE_EXIBICOES = 'Sem exibições para calcular'
+
+/** Taxa sobre exibições, em % com 1 casa; nulo quando não há exibições como base. */
+export function taxaSobreExibicoes(valor: number, exibicoes: number): number | null {
+  return exibicoes > 0 ? Math.round((valor / exibicoes) * 1000) / 10 : null
+}
+
+export function formatarTaxa(taxa: number | null, semBase = SEM_BASE_EXIBICOES): string {
+  return taxa === null ? semBase : `${taxa.toLocaleString('pt-BR')}%`
+}
+
 /**
  * NPS = (promotores − detratores) / total × 100, arredondado para 1 casa
  * decimal só no resultado final (nunca cada percentual antes de subtrair —

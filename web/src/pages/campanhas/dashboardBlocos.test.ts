@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, variacaoPercentual } from './dashboardBlocos'
+import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, taxaSobreExibicoes, variacaoPercentual } from './dashboardBlocos'
 
 describe('diasCivisNoIntervalo', () => {
   test('inclui dias sem eventos entre o início e o fim no fuso de São Paulo', () => {
@@ -23,6 +23,19 @@ describe('variacaoPercentual', () => {
   test('mantém tendência neutra quando não há comparação ou o denominador é zero', () => {
     assert.equal(variacaoPercentual(7.5, null), null)
     assert.equal(variacaoPercentual(7.5, 0), null)
+  })
+})
+
+describe('taxa sobre exibições', () => {
+  test('sem exibições não há taxa, mesmo com respostas registradas', () => {
+    assert.equal(taxaSobreExibicoes(8, 0), null)
+    assert.equal(formatarTaxa(taxaSobreExibicoes(8, 0)), 'Sem exibições para calcular')
+  })
+
+  test('com exibições mantém fórmula e arredondamento de 1 casa', () => {
+    assert.equal(taxaSobreExibicoes(2, 3), 66.7)
+    assert.equal(formatarTaxa(taxaSobreExibicoes(2, 3)), '66,7%')
+    assert.equal(formatarTaxa(taxaSobreExibicoes(0, 5)), '0%')
   })
 })
 

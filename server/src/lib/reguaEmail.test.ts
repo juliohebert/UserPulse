@@ -480,6 +480,62 @@ describe('REG-06C contexto na página de resposta', () => {
     }
   })
 
+  /** Plano e aparência em memória: nenhuma destas leituras chega ao banco. */
+  function comAparencia(plano: Linha | null | undefined, aparencia: Linha | null) {
+    const consultas: unknown[] = []
+    const p = prisma as any
+    for (const k of ['sistema', 'aparenciaWidget']) salvos[k] ??= p[k]
+    const definir = (k: string, value: unknown) => Object.defineProperty(prisma, k, { value, configurable: true, writable: true })
+    definir('tenant', { findUnique: async (a: any) => ({ id: a.where.id, plano }) })
+    definir('sistema', { findFirst: async (a: any) => { consultas.push(a.where); return { id: 's1' } } })
+    definir('aparenciaWidget', { findUnique: async (a: any) => { consultas.push(a.where); return aparencia }, findFirst: async () => null })
+    return consultas
+  }
+  const elegivel = { permite_white_label: true }
+  const LOGO = 'https://painel.exemplo.test/marcas/logo.png'
+
+  test('white label: consulta o tenant e o sistema da entrega e expõe só cor, contraste e caminho local', async () => {
+    await enviar()
+    const consultas = comAparencia(elegivel, { id: 'a1', tenant_id: 'tA', cor_principal: '#FFDD00', logo_url: LOGO })
+    assert.deepEqual((await ler())!.aparencia, { cor: '#ffdd00', texto: '#000000', destaque: '#0a1317', logo: '/marcas/logo.png' })
+    assert.deepEqual(consultas, [{ tenant_id: 'tA', identificador: 'ERP' }, { tenant_id_sistema_id: { tenant_id: 'tA', sistema_id: 's1' } }])
+    comAparencia(elegivel, { cor_principal: '#123456', logo_url: null })
+    assert.deepEqual((await ler())!.aparencia, { cor: '#123456', texto: '#ffffff', destaque: '#123456' })
+  })
+
+  test('white label: plano inelegível, ausente ou sem identidade válida mantém a resposta padrão', async () => {
+    await enviar()
+    const padrao = await ler()
+    for (const plano of [{ permite_white_label: false }, {}, null, undefined]) {
+      const consultas = comAparencia(plano, { cor_principal: '#123456', logo_url: LOGO })
+      assert.deepEqual(await ler(), padrao)
+      assert.equal(consultas.length, 0)
+    }
+    for (const cor of [null, '123456', '#123', 'red', '#12345g', '#123456;x']) {
+      comAparencia(elegivel, { cor_principal: cor, logo_url: null })
+      assert.deepEqual(await ler(), padrao, String(cor))
+    }
+  })
+
+  test('white label: logo externa ou insegura não é exposta', async () => {
+    await enviar()
+    for (const logo of [
+      'https://cdn.exemplo.test/logo.png', 'http://painel.exemplo.test/logo.png', 'https://u:s@painel.exemplo.test/logo.png',
+      `${LOGO}?v=1`, `${LOGO}?`, `${LOGO}#x`, 'https://painel.exemplo.test/api/logo.png', 'https://painel.exemplo.test/logo', '/logo.png',
+    ]) {
+      comAparencia(elegivel, { cor_principal: null, logo_url: logo })
+      assert.equal((await ler())!.aparencia, undefined, logo)
+    }
+  })
+
+  test('white label: token inválido ou expirado não consulta aparência', async () => {
+    await enviar()
+    const consultas = comAparencia(elegivel, { cor_principal: '#123456', logo_url: null })
+    assert.equal(await contextoPorToken(`${t()}x`, env, agora), null)
+    assert.equal(await ler(depois(73 * 3_600_000)), null)
+    assert.equal(consultas.length, 0)
+  })
+
   /** Executa o script real da página sobre um DOM mínimo. */
   async function abrir(hash: string, resposta?: { ok: boolean; corpo?: unknown }) {
     let html = ''
@@ -488,14 +544,15 @@ describe('REG-06C contexto na página de resposta', () => {
     const els: Record<string, Linha> = {}
     for (const [tag, id] of html.matchAll(/<[a-z0-9]+ [^>]*?id="([^"]+)"[^>]*>/g)) els[id!] = { textContent: '', hidden: / hidden/.test(tag), className: / class="([^"]*)"/.exec(tag)?.[1] ?? '' }
     const chamadas: string[] = []
+    const cores: Record<string, string> = {}
     runInNewContext(/<script>([\s\S]*)<\/script>/.exec(html)![1]!, {
       // Sem `resposta`, o pedido fica pendente (e o limite de tempo não segura o processo de teste).
       URLSearchParams, AbortController, setTimeout: (f: () => void, ms: number) => setTimeout(f, ms).unref(), clearTimeout,
-      location: { hash }, document: { getElementById: (id: string) => els[id] },
+      location: { hash }, document: { getElementById: (id: string) => els[id], documentElement: { style: { setProperty: (k: string, v: string) => { cores[k] = v } } } },
       fetch: async (url: string) => { chamadas.push(url); if (!resposta) return new Promise(() => {}); return { ok: resposta.ok, json: async () => resposta.corpo } },
     })
     await new Promise(r => setImmediate(r))
-    return { els, chamadas, html, csp }
+    return { els, chamadas, html, csp, cores }
   }
 
   test('render: card acima do campo, texto puro, CSP só libera imagem local', async () => {
@@ -512,6 +569,15 @@ describe('REG-06C contexto na página de resposta', () => {
     assert.doesNotMatch(html, /innerHTML/)
     assert.match(html, /<a href="https:\/\/userpulse\.com\.br\/apresentacao" target="_blank" rel="noopener noreferrer">/)
     assert.match(csp, /^default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; script-src 'sha256-[^']+'$/)
+  })
+
+  test('render: marca própria aplica cores e logo e omite "via UserPulse"', async () => {
+    const aparencia = { cor: '#ffdd00', texto: '#000000', destaque: '#0a1317', logo: '/marcas/logo.png' }
+    const { els, cores } = await abrir('#t=abc', { ok: true, corpo: { sistema: 'ERP', titulo: null, pergunta: null, avaliacao: null, aparencia } })
+    assert.deepEqual(cores, { '--cor': '#ffdd00', '--texto': '#000000', '--texto-card': '#000000', '--destaque': '#0a1317' })
+    assert.deepEqual([els.marca!.textContent, els.logo!.src, els.logo!.hidden, els.plataforma!.hidden], ['ERP', '/marcas/logo.png', false, true])
+    els.logo!.onerror()
+    assert.equal(els.logo!.hidden, true)
   })
 
   test('render: CSAT sobre o máximo; sem sistema nem nota, marca neutra e nada inventado', async () => {

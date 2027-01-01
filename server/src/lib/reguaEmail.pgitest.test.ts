@@ -19,7 +19,7 @@ const ENV = {
   REGUA_FEEDBACK_EMAIL_ENABLED: 'true', APP_URL: 'https://painel.exemplo.test', REGUA_EMAIL_TOKEN_SECRET: 's'.repeat(32),
 }
 Object.assign(process.env, ENV)
-const T = 'rg6bt', S = 'rg6bs', C = 'rg6bc'
+const T = 'rg6bt', S = 'rg6bs', C = 'rg6bc', P = 'rg6bp'
 
 describe('REG-06B no Postgres', () => {
   let prisma: typeof import('./prisma').default
@@ -32,9 +32,11 @@ describe('REG-06B no Postgres', () => {
   const desmontar = async () => {
     await prisma.feedback.deleteMany({ where: { campanha: { tenant_id: T } } }) // cascata: entregas e comprovações
     await prisma.campanha.deleteMany({ where: { tenant_id: T } }) // cascata: regras
+    await prisma.aparenciaWidget.deleteMany({ where: { tenant_id: T } }) // antes do sistema (FK)
     await prisma.sistema.deleteMany({ where: { tenant_id: T } })
     await prisma.reguaSupressao.deleteMany({ where: { tenant_id: T } })
     await prisma.tenant.deleteMany({ where: { id: T } })
+    await prisma.plano.deleteMany({ where: { id: P } }) // depois do tenant que o referencia
   }
 
   /** Cada sistema tem a própria campanha NPS e a própria regra de e-mail. */
@@ -195,6 +197,34 @@ describe('REG-06B no Postgres', () => {
     await enviar()
     assert.equal(enviados.length, 0)
     assert.equal((await entrega(legado)).estado, 'CANCELADO')
+  })
+
+  test('white label: só o plano em vigor com permissão libera a aparência específica do sistema', async () => {
+    const id = await feedbackVinculado('u1')
+    await E.enfileirarEmailRegua(id, ENV, email)
+    await enviar()
+    const token = E.tokenSeguimento((await entrega(id)).id, ENV)
+    const ler = async () => {
+      const contexto = await E.contextoPorToken(token, ENV)
+      assert.equal(contexto?.sistema, S) // o contexto em si continua válido
+      return contexto.aparencia
+    }
+    await prisma.aparenciaWidget.create({ data: { tenant_id: T, cor_principal: '#123456' } }) // padrão do tenant
+    await prisma.aparenciaWidget.create({ data: { tenant_id: T, sistema_id: S, cor_principal: '#FFDD00', logo_url: `${ENV.APP_URL}/marcas/logo.png` } })
+    assert.equal(await ler(), undefined) // sem plano
+
+    await prisma.plano.create({ data: { id: P, nome: P, slug: P, permite_white_label: true } })
+    await prisma.tenant.update({ where: { id: T }, data: { plano_pendente_id: P } })
+    assert.equal(await ler(), undefined) // pendente não conta
+
+    await prisma.tenant.update({ where: { id: T }, data: { plano_id: P, plano_pendente_id: null } })
+    const cores = { cor: '#ffdd00', texto: '#000000', destaque: '#0a1317' } // da específica, não do padrão
+    assert.deepEqual(await ler(), { ...cores, logo: '/marcas/logo.png' })
+    await prisma.aparenciaWidget.updateMany({ where: { tenant_id: T, sistema_id: S }, data: { logo_url: null } })
+    assert.deepEqual(await ler(), cores)
+
+    await prisma.plano.update({ where: { id: P }, data: { permite_white_label: false } })
+    assert.equal(await ler(), undefined)
   })
 
   test('retomada: pendência não processada é enfileirada e a antiga é descartada', async () => {
