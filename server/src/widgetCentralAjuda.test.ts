@@ -952,3 +952,32 @@ test('legado não filtra: a jornada oculta na Central continua listada', async (
   janela.UserPulse.abrirJornadas(); await flush()
   assert.ok(html().includes('ESCONDIDA'))
 })
+
+test('voltar do pacote limpa a busca e mostra a pasta aberta com os pacotes irmãos e bloqueios', async () => {
+  const jornada = jornadaDe('j1', 'ONBOARDING')
+  const bloco = (id: string, titulo: string, ordem: number) => ({ ...jornada.blocos[0], id, titulo, ordem })
+  jornadasResp = [{ ...jornada, permitir_pacotes_fora_ordem: false, blocos: [bloco('b1', 'Sala de espera', 0), bloco('b2', 'Agenda', 1)] }]
+  await abrirPainel()
+
+  const conferirPasta = () => {
+    const tela = html()
+    assert.ok(tela.includes('placeholder="Buscar etapas, pacotes ou jornadas" value=""'))
+    assert.ok(!tela.includes('up-jorn-busca-resultado'))
+    assert.ok(tela.includes('aria-expanded="true"'))
+    assert.ok(tela.indexOf('Sala de espera') >= 0 && tela.indexOf('Sala de espera') < tela.indexOf('Agenda'))
+    assert.match(tela, /data-up-jorn-abrir-bloco="b2"[^>]*disabled/)
+  }
+  const abrirEVoltar = () => {
+    const alvo = { disabled: false, getAttribute: (k: string) => (k === 'data-up-jorn-jornada' ? 'j1' : 'b1') }
+    ;(painelEl().listeners.click as (e: unknown) => void)({ target: { closest: (s: string) => (s === '[data-up-jorn-abrir-bloco]' ? alvo : null) } })
+    assert.ok(html().includes('data-up-jorn-voltar-pacotes'))
+    clicar('data-up-jorn-voltar-pacotes')
+  }
+
+  buscarJornada('Sala de espera')
+  assert.ok(html().includes('up-jorn-busca-resultado') && !html().includes('Agenda'))
+  abrirEVoltar()
+  conferirPasta()
+  abrirEVoltar() // retorno normal, sem busca
+  conferirPasta()
+})

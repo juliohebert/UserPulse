@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigationType } from 'react-router-dom'
 import { PAGINAS_CONTEUDO, PAGINAS_PRODUTO, paginasRelacionadas } from '../data/paginasPublicas'
 import { useMetadadosPublicos } from '../hooks/useMetadadosPublicos'
 import { useCadastroConfig } from '../hooks/useCadastroConfig'
+import { ctaDemonstracao } from '../utils/demonstracao'
 import { Marca, focusRing, focusRingDark, linkTexto, pillBase, pillOutline, pillPrimary, tituloBase, tituloSecao } from './Apresentacao'
 
 export function ProdutoPage() {
@@ -44,7 +45,7 @@ export function ProdutoPage() {
               <p className="mt-5 text-body-lg text-on-surface-variant">{pagina.intro}</p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">
                 <Link to="/cadastro" className={pillPrimary}>Testar grátis</Link>
-                <Link to="/apresentacao#demonstracao" className={pillOutline}>Ver demonstração</Link>
+                <Link to={ctaDemonstracao(pagina.slug).para} className={`${pillOutline} text-center`}>{ctaDemonstracao(pagina.slug).texto}</Link>
               </div>
             </div>
           </section>
@@ -58,6 +59,12 @@ export function ProdutoPage() {
                   <ul className="mt-3 list-disc space-y-1.5 pl-5 text-body-md text-on-surface-variant">
                     {s.itens.map(item => <li key={item}>{item}</li>)}
                   </ul>
+                )}
+                {s.imagem && (
+                  <figure className="mt-5">
+                    <img src={s.imagem.src} alt={s.imagem.alt} width={s.imagem.largura} height={s.imagem.altura} loading="lazy" decoding="async" className="block h-auto w-full rounded-xl border border-outline-variant" />
+                    <figcaption className="mt-2 text-body-sm text-on-surface-variant">{s.imagem.legenda} <a href={s.imagem.src} className={`${linkTexto} !px-0 underline`}>Ver imagem em tamanho original</a>.</figcaption>
+                  </figure>
                 )}
                 {s.link && <p className="mt-2"><Link to={s.link.para} className={`${linkTexto} !px-0 underline`}>{s.link.texto}</Link></p>}
               </section>

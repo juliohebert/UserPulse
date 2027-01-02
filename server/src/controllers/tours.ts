@@ -1097,8 +1097,8 @@ export function montarFunilPorExecucoes(
     legados.filter(evento => evento.tipo_evento === 'concluido').length,
   )
 
-  // Uma passada por execução; depois só os passos que ela visualizou são
-  // somados, em vez de reler todos os grupos para cada passo.
+  // Uma passada por execução; depois só os passos que ela visualizou ou não
+  // encontrou são somados, em vez de reler todos os grupos para cada passo.
   const indicesPorOrdem = new Map<number, number[]>()
   passos.forEach((passo, indice) => {
     const indices = indicesPorOrdem.get(passo.ordem)
@@ -1126,12 +1126,16 @@ export function montarFunilPorExecucoes(
       else if (evento.tipo_evento === 'concluido') concluiu = true
       else if (evento.tipo_evento === 'pulado') pulou = true
     }
-    for (const ordem of ordensVistas) {
+    // Falha conta mesmo sem visualização (o widget não registra a vista quando
+    // o elemento não existe); visualização, avanço e abandono exigem a vista.
+    for (const ordem of new Set([...ordensVistas, ...ordensNaoEncontradas])) {
+      if (ordem == null) continue
       for (const indice of indicesPorOrdem.get(ordem) ?? []) {
         const total = totais[indice]
         const proximaOrdem = passos[indice + 1]?.ordem
-        total.visualizacoes++
         if (ordensNaoEncontradas.has(ordem)) total.elemento_nao_encontrado++
+        if (!ordensVistas.has(ordem)) continue
+        total.visualizacoes++
         if (proximaOrdem === undefined ? concluiu : ordensVistas.has(proximaOrdem)) total.avancos_estimados++
         if (!concluiu && pulou && ultimaOrdemVista === ordem) total.abandonos_estimados++
       }

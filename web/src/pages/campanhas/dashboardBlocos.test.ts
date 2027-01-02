@@ -1,6 +1,29 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, itensResumoNps, taxaSobreExibicoes, variacaoPercentual } from './dashboardBlocos'
+import { arcoNps, blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, itensResumoNps, taxaSobreExibicoes, variacaoPercentual } from './dashboardBlocos'
+
+describe('arcoNps', () => {
+  const arco = (fimDetratores: number, fimNeutros: number, fimPromotores: number) => ({ fimDetratores, fimNeutros, fimPromotores })
+
+  test('divide os 180° pela proporção de cada grupo (25/15/10 em 50)', () => {
+    assert.deepEqual(arcoNps(25, 15, 10), arco(36, 90, 180))
+  })
+
+  test('usa frações exatas, sem arredondar percentuais', () => {
+    assert.deepEqual(arcoNps(1, 1, 1), arco(60, 120, 180))
+    assert.deepEqual(arcoNps(5, 0, 1), arco(30, 30, 180))
+  })
+
+  test('um único grupo ocupa o arco inteiro', () => {
+    assert.deepEqual(arcoNps(7, 0, 0), arco(0, 0, 180))
+    assert.deepEqual(arcoNps(0, 7, 0), arco(0, 180, 180))
+    assert.deepEqual(arcoNps(0, 0, 7), arco(180, 180, 180))
+  })
+
+  test('sem respostas o arco fica vazio', () => {
+    assert.deepEqual(arcoNps(0, 0, 0), arco(0, 0, 0))
+  })
+})
 
 describe('diasCivisNoIntervalo', () => {
   test('inclui dias sem eventos entre o início e o fim no fuso de São Paulo', () => {

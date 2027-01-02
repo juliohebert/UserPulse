@@ -112,7 +112,7 @@
 <p>Apontar novamente não muda a forma de avançar que você escolheu. Se o novo item for de outro tipo, por exemplo um campo no lugar de um botão, a revisão avisa e oferece um botão para usar a forma mais comum para ele. Só muda se você tocar.</p>
 <h2 id="como-o-tour-avanca-para-quem-usa">Como o tour avança para quem usa</h2>
 <p>O tour não clica na aplicação pela pessoa, com uma única exceção: a opção <strong>O botão Próximo abre o item</strong>, para menus e formulários que a integração do seu sistema liberou. Nela, ao tocar em <strong>Próximo</strong>, o tour abre o item uma vez e só continua quando a tela aparece. Escolher profissional, data ou paciente e salvar ou confirmar continuam sendo ações da pessoa. Sem a liberação, o passo pede o clique no item.</p>
-<p>No passo configurado para clicar no elemento destacado, é ela quem clica; <strong>Pular passo</strong> segue o tour sem executar a ação. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.</p>
+<p>Quando o passo pede uma ação (clicar no destaque, preencher um campo ou esperar um resultado aparecer ou sumir), <strong>Próximo</strong> e <strong>Concluir</strong> só aparecem depois que ela é feita, e não há como pular só essa etapa. Continuam disponíveis <strong>Voltar</strong>, que pede a ação de novo, e <strong>Pular</strong>, que encerra o tour sem contá-lo como concluído. Trocar de página, voltar ou recarregar, sem clicar no destaque, não conclui o passo.</p>
 <h2 id="retomar-e-respeitar-a-validade-da-gravacao">Retomar e respeitar a validade da gravação</h2>
 <p>O link de abertura vale por <strong>10 minutos</strong>; o painel mostra até que horário ele é válido. Depois de abrir o gravador, a sessão de captura vale por <strong>2 horas</strong>, com aviso <strong>5 minutos antes</strong> do término. Retomar não reinicia esse prazo.</p>
 <p>Se a página recarregar durante a gravação, o UserPulse tenta retomar na mesma aba, com a mesma pessoa, sistema e site, enquanto a sessão estiver válida. Aguarde a barra voltar antes de continuar. Se aparecer <strong>“Não foi possível validar a gravação agora. Recarregue a página para tentar de novo.”</strong>, recarregue para uma nova tentativa.</p>
@@ -122,7 +122,7 @@
 <li>Em <strong>Revisar passos</strong>, confira títulos, descrições, ordem e forma de avanço. Ajuste ou remova os passos que não devem fazer parte do tour.</li>
 <li>Se faltou algum passo, clique em <strong>Voltar a gravar</strong>. A barra retorna; se estiver pausada, use <strong>Continuar</strong>. Um passo removido pode ser gravado de novo e entra no fim da lista.</li>
 <li>Quando estiver pronto, clique em <strong>Passos prontos</strong>. Essa ação encerra a captura e apresenta o resultado; <strong>não salva o tour no painel</strong>.</li>
-<li>Clique em <strong>Copiar passos</strong> (na edição, <strong>Copiar passos para atualizar o Tour</strong>). Dá para copiar quantas vezes precisar. Em <strong>Avançado</strong> ficam o texto técnico e <strong>Baixar arquivo</strong>.</li>
+<li>Clique em <strong>Copiar passos para o editor</strong> (na edição, <strong>Copiar passos para atualizar o Tour</strong>). Dá para copiar quantas vezes precisar. Em <strong>Avançado</strong> ficam o texto técnico e <strong>Baixar arquivo</strong>.</li>
 </ol>
 <p>Se você clicar em <strong>Fechar</strong> no resultado, a barra <strong>Passos prontos</strong> oferece <strong>Reabrir revisão</strong> ou <strong>Descartar</strong>, que pede confirmação. Recarregar a página na mesma aba também recupera os passos, enquanto a sessão de 2 horas estiver válida e a pessoa, o sistema e o site forem os mesmos. Fechar a aba, abrir um novo link de gravação ou o fim do prazo descartam: copie antes. Se o navegador recusar a cópia, o texto aparece selecionado em <strong>Avançado</strong>: use <strong>Ctrl+C</strong> (ou <strong>Cmd+C</strong>). Depois de mudar de página ou recarregar, confira na revisão se algum campo ficou repetido e remova o que sobrar.</p>
 <p>Depois de copiar:</p>
@@ -132,7 +132,7 @@
 <li>Confira a lista no formulário e use <strong>Revisar e criar → Criar tour</strong>, para um tour novo, ou <strong>Revisar e salvar → Confirmar salvamento</strong>, para o existente. Aguarde a confirmação de salvamento.</li>
 </ol>
 <p>Colar os passos troca apenas a lista que está na tela. Nada é salvo nem publicado até você revisar e confirmar. Se sair antes, o painel avisa sobre as alterações não salvas.</p>
-<p>Se você usar <strong>Copiar e abrir importação</strong> no gravador, será levado à lista de tours. O caminho recomendado continua sendo voltar à aba do editor, onde está o seu rascunho. A importação por arquivo tem permissão mais restrita.</p>
+<p>O gravador aberto pelo editor não leva à importação: volte à aba de onde saiu, onde está o seu rascunho. A importação por arquivo continua na lista de tours, com permissão mais restrita.</p>
 <h2 id="testar-um-tour-salvo-no-sistema-real">Testar um tour salvo no sistema real</h2>
 <p>Não é preciso ativar o tour. Quem tem apenas permissão de visualizar vê o resumo, sem a opção de testar.</p>
 <ol>
@@ -147,9 +147,9 @@
 <li>No editor, abra <strong>Gravar fluxo</strong> ou <strong>Editar fluxo</strong> e clique em <strong>Colar manualmente ou testar antes</strong>.</li>
 <li>Confira o sistema ativo e o endereço e cole no campo o que você copiou no gravador.</li>
 <li>Clique em <strong>Testar estes passos</strong>. Aguarde a autorização e a nova aba.</li>
-<li>Leia as orientações do tour e use <strong>Próximo</strong> para simular o avanço. O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.</li>
+<li>Siga as orientações do tour, fazendo as ações que ele pedir (elas são reais na aplicação). O teste usa os passos colados; não substitui a lista do formulário nem salva o tour.</li>
 </ol>
-<p><strong>Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.</strong> Quando um passo depende de interação, o aviso orienta a simular o avanço pelo botão. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.</p>
+<p><strong>Na prévia, os controles do tour não clicam em botões da aplicação, não abrem links e não enviam formulários.</strong> Na revisão do gravador e em <strong>Testar passo</strong>, um passo que depende de interação mostra <strong>Simular avanço</strong>: nada é feito na aplicação. No teste no sistema real, na visualização como usuário final e no teste de jornada não há simulação desse passo: o tour avança como para quem usa, quando <strong>você</strong> faz a ação no item destacado; essa ação é real na aplicação e pode salvar ou enviar dados. A prévia não contabiliza eventos, visualizações ou conclusões nos resultados reais. Ela ajuda a conferir a apresentação, mas não comprova que uma operação foi realizada na aplicação.</p>
 <p>A abertura é válida por <strong>10 minutos</strong>, com horário informado no painel. Se recarregar a página, a prévia não é retomada: volte ao painel e abra um novo teste. Se a aba mostrar uma tela de login em vez da prévia, entre na aplicação e depois gere outra abertura pelo painel.</p>
 <h2 id="se-a-gravacao-ou-o-teste-nao-abrir">Se a gravação ou o teste não abrir</h2>
 <table>

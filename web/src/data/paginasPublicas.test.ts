@@ -85,3 +85,13 @@ test('sitemap lista exatamente as URLs canônicas públicas', () => {
   assert.deepEqual(locs, PAGINAS_PUBLICAS.map(urlCanonica))
   assert.ok(locs.every(u => u.startsWith('https://userpulse.com.br/')))
 })
+
+test('captura do exemplo NPS tem descrição acessível e se identifica como fictícia', () => {
+  const pagina = PAGINAS_CONTEUDO.find(p => p.caminho === '/produto/feedback')!
+  const imagem = pagina.secoes.find(s => s.titulo === 'Como calcular o NPS')?.imagem
+  assert.ok(imagem)
+  assert.equal(imagem.src, '/imagens/painel-nps-exemplo.webp')
+  assert.match(imagem.alt, /25 promotores.*15 neutros.*10 detratores/)
+  assert.match(imagem.legenda, /50 respostas fictícias/)
+  assert.ok(imagem.largura > 0 && imagem.altura > 0)
+})

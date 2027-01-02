@@ -99,17 +99,18 @@ export async function agregarDashboardTour(
              bool_or(tipo_evento = 'pulado') AS pulou,
              MAX(passo_ordem) FILTER (WHERE tipo_evento = 'passo_visualizado') AS ultima,
              array_agg(DISTINCT passo_ordem) FILTER (WHERE tipo_evento = 'passo_visualizado' AND passo_ordem IS NOT NULL) AS vistas,
-             array_agg(DISTINCT passo_ordem) FILTER (WHERE tipo_evento = 'elemento_nao_encontrado' AND passo_ordem IS NOT NULL) AS ausentes
+             array_agg(DISTINCT passo_ordem) FILTER (WHERE tipo_evento = 'elemento_nao_encontrado' AND passo_ordem IS NOT NULL) AS ausentes,
+             array_agg(DISTINCT passo_ordem) FILTER (WHERE tipo_evento IN ('passo_visualizado', 'elemento_nao_encontrado') AND passo_ordem IS NOT NULL) AS envolvidas
       FROM base WHERE exec IS NOT NULL GROUP BY exec
     ),
     modernos AS (
       SELECT p.indice,
-             COUNT(*)::int AS visualizacoes,
+             (COUNT(*) FILTER (WHERE p.ordem = ANY(e.vistas)))::int AS visualizacoes,
              (COUNT(*) FILTER (WHERE p.ordem = ANY(e.ausentes)))::int AS elemento_nao_encontrado,
-             (COUNT(*) FILTER (WHERE CASE WHEN p.proxima IS NULL THEN e.concluiu ELSE p.proxima = ANY(e.vistas) END))::int AS avancos_estimados,
+             (COUNT(*) FILTER (WHERE p.ordem = ANY(e.vistas) AND CASE WHEN p.proxima IS NULL THEN e.concluiu ELSE p.proxima = ANY(e.vistas) END))::int AS avancos_estimados,
              (COUNT(*) FILTER (WHERE NOT e.concluiu AND e.pulou AND e.ultima = p.ordem))::int AS abandonos_estimados
       FROM execucoes e
-      CROSS JOIN LATERAL unnest(e.vistas) AS v(ordem)
+      CROSS JOIN LATERAL unnest(e.envolvidas) AS v(ordem)
       JOIN passos p ON p.ordem = v.ordem
       GROUP BY p.indice
     ),

@@ -16010,7 +16010,7 @@
     }
 
     var voltar = e.target.closest('[data-up-jorn-voltar-pacotes]');
-    if (voltar) { jornadaState.blocoAtivo = null; renderJornadaPainel(); return; }
+    if (voltar) { jornadaState.blocoAtivo = null; jornadaState.busca = ''; renderJornadaPainel(); return; }
 
     var abrirBloco = e.target.closest('[data-up-jorn-abrir-bloco]');
     if (abrirBloco) {

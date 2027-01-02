@@ -14,7 +14,7 @@ export interface PaginaProduto extends PaginaPublica {
   nome: string
   h1: string
   intro: string
-  secoes: { titulo: string; texto: string; itens?: string[]; link?: { para: string; texto: string } }[]
+  secoes: { titulo: string; texto: string; itens?: string[]; link?: { para: string; texto: string }; imagem?: { src: string; alt: string; legenda: string; largura: number; altura: number } }[]
   relacionadas?: string[]
 }
 
@@ -365,6 +365,13 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
           'Exemplo hipotético: 50 respostas, sendo 25 promotores, 15 neutros e 10 detratores.',
           'Promotores são 50% e detratores, 20%: o NPS é 30.',
         ],
+        imagem: {
+          src: '/imagens/painel-nps-exemplo.webp',
+          alt: 'Painel UserPulse: NPS +30,0; 25 promotores (50%), 15 neutros (30%) e 10 detratores (20%); distribuição das notas de 0 a 10.',
+          legenda: 'Captura do painel UserPulse com as 50 respostas fictícias do exemplo acima. Não representa resultados de um cliente.',
+          largura: 991,
+          altura: 565,
+        },
       },
       {
         titulo: 'Segmentação e frequência',
