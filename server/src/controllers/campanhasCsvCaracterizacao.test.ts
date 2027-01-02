@@ -145,6 +145,27 @@ describe('exportação CSV de respostas: status, headers, bytes e consultas idê
     assert.deepEqual(r.headers, [['Content-Type', 'text/csv; charset=utf-8'], ['Content-Disposition', 'attachment; filename="respostas-c1.csv"']])
   })
 
+  test('período: instantes ISO são preservados; data sem hora segue valendo o dia inteiro', async () => {
+    const casos: Array<[Record<string, string>, { gte?: string; lte?: string } | undefined]> = [
+      // "Hoje" 01/01/2027 num navegador UTC−03
+      [{ data_inicio: '2027-01-01T03:00:00.000Z', data_fim: '2027-01-02T02:59:59.999Z' }, { gte: '2027-01-01T03:00:00.000Z', lte: '2027-01-02T02:59:59.999Z' }],
+      // períodos parciais: só início; só fim (custom envia 23:59:59 sem milissegundos)
+      [{ data_inicio: '2027-01-01T03:00:00.000Z' }, { gte: '2027-01-01T03:00:00.000Z' }],
+      [{ data_fim: '2027-01-02T02:59:59.000Z' }, { lte: '2027-01-02T02:59:59.000Z' }],
+      // legado: fuso do processo (America/Sao_Paulo neste arquivo)
+      [{ data_fim: '2027-01-01' }, { lte: '2027-01-01T02:59:59.999Z' }],
+      [{}, undefined], // todo o período
+    ]
+    for (const [query, esperado] of casos) {
+      const r = await exportar(query)
+      assert.equal(r.chamadas.length, 3)
+      for (const c of r.chamadas.slice(1)) {
+        const filtro = c.args.where.criado_em
+        assert.deepEqual(filtro && JSON.parse(JSON.stringify(filtro)), esperado, `${c.op} ${JSON.stringify(query)}`)
+      }
+    }
+  })
+
   test('isolamento: a campanha é buscada pelo tenant da sessão antes de ler respostas', async () => {
     const r = await exportar({ tenant_id: 'tenantB' }, { campanha: null })
     assert.equal(r.code, 404)

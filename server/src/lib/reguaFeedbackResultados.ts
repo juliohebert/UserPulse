@@ -8,14 +8,15 @@ import { emailAtestado, hashEmail } from './reguaIdentidade'
  * quem pode ler Campanhas. Regra pausada NÃO vira "cancelada": só o estado CANCELADO conta como cancelada.
  *
  * Métricas SOBREPOSTAS (não somam o total): `exibidas` é cumulativa (primeira_entrega_em, qualquer estado final, inclusive
- * respondidas); `esgotadas` é SUBCONJUNTO de `aguardando` (ainda aceitam resposta até a validade). Os grupos
+ * respondidas); `esgotadas` é SUBCONJUNTO de `aguardando` (ainda aceitam resposta até a validade); `pendentes_esgotadas`
+ * é SUBCONJUNTO de `pendentes` (só EMAIL: sem confirmação de envio e sem novas tentativas). Os grupos
  * `pendentes`, `aguardando`, `respondidas`, `canceladas` e `expiradas` são exclusivos entre si e somam `total`.
  */
 const RESPOSTAS_POR_PAGINA = 50
 
 export interface ResumoRegua {
   total: number; exibidas: number; respondidas: number; canceladas: number; expiradas: number
-  pendentes: number; aguardando: number; esgotadas: number
+  pendentes: number; aguardando: number; esgotadas: number; pendentes_esgotadas: number
 }
 
 /** COUNT do PG chega como bigint; o painel só precisa de number seguro. */
@@ -24,6 +25,7 @@ function numerosDoResumo(linha: Record<keyof ResumoRegua, bigint | number | null
   return {
     total: n(linha.total), exibidas: n(linha.exibidas), respondidas: n(linha.respondidas), canceladas: n(linha.canceladas),
     expiradas: n(linha.expiradas), pendentes: n(linha.pendentes), aguardando: n(linha.aguardando), esgotadas: n(linha.esgotadas),
+    pendentes_esgotadas: n(linha.pendentes_esgotadas),
   }
 }
 
@@ -38,7 +40,8 @@ export async function resumirRegra(tenantId: string, regraId: string, agora: Dat
       COUNT(*) FILTER (WHERE estado = 'EXPIRADO' OR (estado IN ('PENDENTE', 'ENTREGUE') AND expira_em <= ${agora})) AS expiradas,
       COUNT(*) FILTER (WHERE estado = 'PENDENTE' AND primeira_entrega_em IS NULL AND expira_em > ${agora}) AS pendentes,
       COUNT(*) FILTER (WHERE estado = 'ENTREGUE' AND expira_em > ${agora}) AS aguardando,
-      COUNT(*) FILTER (WHERE estado = 'ENTREGUE' AND expira_em > ${agora} AND tentativas >= max_tentativas) AS esgotadas
+      COUNT(*) FILTER (WHERE estado = 'ENTREGUE' AND expira_em > ${agora} AND tentativas >= max_tentativas) AS esgotadas,
+      COUNT(*) FILTER (WHERE canal = 'EMAIL' AND estado = 'PENDENTE' AND primeira_entrega_em IS NULL AND expira_em > ${agora} AND tentativas >= max_tentativas AND (claim_expira_em IS NULL OR claim_expira_em <= ${agora})) AS pendentes_esgotadas
     FROM regua_feedback_entregas
     WHERE tenant_id = ${tenantId} AND regra_id = ${regraId}`
   return numerosDoResumo(linha)

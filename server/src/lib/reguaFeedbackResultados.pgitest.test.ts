@@ -70,7 +70,7 @@ describe('REG-08: resultados da régua', { skip: !url && 'REF009_PG_URL não def
       { estado: 'EXPIRADO', primeira_entrega_em: min(-90), tentativas: 1 },
     ])
     await entregas('rg8t2', regra2.id, [{ estado: 'CANCELADO' }, { estado: 'PENDENTE' }]) // outro tenant nunca entra
-    const esperado = { total: 9, exibidas: 5, respondidas: 1, canceladas: 1, expiradas: 4, pendentes: 1, aguardando: 2, esgotadas: 1 }
+    const esperado = { total: 9, exibidas: 5, respondidas: 1, canceladas: 1, expiradas: 4, pendentes: 1, aguardando: 2, esgotadas: 1, pendentes_esgotadas: 0 }
     assert.deepEqual(await R.resumirRegra('rg8t1', regra1.id, T0), esperado)
     const r = esperado
     assert.equal(r.pendentes + r.aguardando + r.respondidas + r.canceladas + r.expiradas, r.total)
@@ -108,5 +108,23 @@ describe('REG-08: resultados da régua', { skip: !url && 'REF009_PG_URL não def
       const a = todos[i - 1]; const b = todos[i]
       assert.ok(a.respondido_em > b.respondido_em || (+a.respondido_em === +b.respondido_em && a.id > b.id), 'ordem (data, id) decrescente estável')
     }
+  })
+
+  test('resumo e-mail: pendentes_esgotadas ⊂ pendentes; só EMAIL válida, sem confirmação, do tenant', async () => {
+    await limpar()
+    const r1 = await novaRegra('rg8t1', { canal: 'EMAIL' }); const r2 = await novaRegra('rg8t2', { canal: 'EMAIL' })
+    const esgotada = { canal: 'EMAIL', estado: 'PENDENTE', tentativas: 3, max_tentativas: 3 }
+    await entregas('rg8t1', r1.id, [
+      esgotada,
+      { ...esgotada, tentativas: 1 }, // ainda tem tentativas
+      { ...esgotada, claim_hash: 'claim-ficticio', claim_expira_em: min(1) }, // última tentativa ainda em curso
+      { ...esgotada, claim_hash: 'claim-vencido', claim_expira_em: T0 }, // claim já expirou
+      { ...esgotada, estado: 'ENTREGUE', primeira_entrega_em: min(-30) }, // esgotada após envio
+      { ...esgotada, estado: 'RESPONDIDO', primeira_entrega_em: min(-10), respondido_em: min(-10), resposta_texto: 'ok' },
+      { ...esgotada, expira_em: T0 }, // vencida
+    ])
+    await entregas('rg8t2', r2.id, [esgotada, esgotada])
+    assert.deepEqual(await R.resumirRegra('rg8t1', r1.id, T0), { total: 7, exibidas: 2, respondidas: 1, canceladas: 0, expiradas: 1, pendentes: 4, aguardando: 1, esgotadas: 1, pendentes_esgotadas: 2 })
+    assert.equal((await R.resumirRegra('rg8t1', r2.id, T0)).total, 0, 'regra de outro tenant: nada')
   })
 })

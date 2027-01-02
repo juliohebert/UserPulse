@@ -72,6 +72,26 @@ export function formatarNps(valor: number): string {
   return valor > 0 ? `+${texto}` : texto
 }
 
+/**
+ * Itens do resumo "Leitura do NPS". Sem respostas não há score, zona nem
+ * risco: o 0 de `calcularNpsScore` com total 0 não é um NPS medido.
+ */
+export function itensResumoNps({ total, score, zona, media, detratores, percentualDetratores }: {
+  total: number
+  score: number
+  zona: string
+  media: number | null
+  detratores: number
+  percentualDetratores: number
+}): Array<{ rotulo: string; valor: string; texto: string }> {
+  const itens = [
+    { rotulo: 'Zona atual', valor: formatarNps(score), texto: `A campanha está em ${zona.toLowerCase()}.` },
+    { rotulo: 'Nota média', valor: media === null ? '—' : media.toFixed(1), texto: 'Média geral das respostas recebidas.' },
+    { rotulo: 'Ponto de atenção', valor: detratores.toLocaleString('pt-BR'), texto: `${percentualDetratores}% das respostas vieram de detratores.` },
+  ]
+  return total > 0 ? itens : itens.map(({ rotulo }) => ({ rotulo, valor: '—', texto: 'Sem respostas no período.' }))
+}
+
 // `key` identifica qual valor já calculado no componente entra em cada chip
 // (ver valoresIndicadoresInteracoes em CampanhaDashboard.tsx) — este módulo
 // só decide QUAIS chips e com QUE RÓTULO aparecem, nunca os valores em si

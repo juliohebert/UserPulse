@@ -62,7 +62,8 @@ async function buscarRespostasRows(campanhaId: string, f: RespostaFiltros): Prom
   if (f.data_inicio) dateFilter.gte = new Date(f.data_inicio)
   if (f.data_fim) {
     const fim = new Date(f.data_fim)
-    fim.setHours(23, 59, 59, 999)
+    // Instante com hora (painel) é o próprio limite; data sem hora (legado) vale o dia inteiro.
+    if (!/T\d{2}:\d{2}/.test(f.data_fim)) fim.setHours(23, 59, 59, 999)
     dateFilter.lte = fim
   }
   const hasDates = Object.keys(dateFilter).length > 0

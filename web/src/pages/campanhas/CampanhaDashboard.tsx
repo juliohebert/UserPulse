@@ -9,7 +9,7 @@ import { TypeBadge } from '../../components/ui/TypeBadge'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 import { TooltipIconButton } from '../../components/ui/TooltipIconButton'
-import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, SEM_BASE_EXIBICOES, taxaSobreExibicoes, variacaoPercentual, type IndicadorResumoDef } from './dashboardBlocos'
+import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, itensResumoNps, SEM_BASE_EXIBICOES, taxaSobreExibicoes, variacaoPercentual, type IndicadorResumoDef } from './dashboardBlocos'
 import { conteudoEventoIdentificado, rotuloConteudoEvento, type ConteudoInfo } from './interacoesConteudo'
 import { mensagemLeituraApi } from '../../utils/erroApi'
 
@@ -568,8 +568,8 @@ export function CampanhaDashboard() {
     try {
       const { inicio, fim } = periodoRange(periodo)
       const params = new URLSearchParams()
-      if (inicio) params.set('data_inicio', inicio.toISOString().slice(0, 10))
-      if (fim) params.set('data_fim', fim.toISOString().slice(0, 10))
+      if (inicio) params.set('data_inicio', inicio.toISOString())
+      if (fim) params.set('data_fim', fim.toISOString())
       if (filtros.nota) params.set('nota', filtros.nota)
       if (filtros.estado) params.set('estado', filtros.estado)
       if (filtros.perfil) params.set('usuario_tipo', filtros.perfil)
@@ -860,7 +860,7 @@ export function CampanhaDashboard() {
               </div>
               <div className="grid min-w-0 gap-4">
                 <ActivityPanel atividade={atividadeSemana} maiorDia={maiorDia} total={totalAtividade} percentualMaiorDia={percentualMaiorDia} nomesDias={nomesDias} />
-                <NpsExecutive score={npsScore} media={kpiMedia} detratores={detratores} percentualDetratores={pctDetr} quotes={quotes} />
+                <NpsExecutive total={totalNps} score={npsScore} media={kpiMedia} detratores={detratores} percentualDetratores={pctDetr} quotes={quotes} />
               </div>
             </div>
           )}
@@ -1940,9 +1940,8 @@ function ActivityPanel({ atividade, maiorDia, total, percentualMaiorDia, nomesDi
   </article>
 }
 
-function NpsExecutive({ score, media, detratores, percentualDetratores, quotes }: { score: number; media: number | null; detratores: number; percentualDetratores: number; quotes: Feedback[] }) {
-  const zona = npsZona(score)
-  const itens = [{ rotulo: 'Zona atual', valor: formatarNps(score), texto: `A campanha está em ${zona.nome.toLowerCase()}.` }, { rotulo: 'Nota média', valor: media === null ? '—' : media.toFixed(1), texto: 'Média geral das respostas recebidas.' }, { rotulo: 'Ponto de atenção', valor: detratores.toLocaleString('pt-BR'), texto: `${percentualDetratores}% das respostas vieram de detratores.` }]
+function NpsExecutive({ total, score, media, detratores, percentualDetratores, quotes }: { total: number; score: number; media: number | null; detratores: number; percentualDetratores: number; quotes: Feedback[] }) {
+  const itens = itensResumoNps({ total, score, zona: npsZona(score).nome, media, detratores, percentualDetratores })
   return <article className="rounded-[22px] border border-[#e7ebf2] bg-white p-[22px] shadow-sm"><h3 className="text-[16px] font-extrabold tracking-[-0.015em] text-[#101828]">Leitura do NPS</h3><p className="mt-1 text-[12px] font-semibold text-[#98a2b3]">Resumo executivo das notas</p><div className="mt-2.5 grid gap-3">{itens.map(item => <div key={item.rotulo} className="flex items-center justify-between gap-4 rounded-2xl border border-[#e7ebf2] bg-[#fbfcfe] p-[15px]"><div><p className="mb-2 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#667085]">{item.rotulo}</p><p className="text-[12px] font-semibold leading-[1.45] text-[#98a2b3]">{item.texto}</p></div><strong className="shrink-0 text-[24px] tracking-[-0.04em] text-[#101828]">{item.valor}</strong></div>)}</div><div className="mt-4 border-t border-[#e7ebf2] pt-4"><p className="mb-3 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#667085]">Sinais qualitativos</p>{quotes.length === 0 ? <p className="text-[12px] font-semibold text-[#98a2b3]">Ainda não há comentários no período.</p> : <div className="grid gap-2.5">{quotes.map(item => <div key={item.id} className="rounded-xl border border-[#e7ebf2] bg-[#fbfcfe] px-3 py-2.5 text-[12px] font-semibold leading-[1.45] text-[#475467]"><strong className={`mb-1 block text-[10px] uppercase tracking-[.04em] ${npsLabel(item.nota) === 'Promotor' ? 'text-tertiary' : 'text-error'}`}>{npsLabel(item.nota)} · nota {item.nota}</strong>“{item.observacao}”</div>)}</div>}</div></article>
 }
 
@@ -1950,7 +1949,7 @@ function NpsDeepDive({ score, promotores, neutros, detratores, pctProm, pctNeut,
   return <article className="mb-6 rounded-[22px] border border-[#e7ebf2] bg-white p-[22px] shadow-sm"><div className="mb-[18px]"><h3 className="text-[16px] font-extrabold tracking-[-0.015em] text-[#101828]">Distribuição e leitura das notas</h3><p className="mt-1 text-[12px] font-semibold text-[#98a2b3]">Detalhamento para entender melhor a qualidade das respostas do NPS</p></div><div className="grid grid-cols-1 items-start gap-[18px] xl:grid-cols-[300px_minmax(0,1fr)_300px]">
     <div className="h-full rounded-[18px] border border-[#e7ebf2] bg-[#fbfcfe] p-[18px]"><div className="mx-auto h-[112px] w-[190px] overflow-hidden"><div className="relative h-[190px] w-[190px] rounded-full" style={{ background: 'conic-gradient(from 270deg, #f04438 0deg 52deg, #ffb74a 52deg 91deg, #42c77a 91deg 180deg, #edf1f6 180deg 360deg)' }}><div className="absolute left-[26px] top-[26px] h-[138px] w-[138px] rounded-full bg-[#fbfcfe]" /><div className="absolute bottom-[78px] left-1/2 z-10 -translate-x-1/2 text-center"><strong className="text-[31px] tracking-[-0.04em] text-[#101828]">{formatarNps(score)}</strong><p className="text-[11px] font-bold text-[#98a2b3]">NPS atual</p></div></div></div><div className="mt-4">{[["#12b76a", 'Promotores', promotores, pctProm], ["#ffb74a", 'Neutros', neutros, pctNeut], ["#f04438", 'Detratores', detratores, pctDetr]].map(([cor, label, total, pct]) => <div key={String(label)} className="flex items-center justify-between border-b border-[#e7ebf2] py-2.5 text-[12px] font-bold text-[#475467] last:border-0"><span><i className="mr-2 inline-block h-[9px] w-[9px] rounded-full" style={{ backgroundColor: String(cor) }} />{label}</span><strong className="text-[14px] text-[#101828]">{total} · {pct}%</strong></div>)}</div></div>
     <div className="min-w-0 rounded-[18px] border border-[#e7ebf2] bg-white p-[18px]"><p className="mb-3.5 text-[12px] font-extrabold text-[#475467]">Distribuição das notas (0 a 10)</p><div className="overflow-x-auto"><div className="grid h-[220px] min-w-[460px] grid-cols-11 items-end gap-2">{Array.from({ length: 11 }, (_, nota) => { const total = distribuicao[String(nota)] ?? 0; return <div key={nota} className="flex min-w-0 flex-col items-center justify-end gap-2"><span className="text-[10px] font-extrabold text-[#475467]">{total}</span><div className={`w-full max-w-[42px] rounded-t-[10px] ${notaColor(nota)}`} style={{ height: `${Math.max(8, Math.round(total / maxDist * 150))}px` }} /><span className="text-[10px] font-bold text-[#98a2b3]">{nota}</span></div>})}</div></div></div>
-    <div className="grid gap-3"><div className="rounded-[18px] border border-[#e7ebf2] bg-[#fbfcfe] p-4"><p className="mb-2 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#667085]">Maior concentração</p><strong className="text-[26px] tracking-[-0.04em] text-[#101828]">Nota {notaMaisFrequente.nota}</strong><p className="mt-1.5 text-[12px] font-semibold leading-[1.5] text-[#667085]">{notaMaisFrequente.total} respostas estão nessa nota, a maior concentração do período.</p></div><div className="rounded-[18px] border border-[#e7ebf2] bg-[#fbfcfe] p-4"><p className="mb-2 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#667085]">Risco atual</p><strong className="text-[26px] tracking-[-0.04em] text-[#101828]">{pctDetr}%</strong><p className="mt-1.5 text-[12px] font-semibold leading-[1.5] text-[#667085]">O percentual de detratores é o principal ponto de atenção desta campanha.</p></div></div>
+    <div className="grid gap-3"><div className="rounded-[18px] border border-[#e7ebf2] bg-[#fbfcfe] p-4"><p className="mb-2 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#667085]">Maior concentração</p><strong className="text-[26px] tracking-[-0.04em] text-[#101828]">Nota {notaMaisFrequente.nota}</strong><p className="mt-1.5 text-[12px] font-semibold leading-[1.5] text-[#667085]">{notaMaisFrequente.total} {notaMaisFrequente.total === 1 ? 'resposta está' : 'respostas estão'} nessa nota, a maior concentração do período.</p></div><div className="rounded-[18px] border border-[#e7ebf2] bg-[#fbfcfe] p-4"><p className="mb-2 text-[11px] font-extrabold uppercase tracking-[.04em] text-[#667085]">Risco atual</p><strong className="text-[26px] tracking-[-0.04em] text-[#101828]">{pctDetr}%</strong><p className="mt-1.5 text-[12px] font-semibold leading-[1.5] text-[#667085]">{detratores === 0 ? 'Nenhum detrator no período.' : 'O percentual de detratores é o principal ponto de atenção desta campanha.'}</p></div></div>
   </div></article>
 }
 
