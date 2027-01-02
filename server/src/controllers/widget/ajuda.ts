@@ -4,7 +4,7 @@ import prisma from '../../lib/prisma'
 import { centralAjudaDoSistema, centralAjudaHabilitada } from '../../lib/centralAjuda'
 import { tenantIdDaCapacidade } from '../../lib/onboardingInterno'
 import { decodificarCursor } from '../../lib/cursorPagina'
-import { ehTipo, lerBusca, listarCatalogoPublico, vinculoBusca } from '../../lib/conteudoAjuda'
+import { decodificarCursorPasta, ehTipo, lerBusca, lerPasta, listarCatalogoPublico, listarPastasPublicas, vinculoItens } from '../../lib/conteudoAjuda'
 
 /**
  * HELP-04 — catálogo público da Central (consumido pelo widget em HELP-05, sob demanda; sem polling). Só responde com a
@@ -24,9 +24,13 @@ export async function buscarConteudosAjuda(req: Request, res: Response) {
     if (!ehTipo(tipo)) return res.status(400).json({ erro: 'tipo deve ser DOCUMENTACAO ou NOVIDADE.' })
     const busca = lerBusca(req.query.busca)
     if (busca === null) return res.status(400).json({ erro: 'busca inválida.' })
-    const c = decodificarCursor(cursor)
-    // Cursor só vale para a mesma busca que o gerou.
-    if (c === 'invalido' || (c && c.vinculo !== vinculoBusca(busca))) return res.status(400).json({ erro: 'cursor inválido.' })
+    const pasta = lerPasta(req.query as Record<string, unknown>)
+    // Busca é global: não combina com a listagem de pastas.
+    if (pasta === null || (pasta.pastas && busca)) return res.status(400).json({ erro: 'filtro de pasta inválido.' })
+    const cp = pasta.pastas ? decodificarCursorPasta(cursor, tipo) : null
+    const c = pasta.pastas ? null : decodificarCursor(cursor)
+    // Cursor só vale para a mesma busca/pasta que o gerou.
+    if (cp === 'invalido' || c === 'invalido' || (c && c.vinculo !== vinculoItens(busca, pasta.categoria))) return res.status(400).json({ erro: 'cursor inválido.' })
 
     const tenant = await resolverTenantPublico(public_key)
     if (!tenant.ok) return res.status(404).json(INDISPONIVEL)
@@ -34,7 +38,9 @@ export async function buscarConteudosAjuda(req: Request, res: Response) {
     const sistemaConfig = await prisma.sistema.findFirst({ where: { tenant_id: tenant.tenantId, identificador: sistema.trim() }, select: { id: true, ativo: true, central_ajuda: true } })
     if (!sistemaConfig || !centralAjudaDoSistema(sistemaConfig, tenant.interno === true)) return res.status(404).json(INDISPONIVEL)
 
-    res.json(await listarCatalogoPublico(tenant.tenantId, sistemaConfig.id, tipo, c, busca))
+    res.json(pasta.pastas
+      ? await listarPastasPublicas(tenant.tenantId, sistemaConfig.id, tipo, cp)
+      : await listarCatalogoPublico(tenant.tenantId, sistemaConfig.id, tipo, c, busca, pasta.categoria))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao buscar a ajuda.' })

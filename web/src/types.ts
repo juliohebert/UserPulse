@@ -466,6 +466,12 @@ export interface ConteudoAjuda {
   oculto_na_central?: boolean
 }
 
+// Pasta = categoria do catálogo (GET /api/ajuda/conteudos?pastas=true); null = "Sem categoria".
+export interface PastaConteudoAjuda {
+  categoria: string | null
+  total: number
+}
+
 // UX-HELP-02 — item de "Exibição na Central" (GET /api/ajuda/sistemas/:id/visibilidade). `global` só em jornadas.
 export type TipoVisibilidadeCentral = 'JORNADA' | TipoConteudoAjuda
 export interface ItemVisibilidadeCentral {
