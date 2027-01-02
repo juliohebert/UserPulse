@@ -54,6 +54,23 @@ Comparar 7 dias (sinal inicial, ruidoso) e 28 dias (decisão) com o período ant
 
 Perfis próprios com nome, descrição e domínio idênticos (ajuda a distinguir de homônimos), diretórios de software pertinentes, documentação pública de integração, artigos assinados e caso real somente com autorização. Sem compra ou troca de links, spam ou avaliações fabricadas.
 
+## Recorte SEO06: “campanha de NPS”, 30 dias (01 a 31/01/2027)
+
+Meta: 1º lugar no Brasil para o termo. É objetivo, não promessa. SEO05 está publicada (#433); o recorte SEO06 está só em branch.
+
+Linha de base informada pelo PO: `/produto/feedback` indexada (rastreio em 01/01, 17:20), sitemap e canonical corretos; 131 impressões e 2 cliques **gerais** de 29 a 31/12, sem dados por consulta; fora do top 10 para NPS.
+
+Os resultados atuais são guias de pesquisa NPS com modelos e cálculo. Nosso ângulo é a aplicação in-app em SaaS. SEO06 acrescenta exemplos operacionais, modelos neutros de pergunta e erros de avaliação.
+
+| Quando | Ação |
+|---|---|
+| Publicação | `/produto/feedback` é a única página prioritária. Solicitar nova inspeção no Search Console. |
+| Dia 7 (após publicar) | Sinal inicial: impressões e consultas não-marca por página. Não decidir por ele. |
+| Dias 8 a 21 | Captura real com massa sintética (etapa futura, com autorização). Perfis próprios com mesmo nome e domínio, para distinguir de homônimos. Documentação pública que cite a página, sem disparo de contatos, spam ou compra de links. |
+| Dia 28 | Decidir pelos dados: consultas não-marca (“campanha de NPS”, “como fazer campanha de NPS”, “NPS in-app”, “NPS para SaaS”), páginas, impressões, cliques, CTR e posição média no Brasil. Sem dado, registrar “—”. |
+
+Regras de decisão: impressões com CTR baixo, revisar título e descrição; duas URLs alternando na mesma consulta, ajustar links; novo guia só com consulta observada que esta página não atenda. Fontes externas citadas no conteúdo devem ser verificáveis.
+
 ## Backlog (depende de decisão ou material real)
 
 - Capturas de tela do produto com dados fictícios: funil de tour, dashboard de NPS, Central.
