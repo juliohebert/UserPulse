@@ -333,6 +333,23 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
         ],
       },
       {
+        titulo: 'Dois exemplos de campanha em um SaaS',
+        texto: 'Cenários hipotéticos. Use uma campanha para cada momento, para ler os resultados separadamente. Como a repetição é definida em cada campanha, evite que a mesma pessoa receba as duas em sequência.',
+        itens: [
+          'Depois do onboarding. Público: quem concluiu a configuração inicial. Gatilho: a ação de conclusão enviada pelo seu sistema. Repetição: até haver resposta, mas a pesquisa só pode voltar quando o gatilho elegível ocorrer de novo; se a conclusão acontece uma única vez e você quer novas oportunidades, prefira uma tela que a pessoa revisita depois de concluir. Exemplo de convite ao comentário: “O que mais pesou na sua nota?”. Leitura: as notas refletem o começo do uso, não a relação de longo prazo.',
+          'Tarefa recorrente, como o fechamento mensal. Público: o perfil que faz essa tarefa. Gatilho: a ação de fechamento concluído. Repetição: após um intervalo, por exemplo de 90 dias, contado a partir da resposta; se a pessoa ignorar a pesquisa, esse intervalo não é garantido, e ela só volta quando a ação ocorrer de novo. Exemplo de convite ao comentário: “O que poderia melhorar?”. Leitura: compare períodos com público e momento parecidos.',
+        ],
+      },
+      {
+        titulo: 'Modelos de pergunta e convite sem indução',
+        texto: 'Pergunte de forma neutra, sem sugerir a nota esperada nem oferecer algo em troca de uma avaliação alta.',
+        itens: [
+          'Pergunta: “De 0 a 10, quanto você recomendaria este sistema a um colega?”.',
+          'Convite: “Sua opinião ajuda a decidir o que melhorar. Leva pouco tempo.”',
+          'Evite: “Está gostando tanto quanto a gente imagina? Dê um 10!”.',
+        ],
+      },
+      {
         titulo: 'NPS com espaço para o motivo',
         texto: 'A nota vai de 0 a 10 e o comentário pode ser opcional ou obrigatório.',
         itens: [
@@ -364,6 +381,16 @@ export const PAGINAS_PRODUTO: PaginaProduto[] = [
           'Detratores: procure o problema descrito e separe defeito, dificuldade de uso e pedido de melhoria.',
           'Neutros: veja o que faltou para a experiência ser recomendável.',
           'Promotores: registre o que a pessoa valoriza, para não piorar isso em uma mudança.',
+        ],
+      },
+      {
+        titulo: 'Erros comuns ao avaliar uma campanha',
+        texto: 'Antes de concluir que a satisfação subiu ou caiu, confira como as respostas foram obtidas.',
+        itens: [
+          'Comparar períodos em que o público, o momento ou o texto da pergunta mudaram.',
+          'Olhar só o índice e não ler a distribuição das notas e os comentários.',
+          'Perguntar no meio de uma tarefa, quando a pessoa ainda não sabe o resultado.',
+          'Pedir opinião e não definir quem vai responder aos problemas relatados.',
         ],
       },
       {
