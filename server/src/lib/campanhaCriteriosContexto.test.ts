@@ -72,5 +72,20 @@ describe('avaliarCriteriosContexto', () => {
     }
   })
 
+  test('URL que não casa: com data-cy vira aviso dependente do DOM; sem data-cy continua bloqueada', () => {
+    const url = { modo_identificacao: 'url_contem', tela: null, url_contem: '/pedidos', data_cy: null }
+    const cy = { modo_identificacao: 'data_cy', tela: null, url_contem: null, data_cy: 'salvar' }
+    const destino = (regras: any[], informado: string) => avaliarCriteriosContexto({ ...CAMP, regras }, { sistema: 'erp', url: informado }, AGORA)
+      .find(x => x.criterio.nome === 'Tela/URL' || x.criterio.nome === 'Seletor CSS (data-cy)')!
+    const misto = destino([url, cy], '/clientes')
+    assert.equal(misto.criterio.status, 'aviso')
+    assert.equal(misto.dependeElemento, true)
+    assert.equal(misto.motivoBloqueio, undefined)
+    assert.equal(destino([url], '/clientes').criterio.status, 'bloqueado')
+    assert.equal(destino([url, { ...cy, data_cy: null }], '/clientes').criterio.status, 'bloqueado')
+    assert.equal(destino([url, cy], '/pedidos').criterio.status, 'ok')
+    assert.equal(destino([cy], '/clientes').dependeElemento, undefined)
+  })
+
   test('formatarDataBR usa o fuso de São Paulo', () => assert.equal(formatarDataBR(new Date('2026-07-10T02:00:00Z')), '09/07/2026'))
 })

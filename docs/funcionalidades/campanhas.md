@@ -17,6 +17,8 @@ Criação, edição, duplicação, reordenação, encerramento, inativação, si
 - Regras/conteúdo novos coexistem com campos legados para compatibilidade.
 - Leitura/CSV/simulação exigem CAMPANHAS/VISUALIZAR; escrita exige `requireEscritaConteudo('CAMPANHAS')`, sensível à personalização por módulo. A simulação usa POST, mas não escreve. Reordenação recebe o grupo concorrente inteiro, não todos os IDs do tenant.
 - Tenant vem da sessão no admin; limites/status e bloqueio operacional são camadas adicionais (incluindo leitura quando aplicável), não substituídas por esconder botões.
+- Evento de conclusão (widget e simulação) compara o `sistema` sem diferenciar caixa; tenant, usuário, evento e segmentação seguem valendo. O armazenamento do evento não muda.
+- Simulação com regra mista: se tela/URL não casam mas há `data-cy`, não há bloqueio por destino; sem outro bloqueio nem concorrente na frente, o resultado é indeterminado (`depende_elemento`, `exibiria=false`). Com concorrente na frente, o resultado informa a concorrente. Concorrente identificada só por `data-cy` não é verificável na simulação. O OR do widget não muda.
 
 ## Botão de ação no cadastro (UX-CAD03)
 

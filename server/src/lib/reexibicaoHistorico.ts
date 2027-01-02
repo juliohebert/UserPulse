@@ -191,6 +191,18 @@ export async function verificarHistoricoPorRegra(
         })
       : Promise.resolve([] as Array<{ criado_em: Date; contexto: unknown }>),
   ])
+  return regrasBloqueadas(campanha, regras, { vizs, fbs, confs, fechs }, agora)
+}
+
+type LinhaHistorico = { criado_em: Date; contexto: unknown }
+
+// Decisão por regra a partir das linhas (ordem desc) de UMA campanha; comum à rota individual e ao lote.
+function regrasBloqueadas(
+  campanha: Parameters<typeof avaliarPoliticaReexibicao>[0],
+  regras: Parameters<typeof chaveRegraExibicao>[0][],
+  { vizs, fbs, confs, fechs }: { vizs: LinhaHistorico[]; fbs: LinhaHistorico[]; confs: LinhaHistorico[]; fechs: LinhaHistorico[] },
+  agora: Date,
+): string[] {
   const bloqueadas: string[] = []
   for (const regra of regras) {
     const chave = chaveRegraExibicao(regra)
@@ -204,4 +216,71 @@ export async function verificarHistoricoPorRegra(
     if (resultado.bloqueado) bloqueadas.push(chave)
   }
   return bloqueadas
+}
+
+type CampanhaLote = Parameters<typeof verificarHistoricoPorRegra>[0] & { regras: Parameters<typeof verificarHistoricoPorRegra>[1] }
+type LinhaLote = { campanha_id: string; tipo: string; regra: string | null; criado_em: Date }
+
+// Mesma decisão de verificarHistoricoPorRegra para várias campanhas, com número FIXO de consultas (3). O banco devolve
+// só a data mais recente por campanha + tipo + `__up_regra`, em vez do histórico inteiro. O CASE espelha
+// chaveRegraDoContexto: só string não vazia é chave; o resto (null) conta para todas as regras.
+// `campanhas` já vem filtrada pelo tenant resolvido no controller; as consultas se limitam a esses IDs e ao usuário.
+export async function verificarHistoricoPorRegraEmLote(
+  campanhas: CampanhaLote[],
+  uidStr: string,
+  agora: Date,
+): Promise<Map<string, string[]>> {
+  if (campanhas.length === 0) return new Map()
+  const ids = campanhas.map(c => c.id)
+  const tipos = campanhas.map(c => c.tipo_avaliacao_feedback)
+  // Só 'reexibir_a_cada_24h' lê fechamentos.
+  const ids24h = campanhas.filter(c => c.politica_reexibicao === POLITICA_REEXIBIR_A_CADA_24H).map(c => c.id)
+
+  const [eventos, feedbacks, confirmacoes] = await Promise.all([
+    prisma.$queryRaw<LinhaLote[]>`
+      SELECT campanha_id, tipo_evento AS tipo,
+             CASE WHEN jsonb_typeof(contexto->'__up_regra') = 'string' THEN NULLIF(contexto->>'__up_regra', '') END AS regra,
+             MAX(criado_em) AS criado_em
+      FROM eventos_campanha
+      WHERE usuario_id = ${uidStr}
+        AND ((tipo_evento = 'visualizacao' AND campanha_id = ANY(${ids}::text[]))
+          OR (tipo_evento = 'fechamento_manual' AND campanha_id = ANY(${ids24h}::text[])))
+      GROUP BY 1, 2, 3`,
+    prisma.$queryRaw<LinhaLote[]>`
+      SELECT f.campanha_id, f.tipo_avaliacao AS tipo,
+             CASE WHEN jsonb_typeof(f.contexto->'__up_regra') = 'string' THEN NULLIF(f.contexto->>'__up_regra', '') END AS regra,
+             MAX(f.criado_em) AS criado_em
+      FROM feedbacks f
+      JOIN unnest(${ids}::text[], ${tipos}::text[]) AS alvo(campanha_id, tipo)
+        ON f.campanha_id = alvo.campanha_id AND f.tipo_avaliacao = alvo.tipo
+      WHERE f.usuario_id = ${uidStr}
+      GROUP BY 1, 2, 3`,
+    prisma.$queryRaw<LinhaLote[]>`
+      SELECT campanha_id, 'confirmacao' AS tipo,
+             CASE WHEN jsonb_typeof(contexto->'__up_regra') = 'string' THEN NULLIF(contexto->>'__up_regra', '') END AS regra,
+             MAX(criado_em) AS criado_em
+      FROM confirmacoes_leitura
+      WHERE usuario_id = ${uidStr} AND campanha_id = ANY(${ids}::text[])
+      GROUP BY 1, 2, 3`,
+  ])
+
+  const porCampanha = (linhas: LinhaLote[]) => {
+    const mapa = new Map<string, Array<LinhaHistorico & { tipo: string }>>()
+    for (const l of [...linhas].sort((a, b) => b.criado_em.getTime() - a.criado_em.getTime())) {
+      const lista = mapa.get(l.campanha_id) ?? []
+      lista.push({ tipo: l.tipo, criado_em: l.criado_em, contexto: l.regra === null ? null : { __up_regra: l.regra } })
+      mapa.set(l.campanha_id, lista)
+    }
+    return mapa
+  }
+  const ev = porCampanha(eventos)
+  const fb = porCampanha(feedbacks)
+  const conf = porCampanha(confirmacoes)
+
+  return new Map(campanhas.map(c => [c.id, regrasBloqueadas(c, c.regras, {
+    vizs: (ev.get(c.id) ?? []).filter(l => l.tipo === 'visualizacao'),
+    fechs: (ev.get(c.id) ?? []).filter(l => l.tipo === 'fechamento_manual'),
+    fbs: fb.get(c.id) ?? [],
+    confs: conf.get(c.id) ?? [],
+  }, agora)]))
 }

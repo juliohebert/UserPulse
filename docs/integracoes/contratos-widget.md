@@ -169,6 +169,7 @@ Prefixo distinto `/api/onboarding/widget`, montado sem CORS, atrás de `requireA
 - Desde PR #203 (`7aa650d`), `perfil`/`Perfil` e `estado`/`Estado` são trimados e canonizados para `Perfil`/`Estado`; se as duas formas forem informadas, maiúsculas vencem. Valores vão para query keys `perfil`/`estado`.
 - Campanhas/jornadas filtram cliente, unidade, perfil, tipo de usuário, estado e domínio. Tours têm regras JSON próprias (incluem campos como `organizacao_id`, `clinica_id`, usuário, tela/sistema e operadores).
 - `init({contexto: objeto})` não copia genericamente o objeto aninhado. `contextProvider` e `updateContext` fazem merge raso; isso não é deep merge.
+- `null` explícito em `perfil`/`Perfil`, `estado`/`Estado` ou `usuario_tipo` remove o valor (`updateContext`, fila anterior ao `init`, `contextProvider` e metadata de `track`), salvo se a outra grafia trouxer valor válido. Campo omitido, vazio ou só com espaços preserva o anterior.
 - `POST /api/widget/eventos` possui leitura própria de campos diretos e do objeto JSON `contexto`; não generalizar a normalização para qualquer endpoint/campo.
 - `ocultarTenantId` percorre respostas e remove `tenant_id`, `codigo`, `nome_interno`; não é sanitização geral.
 
@@ -177,6 +178,10 @@ Prefixo distinto `/api/onboarding/widget`, montado sem CORS, atrás de `requireA
 Eventos de campanha e eventos de negócio do usuário têm contratos distintos; respostas silenciosas podem ser no-op. A janela de 5 s de `/eventos` é deduplicação por consulta, não exclusão atômica de concorrentes. Locks/histórico de feedback e confirmação são específicos: ver [campanhas](../funcionalidades/campanhas.md#eventos-e-avaliações) e [reexibição](../funcionalidades/reexibicao.md).
 
 Eventos comuns de jornada exigem execução e chave idempotente compatíveis com usuário/referência; conclusão de tour/campanha passa pelo endpoint do conteúdo. `feedback_jornada` deriva sua chave no servidor e depende de opt-in/conclusão. Prévia usa a [autorização](#autorização-de-prévia-e-gravador-sec-preview-01), retorna modo teste e o runtime não registra progresso. Ver [tours/jornadas](../funcionalidades/tours-jornadas.md), sem generalizar essas garantias para todo tracking.
+
+## Confirmação e reenvio da conclusão de tour
+
+Implementado localmente, não publicado. O widget só anuncia a conclusão com resposta 2xx (em Jornada, também `etapa_concluida: true`). Só o evento `concluido` tem prazo, de 12 s, com `AbortController` quando existe; sem resposta, mostra erro com "Tentar novamente". O reenvio repete `execucao_id` e `passo_ordem`; resposta do pedido anterior ou de tour já encerrado é ignorada. Se o original tiver sido gravado, o servidor responde 200 `deduplicado: true`, sem novo evento de tour; em Jornada relê a etapa do mesmo tenant e execução e devolve o progresso (409 se não corresponder). O abort não desfaz o que o servidor já recebeu. Provas: `server/src/widgetTourConclusao.test.ts` e `server/src/controllers/widget/toursReenvio.test.ts`.
 
 ## Fechamento e reexibição
 
@@ -563,6 +568,20 @@ Com o popup do **próprio** campo aberto (`nz-select`, `nz-date-picker`, autocom
 ## URLs de campanha (SEC-CTA-01)
 
 `GET /api/widget/campanha`, `/candidatas`, `/jornadas` (e a abertura interna `/central`, que o reaproveita) e o resgate da prévia autorizada de Jornada devolvem `url_botao`/`video_url` inválidos como `null` (inclusive em `conteudos` e `destaques`), sem alterar o banco; isso cobre widgets antigos em cache. O `widget.js` atual repete a checagem antes de criar botão/iframe e antes de `window.open`. Regra e efeitos em [campanhas](../funcionalidades/campanhas.md#urls-de-botão-e-vídeo-sec-cta-01).
+
+## Consultas de `/candidatas` (lote)
+
+Para usuário identificado, a quantidade de consultas não cresce com o número de candidatas. JSON, ordenação e regras pretendidos são os mesmos; `GET /campanha` não mudou. Mudanças **intencionais** de SQL:
+
+| Antes (por campanha) | Depois (por requisição) |
+|---|---|
+| `eventoUsuario.findMany` (conclusão) | `eventoUsuario.groupBy` por contexto distinto, `evento IN (...)`, uma por sistema distinto sem caixa |
+| `findMany` de visualização, fechamento, feedback e confirmação (histórico inteiro) | 3 SQL parametrizados (`verificarHistoricoPorRegraEmLote`): `MAX(criado_em)` por campanha, tipo e `__up_regra`, limitados aos IDs candidatos e ao usuário; fechamento só para IDs 24h |
+| `feedback.findMany` de destaques | uma consulta com os itens das campanhas elegíveis |
+
+Always-show continua sem consultar histórico. A ordem dentro de `destaques_respondidos` segue a devolvida pelo banco (consulta sem `ORDER BY`, como antes).
+
+`candidatasLote.test.ts` usa emulação em memória (`historicoLoteFake.ts`) e não prova o SQL; SQL e desempenho se provam em PostgreSQL. Os hashes de `buscarCandidatas` em `widgetCaracterizacao` e `reexibicaoCaracterizacao` não foram regerados: devem divergir até a auditoria das saídas brutas.
 
 ## Cache e versionamento
 

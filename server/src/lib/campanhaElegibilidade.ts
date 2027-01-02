@@ -4,7 +4,7 @@ import { decidirReexibicao } from './campanhaReexibicaoDecisao'
 import { avaliarCriteriosContexto, contextoSegmentacao, formatarDataBR, type Criterio } from './campanhaCriteriosContexto'
 import { isAlwaysShowUser } from './usuarioValidacao'
 import { encontrarCampanhaConcorrente, type CampanhaConcorrente } from './campanhaConcorrencia'
-import { chaveEscopoReexibicao, eventoConclusaoCompativel, ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
+import { chaveEscopoReexibicao, eventoConclusaoCompativel, mesmoSistema, ultimaInteracaoEmDias } from './campanhaElegibilidadeRegras'
 
 // Simulação de elegibilidade de campanha (REF-011, ARQ-002/M7). Só leitura. HTTP e autorização ficam no
 // controller. Distinta da elegibilidade pública do widget (controllers/widget): não unificar sem decidir
@@ -18,6 +18,8 @@ export interface ResultadoElegibilidade {
   motivo: string
   criterios: Criterio[]
   campanha_concorrente: CampanhaConcorrente | null
+  // Só presente quando não há bloqueio nem concorrente na frente e a exibição depende de um elemento data-cy.
+  depende_elemento?: true
 }
 
 // `entrada` é o corpo do pedido de simulação, sem validação de tipos (cada campo é normalizado abaixo).
@@ -51,8 +53,10 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
 
   // 1–6. Critérios de contexto (status, vigência, sistema, tela/URL, gatilho, segmentação): puros, em ordem.
   const gatilho = campanha.gatilho || 'ao_abrir_tela'
-  for (const { criterio, motivoBloqueio } of avaliarCriteriosContexto(campanha, entrada, agora)) {
+  let dependeElemento = false
+  for (const { criterio, motivoBloqueio, dependeElemento: depende } of avaliarCriteriosContexto(campanha, entrada, agora)) {
     criterios.push(criterio)
+    if (depende) dependeElemento = true
     if (motivoBloqueio !== undefined) {
       if (!firstBlock) firstBlock = motivoBloqueio
       elegivel = false
@@ -114,12 +118,12 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
       ok('Evento de conclusão', `Evento "${campanha.evento_conclusao}" configurado. Nenhum usuário informado — verificação ignorada.`)
     } else {
       const evList = await prisma.eventoUsuario.findMany({
-        where: { tenant_id: tenantId, sistema: campanha.sistema, usuario_id: uid, evento: campanha.evento_conclusao },
+        where: { tenant_id: tenantId, sistema: { equals: campanha.sistema, mode: 'insensitive' }, usuario_id: uid, evento: campanha.evento_conclusao },
         orderBy: { criado_em: 'desc' },
       })
       let conclusaoEm: Date | null = null
       for (const ev of evList) {
-        const compat = eventoConclusaoCompativel(campanha, ev)
+        const compat = mesmoSistema(ev.sistema, campanha.sistema) && eventoConclusaoCompativel(campanha, ev)
         if (compat) { conclusaoEm = ev.criado_em; break }
       }
       if (conclusaoEm) {
@@ -144,7 +148,9 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
     }
   }
 
-  const exibiria = elegivel && campanhaConcorrente === null
+  // Concorrente já confirmada na frente decide o resultado: o elemento existir ou não deixa de importar.
+  const indeterminado = elegivel && dependeElemento && campanhaConcorrente === null
+  const exibiria = elegivel && !indeterminado && campanhaConcorrente === null
 
   const resultado: ResultadoElegibilidade = {
     elegivel,
@@ -152,9 +158,12 @@ export async function avaliarElegibilidadeCampanha(id: string, tenantId: string,
     motivo: firstBlock
       ?? (campanhaConcorrente
         ? `A campanha "${campanhaConcorrente.nome_interno}" seria exibida antes desta.`
-        : 'Campanha elegível para exibição.'),
+        : indeterminado
+          ? 'A exibição depende de o elemento data-cy existir na tela.'
+          : 'Campanha elegível para exibição.'),
     criterios,
     campanha_concorrente: campanhaConcorrente,
+    ...(indeterminado ? { depende_elemento: true as const } : {}),
   }
 
   return resultado

@@ -840,6 +840,8 @@ export function CampanhaPreview() {
                 }`}>
                   {eligResult.exibiria
                     ? 'A campanha seria exibida para este usuário.'
+                    : eligResult.depende_elemento
+                    ? 'Resultado indeterminado: depende de um elemento na tela.'
                     : eligResult.elegivel
                       ? 'A campanha é elegível, mas não seria a primeira exibida.'
                       : 'A campanha não seria exibida.'}

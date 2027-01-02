@@ -25,7 +25,7 @@ const CAMP = (extra: Record<string, unknown> = {}) => ({
   regras: [{ modo_identificacao: 'sistema_tela', tela: 'home', url_contem: null, data_cy: null, ordem: 0 }], ...extra,
 })
 const RIVAL = (extra: Record<string, unknown> = {}) => CAMP({ id: 'c2', nome_interno: 'Rival', prioridade: 9, ...extra })
-const EVENTO = { criado_em: ha(DIA), cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }
+const EVENTO = { criado_em: ha(DIA), sistema: 'erp', cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }
 
 interface Cenario {
   alvo?: any; rivais?: any[]; entrada?: any
@@ -53,6 +53,62 @@ const criterio = (r: any, nome: string) => r.criterios.find((x: any) => x.nome =
 const POLITICA = 'Política de reexibição'
 const CONCLUSAO = 'Evento de conclusão'
 const COM_CONCLUSAO = { encerrar_apos_evento: true, evento_conclusao: 'fim' }
+
+describe('conclusão compara o sistema sem diferenciar caixa', () => {
+  const filtro = { equals: 'erp', mode: 'insensitive' }
+  const ev = (sistema: string) => ({ tenantA: [{ ...EVENTO, sistema }] })
+
+  test('alvo: evento ERP conclui campanha erp, mantendo tenant, usuário e evento na consulta', async () => {
+    const { r, chamadas } = await rodar({ alvo: CAMP(COM_CONCLUSAO), eventosPorTenant: ev('ERP') })
+    assert.deepEqual(chamadas.find(([n]) => n === 'eventoUsuario.findMany')![1].where, { tenant_id: 'tenantA', sistema: filtro, usuario_id: 'u1', evento: 'fim' })
+    assert.equal(criterio(r, CONCLUSAO).status, 'bloqueado')
+  })
+
+  test('rival: evento ERP a conclui; de outro tenant não', async () => {
+    const proprio = await rodar({ rivais: [RIVAL(COM_CONCLUSAO)], eventosPorTenant: ev('ERP') })
+    assert.deepEqual(proprio.chamadas.find(([n]) => n === 'eventoUsuario.findMany')![1].where.sistema, filtro)
+    assert.equal(proprio.r.campanha_concorrente, null)
+    const alheio = await rodar({ rivais: [RIVAL(COM_CONCLUSAO)], eventosPorTenant: { tenantB: [{ ...EVENTO, sistema: 'ERP' }] } })
+    assert.equal(alheio.r.campanha_concorrente?.id, 'c2')
+  })
+
+  test('curinga do ILIKE não vale: evento de "erpXweb" não conclui campanha "erp_web"', async () => {
+    const { r } = await rodar({ alvo: CAMP({ ...COM_CONCLUSAO, sistema: 'erp_web' }), entrada: { sistema: 'erp_web', tela: 'home', usuario_id: 'u1' }, eventosPorTenant: ev('erpXweb') })
+    assert.equal(criterio(r, CONCLUSAO).status, 'ok')
+  })
+
+  test('evento sem sistema (nulo ou ausente) não conclui', async () => {
+    for (const sistema of [null, undefined]) {
+      const { r } = await rodar({ alvo: CAMP(COM_CONCLUSAO), eventosPorTenant: { tenantA: [{ ...EVENTO, sistema }] } })
+      assert.equal(criterio(r, CONCLUSAO).status, 'ok')
+    }
+  })
+})
+
+describe('regra mista URL + data-cy no resultado da simulação', () => {
+  const regras = [
+    { modo_identificacao: 'url_contem', tela: null, url_contem: '/pedidos', data_cy: null, ordem: 0 },
+    { modo_identificacao: 'data_cy', tela: null, url_contem: null, data_cy: 'salvar', ordem: 1 },
+  ]
+  const entrada = { sistema: 'erp', url: '/clientes' }
+
+  test('sem bloqueio: não afirma exibição e avisa que depende do elemento', async () => {
+    const { r } = await rodar({ alvo: CAMP({ regras }), entrada })
+    assert.deepEqual([r.elegivel, r.exibiria, r.depende_elemento], [true, false, true])
+    assert.match(r.motivo, /data-cy/)
+  })
+
+  test('concorrente na frente decide o resultado, sem indeterminação', async () => {
+    const { r } = await rodar({ alvo: CAMP({ regras }), rivais: [RIVAL({ regras: [{ modo_identificacao: 'url_contem', tela: null, url_contem: '/clientes', data_cy: null, ordem: 0 }] })], entrada })
+    assert.deepEqual([r.elegivel, r.exibiria, r.depende_elemento, r.campanha_concorrente?.id], [true, false, undefined, 'c2'])
+    assert.match(r.motivo, /exibida antes/)
+  })
+
+  test('bloqueio comprovado continua prevalecendo', async () => {
+    const { r } = await rodar({ alvo: CAMP({ regras, segmentar_estados: ['RN'] }), entrada })
+    assert.deepEqual([r.elegivel, r.exibiria, r.depende_elemento], [false, false, undefined])
+  })
+})
 
 describe('ELG-001 (1): evento de conclusão escopado por tenant', () => {
   test('alvo: a consulta leva o tenant do alvo e evento de outro tenant não bloqueia nem expõe data', async () => {

@@ -21,6 +21,8 @@ export interface Criterio {
 export interface CriterioAvaliado {
   criterio: Criterio
   motivoBloqueio?: string
+  // Nada casa fora do DOM, mas há regra data-cy: o widget (OR entre regras) ainda pode exibir.
+  dependeElemento?: true
 }
 
 export type CampanhaComRegras = Prisma.CampanhaGetPayload<{ include: { regras: true } }>
@@ -128,6 +130,12 @@ export function avaliarCriteriosContexto(campanha: CampanhaComRegras, entrada: E
     ok('Tela/URL', casaTela ? `Tela "${telaInf}" corresponde.` : `URL "${urlInf}" corresponde a "${regrasUrl.find(r => r.url_contem && matchesUrlContem(r.url_contem!, urlInf))?.url_contem}".`)
   } else if (telaInf === '' && urlInf === '') {
     warn('Tela/URL', `A campanha aparece em: ${[telasCfg && `telas ${telasCfg}`, urlsCfg && `URLs ${urlsCfg}`, temDataCy && 'seletor data-cy'].filter(Boolean).join('; ')}. Nada foi informado.`)
+  } else if (regrasDataCy.some(r => r.data_cy)) {
+    const seletores = regrasDataCy.map(r => r.data_cy).filter(Boolean).join(', ')
+    avaliados.push({
+      criterio: { nome: 'Tela/URL', status: 'aviso', detalhe: `A tela/URL informada não corresponde, mas a campanha também usa data-cy (${seletores}). A exibição depende de o elemento existir no DOM, o que não pode ser simulado aqui.` },
+      dependeElemento: true,
+    })
   } else {
     const alvos = [telasCfg && `telas: ${telasCfg}`, urlsCfg && `URLs: ${urlsCfg}`].filter(Boolean).join(' | ')
     block('Tela/URL', `Nenhuma regra da campanha corresponde${telaInf ? ` à tela "${telaInf}"` : ''}${urlInf ? ` à URL "${urlInf}"` : ''}. Configurado: ${alvos || '(somente data-cy)'}.`)

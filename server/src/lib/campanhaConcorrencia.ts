@@ -1,6 +1,6 @@
 import prisma from './prisma'
 import { decidirReexibicao } from './campanhaReexibicaoDecisao'
-import { chaveEscopoReexibicao, eventoConclusaoCompativel, regraCasada } from './campanhaElegibilidadeRegras'
+import { chaveEscopoReexibicao, eventoConclusaoCompativel, mesmoSistema, regraCasada } from './campanhaElegibilidadeRegras'
 import { passaSegmentacao, type SegCtx } from './segmentacao'
 
 // Disputa por prioridade na simulação de elegibilidade (REF-012; extraída de campanhaElegibilidade). Só leitura.
@@ -72,10 +72,10 @@ async function concorrenteBloqueada(c: CampanhaComRegras, uid: string, alwaysSho
   // Conclusao check — applies even to always-show users
   if (uid && c.encerrar_apos_evento && c.evento_conclusao) {
     const evConc = await prisma.eventoUsuario.findMany({
-      where: { tenant_id: c.tenant_id, sistema: c.sistema, usuario_id: uid, evento: c.evento_conclusao },
+      where: { tenant_id: c.tenant_id, sistema: { equals: c.sistema, mode: 'insensitive' }, usuario_id: uid, evento: c.evento_conclusao },
       orderBy: { criado_em: 'desc' },
     })
-    const concluido = evConc.some(ev => eventoConclusaoCompativel(c, ev))
+    const concluido = evConc.some(ev => mesmoSistema(ev.sistema, c.sistema) && eventoConclusaoCompativel(c, ev))
     if (concluido) competitorBlocked = true
   }
 

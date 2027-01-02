@@ -13,6 +13,7 @@ O runtime também oferece `abrirCentral()` e catálogo de Ajuda sob demanda. Ess
 ## Regras relevantes
 
 - `web/public/widget.js` e loader são JavaScript cru, fora de TypeScript/bundler.
+- No build, o Vite copia a fonte para `web/dist/widget.js`; `web/scripts/minificar-widget.mjs` aplica esbuild via Vite com sintaxe/whitespace, sem renomear identificadores e preservando comentários legais. Só o artefato servido é minificado: fonte, loader, preview e debug continuam disponíveis. `.widget-version` é calculado depois, sobre os bytes finais servidos. Prova focada: `npm run test:widget-build --prefix web` (memória; API pública, determinismo/hash e redução de bytes). O build completo também gera `dist`, prerender e `.widget-version`.
 - API pública usa CORS aberto. O embed externo exige `public_key`, sem fallback Quark para chave ausente/inválida; preview de jornada usa token próprio, conforme os contratos.
 - Tenant suspenso/cancelado não resolve pelo widget; status `EXPIRED` por si só não bloqueia leitura pública.
 - Host fornece `usuario_id`; widget não autentica o usuário no sistema externo. Sem ele, a confirmação de leitura avisa e não registra ([campanhas](campanhas.md#eventos-e-avaliações)).

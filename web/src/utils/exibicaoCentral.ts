@@ -3,7 +3,7 @@ import type { ItemVisibilidadeCentral } from '../types'
 // UX-HELP-02 — regra de tela da exibição na Central. Módulo puro (testável com node:test).
 
 /** Key dos blocos irmãos remontados por sistema: repetida entre irmãos, o React pode duplicar blocos na tela. */
-export const chaveBloco = (bloco: 'botao' | 'exibicao', sistemaId: string) => `${bloco}:${sistemaId}`
+export const chaveBloco = (bloco: 'botao' | 'exibicao' | 'ordem', sistemaId: string) => `${bloco}:${sistemaId}`
 
 /** Último estado confirmado pelo servidor nesta tela; `ordem` cresce a cada confirmação. */
 export type Confirmados = Map<string, { exibir: boolean; ordem: number }>

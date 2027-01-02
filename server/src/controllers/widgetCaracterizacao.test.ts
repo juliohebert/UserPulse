@@ -7,6 +7,7 @@ import {
   registrarConclusaoEvento, registrarEventoUsuario, buscarTour, buscarTourCandidatos, buscarAparencia, buscarJornadas,
   passaSegmentacao, lerCampoContexto, ocultarTenantId, construirFiltroCandidatas, destaquesRespondidos,
 } from './widget'
+import { ehConsultaEmLote, emularHistoricoEmLote } from './historicoLoteFake'
 
 // REF-002 — CARACTERIZAÇÃO dos endpoints públicos do widget, escrita ANTES de mover as campanhas
 // públicas para controllers/widget/campanhas.ts (ARQ-002/M3) e que NÃO muda com a extração.
@@ -48,7 +49,12 @@ function instalar(ov: Record<string, Override>) {
       },
     })
   }
-  p.$queryRaw = async () => []
+  p.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    if (!ehConsultaEmLote(strings)) return []
+    // O lote de histórico entra no registro (SQL + parâmetros), como qualquer outra consulta.
+    chamadas.push({ modelo: '$queryRaw', metodo: 'lote', args: { sql: strings.join('?'), values } })
+    return emularHistoricoEmLote(strings, values, (modelo, where) => (ov[`${modelo}.findMany`]?.({ where }) ?? []) as Array<{ criado_em: Date; contexto: unknown }>)
+  }
   p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op; não entra no hash)
   p.$transaction = async (fn: any) => (typeof fn === 'function' ? fn(p) : Promise.all(fn))
 }
@@ -132,10 +138,10 @@ def('buscarCampanha', buscarCampanha, [
   sc('identificado sem histórico', Q({ ...queryBase, usuario_id: 'u2' }), base(CAMP())),
   sc('identificado já respondeu → 404', Q({ ...queryBase, usuario_id: 'u1' }), base(CAMP(), hist({ fb: antes(2 * H) }))),
   sc('always-show ignora histórico', Q({ ...queryBase, usuario_id: 'qa' }), base(CAMP(), hist({ fb: antes(2 * H) }))),
-  sc('conclusão global bloqueia (inclusive always-show)', Q({ ...queryBase, usuario_id: 'qa' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }), { 'eventoUsuario.findMany': () => [{ criado_em: antes(H), cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }] })),
+  sc('conclusão global bloqueia (inclusive always-show)', Q({ ...queryBase, usuario_id: 'qa' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }), { 'eventoUsuario.findMany': () => [{ criado_em: antes(H), sistema: 'erp', cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }] })),
   sc('conclusão global sem evento libera', Q({ ...queryBase, usuario_id: 'u2' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }))),
-  sc('conclusão global só vale se o evento casa a segmentação', Q({ ...queryBase, usuario_id: 'u2' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim', segmentar_perfis: ['Admin'] }), { 'eventoUsuario.findMany': () => [{ criado_em: antes(H), cliente_id: null, unidade_id: null, perfil: 'Outro', usuario_tipo: null, estado: null }] })),
-  sc('conclusão global com segmentação compatível bloqueia', Q({ ...queryBase, usuario_id: 'u2', perfil: 'Admin' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim', segmentar_perfis: ['Admin'] }), { 'eventoUsuario.findMany': () => [{ criado_em: antes(H), cliente_id: null, unidade_id: null, perfil: ' admin ', usuario_tipo: null, estado: null }] })),
+  sc('conclusão global só vale se o evento casa a segmentação', Q({ ...queryBase, usuario_id: 'u2' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim', segmentar_perfis: ['Admin'] }), { 'eventoUsuario.findMany': () => [{ criado_em: antes(H), sistema: 'erp', cliente_id: null, unidade_id: null, perfil: 'Outro', usuario_tipo: null, estado: null }] })),
+  sc('conclusão global com segmentação compatível bloqueia', Q({ ...queryBase, usuario_id: 'u2', perfil: 'Admin' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim', segmentar_perfis: ['Admin'] }), { 'eventoUsuario.findMany': () => [{ criado_em: antes(H), sistema: 'erp', cliente_id: null, unidade_id: null, perfil: ' admin ', usuario_tipo: null, estado: null }] })),
   sc('destaques já avaliados voltam em destaques_respondidos', Q({ ...queryBase, usuario_id: 'u2' }), base(CAMP({ destaques: [DEST('d1'), DEST('d2')] }), { 'feedback.findMany': (a: any) => (a.where.tipo_avaliacao === 'utilidade_destaque' ? [{ destaque_item_id: 'd1' }, { destaque_item_id: 'd1' }, { destaque_item_id: null }] : []) })),
   sc('tenant_id removido de campanha e itens aninhados', Q(queryBase), base(CAMP({ destaques: [DEST('d1')], conteudos: [{ id: 'k1', campanha_id: 'c1', tenant_id: 'tenantA' }] }))),
   sc('2 regras, uma bloqueada por regra → regras_bloqueadas', Q({ ...queryBase, usuario_id: 'u1' }), base(CAMP({ politica_reexibicao: 'uma_vez_apos_visualizacao', regras: [{ modo_identificacao: 'sistema_tela', tela: 'home', url_contem: null, data_cy: null, ordem: 0 }, { modo_identificacao: 'sistema_tela', tela: 'perfil', url_contem: null, data_cy: null, ordem: 1 }] }), hist({ viz: antes(H), vizCtx: { __up_regra: 'sistema_tela:home' } }))),
@@ -158,7 +164,7 @@ def('buscarCandidatas', buscarCandidatas, [
   sc('identificado sem histórico', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u2' }), base(CAMP())),
   sc('identificado já respondeu → []', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1' }), base(CAMP(), hist({ fb: antes(2 * H) }))),
   sc('always-show marca always_show_user', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'qa' }), base(CAMP(), hist({ fb: antes(2 * H) }))),
-  sc('conclusão global filtra (também always-show)', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'qa' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }), { 'eventoUsuario.findMany': () => [{ criado_em: antes(H), cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }] })),
+  sc('conclusão global filtra (também always-show)', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'qa' }), base(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }), { 'eventoUsuario.groupBy': () => [{ sistema: 'erp', evento: 'fim', cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }] })),
   sc('duas campanhas: só a elegível permanece', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1' }), { ...base(CAMP()), 'campanha.findMany': () => [CAMP({ id: 'c1' }), CAMP({ id: 'c2', politica_reexibicao: 'uma_vez_apos_visualizacao' })], ...hist({ viz: antes(H) }) }),
   sc('destaques_respondidos e tenant_id oculto', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u2' }), base(CAMP({ destaques: [DEST('d1')] }), { 'feedback.findMany': (a: any) => (a.where.tipo_avaliacao === 'utilidade_destaque' ? [{ destaque_item_id: 'd1' }] : []) })),
   sc('regras_bloqueadas com 2 regras', Q({ public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u1' }), base(CAMP({ politica_reexibicao: 'uma_vez_apos_visualizacao', regras: [{ modo_identificacao: 'sistema_tela', tela: 'home', url_contem: null, data_cy: null, ordem: 0 }, { modo_identificacao: 'sistema_tela', tela: 'perfil', url_contem: null, data_cy: null, ordem: 1 }] }), hist({ viz: antes(H), vizCtx: { __up_regra: 'sistema_tela:home' } }))),
@@ -293,6 +299,25 @@ describe('endpoints públicos do widget: status, corpo e consultas Prisma idênt
       assert.equal(h, GOLDEN[nome])
     })
   }
+  test('conclusão sem diferenciar caixa nas duas rotas, sem cruzar tenant nem outro sistema', async () => {
+    const camp = CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' })
+    const rotas: Array<[(q: any, r: any) => Promise<unknown>, Record<string, unknown>]> = [
+      [buscarCampanha, { ...queryBase, usuario_id: 'u2' }],
+      [buscarCandidatas, { public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: 'u2' }],
+    ]
+    for (const [fn, query] of rotas) {
+      for (const [sistema, concluiu] of [['ERP', true], ['crm', false]] as const) {
+        let where: any
+        const consulta = (a: any) => { where = a.where; return [{ criado_em: antes(H), sistema, evento: 'fim', cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }] }
+        instalar(base(camp, { 'eventoUsuario.findMany': consulta, 'eventoUsuario.groupBy': consulta }))
+        const r = res()
+        await fn({ params: {}, body: {}, query }, r)
+        assert.deepEqual(where, { tenant_id: 'tenantA', sistema: { equals: 'erp', mode: 'insensitive' }, usuario_id: 'u2', evento: fn === buscarCandidatas ? { in: ['fim'] } : 'fim' })
+        const exibida = r.code === 200 && (!Array.isArray(r.body) || r.body.length === 1)
+        assert.equal(exibida, !concluiu, `${fn.name} ${sistema}`)
+      }
+    }
+  })
   test('contratos legíveis principais', async () => {
     const r = await executar('buscarCampanha')
     const por = (n: string) => r.find(x => x.cenario === n)!
@@ -341,8 +366,9 @@ describe('endpoints públicos do widget: status, corpo e consultas Prisma idênt
 })
 
 const GOLDEN: Record<string, string> = {
-  buscarCampanha: '2aeed9b9e7ec5301d4a02450ad5cb3e8d2dfa4add1e3643470cc40f71c42a0b2',
-  buscarCandidatas: 'd7d4c3aecb3f585266a63267775dc8e2876a28d200bf9d8aac5f301143587e50',
+  // DELTA AUDITADO (baseline #439 vs. candidato; comparação de saídas brutas) (buscarCampanha e buscarCandidatas): consultas de conclusão registram `mode: 'insensitive'`.
+  buscarCampanha: '83373ab1cbc50e30ea20912704805ad132ef005e7bea4f416a5deb5f7b499362',
+  buscarCandidatas: 'e5dbf38491e41e0698a4f00bb19652ac21a563c848de016ed0131853f175aaf7',
   // JORNADA-F04: em registrarEvento/registrarFeedback/buscarJornadas só o `where` de escopo por sistema mudou.
   registrarEvento: '76c4923826daffb39bb9c2aa57a8c0f04c3c8a008f664817783c8ee10fddfde0',
   registrarConfirmacao: 'f1779be37f373cf1d96283d8c518cbbf3bfd8361b2024e3ccbc4d791e8604ec7',

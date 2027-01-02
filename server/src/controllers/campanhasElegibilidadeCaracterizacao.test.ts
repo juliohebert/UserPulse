@@ -56,7 +56,7 @@ cenarios.push({ nome: 'gatilho vazio', alvo: CAMP({ gatilho: '' }) })
 
 // conclusão por evento: cada campo de segmentação x (evento sem valor, valor que casa, valor que não casa)
 const SEG: Array<[string, string, string]> = [['segmentar_cliente_ids', 'cliente_id', 'cliente_id'], ['segmentar_unidade_ids', 'unidade_id', 'unidade_id'], ['segmentar_perfis', 'perfil', 'perfil'], ['segmentar_usuario_tipos', 'usuario_tipo', 'usuario_tipo'], ['segmentar_estados', 'estado', 'estado']]
-const EV = (extra: Record<string, unknown> = {}) => ({ criado_em: ANTIGO, cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null, ...extra })
+const EV = (extra: Record<string, unknown> = {}) => ({ criado_em: ANTIGO, sistema: 'erp', cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null, ...extra })
 for (const [lista, campo, body] of SEG) for (const [caso, valor] of [['sem valor', null], ['casa', 'Abc'], ['não casa', 'zzz']] as const) {
   const conclusao = { encerrar_apos_evento: true, evento_conclusao: 'fim', [lista]: ['Abc'] }
   const pedido = { ...BODY, [body]: 'Abc' }
@@ -127,4 +127,7 @@ describe('testarElegibilidade: concorrentes e reservas', () => {
   })
 })
 
-const GOLDEN = 'cc192823efb4377516ed17adc9264d869d8eaa2dd7696d61df55c1068168251e'
+// DELTA AUDITADO (baseline #439 vs. candidato; comparação de saídas brutas): regra mista sem correspondência de tela/URL, com data-cy, deixa de bloquear
+// (aviso, exibiria=false, depende_elemento=true; sem outro bloqueio, segue para conclusão e prioridade).
+// Também pendente: as consultas de conclusão registram `sistema: { equals, mode: 'insensitive' }` (antes, string).
+const GOLDEN = '96126afb1c0d32b76309f843eeb6d375620590f9cf0c42e6f94f8c66c453deb5'

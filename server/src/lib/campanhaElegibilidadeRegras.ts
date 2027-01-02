@@ -57,6 +57,12 @@ export interface ContextoEventoUsuario {
   estado: string | null
 }
 
+// Conclusão compara o sistema sem diferenciar caixa. A conferência literal existe porque `mode: insensitive` do
+// Prisma vira ILIKE no PostgreSQL, onde `_` e `%` podem agir como curinga.
+export function mesmoSistema(doEvento: string | null | undefined, daCampanha: string): boolean {
+  return typeof doEvento === 'string' && doEvento.toLowerCase() === daCampanha.toLowerCase()
+}
+
 // Um evento de conclusão só vale para a campanha se o contexto em que ocorreu respeita a segmentação dela
 // (lista vazia = sem restrição; campo nulo no evento não satisfaz lista preenchida). Domínio não entra.
 export function eventoConclusaoCompativel(seg: SegmentacaoConclusao, ev: ContextoEventoUsuario): boolean {

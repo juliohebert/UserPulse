@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build && node scripts/prerender-apresentacao.mjs && node scripts/gerar-widget-version.mjs",
+    "build": "tsc && vite build && node scripts/minificar-widget.mjs && node scripts/prerender-apresentacao.mjs && node scripts/gerar-widget-version.mjs",
+    "test:widget-build": "node --test scripts/minificar-widget.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

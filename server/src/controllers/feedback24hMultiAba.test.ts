@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import prisma from '../lib/prisma'
 import { buscarCandidatas, registrarConfirmacao, registrarFeedback } from './widget'
+import { emularHistoricoEmLote } from './historicoLoteFake'
 
 // Regressão (Missão 003): com 'reexibir_a_cada_24h', fechar a campanha numa
 // aba B não pode barrar com 409 o envio de feedback já iniciado na aba A.
@@ -61,6 +62,14 @@ function prepararHistorico(h: Hist, camp: any = CAMP) {
   // prisma.$transaction(async tx => ...): o stub reusa o próprio objeto como tx.
   p.$transaction = async (fn: (tx: unknown) => unknown) => fn(p)
   p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op)
+  p.$queryRaw = async (strings: TemplateStringsArray, ...values: any[]) => {
+    chamadas.push({ modelo: '$queryRaw', metodo: 'lote', args: { sql: strings.join('?'), values } })
+    return emularHistoricoEmLote(strings, values, (modelo, where) => {
+      if (where.usuario_id !== 'u1') return []
+      const d = modelo === 'feedback' ? h.fb : modelo === 'confirmacaoLeitura' ? h.conf : where.tipo_evento === 'fechamento_manual' ? h.fech : h.viz
+      return d ? [{ criado_em: d, contexto: null }] : []
+    })
+  }
   void agora
 }
 
@@ -74,7 +83,9 @@ const candidatas = async (usuario = 'u1') => {
   await buscarCandidatas({ query: { public_key: 'pk', sistema: 'erp', tela: 'home', usuario_id: usuario } } as any, r)
   return r
 }
-const consultouFechamento = () => chamadas.some(c => c.modelo === 'eventoCampanha' && c.args?.where?.tipo_evento === 'fechamento_manual')
+// Na rota individual é um `where`; no lote, a lista de IDs 24h (3º parâmetro da consulta de eventos).
+const consultouFechamento = () => chamadas.some(c => (c.modelo === 'eventoCampanha' && c.args?.where?.tipo_evento === 'fechamento_manual')
+  || (c.modelo === '$queryRaw' && c.args.sql.includes('FROM eventos_campanha') && c.args.values[2].length > 0))
 const criouFeedback = () => chamadas.some(c => c.modelo === 'feedback' && c.metodo === 'create')
 
 beforeEach(() => { chamadas = []; delete process.env.USERPULSE_ALWAYS_SHOW_USER_IDS })
@@ -147,9 +158,11 @@ describe('isolamento preservado', () => {
   test('consultas de histórico seguem escopadas por campanha_id + usuario_id', async () => {
     prepararHistorico({ viz: new Date(Date.now() - 2 * H), fech: new Date(Date.now() - 5 * 60_000) })
     await candidatas()
-    for (const c of chamadas.filter(x => x.modelo === 'eventoCampanha')) {
-      assert.equal(c.args.where.campanha_id, 'c1')
-      assert.equal(c.args.where.usuario_id, 'u1')
+    const lote = chamadas.filter(x => x.modelo === '$queryRaw')
+    assert.equal(lote.length, 3)
+    for (const c of lote) {
+      assert.ok(c.args.values.includes('u1'))
+      assert.deepEqual(c.args.values.find((v: unknown) => Array.isArray(v)), ['c1'])
     }
   })
 })

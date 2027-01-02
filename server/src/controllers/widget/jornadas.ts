@@ -7,6 +7,7 @@ import { passaSegmentacao, SegCtx } from '../../lib/segmentacao'
 import { ocultarTenantId } from '../../lib/respostaPublica'
 import { passosExecutaveis, temNavegacao, tourEntregavel } from '../../lib/tourNavegacao'
 import { alvoEntregavel } from '../../lib/tourAlvo'
+import { porPosicao } from '../../lib/centralOrdem'
 import {
   TIPO_FEEDBACK_JORNADA, VALORES_FEEDBACK_JORNADA, valorFeedbackDoContexto, registrarFeedbackJornada, usuarioIdFeedback,
   filtroEventosProgressoJornada, estadoFeedbackPorJornada,
@@ -77,7 +78,11 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
     orderBy: { criado_em: 'desc' },
     include: {
       ...(identificadorCentral
-        ? { centralOcultacoes: { where: { sistema: { is: { ativo: true, identificador: identificadorCentral } } }, select: { sistema_id: true } } }
+        ? {
+            centralOcultacoes: { where: { sistema: { is: { ativo: true, identificador: identificadorCentral } } }, select: { sistema_id: true } },
+            // Ordem manual só para sistema com a Central ativada; sem opt-in o legado não muda.
+            centralOrdens: { where: { sistema: { is: { ativo: true, identificador: identificadorCentral, central_ajuda: true } } }, select: { posicao: true } },
+          }
         : {}),
       blocos: {
         orderBy: { ordem: 'asc' },
@@ -111,8 +116,9 @@ export async function listarJornadasComProgresso(tenantId: string, consulta: Con
     dominio: dominio ? String(dominio) : undefined,
   }
 
-  const marcadas = jornadas.map(j => {
-    const { centralOcultacoes, ...jornada } = j as typeof j & { centralOcultacoes?: unknown[] }
+  type ComCentral = (typeof jornadas)[number] & { centralOcultacoes?: unknown[]; centralOrdens?: { posicao: number }[] }
+  const marcadas = porPosicao(jornadas as ComCentral[], j => j.centralOrdens?.[0]?.posicao).map(j => {
+    const { centralOcultacoes, centralOrdens: _centralOrdens, ...jornada } = j
     return centralOcultacoes?.length ? { ...jornada, oculta_na_central: true } : jornada
   })
 
