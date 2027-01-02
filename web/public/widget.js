@@ -5995,6 +5995,7 @@
     // vez que a vigilância de um passo novo começa (tourLimparVigiaPosicionamento).
     vigiaUltimoRect: null,
     popup: null, // rect do popup do campo destacado, enquanto aberto
+    fechamentoTimer: null, // espera antes de repor o balão depois que o popup fecha
     // Índice do passo pro qual o DOM atual (spotlight/#up-tour-tooltip-el) foi
     // de fato construído pela última vez via renderTourInterno() — usado só
     // por tourAtualizarPosicaoDOM() pra nunca confundir "reposicionar o
@@ -6802,6 +6803,7 @@
   // nunca sobrar observer/listener/timer vigiando o elemento de um passo que
   // já ficou pra trás.
   function tourLimparVigiaPosicionamento() {
+    tourSoltarGesto();
     if (tourState.vigiaJanelaTimer) {
       window.clearTimeout(tourState.vigiaJanelaTimer);
       tourState.vigiaJanelaTimer = null;
@@ -6838,6 +6840,7 @@
     }
     tourState.vigiaUltimoRect = null;
     tourState.popup = null;
+    tourSoltarFechamento();
   }
 
   // Diferença mínima (px) pra considerar que o rect "mudou de verdade" —
@@ -6872,6 +6875,13 @@
   // só há dono quando é o único popup visível daquele tipo, do select/data/autocomplete certo e encostado no campo.
   // Qualquer dúvida → null (nada é escondido por popup alheio). Só lê o DOM do host.
   var TOUR_POPUP_DISTANCIA = 40;
+  var TOUR_POPUP_FECHOU_MS = 600;
+
+  function tourSoltarFechamento() {
+    if (!tourState.fechamentoTimer) return;
+    window.clearTimeout(tourState.fechamentoTimer);
+    tourState.fechamentoTimer = null;
+  }
 
   function tourPopupDoCampo(el) {
     if (!el || !el.closest || !el.querySelectorAll || !document.querySelectorAll) return null;
@@ -6955,15 +6965,24 @@
   // (ver renderTourInterno) — só aí a reposição em vez de reconstrução é segura.
   function tourAtualizarPosicaoDOM(rect, passo) {
     if (!tourState.root || tourState.vigiaRootIndice !== tourState.indice) return false;
-    var spotlight = tourState.root.querySelector('.up-tour-spotlight');
     var tooltipEl = tourState.root.querySelector('#up-tour-tooltip-el');
+    var spotlight = tourAtualizarDestaque(rect);
     if (!spotlight || !tooltipEl) return false;
+    tourAplicarPopup(rect, passo, spotlight, tooltipEl);
+    return true;
+  }
+
+  // Só o destaque (geometria atual e visível), sem mexer no balão.
+  function tourAtualizarDestaque(rect) {
+    if (!tourState.root || tourState.vigiaRootIndice !== tourState.indice) return null;
+    var spotlight = tourState.root.querySelector('.up-tour-spotlight');
+    if (!spotlight) return null;
     spotlight.style.top = (rect.top - 4) + 'px';
     spotlight.style.left = (rect.left - 4) + 'px';
     spotlight.style.width = (rect.width + 8) + 'px';
     spotlight.style.height = (rect.height + 8) + 'px';
-    tourAplicarPopup(rect, passo, spotlight, tooltipEl);
-    return true;
+    spotlight.style.visibility = '';
+    return spotlight;
   }
 
   // MOTOR-01C2: no passo estrito, o elemento só vale enquanto ainda é o único candidato.
@@ -7035,7 +7054,7 @@
   }
 
   function tourRecomputarPosicaoAtual() {
-    if (!tourState.ativo || tourState.naoEncontrado || !tourState.tour || !tourState.elementoAtual) return;
+    if (tourState.gesto || !tourState.ativo || tourState.naoEncontrado || !tourState.tour || !tourState.elementoAtual) return;
     var passo = tourState.tour.passos[tourState.indice];
     if (!passo) return;
     var revalidado = tourAlvoDoPasso(passo);
@@ -7067,7 +7086,24 @@
     }
     var rectNovo = revalidado.getBoundingClientRect();
     var popup = tourPopupDoCampo(revalidado);
-    var popupMudou = Boolean(popup || tourState.popup) && tourRectMudouSignificativamente(popup, tourState.popup);
+    // Popup acabou de fechar: quem já mirava um botão do balão precisa encontrá-lo no mesmo lugar. Só a reposição
+    // do balão espera (o destaque volta já); reabrir o popup, trocar de alvo ou de passo encerra a espera.
+    if (popup || trocouElemento) tourSoltarFechamento();
+    else if (tourState.fechamentoTimer) { tourAtualizarDestaque(rectNovo); return; }
+    else if (tourState.popup) {
+      var balao = tourState.root && tourState.root.querySelector('#up-tour-tooltip-el');
+      if (balao && balao.style && balao.style.visibility !== 'hidden') {
+        tourState.popup = null;
+        tourState.vigiaUltimoRect = null; // força a reposição ao fim da espera
+        tourState.fechamentoTimer = window.setTimeout(function () {
+          tourState.fechamentoTimer = null;
+          tourRecomputarPosicaoAtual();
+        }, TOUR_POPUP_FECHOU_MS);
+        tourAtualizarDestaque(rectNovo);
+        return;
+      }
+    }
+    var popupMudou= Boolean(popup || tourState.popup) && tourRectMudouSignificativamente(popup, tourState.popup);
     // Abriu ou fechou: confere de novo depois que a animação do popup assentar.
     if (Boolean(popup) !== Boolean(tourState.popup)) tourAgendarVigiaCurta();
     // Uma única recentralização por passo se, após o scroll (possivelmente
@@ -7237,7 +7273,8 @@
       tourState.vigiaJanelaTimer = null;
       tourRecomputarPosicaoAtual();
       // Alvo ainda coberto: segue vigiando até liberar (ou o passo mudar).
-      if (tourState.cliqueCoberto) tourState.vigiaJanelaTimer = window.setTimeout(encerrarJanela, TOUR_VIGIA_JANELA_MS);
+      // Com um botão do balão pressionado a reposição foi adiada: não encerra antes de ela acontecer.
+      if (tourState.cliqueCoberto || tourState.gesto || tourState.fechamentoTimer) tourState.vigiaJanelaTimer = window.setTimeout(encerrarJanela, TOUR_VIGIA_JANELA_MS);
       else tourLimparVigiaPosicionamento();
     };
     tourState.vigiaJanelaTimer = window.setTimeout(encerrarJanela, TOUR_VIGIA_JANELA_MS);
@@ -7725,7 +7762,8 @@
   function reposicionarTour() {
     if (!tourState.ativo || tourState.naoEncontrado || !tourState.elementoAtual) return;
     window.requestAnimationFrame(function () {
-      if (!tourState.ativo || tourState.naoEncontrado || !tourState.elementoAtual) return;
+      if (tourState.gesto || !tourState.ativo || tourState.naoEncontrado || !tourState.elementoAtual) return;
+      tourSoltarFechamento(); // scroll/resize mudou o layout: acompanha já
       var passo = tourState.tour && tourState.tour.passos[tourState.indice];
       // MOTOR-01C2: redimensionar pode revelar um segundo candidato sem mutação no DOM.
       // Acompanha o nó já destacado a cada frame; a consulta do seletor é espaçada.
@@ -7767,8 +7805,50 @@
     tourPular();
   }
 
+  // Enquanto a pessoa pressiona um botão do próprio balão, ele não pode sair de baixo do ponteiro (popup do host
+  // fechando, reflow, scroll): o navegador perderia o clique. Nada é clicado nem avançado aqui; só a reposição
+  // espera o gesto acabar.
+  var TOUR_GESTO_SEM_CLIQUE_MS = 50;
+
+  function tourSoltarGesto() {
+    var gesto = tourState.gesto;
+    if (!gesto) return false;
+    tourState.gesto = null;
+    window.clearTimeout(gesto.timer);
+    window.removeEventListener('pointerup', gesto.soltou, true);
+    window.removeEventListener('click', gesto.terminou, true);
+    window.removeEventListener('pointercancel', gesto.terminou, true);
+    window.removeEventListener('blur', gesto.terminou);
+    return true;
+  }
+
+  function tourSegurarGesto(event) {
+    var target = event.target;
+    if (event.button !== 0 || !(target instanceof Element) || !target.closest('#up-tour-tooltip-el button')) return;
+    tourSoltarGesto();
+    var gesto = {
+      timer: null,
+      // Libera já (o handler do clique pode precisar recalcular) e repõe depois do clique ser entregue.
+      terminou: function () {
+        if (!tourSoltarGesto()) return;
+        window.setTimeout(function () { reposicionarTour(); tourRecomputarPosicaoAtual(); }, 0);
+      },
+      // No toque o clique chega depois do pointerup; sem clique (soltou fora do botão), libera sozinho.
+      soltou: function () {
+        window.clearTimeout(gesto.timer);
+        gesto.timer = window.setTimeout(gesto.terminou, TOUR_GESTO_SEM_CLIQUE_MS);
+      },
+    };
+    tourState.gesto = gesto;
+    window.addEventListener('pointerup', gesto.soltou, true);
+    window.addEventListener('click', gesto.terminou, true);
+    window.addEventListener('pointercancel', gesto.terminou, true);
+    window.addEventListener('blur', gesto.terminou);
+  }
+
   function bindTourEvents() {
     if (!tourState.root) return;
+    tourState.root.addEventListener('pointerdown', tourSegurarGesto);
     tourState.root.addEventListener('click', function (event) {
       // Sem isso, o clique nos próprios botões do widget (Começar tour,
       // Próximo, Voltar etc.) borbulha até document/host — em hosts com
