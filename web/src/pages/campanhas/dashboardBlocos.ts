@@ -62,6 +62,22 @@ export function calcularNpsScore(promotores: number, detratores: number, total: 
 }
 
 /**
+ * Ângulos finais (graus, cumulativos) das faixas do arco de 180°, na ordem
+ * detratores, neutros, promotores. Proporção das respostas a partir das
+ * contagens, nunca dos percentuais arredondados. Sem respostas, tudo 0
+ * (arco vazio).
+ */
+export function arcoNps(promotores: number, neutros: number, detratores: number) {
+  const total = promotores + neutros + detratores
+  const angulo = (parte: number) => total > 0 ? (parte / total) * 180 : 0
+  return {
+    fimDetratores: angulo(detratores),
+    fimNeutros: angulo(detratores + neutros),
+    fimPromotores: angulo(total),
+  }
+}
+
+/**
  * Formata um NPS já calculado para exibição: 1 casa decimal fixa, vírgula
  * (pt-BR), com sinal `+` preservado nos valores positivos (mesmo padrão que
  * a UI já usava pro NPS inteiro). Ex.: 66.7 -> "+66,7" ; -71.4 -> "-71,4" ;

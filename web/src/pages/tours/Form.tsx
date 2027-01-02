@@ -921,6 +921,13 @@ function TourEditor() {
   // não mexe em erroColar (ações independentes).
   const [erroTestarPassos, setErroTestarPassos] = useState<string | null>(null)
   const [avisoTeste, setAvisoTeste] = useState<string | null>(null)
+  // Feedback do teste vale só para o texto testado: qualquer mudança (digitada ou programática) o invalida.
+  const versaoJsonRef = useRef(0)
+  useEffect(() => {
+    versaoJsonRef.current += 1
+    setErroTestarPassos(null)
+    setAvisoTeste(null)
+  }, [jsonColadoTexto])
   const [copiadoPassosGravador, setCopiadoPassosGravador] = useState(false)
   const [retornoDireto, setRetornoDireto] = useState(false)
 
@@ -1589,8 +1596,9 @@ function TourEditor() {
       setErroTestarPassos(colados.erro)
       return
     }
+    const versaoTestada = versaoJsonRef.current
     const resultado = await abrirTourAutorizado('previa', passosParaGravadorPayload(colados.passos))
-    if (!resultado) return
+    if (!resultado || versaoJsonRef.current !== versaoTestada) return
     if (resultado.status === 'aberto') setAvisoTeste(avisoPreviaAberta(resultado.expira_em))
     else setErroTestarPassos(resultado.mensagem)
   }

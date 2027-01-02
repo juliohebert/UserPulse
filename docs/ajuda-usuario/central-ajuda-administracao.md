@@ -47,7 +47,9 @@ Tipo e sistema não são alterados depois da criação. Se o destino estiver err
 
 Nas abas **Documentações** e **Novidades**, o campo de busca procura em todos os conteúdos publicados e exibidos na Central do sistema, inclusive os que estão em outras páginas. A busca considera o título, o resumo e a categoria; não considera o texto da página aberta pelo link.
 
-Maiúsculas e minúsculas não fazem diferença, mas os acentos sim. Use o botão **×** ou a tecla Esc para limpar e voltar à lista completa. Cada aba tem sua própria busca, que é descartada ao fechar a Central. Escreva títulos e resumos com as palavras que as pessoas costumam procurar.
+Na aba **Jornadas**, use **Buscar etapas, pacotes ou jornadas**. A busca considera título e descrição da jornada, do pacote e das etapas. Cada pacote correspondente aparece uma única vez. Escolha um resultado para abrir o pacote; um pacote bloqueado continua indisponível. Ao usar **Voltar para pacotes**, a busca é limpa e você retorna à organização da jornada.
+
+Maiúsculas e minúsculas não fazem diferença, mas os acentos sim. Em Documentações e Novidades, use o botão **×** ou a tecla Esc para limpar. Cada aba tem sua própria busca, que é descartada ao fechar a Central. Escreva títulos e resumos com as palavras que as pessoas costumam procurar.
 
 ## Escolher o que aparece na Central
 

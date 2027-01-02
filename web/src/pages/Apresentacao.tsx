@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import type { ComponentType, KeyboardEvent, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { demoDaBusca, type DemoId } from '../utils/demonstracao'
 import { useCadastroConfig } from '../hooks/useCadastroConfig'
 import { TELA_PADRAO, tagLoader } from '../utils/snippetIntegracao'
 import { APRESENTACAO, PAGINAS_PRODUTO, PAGINAS_RECURSOS } from '../data/paginasPublicas'
@@ -288,8 +289,6 @@ const DEMOS = [
   { id: 'jornada', aba: 'Jornada', icone: 'route', dica: 'Conclua os primeiros passos.', palco: 'items-end justify-end bg-on-background/20' },
 ] as const
 
-type DemoId = (typeof DEMOS)[number]['id']
-
 const TOUR_PASSOS = [
   { titulo: 'Crie um relatório', texto: 'Comece por este botão.' },
   { titulo: 'Escolha os filtros', texto: 'Defina o período e a equipe que quer analisar.' },
@@ -500,7 +499,10 @@ function TelaProduto() {
 }
 
 function Demonstracao() {
-  const [ativa, setAtiva] = useState<DemoId>('campanha')
+  const pedida = useSearchParams()[0].get('demo')
+  const [ativa, setAtiva] = useState<DemoId>(() => demoDaBusca(pedida))
+  // Só a mudança do parâmetro reposiciona a aba: âncoras e cliques preservam a escolha do visitante.
+  useEffect(() => setAtiva(demoDaBusca(pedida)), [pedida])
   const abas = useRef<(HTMLButtonElement | null)[]>([])
   const indice = DEMOS.findIndex(d => d.id === ativa)
   const Conteudo = DEMO_CONTEUDO[ativa]

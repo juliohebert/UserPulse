@@ -33,6 +33,8 @@ Os números de resumo consideram o período escolhido. A tabela pode mostrar só
 
 Na seção de evolução do NPS, confira seus próprios controles de período e agrupamento antes de comparar com outro gráfico. Nem todo controle da página tem o mesmo alcance.
 
+Em **Distribuição e leitura das notas**, o arco colorido representa a proporção de respostas de promotores, neutros e detratores, e o valor central é o NPS calculado. As barras mostram a quantidade de respostas por nota de 0 a 10. Sem respostas, o NPS fica sem resultado; isso é diferente de NPS igual a zero.
+
 Se o resumo mostrar 80 respostas e a tabela tiver 20 linhas na página, isso não indica perda de respostas. Use a paginação e confira os filtros.
 
 ## Exportar respostas

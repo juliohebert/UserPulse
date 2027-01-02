@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useRetornoLista } from '../../hooks/useMemoriaLista'
 import { get } from '../../services/api'
@@ -107,14 +107,22 @@ export function TourDashboard() {
   const [filtrosCarregados, setFiltrosCarregados] = useState<FiltrosDashboard>(filtrosIniciaisDaUrl)
   const [showAvancados, setShowAvancados] = useState(() => filtrosIniciaisDaUrl().passo_ordem !== '')
 
+  // Só a leitura mais recente aplica resposta: cada load aborta a anterior, e o
+  // teste de `aborted` cobre a resposta que chegou antes de o abort fazer efeito.
+  const leitura = useRef<AbortController | null>(null)
+
   const load = (filtrosParaCarregar: FiltrosDashboard, pagina: number) => {
     if (!id) return
+    leitura.current?.abort()
+    const controller = new AbortController()
+    leitura.current = controller
+    const { signal } = controller
     setLoading(true)
     setError(null)
-    get<TourDashboardData>(`/tours/${id}/dashboard${montarQuery(filtrosParaCarregar, pagina)}`)
-      .then(d => { setData(d); setFiltrosCarregados(filtrosParaCarregar) })
-      .catch(e => setError(mensagemLeituraApi(e, 'o dashboard do tour')))
-      .finally(() => setLoading(false))
+    get<TourDashboardData>(`/tours/${id}/dashboard${montarQuery(filtrosParaCarregar, pagina)}`, { signal })
+      .then(d => { if (signal.aborted) return; setData(d); setFiltrosCarregados(filtrosParaCarregar) })
+      .catch(e => { if (!signal.aborted) setError(mensagemLeituraApi(e, 'o dashboard do tour')) })
+      .finally(() => { if (!signal.aborted) setLoading(false) })
   }
 
   useEffect(() => {
@@ -122,6 +130,7 @@ export function TourDashboard() {
     setFiltros(iniciais)
     setShowAvancados(iniciais.passo_ordem !== '')
     load(iniciais, 1)
+    return () => leitura.current?.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
@@ -605,12 +614,12 @@ function KpiCard({ icon, iconColor, iconBg, label, value, sub }: {
   )
 }
 
-// "Sem eventos suficientes" quando nenhum passo tem visualização registrada
-// ainda — nesse caso o funil inteiro seria só zeros, sem nenhuma informação
+// "Sem eventos suficientes" quando nenhum passo tem visualização nem falha de
+// elemento registrada ainda — nesse caso o funil inteiro seria só zeros, sem nenhuma informação
 // útil (diferente de "tour sem passos", que também cai aqui pela mesma razão:
 // funil.length === 0 já soma 0).
 function funilTemDados(funil: FunilPassoItem[]): boolean {
-  return funil.some(p => p.visualizacoes > 0)
+  return funil.some(p => p.visualizacoes > 0 || p.elemento_nao_encontrado > 0)
 }
 
 // Só o passo com a MAIOR taxa_queda entre os que têm taxa calculável
@@ -775,7 +784,9 @@ function FunilPassoRow({ item, tourId, onFiltrarPorPasso }: {
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap align-middle">
         {item.ultimo_passo ? (
-          <span className="text-[12px] text-tertiary font-semibold">Concluído o tour</span>
+          item.visualizacoes > 0
+            ? <span className="text-[12px] text-tertiary font-semibold">Concluído o tour</span>
+            : <span className="text-[12px] text-outline font-semibold">Último passo</span>
         ) : (
           <span className="text-[13px] text-on-surface">
             {(item.proximo_passo_visualizacoes ?? 0).toLocaleString('pt-BR')}

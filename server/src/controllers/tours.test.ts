@@ -85,7 +85,27 @@ test('funil por execução: ordem não contígua, duplicatas, fim do tour e soma
   ]), [
     [3, 1, 1, 1, 2, 33.3, 66.7],
     [2, 0, 0, 0, 1, 0, 100],
-    [2, 1, null, 2, 0, 100, 0],
+    [2, 2, null, 2, 0, 100, 0],
+  ])
+})
+
+test('funil por execução conta falha sem visualização, uma vez por execução e passo', () => {
+  const montar = (lista: Array<[string, number, string]>) => montarFunilPorExecucoes(
+    [{ ordem: 0, titulo: 'Primeiro' }, { ordem: 5, titulo: 'Segundo' }],
+    lista.map(([tipo_evento, passo_ordem, execucao_id], i) => ({ id: String(i), tipo_evento, passo_ordem, execucao_id })),
+  ).map(p => [p.visualizacoes, p.elemento_nao_encontrado, p.avancos_estimados, p.abandonos_estimados, p.taxa_continuidade, p.taxa_queda])
+
+  assert.deepEqual(montar([['inicio', 0, 'a'], ['elemento_nao_encontrado', 0, 'a']]), [
+    [0, 1, 0, 0, null, null],
+    [0, 0, 0, 0, null, null],
+  ])
+  // a: falha duplicada e recuperada; b: só falha, também no último passo
+  assert.deepEqual(montar([
+    ['elemento_nao_encontrado', 0, 'a'], ['elemento_nao_encontrado', 0, 'a'], ['passo_visualizado', 0, 'a'],
+    ['elemento_nao_encontrado', 0, 'b'], ['elemento_nao_encontrado', 5, 'b'], ['pulado', 0, 'b'], ['concluido', 0, 'b'],
+  ]), [
+    [1, 2, 0, 0, 0, 100],
+    [0, 1, 0, 0, null, null],
   ])
 })
 

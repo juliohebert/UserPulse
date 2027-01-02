@@ -108,7 +108,7 @@ describe('PERF-03: agregação do dashboard de tour', { skip: !url && 'PERF03_PG
     } })
     await limpar()
     for (const t of TENANTS) await prisma.tenant.create({ data: { id: t, nome: t, slug: t, status: 'TRIAL', trial_fim: new Date(Date.now() + 86_400_000), public_key: `pk-${t}` } })
-    for (const [chave, tenant_id, ordens] of [['principal', 'perf03t1', ORDENS], ['vizinho', 'perf03t1', ORDENS], ['alheio', 'perf03t2', ORDENS], ['semPassos', 'perf03t1', []], ['bench', 'perf03t1', [0, 5, 9]]] as const) {
+    for (const [chave, tenant_id, ordens] of [['principal', 'perf03t1', ORDENS], ['vizinho', 'perf03t1', ORDENS], ['alheio', 'perf03t2', ORDENS], ['semPassos', 'perf03t1', []], ['semVista', 'perf03t1', [0, 5]],['bench', 'perf03t1', [0, 5, 9]]] as const) {
       tours[chave] = await prisma.tourGuiado.create({
         data: { tenant_id, slug: chave, titulo: chave, sistema: 'perf03', passos: { create: ordens.map((ordem, i) => ({ ordem, titulo: `Passo ${i}`, seletor: `s${i}` })) } },
         include: { passos: { orderBy: { ordem: 'asc' } } },
@@ -164,6 +164,16 @@ describe('PERF-03: agregação do dashboard de tour', { skip: !url && 'PERF03_PG
         if (Object.keys(lista[i])[0] !== Object.keys(lista[j])[0]) await conferir('principal', { ...lista[i], ...lista[j] })
       }
     }
+  })
+
+  test('execução moderna com falha sem visualização aparece no funil', async () => {
+    const base = { tour_id: tours.semVista.id, execucao_id: 'sv-a', passo_ordem: 0 }
+    await original.createMany({ data: [
+      { ...base, id: 'p3-sv-inicio', tipo_evento: 'inicio' },
+      { ...base, id: 'p3-sv-falha', tipo_evento: 'elemento_nao_encontrado' },
+    ] })
+    const funil = (await conferir('semVista', {})).funil_por_passo
+    assert.deepEqual(funil.map((p: any) => [p.visualizacoes, p.elemento_nao_encontrado, p.taxa_continuidade, p.taxa_queda]), [[0, 1, null, null], [0, 0, null, null]])
   })
 
   test('todos combinados, tour sem passos e outro tour', async () => {
