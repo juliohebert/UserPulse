@@ -14,7 +14,7 @@ import { LoadingSpinner, ErrorState } from '../../components/ui/EmptyState'
 // REG-08 — resultados de UMA régua selecionada explicitamente (sem requisição por linha). Espelha
 // server/src/controllers/reguaFeedback.ts (resumo/respostas); contagem e expiração são decididas no servidor.
 
-interface Resumo { total: number; exibidas: number; respondidas: number; canceladas: number; expiradas: number; pendentes: number; aguardando: number; esgotadas: number }
+interface Resumo { total: number; exibidas: number; respondidas: number; canceladas: number; expiradas: number; pendentes: number; aguardando: number; esgotadas: number; pendentes_esgotadas?: number }
 // `origem` só vem para quem pode ler Campanhas.
 interface Origem { avaliacao: { nota: number; min: number; max: number } | null; nome: string | null; identificador: string; email_envio: string | null }
 interface Resposta { id: string; canal: CanalRegua; mensagem: string; resposta_texto: string | null; respondido_em: string; origem?: Origem | null }
@@ -98,6 +98,8 @@ function ReguaResultados({ regraId, canal, nome, titulo, sistema, detalhe, selo 
   const [carregando, setCarregando] = useState(true)
   const [erroLista, setErroLista] = useState<string | null>(null)
   const [recarga, setRecarga] = useState(0)
+  // Ausente (servidor anterior, no rollout) ou canal in-app: mantém o grupo único, sem inventar número.
+  const semConfirmacao = email ? resumo?.pendentes_esgotadas : undefined
 
   // Uma "geração" por carga (troca de regra, Atualizar, desmontagem): toda requisição (resumo, 1ª página, "Carregar mais",
   // retry) usa o AbortController da geração e só aplica resposta se a geração ainda for a vigente (mesmo com abort tardio).
@@ -145,9 +147,10 @@ function ReguaResultados({ regraId, canal, nome, titulo, sistema, detalhe, selo 
 
           {erroResumo ? <ErrorState message={erroResumo} onRetry={() => setRecarga(n => n + 1)} /> : !resumo ? <LoadingSpinner /> : (
             <>
-              <div className="mb-2.5 mt-[22px] grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+              <div className={`mb-2.5 mt-[22px] grid grid-cols-2 gap-2.5 ${semConfirmacao === undefined ? 'lg:grid-cols-4' : 'lg:grid-cols-5'}`}>
                 <Cartao rotulo="Agendadas" valor={resumo.total} />
-                <Cartao rotulo={email ? 'Aguardando envio' : 'Aguardando exibição'} valor={resumo.pendentes} />
+                <Cartao rotulo={email ? 'Aguardando envio' : 'Aguardando exibição'} valor={resumo.pendentes - (semConfirmacao ?? 0)} />
+                {semConfirmacao !== undefined && <Cartao rotulo="Sem confirmação de envio · tentativas esgotadas" valor={semConfirmacao} />}
                 <Cartao rotulo="Aguardando resposta" valor={resumo.aguardando} />
                 <Cartao destaque rotulo="Respondidas" valor={resumo.respondidas} />
               </div>
@@ -155,15 +158,16 @@ function ReguaResultados({ regraId, canal, nome, titulo, sistema, detalhe, selo 
                 <Indicador rotulo={email ? 'Enviadas (acumulado)' : 'Exibidas (acumulado)'} valor={resumo.exibidas} />
                 <Indicador rotulo="Expiradas" valor={resumo.expiradas} />
                 <Indicador rotulo="Canceladas" valor={resumo.canceladas} />
-                <Indicador rotulo="Tentativas esgotadas" valor={resumo.esgotadas} />
+                <Indicador rotulo={email ? 'Tentativas esgotadas após envio' : 'Tentativas esgotadas'} valor={resumo.esgotadas} />
                 <details className="open:basis-full">
                   <summary aria-label="Como interpretar os indicadores" title="Como interpretar os indicadores" className={`inline-block cursor-pointer list-none [&::-webkit-details-marker]:hidden ${FOCO}`}>ⓘ</summary>
                   <div className="mt-1 space-y-1">
                     <p>Regra: {detalhe}.</p>
-                    <p>Agendadas é o total. {email ? 'Aguardando envio: ainda não enviadas e válidas' : 'Aguardando exibição: ainda não exibidas e válidas'}. Aguardando resposta: já {email ? 'enviadas' : 'exibidas'} e válidas.</p>
+                    <p>Agendadas é o total. {email ? 'Aguardando envio: pendentes sem confirmação, ainda em processamento ou com tentativas restantes' : 'Aguardando exibição: ainda não exibidas e válidas'}. Aguardando resposta: já {email ? 'enviadas' : 'exibidas'} e válidas.</p>
                     <p>{email ? 'Enviadas' : 'Exibidas'} é sobreposta: inclui respondidas e expiradas que chegaram a ser {email ? 'enviadas' : 'exibidas'}; não soma ao total.</p>
-                    <p>Tentativas esgotadas é sobreposta: parte de “Aguardando resposta” que já usou todas as {email ? 'tentativas' : 'exibições'}; ainda aceita resposta até a validade.</p>
-                    <p>Os cinco grupos de situação ({email ? 'aguardando envio' : 'aguardando exibição'}, aguardando resposta, respondidas, expiradas e canceladas) somam o total. Pausar a regra não cancela entregas já agendadas: elas só deixam de ser {email ? 'enviadas' : 'exibidas'}. No canal e-mail, {email ? '“enviada”' : '“exibida”'} significa aceita pelo provedor de envio, não aberta pelo destinatário.</p>
+                    {semConfirmacao !== undefined && <p>Sem confirmação de envio: o envio não foi confirmado e não haverá novas tentativas. Se a mensagem tiver chegado, a resposta ainda é aceita até a validade.</p>}
+                    <p>{email ? 'Tentativas esgotadas após envio' : 'Tentativas esgotadas'} é sobreposta: parte de “Aguardando resposta” que já usou todas as {email ? 'tentativas' : 'exibições'}; ainda aceita resposta até a validade.</p>
+                    <p>Os {semConfirmacao === undefined ? 'cinco' : 'seis'} grupos de situação ({email ? 'aguardando envio' : 'aguardando exibição'}, {semConfirmacao !== undefined && 'sem confirmação de envio, '}aguardando resposta, respondidas, expiradas e canceladas) somam o total. Pausar a regra não cancela entregas já agendadas: elas só deixam de ser {email ? 'enviadas' : 'exibidas'}. {email && 'No e-mail, “enviada” significa aceita pelo provedor de envio ou com resposta recebida após envio sem confirmação; não significa aberta pelo destinatário.'}</p>
                   </div>
                 </details>
               </div>

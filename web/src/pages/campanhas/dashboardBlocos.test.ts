@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, taxaSobreExibicoes, variacaoPercentual } from './dashboardBlocos'
+import { blocosDashboardVisiveis, calcularNpsScore, diasCivisNoIntervalo, formatarNps, formatarTaxa, itensResumoNps, taxaSobreExibicoes, variacaoPercentual } from './dashboardBlocos'
 
 describe('diasCivisNoIntervalo', () => {
   test('inclui dias sem eventos entre o início e o fim no fuso de São Paulo', () => {
@@ -58,6 +58,38 @@ describe('calcularNpsScore', () => {
   test('zero respostas -> 0, nunca NaN (preserva comportamento existente)', () => {
     assert.equal(calcularNpsScore(0, 0, 0), 0)
     assert.equal(Number.isNaN(calcularNpsScore(0, 0, 0)), false)
+  })
+})
+
+describe('itensResumoNps', () => {
+  const resumo = (total: number, promotores: number, detratores: number, media: number | null) =>
+    itensResumoNps({
+      total,
+      score: calcularNpsScore(promotores, detratores, total),
+      zona: 'Zona de teste',
+      media,
+      detratores,
+      percentualDetratores: total > 0 ? Math.round((detratores / total) * 100) : 0,
+    })
+
+  test('sem respostas: nenhum score, zona ou percentual inventado', () => {
+    for (const item of resumo(0, 0, 0, null)) {
+      assert.equal(item.valor, '—')
+      assert.equal(item.texto, 'Sem respostas no período.')
+    }
+  })
+
+  test('NPS zero real (1 promotor, 1 detrator) mantém score e zona', () => {
+    const [zona, media, atencao] = resumo(2, 1, 1, 5)
+    assert.equal(zona.valor, '0,0')
+    assert.equal(zona.texto, 'A campanha está em zona de teste.')
+    assert.equal(media.valor, '5.0')
+    assert.equal(atencao.texto, '50% das respostas vieram de detratores.')
+  })
+
+  test('1 resposta de detrator ou de promotor mantém a leitura', () => {
+    assert.deepEqual(resumo(1, 0, 1, 2).map(item => item.valor), ['-100,0', '2.0', '1'])
+    assert.deepEqual(resumo(1, 1, 0, 10).map(item => item.valor), ['+100,0', '10.0', '0'])
   })
 })
 
