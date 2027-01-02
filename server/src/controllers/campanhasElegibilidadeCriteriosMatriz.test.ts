@@ -94,4 +94,6 @@ describe('testarElegibilidade: matriz dos critérios de contexto', () => {
 
 // ELG-003: delta deliberado sobre b6a31a6e…: (1) 'apos_evento' sem evento passa a bloquear (1 cenário); (2) os 13 cenários de campanha
 // multi-regra com usuário consultam o histórico por regra (findMany em vez de findFirst), com os mesmos resultados.
-const GOLDEN = 'effc7f0ebd27048826a42c315d58006b655da4839fa5535312857f9620ad4485'
+// DELTA AUDITADO (baseline #439 vs. candidato; comparação de saídas brutas): nos cenários 'url+cy' e 'tela+url+cy' sem correspondência, o bloqueio de Tela/URL
+// vira aviso (exibiria=false, depende_elemento=true; sem outro bloqueio, segue para prioridade).
+const GOLDEN = '858e0ed8db1344bb036bc780890a3f031acd30447535ddb3d98ec9ca0235e727'

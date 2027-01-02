@@ -7,7 +7,8 @@ import { ocultarTenantId } from '../../lib/respostaPublica'
 import { neutralizarUrlsCampanha } from '../../lib/validacao'
 import { isAlwaysShowUser } from '../../lib/usuarioValidacao'
 import { algumaRegraAberta } from '../../lib/reexibicao'
-import { verificarHistoricoPorRegra } from '../../lib/reexibicaoHistorico'
+import { eventoConclusaoCompativel, mesmoSistema } from '../../lib/campanhaElegibilidadeRegras'
+import { verificarHistoricoPorRegra, verificarHistoricoPorRegraEmLote } from '../../lib/reexibicaoHistorico'
 
 // Endpoints públicos de campanhas do widget (GET /api/widget/campanha e /candidatas).
 // Extraídos de controllers/widget.ts na REF-002 (ARQ-002/M3); corpo dos handlers idêntico.
@@ -113,10 +114,11 @@ async function verificarConclusaoGlobal(
   // usando o mesmo "sistema"+usuario_id+evento_conclusao podiam concluir a
   // campanha um do outro.
   const eventos = await prisma.eventoUsuario.findMany({
-    where: { tenant_id: tenantId, sistema: campanha.sistema, usuario_id: uidStr, evento: campanha.evento_conclusao },
+    where: { tenant_id: tenantId, sistema: { equals: campanha.sistema, mode: 'insensitive' }, usuario_id: uidStr, evento: campanha.evento_conclusao },
     orderBy: { criado_em: 'desc' },
   })
   for (const ev of eventos) {
+    if (!mesmoSistema(ev.sistema, campanha.sistema)) continue
     const ok = (
       (campanha.segmentar_cliente_ids.length === 0 || (ev.cliente_id !== null && campanha.segmentar_cliente_ids.includes(ev.cliente_id))) &&
       (campanha.segmentar_unidade_ids.length === 0 || (ev.unidade_id !== null && campanha.segmentar_unidade_ids.includes(ev.unidade_id))) &&
@@ -127,6 +129,39 @@ async function verificarConclusaoGlobal(
     if (ok) return { bloqueado: true, eventoEm: ev.criado_em }
   }
   return { bloqueado: false }
+}
+
+// Conclusão em lote (só candidatas): uma consulta por sistema distinto (sem diferenciar caixa; na prática, uma),
+// agrupada no banco pelos contextos distintos. Mesmas regras de verificarConclusaoGlobal.
+async function campanhasConcluidas(
+  campanhas: Array<Parameters<typeof verificarConclusaoGlobal>[0] & { id: string; encerrar_apos_evento: boolean }>,
+  uidStr: string,
+  tenantId: string,
+): Promise<Set<string>> {
+  const porSistema = new Map<string, typeof campanhas>()
+  for (const c of campanhas) {
+    if (!c.encerrar_apos_evento || !c.evento_conclusao) continue
+    const chave = c.sistema.toLowerCase()
+    porSistema.set(chave, [...(porSistema.get(chave) ?? []), c])
+  }
+  const concluidas = new Set<string>()
+  for (const grupo of porSistema.values()) {
+    const eventos = await prisma.eventoUsuario.groupBy({
+      by: ['sistema', 'evento', 'cliente_id', 'unidade_id', 'perfil', 'usuario_tipo', 'estado'],
+      where: {
+        tenant_id: tenantId,
+        sistema: { equals: grupo[0].sistema, mode: 'insensitive' },
+        usuario_id: uidStr,
+        evento: { in: [...new Set(grupo.map(c => c.evento_conclusao as string))] },
+      },
+    })
+    for (const c of grupo) {
+      if (eventos.some(ev => ev.evento === c.evento_conclusao && mesmoSistema(ev.sistema, c.sistema) && eventoConclusaoCompativel(c, ev))) {
+        concluidas.add(c.id)
+      }
+    }
+  }
+  return concluidas
 }
 
 export async function buscarCampanha(req: Request, res: Response) {
@@ -314,14 +349,8 @@ export async function buscarCandidatas(req: Request, res: Response) {
     const uidStr = String(usuario_id)
 
     // Step 1: filter conclusao — applies even to always-show users
-    const semConclusao: typeof segmentadas = []
-    for (const campanha of segmentadas) {
-      if (campanha.encerrar_apos_evento && campanha.evento_conclusao) {
-        const conclusao = await verificarConclusaoGlobal(campanha, uidStr, resolucao.tenantId)
-        if (conclusao.bloqueado) continue
-      }
-      semConclusao.push(campanha)
-    }
+    const concluidas = await campanhasConcluidas(segmentadas, uidStr, resolucao.tenantId)
+    const semConclusao = segmentadas.filter(c => !concluidas.has(c.id))
 
     if (alwaysShow) {
       return res.json(ocultarTenantId(semConclusao.map(c => neutralizarUrlsCampanha({ ...c, always_show_user: true }))))
@@ -332,17 +361,22 @@ export async function buscarCandidatas(req: Request, res: Response) {
     // bloqueadas; senão vai com `regras_bloqueadas` (o client, ao saber qual
     // regra casou, pula se ela estiver na lista). Campanha de 1 regra ->
     // some quando bloqueada, exatamente como antes.
-    const elegiveis: Array<(typeof segmentadas)[number] & { regras_bloqueadas?: string[]; destaques_respondidos?: string[] }> = []
-    for (const campanha of semConclusao) {
-      const bloqueadas = await verificarHistoricoPorRegra(campanha, campanha.regras, uidStr, agora)
-      if (!algumaRegraAberta(campanha.regras, bloqueadas)) continue
-      const itensRespondidos = await buscarDestaquesRespondidos(campanha.destaques.map(d => d.id), uidStr)
-      elegiveis.push({
+    // Consultas em lote: a quantidade não cresce com o número de candidatas.
+    const bloqueios = await verificarHistoricoPorRegraEmLote(semConclusao, uidStr, agora)
+    const abertas = semConclusao.filter(c => algumaRegraAberta(c.regras, bloqueios.get(c.id) ?? []))
+    const respondidos = await buscarDestaquesRespondidos(abertas.flatMap(c => c.destaques.map(d => d.id)), uidStr)
+
+    const elegiveis = abertas.map(campanha => {
+      const bloqueadas = bloqueios.get(campanha.id) ?? []
+      // Ordem dos IDs como o banco devolveu, restrita aos itens desta campanha.
+      const itens = new Set(campanha.destaques.map(d => d.id))
+      const itensRespondidos = respondidos.filter(id => itens.has(id))
+      return {
         ...campanha,
         ...(bloqueadas.length ? { regras_bloqueadas: bloqueadas } : {}),
         ...(itensRespondidos.length ? { destaques_respondidos: itensRespondidos } : {}),
-      })
-    }
+      }
+    })
 
     res.json(ocultarTenantId(elegiveis.map(neutralizarUrlsCampanha)))
   } catch (err) {

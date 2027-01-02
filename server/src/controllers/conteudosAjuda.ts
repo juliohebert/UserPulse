@@ -118,8 +118,11 @@ export async function atualizar(req: Request, res: Response) {
 
     const validado = validarConteudo(existente.tipo as TipoConteudo, corpo, existente as DadosConteudo)
     if ('erro' in validado) return res.status(400).json({ erro: validado.erro })
+    // Posição na Central vale dentro da pasta: documentação que troca de pasta volta à ordem padrão.
+    const mudouDePasta = existente.tipo === 'DOCUMENTACAO' && (existente.categoria || null) !== validado.dados.categoria
+    const dados = { ...validado.dados, ...(mudouDePasta ? { ordem_central: null } : {}) }
     // tenant_id no WHERE: defesa em profundidade contra corrida/ids cruzados.
-    responderGravacao(res, existente, await gravarSeInalterado(existente, tenantId, { not: 'ARQUIVADO' }, validado.dados))
+    responderGravacao(res, existente, await gravarSeInalterado(existente, tenantId, { not: 'ARQUIVADO' }, dados))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao atualizar conteúdo de ajuda.' })

@@ -340,7 +340,9 @@ model Sistema {
   conteudosAjuda ConteudoAjuda[]
   jornadas       Jornada[]
   centralJornadasOcultas CentralJornadaOculta[]
-  credencialIntegracao   ReguaCredencial?
+  centralJornadasOrdem   CentralJornadaOrdem[]
+  centralPastasOrdem     CentralPastaOrdem[]
+  credencialIntegracao  ReguaCredencial?
   reguaContatos          ReguaContato[]
 
   // Alvo da FK composta de ConteudoAjuda (sistema_id, tenant_id): o banco garante que o conteúdo só aponta para sistema
@@ -372,10 +374,13 @@ model ConteudoAjuda {
   criado_em     DateTime  @default(now())
   atualizado_em DateTime  @updatedAt
   publicado_em  DateTime?
+  // Posição na Central (dentro da pasta, ou na lista de novidades). NULL = ordem anterior, depois dos posicionados.
+  ordem_central Int?
 
   tenant  Tenant  @relation(fields: [tenant_id], references: [id])
   sistema Sistema @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id])
 
+  @@index([tenant_id, sistema_id, tipo, status, ordem_central, publicado_em(sort: Desc), id(sort: Desc)], map: "conteudos_ajuda_ordem_idx")
   // Lista pública (tenant+sistema+tipo+status, cursor por publicado_em,id) e lista admin (cursor por criado_em,id).
   @@index([tenant_id, sistema_id, tipo, status, publicado_em(sort: Desc), id(sort: Desc)], map: "conteudos_ajuda_catalogo_idx")
   @@index([tenant_id, sistema_id, criado_em(sort: Desc), id(sort: Desc)], map: "conteudos_ajuda_admin_idx")
@@ -1457,6 +1462,7 @@ model Jornada {
   blocos  BlocoJornada[]
   eventos EventoJornada[]
   centralOcultacoes CentralJornadaOculta[]
+  centralOrdens     CentralJornadaOrdem[]
 
   // Alvo da FK composta de CentralJornadaOculta (jornada_id, tenant_id).
   @@unique([id, tenant_id], map: "jornadas_id_tenant_key")
@@ -1479,6 +1485,35 @@ model CentralJornadaOculta {
   @@id([sistema_id, jornada_id])
   @@index([jornada_id, tenant_id])
   @@map("central_jornadas_ocultas")
+}
+
+// Ordem de exibição na Central, por sistema (jornada global tem ordem própria em cada um). Sem linha = ordem padrão.
+model CentralJornadaOrdem {
+  tenant_id  String
+  sistema_id String
+  jornada_id String
+  posicao    Int
+
+  sistema Sistema @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+  jornada Jornada @relation(fields: [jornada_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+
+  @@id([sistema_id, jornada_id])
+  @@index([jornada_id, tenant_id])
+  @@map("central_jornadas_ordem")
+}
+
+// Pastas são nomes de categoria (sem entidade própria): categoria '' = "Sem categoria".
+model CentralPastaOrdem {
+  tenant_id  String
+  sistema_id String
+  tipo       String
+  categoria  String
+  posicao    Int
+
+  sistema Sistema @relation(fields: [sistema_id, tenant_id], references: [id, tenant_id], onDelete: Cascade)
+
+  @@id([sistema_id, tipo, categoria])
+  @@map("central_pastas_ordem")
 }
 
 // Nome visual na UI/widget: "Pacote". Agrupa etapas dentro de uma Jornada —

@@ -18,6 +18,7 @@ import { AvisoEdicaoConcorrente } from '../../components/ui/AvisoEdicaoConcorren
 import { ehEdicaoConcorrente } from '../../utils/edicaoConcorrente'
 import { ConfigBotaoCentral } from './ConfigBotaoCentral'
 import { ExibicaoCentral } from './ExibicaoCentral'
+import { OrdemCentral } from './OrdemCentral'
 import { chaveBloco } from '../../utils/exibicaoCentral'
 import { aplicarConfigCentral, aplicarOptIn, conferirConteudo,recusaAjuda, registroDoItem, temAlteracoes, textoImpactoArquivar } from '../../utils/centralAjuda'
 import type { CamposConteudo, Conferencia, RetornoOptIn } from '../../utils/centralAjuda'
@@ -521,6 +522,10 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
 
         {sistema && (
           <ExibicaoCentral key={chaveBloco('exibicao', sistema.id)} sistema={sistema} podeAlterar={podeAtivar} bloqueado={sistemasPendentes} versaoConteudos={recarga} />
+        )}
+
+        {sistema && (
+          <OrdemCentral key={chaveBloco('ordem', sistema.id)} sistema={sistema} podeAlterar={podeAtivar} bloqueado={sistemasPendentes} versaoConteudos={recarga} />
         )}
 
         {!sistemaId && !carregandoSistemas && !erroSistemas && (

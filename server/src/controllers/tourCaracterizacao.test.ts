@@ -180,6 +180,7 @@ def('registrarEventoTour', registrarEventoTour, [
   sc('duplicado (P2002) de outro usuário → 409', RB(), base(dup(existenteIgual({ usuario_id: 'outro' })))),
   sc('duplicado (P2002) de outra origem → 409', RB(), base(dup(existenteIgual({ origem: 'jornada' })))),
   sc('duplicado (P2002) sem registro existente → 409', RB(), base(dup(null))),
+  // Delta auditado contra #439: se não há registro da etapa (mock findUnique=null), não confirmar conclusão (409).
   sc('duplicado (P2002) em jornada idêntico', RJ(), base({ 'eventoTour.create': () => P2002(), 'eventoTour.findUnique': () => existenteIgual({ tipo_evento: 'concluido', origem: 'jornada', gatilho: 'etapa_jornada', jornada_id: 'j1', bloco_id: 'b1', etapa_id: 'e1' }) })),
   sc('erro ao gravar evento → 500', RB(), base({ 'eventoTour.create': () => new Error('falha') })),
 ])
@@ -246,6 +247,6 @@ const GOLDEN: Record<string, string> = {
   buscarTourCandidatos: '9e0d3bd053e4a1545b870b917ab46f5b63837941f796dfc60d57daf683d79e69',
   buscarTour: 'd2362c7f2f01784b63251a0aafbb4236f11af01325273051c2bfe7ebac43677c',
   // JORNADA-F04: só o `where` de escopo por sistema mudou.
-  registrarEventoTour: 'e83c3976fcf6f2662dc7faea11f1f8a59aafa1b3d78ad89f1a6b7506e6a63ab7',
+  registrarEventoTour: '1de0d3e51fe00277ef66874d4cfa11dc19a6897704bc54850d346bbf13675ffd',
 }
 const GOLDEN_PURAS = 'bcaa551b7fecea03e46521176de4ba1e42de19e3d83239b2b144246b2e131da4'

@@ -9,6 +9,7 @@ import {
   POLITICA_REEXIBIR_A_CADA_24H, INTERVALO_REEXIBICAO_24H_MS, TIPO_EVENTO_FECHAMENTO_MANUAL,
 } from './widget'
 import { testarElegibilidade } from './campanhas'
+import { emularHistoricoEmLote } from './historicoLoteFake'
 
 // REF-001 — TESTES DE CARACTERIZAÇÃO da política de reexibição.
 // Foram escritos e fixados ANTES da extração do módulo (ARQ-002/M2) e NÃO mudam com ela:
@@ -84,7 +85,7 @@ let chamadas: Chamada[] = []
 const originais: Record<string, unknown> = {}
 
 function stub(modelo: string, metodo: string, retorno: (a: any) => unknown) {
-  p[modelo][metodo] = async (args: unknown) => { chamadas.push({ modelo, metodo, args }); return retorno(args) }
+  p[modelo][metodo] = async (args: any) => { chamadas.push({ modelo, metodo, args }); return retorno(args) }
 }
 const respostaFake = () => { const r: any = { code: 200, status(c: number) { r.code = c; return r }, json(b: unknown) { r.body = b; return r } }; return r }
 
@@ -118,6 +119,14 @@ function preparar(c: any, h: Hist) {
   stub('confirmacaoLeitura', 'findMany', (a) => { const l = dono(a) ? linha(h.conf) : null; return l ? [l] : [] })
   p.$transaction = async (fn: (tx: unknown) => unknown) => fn(p)
   p.$executeRaw = async () => 0 // A4: lock advisory (sem banco, no-op)
+  p.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    chamadas.push({ modelo: '$queryRaw', metodo: 'lote', args: { sql: strings.join('?'), values } })
+    return emularHistoricoEmLote(strings, values, (modelo, where) => {
+      if (where.usuario_id !== 'u1') return []
+      const l = linha(modelo === 'feedback' ? h.fb : modelo === 'confirmacaoLeitura' ? h.conf : where.tipo_evento === 'fechamento_manual' ? h.fech : h.viz)
+      return l ? [l] : []
+    })
+  }
 }
 
 beforeEach(() => {
@@ -126,11 +135,12 @@ beforeEach(() => {
   for (const m of ['tenant', 'campanha', 'campanhaDestaqueItem', 'eventoUsuario', 'eventoCampanha', 'feedback', 'confirmacaoLeitura']) originais[m] = { ...p[m] }
   originais.$transaction = p.$transaction
   originais.$executeRaw = p.$executeRaw
+  originais.$queryRaw = p.$queryRaw
   process.env.USERPULSE_ALWAYS_SHOW_USER_IDS = 'qa'
 })
 afterEach(() => {
   mock.timers.reset()
-  for (const [m, v] of Object.entries(originais)) { if (m === '$transaction' || m === '$executeRaw') p[m] = v; else Object.assign(p[m], v) }
+  for (const [m, v] of Object.entries(originais)) { if (m.startsWith('$')) p[m] = v; else Object.assign(p[m], v) }
   delete process.env.USERPULSE_ALWAYS_SHOW_USER_IDS
 })
 
@@ -220,7 +230,7 @@ const GOLDEN = {
   aux: '7abe8e1dc4c68e2492a84e9dbc8d57e3bdcd6cc21b0274b47619ad1b17dcff2a',
   handlers: {
     buscarCampanha: '8a164d11072897cf56bc26612c96b7425d2b31cf9a8b9d79451d094463f71692',
-    buscarCandidatas: 'c30e08e396a219c115421bb11a0f52a407c74078e16145d3a5815d681679be75',
+    buscarCandidatas: 'a0ecacd2b1827eefca709d268b391d092b563cc94a91e196068e15c4fdfbd305',
     registrarFeedback: '0d943bbe4fbea1067dc66f99a720c93351873a0ed1aa8f4398e2d0cf838806a3',
     testarElegibilidade: 'd376d092f1d617ab3e730aec918ccf75eb0119eded1080e9b3d85a1ae7666f19',
   } as Record<string, string>,

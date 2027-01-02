@@ -4445,7 +4445,9 @@
   // canônica; (2) se as DUAS vierem no mesmo objeto, a canônica (maiúscula)
   // vence, a minúscula é descartada; (3) vazio/só espaços é ignorado e valores
   // são aparados (trim) — só perfil/estado/usuario_tipo; identificadores
-  // (cliente_id, unidade_id, organizacao_id, clinica_id) nunca são tocados.
+  // (cliente_id, unidade_id, organizacao_id, clinica_id) nunca são tocados;
+  // (4) null explícito, sem valor válido na outra grafia, fica como null:
+  // é o pedido de remoção que mesclarContexto aplica.
   // Chamada em CADA entrada de contexto (init, updateContext, pendingContext,
   // contextProvider), antes do Object.assign, pra que a atualização mais
   // recente sempre vença o valor anterior.
@@ -4458,14 +4460,27 @@
       var canon = pares[i][0], alias = pares[i][1];
       var vc = limpo(out[canon]);
       var va = limpo(out[alias]);
+      var remover = (Object.prototype.hasOwnProperty.call(out, canon) && out[canon] === null)
+        || (Object.prototype.hasOwnProperty.call(out, alias) && out[alias] === null);
       delete out[alias];
       if (vc) out[canon] = vc;
       else if (va) out[canon] = va;
+      else if (remover) out[canon] = null;
       else delete out[canon];
     }
     if (out.usuario_tipo != null) {
       var ut = limpo(out.usuario_tipo);
       if (ut) out.usuario_tipo = ut; else delete out.usuario_tipo;
+    }
+    return out;
+  }
+
+  // Merge de contexto já canonizado: campo omitido permanece; null remove.
+  function mesclarContexto(atual, novo) {
+    var out = Object.assign({}, atual || {}, novo);
+    var campos = ['Perfil', 'Estado', 'usuario_tipo'];
+    for (var i = 0; i < campos.length; i++) {
+      if (out[campos[i]] === null) delete out[campos[i]];
     }
     return out;
   }
@@ -4533,7 +4548,7 @@
       try {
         var resultado = provider();
         if (resultado && typeof resultado === 'object') {
-          config.contexto = Object.assign({}, config.contexto || {}, canonizarContexto(resultado));
+          config.contexto = mesclarContexto(config.contexto, canonizarContexto(resultado));
         }
       } catch (_e) { /* provider falhou — mantém contexto anterior */ }
     }
@@ -5138,7 +5153,8 @@
 
     var normalized = normalizeConfig(config || {});
     if (Object.keys(pendingContext).length && !modoInterno) {
-      normalized.contexto = Object.assign({}, normalized.contexto || {}, canonizarContexto(pendingContext));
+      // pendingContext já foi canonizado em updateContext (preserva os null de remoção).
+      normalized.contexto = mesclarContexto(normalized.contexto, canonizarContexto(pendingContext));
       pendingContext = {};
     }
     state.config = normalized;
@@ -5464,7 +5480,7 @@
           // Creates a new config object — never mutates the original so subsequent
           // track() calls without metadata still use the clean init contexto.
           if (metadataOpcional && typeof metadataOpcional === 'object') {
-            var merged = Object.assign({}, config.contexto || {}, canonizarContexto(metadataOpcional));
+            var merged = mesclarContexto(config.contexto, canonizarContexto(metadataOpcional));
             state.config = Object.assign({}, config, { contexto: merged });
           }
 
@@ -5664,7 +5680,7 @@
       pendingContext = Object.assign({}, pendingContext, novoContexto);
       return;
     }
-    state.config.contexto = Object.assign({}, state.config.contexto || {}, novoContexto);
+    state.config.contexto = mesclarContexto(state.config.contexto, novoContexto);
     presentationNovoContexto();
     evaluateCampaigns();
     // updateContext() é o jeito "leve" de atualizar contexto sem chamar
@@ -5767,7 +5783,11 @@
             : (emAssentamento ? 'ignorado: dentro da janela de assentamento pós-avanço' : 'será avaliado como possível abandono/retomada'),
         });
       }
-      if (tourState.ativo && !tourState.suprimirAbandonoNavegacao && !emAssentamento) {
+      if (tourState.ativo && tourConclusaoPendente()) {
+        // Conclusão em andamento: nunca volta a um passo. Navegação genuína encerra, como antes.
+        if (!tourState.suprimirAbandonoNavegacao && !emAssentamento && !tourComNavegacao() &&
+            !tourContinuacaoValidaParaSpa()) finalizarTour('navegacao_url');
+      } else if (tourState.ativo && !tourState.suprimirAbandonoNavegacao && !emAssentamento) {
         // MOTOR-01A: rota, replaceState, back ou hash sozinhos não avançam nem concluem. Só muda de passo pelo
         // Voltar do tour ou por clique real recente no alvo que mudou a URL; senão o passo atual é mantido.
         var retomadaSpa = tourContinuacaoValidaParaSpa();
@@ -6020,11 +6040,12 @@
     ativo: false,
     interacaoCleanup: null,
     interacaoTimer: null,
-    // tela: null (fluxo normal de passos) | 'intro' | 'concluido' — telas que
+    // tela: null (fluxo normal de passos) | 'intro' | 'concluindo' | 'erro_conclusao' | 'concluido' — telas que
     // não dependem de um elemento no DOM, renderizadas antes/depois dos passos.
     tela: null,
     feedbackEscolhido: null,
     concluindo: false,
+    pedidoConclusao: null,
     fimTimer: null,
     // true só durante "Pré-visualizar tour" do gravador (ver
     // recorderPreVisualizarTour) — nesse modo, registrarEventoTour/
@@ -6361,6 +6382,9 @@
   // carregar um dado próprio além do contexto padrão do widget — ver
   // tourFeedback (feedback_valor/feedback_label/feedback_emoji). Nunca dado
   // sensível: só rótulos fixos escolhidos no próprio código do widget.
+  // Só a conclusão tem prazo: é a única que deixa a tela esperando resposta.
+  var TOUR_CONCLUSAO_TIMEOUT_MS = 12000;
+
   function registrarEventoTour(tipoEvento, passoOrdem, contextoExtra) {
     var tour = tourState.tour;
     var config = state.config;
@@ -6372,7 +6396,10 @@
     var contexto = contextoExtra
       ? Object.assign({}, config.contexto || {}, contextoExtra)
       : (config.contexto || undefined);
-    return fetchApi(apiUrl('/api/widget/tour/evento'), {
+    var comPrazo = tipoEvento === 'concluido';
+    var controle = comPrazo && typeof window.AbortController === 'function' ? new window.AbortController() : null;
+    var pedido = fetchApi(apiUrl('/api/widget/tour/evento'), {
+      signal: controle ? controle.signal : undefined,
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -6398,6 +6425,19 @@
       if (!response.ok) return null;
       return response.json().catch(function () { return null; });
     }).catch(function () { return null; });
+    if (!comPrazo) return pedido;
+    // Estourado o prazo, resolve null (sem confirmação), com ou sem AbortController; resposta posterior é ignorada.
+    // O reenvio usa a mesma execução e o mesmo passo, então o servidor deduplica se o original chegou.
+    return new Promise(function (resolve) {
+      var timer = window.setTimeout(function () {
+        resolve(null);
+        if (controle) { try { controle.abort(); } catch (_e) { /* já concluída */ } }
+      }, TOUR_CONCLUSAO_TIMEOUT_MS);
+      pedido.then(function (resultado) {
+        window.clearTimeout(timer);
+        resolve(resultado);
+      });
+    });
   }
 
   // Aceita tanto o valor cru ("meu-valor") quanto colado por engano no formato
@@ -7562,6 +7602,24 @@
     ].join('');
   }
 
+  // Aguardando ou sem confirmação da conclusão: nunca afirma que foi salva. "Tentar novamente" repete o mesmo
+  // evento (mesma execução e passo), que o servidor deduplica.
+  function renderTourConclusaoPendente() {
+    var erro = tourState.tela === 'erro_conclusao';
+    return [
+      '<div class="up-tour-tooltip up-tour-tooltip-central" style="position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center">',
+      '<button type="button" class="up-tour-close" data-up-tour-fim-fechar="true" aria-label="Fechar">' + icon('close') + '</button>',
+      '<p class="up-tour-title">' + (erro ? 'Não foi possível confirmar a conclusão' : 'Salvando sua conclusão') + '</p>',
+      erro
+        ? '<p class="up-tour-desc" role="alert">Verifique sua conexão e tente novamente.</p>' +
+          '<div class="up-tour-footer up-tour-footer-stack">' +
+          '<button type="button" class="up-tour-btn up-tour-btn-primary" data-up-tour-concluir-novamente="true">Tentar novamente</button>' +
+          '</div>'
+        : '<div class="up-tour-loading" role="status"><span class="up-tour-spinner"></span><span>Aguarde um instante...</span></div>',
+      '</div>',
+    ].join('');
+  }
+
   // Tela final, exibida depois do último passo (tourConcluir monta essa tela
   // em vez de encerrar na hora — ver tourConcluir). O feedback é registrado
   // como evento 'feedback_tour' ao clicar (ver tourFeedback) — esta função só
@@ -7700,6 +7758,13 @@
       return;
     }
 
+    if (tourConclusaoPendente()) {
+      root.innerHTML = renderTourConclusaoPendente();
+      document.body.appendChild(root);
+      bindTourEvents();
+      return;
+    }
+
     if (tourState.tela === 'concluido') {
       root.innerHTML = renderTourFim();
       document.body.appendChild(root);
@@ -7803,6 +7868,8 @@
     if (event.key !== 'Escape' || tourState.popup) return;
     if (tourState.tela === 'intro') { tourIntroDispensar(); return; }
     if (tourState.tela === 'concluido') { finalizarTour('escape_tela_concluido'); return; }
+    // Depois de "Concluir", Esc só fecha: nunca registra 'pulado'.
+    if (tourConclusaoPendente()) { finalizarTour('escape_conclusao_pendente'); return; }
     tourPular();
   }
 
@@ -7874,6 +7941,7 @@
         if (tourInteracaoPendente()) { renderTour(); return; }
         tourConcluir(); return;
       }
+      if (target.closest('[data-up-tour-concluir-novamente]')) { event.preventDefault(); tourConcluir(); return; }
       if (target.closest('[data-up-tour-skip]')) { event.preventDefault(); tourPular(); return; }
       if (target.closest('[data-up-tour-skip-passo]')) { event.preventDefault(); tourPularPasso(); return; }
       if (target.closest('[data-up-tour-retry]')) { event.preventDefault(); tourTentarNovamente(); return; }
@@ -8146,7 +8214,7 @@
     if (!tourState.tour.passos.some(tourTransicao)) return;
     tourTrilha = null;
     tourCargaPendente = null;
-    if (tourState.tela === 'intro' || tourState.tela === 'concluido') return;
+    if (tourState.tela === 'intro' || tourState.tela === 'concluido' || tourConclusaoPendente()) return;
     var dados = null;
     try { dados = JSON.parse(window.sessionStorage.getItem(tourChaveRetomada()) || 'null'); } catch (_e) {}
     // Sem continuação, o progresso foi encerrado ou revogado na outra página: não ressuscita.
@@ -9350,30 +9418,46 @@
   // Ao concluir o último passo, mostra a tela final (com feedback opcional)
   // em vez de encerrar na hora — finalizarTour() só roda quando o usuário
   // fecha essa tela (botão fechar, Esc ou o auto-fechar após o feedback).
+  // Telas entre o clique em "Concluir" e a confirmação da API (ver tourConcluir).
+  function tourConclusaoPendente() {
+    return tourState.tela === 'concluindo' || tourState.tela === 'erro_conclusao';
+  }
+
   function tourConcluir() {
     if (tourState.concluindo) return;
     var passos = tourState.tour && tourState.tour.passos;
     if (passos && tourNavegacao(passos[tourState.indice])) return; // chegada nunca é conclusão
-    var execucaoCapturada = tourState.execucao_id;
     var jornadaCapturada = tourState.jornadaContexto;
+    // Identifica este pedido: finalizarTour() zera, então resposta de tour fechado/substituído é descartada.
+    var pedido = tourState.pedidoConclusao = {};
     tourState.concluindo = true;
-    var confirmar = runtimeEmPreview()
-      ? Promise.resolve({ ok: true, etapa_concluida: true })
-      : registrarEventoTour('concluido', tourState.indice);
-    confirmar.then(function (resultado) {
-      if (!tourState.ativo || tourState.execucao_id !== execucaoCapturada) return;
-      if (!resultado || (jornadaCapturada && !resultado.etapa_concluida)) {
-        tourState.concluindo = false;
-        renderTour();
-        return;
-      }
-      if (tourState.tour) tourMarkShown(tourState.tour, 'concluido');
+    // O passo sai da tela já no clique; nada dele pode redesenhar ou avançar enquanto a API não responde.
     limparBuscaTimer();
     limparInteracao();
+    limparAssistida();
+    limparVoltarFallback();
     tourLimparVigiaPosicionamento();
     unbindTourReposHandlers();
     tourState.elementoAtual = null;
     tourState.naoEncontrado = false;
+    var previa = runtimeEmPreview();
+    if (!previa) {
+      ensureStyles(); // a retomada após reload chega aqui sem passar por iniciarTour()
+      tourState.tela = 'concluindo';
+      renderTour();
+    }
+    var confirmar = previa
+      ? Promise.resolve({ ok: true, etapa_concluida: true })
+      : registrarEventoTour('concluido', tourState.indice);
+    confirmar.then(function (resultado) {
+      if (!tourState.ativo || tourState.pedidoConclusao !== pedido) return;
+      if (!resultado || (jornadaCapturada && !resultado.etapa_concluida)) {
+        tourState.concluindo = false;
+        tourState.tela = 'erro_conclusao';
+        renderTour();
+        return;
+      }
+      if (tourState.tour) tourMarkShown(tourState.tour, 'concluido');
     tourState.tela = 'concluido';
     tourState.feedbackEscolhido = null;
     tourState.suprimirAbandonoNavegacao = false;
@@ -9436,6 +9520,7 @@
     tourState.tela = null;
     tourState.feedbackEscolhido = null;
     tourState.concluindo = false;
+    tourState.pedidoConclusao = null;
     tourState.suprimirAbandonoNavegacao = false;
     tourState.avancoResolvidoEm = 0;
     // Fechar/pular/concluir o tour aqui (não em iniciarTour(), que também

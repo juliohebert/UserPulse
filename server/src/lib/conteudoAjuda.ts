@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client'
 import prisma from './prisma'
 import { codificarCursor, depoisDoCursor, PAGINA_MAX } from './cursorPagina'
 import { validarUrlExternaHttps } from './validacao'
+import { porPosicao } from './centralOrdem'
 
 /**
  * HELP-04 — catálogo da Central de Ajuda (DOCUMENTACAO | NOVIDADE). O catálogo é PÚBLICO por public_key: nunca colocar
@@ -181,11 +182,47 @@ async function agruparPastas(where: Prisma.ConteudoAjudaWhereInput, depois: { no
  * (o filtro https só evita pasta formada apenas por links claramente inválidos).
  */
 export async function listarPastasPublicas(tenantId: string, sistemaId: string, tipo: TipoConteudo, depois: { nome: string } | null) {
-  const { pastas, proximo_cursor } = await agruparPastas({
+  const where = {
     ...escopoPublico(tenantId, sistemaId, tipo),
     ...(tipo === 'DOCUMENTACAO' ? { url: { startsWith: 'https://', mode: 'insensitive' as const } } : {}),
-  }, depois, tipo)
+  }
+  const ordem = await prisma.centralPastaOrdem.findMany({ where: { tenant_id: tenantId, sistema_id: sistemaId, tipo }, select: { categoria: true, posicao: true } })
+  if (ordem.length) return pastasOrdenadas(where, new Map(ordem.map((o) => [o.categoria, o.posicao])), depois, tipo)
+  const { pastas, proximo_cursor } = await agruparPastas(where, depois, tipo)
   return { pastas: pastas.map((p) => ({ categoria: p.categoria })), proximo_cursor }
+}
+
+/**
+ * Com ordem configurada a página é cortada sobre a lista completa de NOMES de categoria (agrupada no banco). O cursor
+ * guarda o último nome ('' = Sem categoria); se ele sumiu entre páginas, segue pela posição (ou pelo nome).
+ */
+async function pastasOrdenadas(where: Prisma.ConteudoAjudaWhereInput, posicoes: Map<string, number>, depois: { nome: string } | null, vinculo: string) {
+  const linhas = await prisma.conteudoAjuda.groupBy({
+    by: ['categoria'],
+    where: { ...where, AND: [{ categoria: { not: null } }, { categoria: { not: '' } }] },
+    orderBy: { categoria: 'asc' },
+  })
+  const semCategoria = await prisma.conteudoAjuda.count({ where: { ...where, OR: [{ categoria: null }, { categoria: '' }] } })
+  const nomes = porPosicao([...linhas.map((l) => l.categoria!), ...(semCategoria > 0 ? [''] : [])], (n) => posicoes.get(n))
+
+  let inicio = 0
+  if (depois) {
+    const i = nomes.indexOf(depois.nome)
+    if (i >= 0) inicio = i + 1
+    else {
+      const p = posicoes.get(depois.nome)
+      const seguinte = nomes.findIndex((n) => {
+        const q = posicoes.get(n)
+        return p !== undefined ? q === undefined || q > p : q === undefined && (n === '' || n.localeCompare(depois.nome) > 0)
+      })
+      inicio = seguinte < 0 ? nomes.length : seguinte
+    }
+  }
+  const pagina = nomes.slice(inicio, inicio + PAGINA_MAX)
+  return {
+    pastas: pagina.map((n) => ({ categoria: n || null })),
+    proximo_cursor: inicio + PAGINA_MAX < nomes.length ? codificarCursorPasta(pagina[pagina.length - 1], vinculo) : null,
+  }
 }
 
 export const vinculoPastasAdmin = (filtros: FiltrosAdmin) => `${filtros.tipo ?? ''}|${filtros.status ?? ''}`
@@ -194,17 +231,30 @@ export const vinculoPastasAdmin = (filtros: FiltrosAdmin) => `${filtros.tipo ?? 
 export const listarPastasAdmin = (tenantId: string, filtros: FiltrosAdmin, depois: { nome: string } | null) =>
   agruparPastas(escopoAdmin(tenantId, filtros), depois, vinculoPastasAdmin(filtros))
 
-/** Catálogo público: só PUBLICADO, escopo tenant+sistema+tipo, cursor (publicado_em,id) desc, página ≤ 50 (+1 sonda). */
-export async function listarCatalogoPublico(tenantId: string, sistemaId: string, tipo: TipoConteudo, cursor: { data: Date; id: string } | null, busca = '', categoria?: string | null) {
+/** Keyset de (ordem_central asc nulls last, publicado_em desc, id desc). */
+function depoisDaPosicao(cursor: { data: Date; id: string; ordem?: number } | null) {
+  if (!cursor) return {}
+  const desempate = depoisDoCursor('publicado_em', cursor)
+  return cursor.ordem === undefined
+    ? { ordem_central: null, ...desempate }
+    : { OR: [{ ordem_central: { gt: cursor.ordem } }, { ordem_central: null }, { ordem_central: cursor.ordem, ...desempate }] }
+}
+
+/**
+ * Catálogo público: só PUBLICADO, escopo tenant+sistema+tipo, página ≤ 50 (+1 sonda). A posição manual vale para
+ * novidades e para os itens de uma pasta; lista plana e busca de documentação misturam pastas e seguem por data.
+ */
+export async function listarCatalogoPublico(tenantId: string, sistemaId: string, tipo: TipoConteudo, cursor: { data: Date; id: string; ordem?: number } | null, busca = '', categoria?: string | null) {
+  const manual = tipo === 'NOVIDADE' || (categoria !== undefined && !busca)
   const linhas = await prisma.conteudoAjuda.findMany({
-    where: { ...escopoPublico(tenantId, sistemaId, tipo), ...depoisDoCursor('publicado_em', cursor), ...filtroItens(busca, categoria) },
-    select: SELECAO_PUBLICA,
-    orderBy: [{ publicado_em: 'desc' }, { id: 'desc' }],
+    where: { ...escopoPublico(tenantId, sistemaId, tipo), ...(manual ? depoisDaPosicao(cursor) : depoisDoCursor('publicado_em', cursor)), ...filtroItens(busca, categoria) },
+    select: { ...SELECAO_PUBLICA, ordem_central: true },
+    orderBy: [...(manual ? [{ ordem_central: { sort: 'asc' as const, nulls: 'last' as const } }] : []), { publicado_em: 'desc' }, { id: 'desc' }],
     take: PAGINA_MAX + 1,
   })
   const pagina = linhas.slice(0, PAGINA_MAX)
   const ultimo = pagina[pagina.length - 1]
-  const proximo = linhas.length > PAGINA_MAX && ultimo?.publicado_em ? codificarCursor(ultimo.publicado_em, ultimo.id, vinculoItens(busca, categoria)) : null
+  const proximo = linhas.length > PAGINA_MAX && ultimo?.publicado_em ? codificarCursor(ultimo.publicado_em, ultimo.id, vinculoItens(busca, categoria), manual ? ultimo.ordem_central : null) : null
   return { itens: pagina.flatMap((c) => { const p = projetarPublico(c); return p ? [p] : [] }), proximo_cursor: proximo }
 }
 

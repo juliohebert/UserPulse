@@ -474,6 +474,10 @@ export interface PastaConteudoAjuda {
 
 // UX-HELP-02 — item de "Exibição na Central" (GET /api/ajuda/sistemas/:id/visibilidade). `global` só em jornadas.
 export type TipoVisibilidadeCentral = 'JORNADA' | TipoConteudoAjuda
+/** Ordem de exibição na Central. Em pastas, `id` é o nome da categoria ('' = Sem categoria). */
+export interface ItemOrdemCentral { id: string; titulo: string; oculto?: boolean }
+export interface PaginaOrdemCentral { itens: ItemOrdemCentral[]; antes: string | null; depois: string | null }
+
 export interface ItemVisibilidadeCentral {
   id: string
   titulo: string
@@ -902,6 +906,7 @@ export interface ResultadoElegibilidade {
     prioridade: number
     motivo: string
   } | null
+  depende_elemento?: boolean
 }
 
 // Fundação SaaS multi-tenant — ver server/prisma/schema.prisma. Plano/Tenant

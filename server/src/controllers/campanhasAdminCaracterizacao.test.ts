@@ -250,8 +250,8 @@ def('testarElegibilidade', testarElegibilidade, [
   sc('24h: bloqueio por fechamento recente', TE({ sistema: 'erp', tela: 'home', usuario_id: 'u1' }), baseAdm(CAMP({ politica_reexibicao: 'reexibir_a_cada_24h' }), { 'eventoCampanha.findFirst': () => ({ criado_em: new Date(AGORA.getTime() - 3_600_000) }), 'eventoCampanha.findMany': () => [{ criado_em: new Date(AGORA.getTime() - 3_600_000), contexto: null }], 'feedback.findFirst': () => null, 'feedback.findMany': () => [], 'confirmacaoLeitura.findFirst': () => null, 'confirmacaoLeitura.findMany': () => [] })),
   sc('24h: sem histórico libera', TE({ sistema: 'erp', tela: 'home', usuario_id: 'u1' }), baseAdm(CAMP({ politica_reexibicao: 'reexibir_a_cada_24h' }), hv())),
   sc('conclusão: evento sem usuário', TE({ sistema: 'erp', tela: 'home' }), baseAdm(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }))),
-  sc('conclusão: usuário já realizou bloqueia', TE({ sistema: 'erp', tela: 'home', usuario_id: 'u1' }), baseAdm(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }), hv({ ev: [{ criado_em: dias(-1), cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }] }))),
-  sc('conclusão: evento de outro perfil não conta', TE({ sistema: 'erp', tela: 'home', usuario_id: 'u1', perfil: 'Admin' }), baseAdm(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim', segmentar_perfis: ['Admin'] }), hv({ ev: [{ criado_em: dias(-1), cliente_id: null, unidade_id: null, perfil: 'Outro', usuario_tipo: null, estado: null }] }))),
+  sc('conclusão: usuário já realizou bloqueia', TE({ sistema: 'erp', tela: 'home', usuario_id: 'u1' }), baseAdm(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim' }), hv({ ev: [{ criado_em: dias(-1), sistema: 'erp', cliente_id: null, unidade_id: null, perfil: null, usuario_tipo: null, estado: null }] }))),
+  sc('conclusão: evento de outro perfil não conta', TE({ sistema: 'erp', tela: 'home', usuario_id: 'u1', perfil: 'Admin' }), baseAdm(CAMP({ encerrar_apos_evento: true, evento_conclusao: 'fim', segmentar_perfis: ['Admin'] }), hv({ ev: [{ criado_em: dias(-1), sistema: 'erp', cliente_id: null, unidade_id: null, perfil: 'Outro', usuario_tipo: null, estado: null }] }))),
   sc('concorrente de maior prioridade aparece primeiro', TE({ sistema: 'erp', tela: 'home' }), baseAdm(CAMP(), { 'campanha.findMany': () => [CAMP({ id: 'c2', nome_interno: 'Concorrente', prioridade: 5 })] })),
   sc('concorrente de menor prioridade é ignorado', TE({ sistema: 'erp', tela: 'home' }), baseAdm(CAMP({ prioridade: 5 }), { 'campanha.findMany': () => [CAMP({ id: 'c2', prioridade: 1 })] })),
   sc('empate: criada depois ranqueia primeiro', TE({ sistema: 'erp', tela: 'home' }), baseAdm(CAMP(), { 'campanha.findMany': () => [CAMP({ id: 'c2', nome_interno: 'Mais nova', criado_em: dias(1) })] })),
@@ -413,6 +413,7 @@ const GOLDEN: Record<string, string> = {
   encerrar: 'a8002cf799f7c19c6617de6a86f757f4a4aed337f3ca7affefa51656b8c2a7fa',
   remover: '8a8d104caa26e9ac5b7f50a090cbcc7eabebe4ceab845ac240cb359b2c67c6a4',
   // ELG-003: delta deliberado sobre d42cf8ec…: só 'apos_evento sem evento configurado' (agora bloqueia, sem consultar concorrentes).
-  testarElegibilidade: 'b162c690865b718b61da4faf102a09cd1eabfbdadb8527f6286abfefbff7d101',
+  // DELTA AUDITADO (baseline #439 vs. candidato; comparação de saídas brutas): consultas de conclusão registram `sistema: { equals, mode: 'insensitive' }`.
+  testarElegibilidade: 'c470e4c680be9037ace95484556370f52ca2514f46eed59c57dd3a591eab04f0',
 }
 const GOLDEN_PURAS = 'e946f2c21ea251a765ff44d344362ee083975b2e63f2a253f69ca1f3cedafd9b'

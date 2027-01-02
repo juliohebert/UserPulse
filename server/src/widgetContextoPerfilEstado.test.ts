@@ -20,7 +20,10 @@ let urls: string[] = []
 let seq = 0
 const tick = () => new Promise<void>(r => setTimeout(r, 0))
 
-before(() => {
+before(() => { UserPulse = carregarWidget() })
+
+// Instância nova do widget.js (state.config ainda vazio — necessário para testar pendingContext).
+function carregarWidget(): UP {
   const codigo = fs.readFileSync(path.resolve(__dirname, '../../web/public/widget.js'), 'utf8')
   const sandbox: Record<string, unknown> = {
     console, URL, URLSearchParams,
@@ -51,8 +54,8 @@ before(() => {
   }
   vm.createContext(sandbox)
   vm.runInContext(codigo, sandbox, { filename: 'widget.js' })
-  UserPulse = (sandbox.window as { UserPulse: UP }).UserPulse
-})
+  return (sandbox.window as { UserPulse: UP }).UserPulse
+}
 
 beforeEach(() => { urls = [] })
 
@@ -176,6 +179,48 @@ describe('caminho completo: widget -> parâmetros -> passaSegmentacao', () => {
     UserPulse.updateContext({ perfil: 'GERENTE' })
     for (let i = 0; i < 6; i++) await tick()
     assert.equal(passaSegmentacao(SEG, ctxDe(ultimaCandidatas())), true)
+  })
+})
+
+describe('null explícito remove o campo de contexto', () => {
+  const inicial = { perfil: 'GERENTE', estado: 'RN', usuario_tipo: 'ADMINISTRADOR', cliente_id: '1' }
+  const esperar = async () => { for (let i = 0; i < 6; i++) await tick() }
+  const campos = () => { const p = ultimaCandidatas(); return [p.get('perfil'), p.get('estado'), p.get('usuario_tipo'), p.get('cliente_id')] }
+
+  test('updateContext: null limpa (alias e canônico) e a campanha restrita deixa de ser elegível', async () => {
+    for (const nulos of [{ perfil: null, estado: null, usuario_tipo: null }, { Perfil: null, Estado: null, usuario_tipo: null }]) {
+      await iniciar(inicial)
+      UserPulse.updateContext(nulos)
+      await esperar()
+      assert.deepEqual(campos(), [null, null, null, '1'])
+      assert.equal(passaSegmentacao(SEG, ctxDe(ultimaCandidatas())), false)
+    }
+  })
+  test('omitido, vazio e só espaços continuam preservando; alias válido vence o null', async () => {
+    await iniciar(inicial)
+    UserPulse.updateContext({ perfil: '', estado: '  ', usuario_tipo: ' ' })
+    await esperar()
+    assert.deepEqual(campos(), ['GERENTE', 'RN', 'ADMINISTRADOR', '1'])
+    UserPulse.updateContext({ estado: null })
+    await esperar()
+    assert.deepEqual(campos(), ['GERENTE', null, 'ADMINISTRADOR', '1'])
+    UserPulse.updateContext({ Perfil: null, perfil: 'ADMINISTRADOR' })
+    await esperar()
+    assert.deepEqual(campos(), ['ADMINISTRADOR', null, 'ADMINISTRADOR', '1'])
+  })
+  test('contextProvider: null limpa o valor do init', async () => {
+    await iniciar({ ...inicial, contextProvider: () => ({ perfil: null, estado: '' }) })
+    UserPulse.updateContext({})
+    await esperar()
+    assert.deepEqual(campos(), [null, 'RN', 'ADMINISTRADOR', '1'])
+  })
+  test('pendingContext: null enfileirado antes do init limpa, sem enviar a string "null"', async () => {
+    const novo = carregarWidget()
+    novo.updateContext({ perfil: null, usuario_tipo: null })
+    novo.init({ public_key: 'pk_tenant_a', sistema: 'erp', tela: 'home', usuario_id: 'u-pendente', ...inicial })
+    await esperar()
+    assert.deepEqual(campos(), [null, 'RN', null, '1'])
+    assert.ok(!urls.some(u => u.includes('=null')))
   })
 })
 

@@ -211,6 +211,31 @@ export async function registrarEventoTour(req: Request, res: Response) {
         etapa_id: req.body.origem === 'jornada' ? String(req.body.etapa_id) : null,
       })
       if (!contexto) return res.status(409).json({ erro: 'Chave de idempotência do Tour já utilizada em outro contexto.' })
+      // Reenvio de conclusão em Jornada (resposta anterior perdida): o widget só confirma com etapa_concluida.
+      // Evento e etapa foram gravados na mesma transação; relê a etapa e devolve o progresso, sem novo evento de Tour.
+      if (req.body.origem === 'jornada' && req.body.tipo_evento === 'concluido') {
+        try {
+          const { jornada_id, bloco_id, etapa_id, execucao_jornada_id, usuario_id } = req.body
+          const progresso = await prisma.$transaction(async tx => {
+            const etapaConcluida = await tx.eventoJornada.findUnique({
+              where: { jornada_id_chave_idempotencia: { jornada_id: String(jornada_id), chave_idempotencia: `tour:${execucaoId}:etapa:${etapa_id}:concluida` } },
+            })
+            if (!etapaConcluida || !contextoEventoJornadaCorresponde(etapaConcluida, {
+              jornada_id: String(jornada_id), bloco_id: String(bloco_id), etapa_id: String(etapa_id),
+              tipo_evento: 'etapa_concluida', usuario_id: usuario_id || null,
+              execucao_jornada_id: String(execucao_jornada_id),
+            })) return null
+            return sincronizarConclusoesJornadaEmTransacao(
+              tx, String(jornada_id), String(bloco_id), String(usuario_id), String(execucao_jornada_id),
+            )
+          })
+          if (!progresso) return res.status(409).json({ erro: 'Contexto de Jornada do Tour conflita com uma conclusão existente.' })
+          return res.status(200).json({ ok: true, deduplicado: true, etapa_concluida: true, ...progresso })
+        } catch (erroReenvio) {
+          console.error(erroReenvio)
+          return res.status(500).json({ erro: 'Erro ao registrar evento do tour.' })
+        }
+      }
       return res.status(200).json({ ok: true, deduplicado: true })
     }
     if (err instanceof Error && err.message.startsWith('Contexto de Jornada')) return res.status(409).json({ erro: err.message })

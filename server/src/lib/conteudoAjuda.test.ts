@@ -73,6 +73,8 @@ test('pastas públicas: agrupa no escopo visível, pagina por nome e não inform
   const original = p.conteudoAjuda.groupBy
   const contar = p.conteudoAjuda.count
   const consultas: any[] = []
+  const ordemOriginal = p.centralPastaOrdem
+  Object.defineProperty(p, 'centralPastaOrdem', { value: { findMany: async () => [] }, configurable: true, writable: true })
   p.conteudoAjuda.count = async () => { throw new Error('sem categoria só é contada no fim') }
   p.conteudoAjuda.groupBy = async (args: any) => {
     consultas.push(args)
@@ -88,7 +90,23 @@ test('pastas públicas: agrupa no escopo visível, pagina por nome e não inform
     const { where } = consultas[1]
     assert.deepEqual([where.tenant_id, where.sistema_id, where.tipo, where.status, where.oculto_na_central], ['t1', 's1', 'DOCUMENTACAO', 'PUBLICADO', false])
     assert.deepEqual(where.AND, [{ categoria: { not: null } }, { categoria: { not: '' } }, { categoria: { gt: 'c49' } }])
-  } finally { p.conteudoAjuda.groupBy = original; p.conteudoAjuda.count = contar }
+  } finally { p.conteudoAjuda.groupBy = original; p.conteudoAjuda.count = contar; Object.defineProperty(p, 'centralPastaOrdem', { value: ordemOriginal, configurable: true, writable: true }) }
+})
+
+test('pastas públicas com ordem: posicionadas primeiro ("Sem categoria" inclusive), restante por nome; cursor segue', async () => {
+  const p = prisma as any
+  const originais = [p.conteudoAjuda.groupBy, p.conteudoAjuda.count, p.centralPastaOrdem]
+  const trocarOrdem = (value: unknown) => Object.defineProperty(p, 'centralPastaOrdem', { value, configurable: true, writable: true })
+  trocarOrdem({ findMany: async () => [{ categoria: '', posicao: 1 }, { categoria: 'c59', posicao: 2 }] })
+  p.conteudoAjuda.groupBy = async () => Array.from({ length: 60 }, (_, i) => ({ categoria: `c${String(i).padStart(2, '0')}` }))
+  p.conteudoAjuda.count = async () => 3
+  try {
+    const primeira = await listarPastasPublicas('t1', 's1', 'DOCUMENTACAO', null)
+    assert.deepEqual(primeira.pastas.slice(0, 3), [{ categoria: null }, { categoria: 'c59' }, { categoria: 'c00' }])
+    const resto = await listarPastasPublicas('t1', 's1', 'DOCUMENTACAO', decodificarCursorPasta(primeira.proximo_cursor, 'DOCUMENTACAO') as { nome: string })
+    assert.deepEqual(resto.pastas.map((x) => x.categoria), Array.from({ length: 11 }, (_, i) => `c${48 + i}`))
+    assert.equal(resto.proximo_cursor, null)
+  } finally { [p.conteudoAjuda.groupBy, p.conteudoAjuda.count] = originais; trocarOrdem(originais[2]) }
 })
 
 test('pastas: "Sem categoria" (null e vazio) entra uma vez, no fim, sem estourar 50', async () => {

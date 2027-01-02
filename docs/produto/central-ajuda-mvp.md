@@ -173,6 +173,37 @@ Aprovado pelo PO; implementado só no widget (`web/public/widget.js`), sem API, 
 - **Preservado:** regras de acesso, bloqueio por ordem, status, métricas/eventos, andamento, busca e `oculta_na_central`.
 - **Prova visual:** abrir `web/scripts/central-pastas-fixture.html` no navegador (dados sintéticos, `fetch` falso); `?unica=1` para uma só jornada e `?legado=1` para o legado. Conferir em desktop e em 390 px, também por teclado.
 
+## Ordem de exibição por sistema
+
+Autorizado pelo PO em 02/01/2027. Implementado no repositório, ainda **não** testado em suíte, PostgreSQL ou navegador, e sem publicação.
+
+- **Modelo (migration aditiva `20270102120000_add_central_ordem`):** `conteudos_ajuda.ordem_central` (posição na pasta ou nas novidades), `central_jornadas_ordem` (sistema + jornada, inclusive global) e `central_pastas_ordem` (sistema + tipo + categoria; `''` = Sem categoria). Sem backfill.
+- **Regra:** posicionados primeiro; os demais seguem a ordem anterior logo abaixo (jornada `criado_em` desc; pasta por nome com Sem categoria por último; conteúdo `publicado_em` desc). Logo, depois de ordenar, item novo entra **abaixo** dos posicionados. Mover um item fixa também os que estão acima dele. Não há ação para voltar ao padrão.
+- **API:** `GET/PUT /api/ajuda/sistemas/:id/ordem` (`escopo=JORNADA|PASTA|ITEM`; em `ITEM`, `tipo` e, na documentação, `categoria` ou `sem_categoria`). Leitura: JORNADAS VISUALIZAR. Escrita: mesma permissão e bloqueios da visibilidade; sistema inativo não altera. `PUT` envia `id`, `vizinho` visto na tela e `direcao`; se não forem mais adjacentes, `409 ORDEM_CONCORRENTE`. Não atualiza o token de edição do conteúdo.
+- **Widget:** sem mudança de código; recebe a lista já ordenada. Jornadas só são reordenadas para sistema com a Central ativada (opt-in). Busca e lista plana de documentação (widget antigo) continuam por data; novidades usam a ordem manual também na busca.
+- **Persistência da posição:** ocultar, arquivar/republicar e desativar/reativar mantêm. Documentação que muda de categoria volta ao padrão. Renomear categoria cria pasta sem posição. Excluir jornada ou sistema remove as linhas.
+- **Limites:** a ordenação lê o escopo inteiro (só ids/títulos) a cada página; com ordem de pastas, o catálogo público agrupa todas as categorias antes de paginar. Reordenar enquanto alguém pagina pode repetir ou pular item até recarregar. A lista do admin de conteúdos continua por data de criação.
+
+### Casos de aceite
+
+| # | Cenário | Esperado |
+|---|---|---|
+| 1 | Sem ordenar nada | Widget idêntico ao anterior (jornadas, pastas, itens, novidades, cursores) |
+| 2 | Subir/descer em cada aba e recarregar o site | Widget mostra a nova ordem |
+| 3 | Jornada global ordenada no sistema A | Sistema B não muda |
+| 4 | Pasta "Sem categoria" movida ao topo; itens dentro dela reordenados | Refletido no widget |
+| 5 | Publicar item/jornada depois de ordenar | Aparece, abaixo dos posicionados |
+| 6 | Mais de 50 itens: mover o 51º para cima | Troca com o 50º; cursor do widget sem repetição nem perda |
+| 7 | Duas abas do admin movendo a mesma lista | A desatualizada recebe conflito e recarrega |
+| 8 | Buscar documentação no widget | Resultado por data; ordem salva intacta |
+| 9 | Ocultar, arquivar e republicar item posicionado | Volta à posição |
+| 10 | Mudar a categoria de documentação posicionada | Entra sem posição na nova pasta |
+| 11 | Outro tenant, VIEWER/EDITOR, conta bloqueada, sistema inativo | 404/403/409; nada gravado |
+| 12 | Sistema sem Central ativada (legado) | Jornadas na ordem anterior |
+| 13 | Admin em 390 px e teclado | Setas acessíveis, sem corte; pontas desabilitadas |
+
+**Regressão:** `npm test` (server), `conteudoAjuda.pgitest.test.ts` e `centralVisibilidade.pgitest.ts` em PG descartável, `npm run build` (web). Testes novos: `lib/centralOrdem.test.ts` e pasta ordenada em `lib/conteudoAjuda.test.ts`. Sem prova automatizada para o `PUT` (trava, SQL de posição): validar no PG sintético, junto dos casos 2, 6 e 7. Antes: `prisma generate`.
+
 ## Checklist
 
 - [x] HELP-02 URL HTTPS segura (backend + defesa no widget)
