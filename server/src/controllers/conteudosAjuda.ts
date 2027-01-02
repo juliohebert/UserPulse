@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client'
 import prisma from '../lib/prisma'
 import { motivoBloqueioEscrita } from '../lib/tenantGuards'
 import { decodificarCursor } from '../lib/cursorPagina'
-import { ehStatus, ehTipo, listarAdmin, proximoStatus, validarConteudo, type AcaoStatus, type DadosConteudo, type StatusConteudo, type TipoConteudo } from '../lib/conteudoAjuda'
+import { decodificarCursorPasta, ehStatus, ehTipo, lerPasta, listarAdmin, listarPastasAdmin, vinculoItens, vinculoPastasAdmin, proximoStatus, validarConteudo, type AcaoStatus, type DadosConteudo, type StatusConteudo, type TipoConteudo } from '../lib/conteudoAjuda'
 import { CODIGO_EDICAO_CONCORRENTE, lerTokenEdicao, proximoCarimbo, tokenDivergente } from '../lib/edicaoConcorrente'
 
 /**
@@ -44,9 +44,18 @@ export async function listar(req: Request, res: Response) {
     if (sistema_id === undefined || !idTexto(sistema_id)) return res.status(400).json({ erro: 'sistema_id é obrigatório.' })
     if (tipo !== undefined && !ehTipo(tipo)) return res.status(400).json({ erro: 'tipo inválido.' })
     if (status !== undefined && !ehStatus(status)) return res.status(400).json({ erro: 'status inválido.' })
+    const pasta = lerPasta(req.query as Record<string, unknown>)
+    if (pasta === null) return res.status(400).json({ erro: 'filtro de pasta inválido.' })
+    const filtros = { sistemaId: sistema_id as string, tipo: tipo as TipoConteudo | undefined, status: status as StatusConteudo | undefined }
+    if (pasta.pastas) {
+      const cp = decodificarCursorPasta(cursor, vinculoPastasAdmin(filtros))
+      if (cp === 'invalido') return res.status(400).json({ erro: 'cursor inválido.' })
+      return res.json(await listarPastasAdmin(req.adminUser!.tenant_id, filtros, cp))
+    }
     const c = decodificarCursor(cursor)
-    if (c === 'invalido') return res.status(400).json({ erro: 'cursor inválido.' })
-    res.json(await listarAdmin(req.adminUser!.tenant_id, { sistemaId: sistema_id as string, tipo: tipo as TipoConteudo | undefined, status: status as StatusConteudo | undefined }, c))
+    const vinculo = pasta.categoria === undefined ? undefined : vinculoItens('', pasta.categoria)
+    if (c === 'invalido' || (c && c.vinculo !== vinculo)) return res.status(400).json({ erro: 'cursor inválido.' })
+    res.json(await listarAdmin(req.adminUser!.tenant_id, filtros, c, pasta.categoria))
   } catch (err) {
     console.error(err)
     res.status(500).json({ erro: 'Erro ao listar conteúdos de ajuda.' })

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { get, post, put, HttpError } from '../../services/api'
-import type { ConteudoAjuda, Sistema, StatusConteudoAjuda, TipoConteudoAjuda } from '../../types'
+import type { ConteudoAjuda, PastaConteudoAjuda, Sistema, StatusConteudoAjuda, TipoConteudoAjuda } from '../../types'
+import { PastaConteudos, type PosicaoPasta } from './PastaConteudos'
 import { formatDateTime } from '../../utils/campanha'
 import { LoadingSpinner, ErrorState, EmptyState } from '../../components/ui/EmptyState'
 import { Button } from '../../components/ui/Button'
@@ -37,7 +38,8 @@ const STATUS: Array<{ value: '' | StatusConteudoAjuda; label: string }> = [
 const ROTULO_STATUS: Record<StatusConteudoAjuda, string> = { RASCUNHO: 'Rascunho', PUBLICADO: 'Publicado', ARQUIVADO: 'Arquivado' }
 const VARIANTE_STATUS: Record<StatusConteudoAjuda, DesignStatusBadgeVariant> = { RASCUNHO: 'promo', PUBLICADO: 'success', ARQUIVADO: 'neutral' }
 
-interface Pagina { itens: ConteudoAjuda[]; proximo_cursor: string | null }
+// Documentações vêm em `pastas`; Novidades seguem como lista plana em `itens`.
+interface Pagina { pastas?: PastaConteudoAjuda[]; itens?: ConteudoAjuda[]; proximo_cursor: string | null }
 interface Formulario extends CamposConteudo {
   id: string | null
   tipo: TipoConteudoAjuda
@@ -108,6 +110,7 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
   const [cursor, setCursor] = useState<string | null>(null)
   const [pagina, setPagina] = useState(1)
   const [dados, setDados] = useState<Pagina | null>(null)
+  const [abertas, setAbertas] = useState(() => new Map<string, PosicaoPasta>()) // pastas expandidas; '' = sem categoria. Map: categoria é texto livre
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const [recargaSis, setRecargaSis] = useState(0)
@@ -183,16 +186,22 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
     const ctrl = new AbortController()
     setCarregando(true); setErro(null)
     const qs = new URLSearchParams({ sistema_id: sistemaId, tipo })
+    const emPastas = tipo === 'DOCUMENTACAO'
+    if (emPastas) qs.set('pastas', 'true')
     if (status) qs.set('status', status)
     if (cursor) qs.set('cursor', cursor)
     get<Pagina>(`/ajuda/conteudos?${qs.toString()}`, { signal: ctrl.signal })
-      .then(p => { if (!ctrl.signal.aborted) setDados(p) })
+      .then(p => {
+        if (ctrl.signal.aborted) return
+        if (!Array.isArray(emPastas ? p.pastas : p.itens)) throw new Error('resposta inválida') // inclui servidor sem suporte a pastas
+        setDados(p)
+      })
       .catch(e => { if (!ctrl.signal.aborted) setErro(recusaAjuda(e) ?? 'Erro ao carregar conteúdos. Tente novamente.') })
       .finally(() => { if (!ctrl.signal.aborted) setCarregando(false) })
     return () => ctrl.abort()
   }, [sistemaId, tipo, status, cursor, recarga])
 
-  const reiniciarLista = useCallback(() => { setCursor(null); setPagina(1); setDados(null) }, [])
+  const reiniciarLista = useCallback(() => { setCursor(null); setPagina(1); setDados(null); setAbertas(new Map()) }, [])
   const trocarSistema = (id: string) => { geracao.current++; setSistemaId(id); setForm(null); setMensagem(null); setCarregando(!!id); setErro(null); reiniciarLista() }
   // Marca a leitura como pendente no mesmo render, antes de o efeito rodar.
   const recarregar = () => { if (sistemaId) setCarregando(true); setRecarga(n => n + 1) }
@@ -237,6 +246,10 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
       if (form.id) await put(`/ajuda/conteudos/${form.id}`, { ...corpo, atualizado_em: form.token ?? undefined })
       else await post('/ajuda/conteudos', { ...corpo, tipo: form.tipo, sistema_id: sistemaId })
       if (!vigente()) return
+      if (form.tipo === 'DOCUMENTACAO') { // a pasta do item salvo fica aberta
+        const chave = corpo.categoria ?? ''
+        setAbertas(a => a.has(chave) ? a : new Map(a).set(chave, { cursor: null, pagina: 1 }))
+      }
       setMensagem({ tipo: 'sucesso', texto: form.id ? 'Conteúdo atualizado.' : 'Rascunho criado.' }); setForm(null); recarregar()
     } catch (e) {
       if (!vigente()) return
@@ -402,6 +415,36 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
       : globalHabilitada === false ? 'Central configurada, mas NÃO pública (rollout global desligado)'
       : 'Central configurada; exposição pública desconhecida (status global indisponível)'
 
+  const renderItem = (c: ConteudoAjuda) => (
+    <li key={c.id} className="flex flex-col gap-2 py-4 md:flex-row md:items-start md:justify-between">
+      <div className="min-w-0">
+        <div className="mb-1 flex flex-wrap items-center gap-2">
+          <p className="text-body-md font-bold text-on-surface">{c.titulo}</p>
+          <DesignStatusBadge variant={VARIANTE_STATUS[c.status]}>{ROTULO_STATUS[c.status]}</DesignStatusBadge>
+        </div>
+        {c.tipo === 'NOVIDADE' && c.categoria && <p className="text-label-md text-on-surface-variant">{c.categoria}</p>}
+        <p className="whitespace-pre-line text-body-md text-on-surface-variant">{c.resumo}</p>
+        {urlSegura(c.url) && <a href={urlSegura(c.url)!} target="_blank" rel="noopener noreferrer" className="break-all text-label-md font-bold text-primary hover:underline">{urlSegura(c.url)}</a>}
+        {c.url && !urlSegura(c.url) && <p className="text-label-md text-error">Link inválido (não exibido): corrija ou arquive este conteúdo.</p>}
+        <p className="text-label-sm text-outline">Atualizado {formatDateTime(c.atualizado_em)}{c.publicado_em ? ` · Publicado ${formatDateTime(c.publicado_em)}` : ''}</p>
+        {podeEditar && sistema?.ativo && alterado && form?.id === c.id && c.status !== 'PUBLICADO' && (
+          <p className="text-label-md text-on-surface-variant">Há alterações não salvas neste conteúdo: salve e revise antes de publicar.</p>
+        )}
+      </div>
+      {podeEditar && (
+        <div className="flex shrink-0 flex-wrap gap-2">
+          {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando || leituraPendente} onClick={() => pedirSaida(() => { setMensagem(null); setForm(formDeConteudo(c)); setAbertura(n => n + 1) })}>Editar</Button>}
+          {c.status !== 'PUBLICADO' && sistema?.ativo && (
+            <Button size="sm" disabled={salvando || leituraPendente || ((alterado || formBloqueado) && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'publicar', sistemaId: c.sistema_id, id: c.id, titulo: c.titulo, reativar: c.status === 'ARQUIVADO', token: c.atualizado_em })}>
+              {c.status === 'ARQUIVADO' ? 'Reativar' : 'Publicar'}
+            </Button>
+          )}
+          {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando || leituraPendente || (formBloqueado && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'arquivar', id: c.id, titulo: c.titulo, status: c.status as 'RASCUNHO' | 'PUBLICADO', token: c.atualizado_em })}>Arquivar</Button>}
+        </div>
+      )}
+    </li>
+  )
+
   return (
     <section className="px-4 lg:px-margin-desktop py-5 overflow-x-hidden">
       {/* Com diálogo aberto, o conteúdo atrás não recebe foco nem cliques (o ConfirmDialog não prende o Tab). */}
@@ -531,7 +574,8 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
                   <label className="block"><span className="mb-1 block text-label-md font-bold text-on-surface-variant">Resumo (texto simples, até 500)</span>
                     <textarea readOnly={formBloqueado || form.criacaoIncerta} className={campo} rows={3} maxLength={500} value={form.resumo} onChange={e => setForm({ ...form, resumo: e.target.value })} /></label>
                   <label className="block"><span className="mb-1 block text-label-md font-bold text-on-surface-variant">Categoria (opcional)</span>
-                    <input readOnly={formBloqueado || form.criacaoIncerta} className={campo} maxLength={60} value={form.categoria} onChange={e => setForm({ ...form, categoria: e.target.value })} /></label>
+                    <input readOnly={formBloqueado || form.criacaoIncerta} className={campo} maxLength={60} list={form.tipo === 'DOCUMENTACAO' ? 'categorias-ajuda' : undefined} placeholder={form.tipo === 'DOCUMENTACAO' ? 'Escolha uma existente ou escreva uma nova' : undefined} value={form.categoria} onChange={e => setForm({ ...form, categoria: e.target.value })} />
+                    <datalist id="categorias-ajuda">{dados?.pastas?.map(p => p.categoria && <option key={p.categoria} value={p.categoria} />)}</datalist></label>
                   <label className="block"><span className="mb-1 block text-label-md font-bold text-on-surface-variant">
                     Link HTTPS {form.tipo === 'DOCUMENTACAO' ? '(obrigatório)' : '(opcional)'}</span>
                     <input readOnly={formBloqueado || form.criacaoIncerta} className={campo} inputMode="url" placeholder="https://" value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} /></label>
@@ -551,46 +595,32 @@ function CentralAjuda({ podeEditar, podeAtivar }: { podeEditar: boolean; podeAti
 
             {carregando && <LoadingSpinner />}
             {erro && <ErrorState message={erro} onRetry={recarregar} />}
-            {!carregando && !erro && dados && dados.itens.length === 0 && (
+            {!carregando && !erro && dados && (dados.pastas ?? dados.itens)?.length === 0 && (
               <EmptyState icon="menu_book" title="Nenhum conteúdo" description={status || cursor ? 'Nada nesta página ou filtro.' : 'Crie o primeiro rascunho e publique quando estiver pronto.'} />
             )}
-            {!carregando && !erro && dados && dados.itens.length > 0 && (
-              <ul className="divide-y divide-outline-variant/30">
-                {dados.itens.map(c => (
-                  <li key={c.id} className="flex flex-col gap-2 py-4 md:flex-row md:items-start md:justify-between">
-                    <div className="min-w-0">
-                      <div className="mb-1 flex flex-wrap items-center gap-2">
-                        <p className="text-body-md font-bold text-on-surface">{c.titulo}</p>
-                        <DesignStatusBadge variant={VARIANTE_STATUS[c.status]}>{ROTULO_STATUS[c.status]}</DesignStatusBadge>
-                      </div>
-                      {c.categoria && <p className="text-label-md text-on-surface-variant">{c.categoria}</p>}
-                      <p className="whitespace-pre-line text-body-md text-on-surface-variant">{c.resumo}</p>
-                      {urlSegura(c.url) && <a href={urlSegura(c.url)!} target="_blank" rel="noopener noreferrer" className="break-all text-label-md font-bold text-primary hover:underline">{urlSegura(c.url)}</a>}
-                      {c.url && !urlSegura(c.url) && <p className="text-label-md text-error">Link inválido (não exibido): corrija ou arquive este conteúdo.</p>}
-                      <p className="text-label-sm text-outline">Atualizado {formatDateTime(c.atualizado_em)}{c.publicado_em ? ` · Publicado ${formatDateTime(c.publicado_em)}` : ''}</p>
-                      {podeEditar && sistema?.ativo && alterado && form?.id === c.id && c.status !== 'PUBLICADO' && (
-                        <p className="text-label-md text-on-surface-variant">Há alterações não salvas neste conteúdo: salve e revise antes de publicar.</p>
-                      )}
-                    </div>
-                    {podeEditar && (
-                      <div className="flex shrink-0 flex-wrap gap-2">
-                        {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando || leituraPendente} onClick={() => pedirSaida(() => { setMensagem(null); setForm(formDeConteudo(c)); setAbertura(n => n + 1) })}>Editar</Button>}
-                        {c.status !== 'PUBLICADO' && sistema?.ativo && (
-                          <Button size="sm" disabled={salvando || leituraPendente || ((alterado || formBloqueado) && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'publicar', sistemaId: c.sistema_id, id: c.id, titulo: c.titulo, reativar: c.status === 'ARQUIVADO', token: c.atualizado_em })}>
-                            {c.status === 'ARQUIVADO' ? 'Reativar' : 'Publicar'}
-                          </Button>
-                        )}
-                        {c.status !== 'ARQUIVADO' && <Button size="sm" variant="secondary" disabled={salvando || leituraPendente || (formBloqueado && form?.id === c.id)} onClick={() => abrirConfirmacao({ tipo: 'arquivar', id: c.id, titulo: c.titulo, status: c.status as 'RASCUNHO' | 'PUBLICADO', token: c.atualizado_em })}>Arquivar</Button>}
-                      </div>
-                    )}
-                  </li>
-                ))}
+            {!carregando && !erro && dados?.itens && dados.itens.length > 0 && (
+              <ul className="divide-y divide-outline-variant/30">{dados.itens.map(renderItem)}</ul>
+            )}
+            {!carregando && !erro && dados?.pastas && dados.pastas.length > 0 && (
+              <ul>
+                {dados.pastas.map((p, i) => {
+                  const chave = p.categoria ?? ''
+                  return (
+                    <PastaConteudos key={`${sistemaId}:${tipo}:${status}:${chave}`} id={`pasta-ajuda-${i}`} pasta={p} sistemaId={sistemaId} tipo={tipo} status={status}
+                      posicao={abertas.get(chave)} ocupado={salvando} renderItem={renderItem}
+                      onPosicao={posicao => setAbertas(atuais => {
+                        const novas = new Map(atuais)
+                        if (posicao) novas.set(chave, posicao); else novas.delete(chave)
+                        return novas
+                      })} />
+                  )
+                })}
               </ul>
             )}
             {dados && (cursor || dados.proximo_cursor) && !carregando && (
-              <div className="mt-4 flex items-center justify-between text-label-md text-on-surface-variant">
+              <div className="mt-4 flex items-center justify-between gap-2 text-label-md text-on-surface-variant">
                 <Button size="sm" variant="ghost" disabled={!cursor || salvando} onClick={reiniciarLista}>Voltar ao início</Button>
-                <span>Página {pagina}</span>
+                <span className="shrink-0 whitespace-nowrap">Página {pagina}</span>
                 <Button size="sm" variant="ghost" disabled={!dados.proximo_cursor || salvando} onClick={() => { setCursor(dados.proximo_cursor); setPagina(p => p + 1) }}>Próxima página</Button>
               </div>
             )}

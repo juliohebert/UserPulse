@@ -91,7 +91,7 @@ export function escolherContextoOnboarding(tenants: TenantInternoLinha[], sistem
 // perfil, usuario_tipo, modo_teste…) é descartado: o cliente não pode forjar segmentação nem identidade.
 const CAMPOS_TECNICOS = new Set([
   'slug', 'tela', 'tour_id', 'tipo_evento', 'passo_ordem', 'navegador', 'dispositivo', 'origem', 'gatilho',
-  'jornada_id', 'bloco_id', 'etapa_id', 'tipo', 'cursor', 'busca', 'cap', 'alvo', 'nav',
+  'jornada_id', 'bloco_id', 'etapa_id', 'tipo', 'cursor', 'busca', 'pastas', 'categoria', 'sem_categoria', 'cap', 'alvo', 'nav',
 ])
 // `contexto` real do runtime, por tipo de evento (nada arbitrário do host passa):
 //   feedback_jornada → EXATAMENTE { feedback_valor } (contrato do handler);

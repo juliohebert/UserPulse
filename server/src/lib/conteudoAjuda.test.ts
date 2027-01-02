@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { filtroBusca, lerBusca, projetarPublico, proximoStatus, validarConteudo } from './conteudoAjuda'
+import { codificarCursorPasta, decodificarCursorPasta, filtroBusca, lerBusca, lerPasta, listarPastasAdmin, listarPastasPublicas, projetarPublico, proximoStatus, validarConteudo, vinculoItens, vinculoPastasAdmin } from './conteudoAjuda'
 import prisma from './prisma'
 import { buscarConteudosAjuda } from '../controllers/widget/ajuda'
 import { codificarCursor, decodificarCursor } from './cursorPagina'
@@ -53,6 +53,69 @@ test('cursor: ida e volta; malformado vira inválido', () => {
   assert.deepEqual(decodificarCursor(codificarCursor(d, 'abc')), { data: d, id: 'abc' })
   assert.equal(decodificarCursor(undefined), null)
   for (const ruim of ['x', 'e30', 123, 'a'.repeat(201)]) assert.equal(decodificarCursor(ruim), 'invalido')
+})
+
+// Pastas por categoria: filtro exato, cursor vinculado e agrupamento no banco (Prisma simulado).
+test('pasta: parâmetros mutuamente exclusivos e cursor vinculado ao filtro', () => {
+  assert.deepEqual(lerPasta({}), { pastas: false, categoria: undefined })
+  assert.deepEqual(lerPasta({ categoria: 'Agenda' }), { pastas: false, categoria: 'Agenda' })
+  assert.deepEqual(lerPasta({ sem_categoria: 'true' }), { pastas: false, categoria: null })
+  for (const ruim of [{ categoria: '' }, { categoria: ['a'] }, { categoria: 'x'.repeat(61) }, { pastas: '1' }, { pastas: 'true', categoria: 'a' }]) assert.equal(lerPasta(ruim), null, JSON.stringify(ruim))
+  assert.equal(vinculoItens(''), undefined, 'sem pasta o formato antigo do cursor é mantido')
+  assert.equal(new Set([vinculoItens('', 'Agenda'), vinculoItens('', 'agenda'), vinculoItens('', null)]).size, 3)
+  const cursor = codificarCursorPasta('Ç'.repeat(60), 'DOCUMENTACAO')
+  assert.deepEqual(decodificarCursorPasta(cursor, 'DOCUMENTACAO'), { nome: 'Ç'.repeat(60) })
+  assert.equal(decodificarCursorPasta(cursor, 'NOVIDADE'), 'invalido')
+})
+
+test('pastas públicas: agrupa no escopo visível, pagina por nome e não informa total', async () => {
+  const p = prisma as any
+  const original = p.conteudoAjuda.groupBy
+  const contar = p.conteudoAjuda.count
+  const consultas: any[] = []
+  p.conteudoAjuda.count = async () => { throw new Error('sem categoria só é contada no fim') }
+  p.conteudoAjuda.groupBy = async (args: any) => {
+    consultas.push(args)
+    return Array.from({ length: 51 }, (_, i) => ({ categoria: `c${String(i).padStart(2, '0')}`, _count: { _all: 2 } }))
+  }
+  try {
+    const primeira = await listarPastasPublicas('t1', 's1', 'DOCUMENTACAO', null)
+    assert.equal(primeira.pastas.length, 50)
+    assert.deepEqual(primeira.pastas[0], { categoria: 'c00' })
+    const depois = decodificarCursorPasta(primeira.proximo_cursor, 'DOCUMENTACAO') as { nome: string }
+    assert.equal(depois.nome, 'c49')
+    await listarPastasPublicas('t1', 's1', 'DOCUMENTACAO', depois)
+    const { where } = consultas[1]
+    assert.deepEqual([where.tenant_id, where.sistema_id, where.tipo, where.status, where.oculto_na_central], ['t1', 's1', 'DOCUMENTACAO', 'PUBLICADO', false])
+    assert.deepEqual(where.AND, [{ categoria: { not: null } }, { categoria: { not: '' } }, { categoria: { gt: 'c49' } }])
+  } finally { p.conteudoAjuda.groupBy = original; p.conteudoAjuda.count = contar }
+})
+
+test('pastas: "Sem categoria" (null e vazio) entra uma vez, no fim, sem estourar 50', async () => {
+  const p = prisma as any
+  const originais = [p.conteudoAjuda.groupBy, p.conteudoAjuda.count]
+  let nomeadas = 0, semCategoria = 3
+  const contagens: any[] = []
+  p.conteudoAjuda.groupBy = async ({ where }: any) => Array.from({ length: where.AND[2] ? 0 : nomeadas }, (_, i) => ({ categoria: `c${String(i).padStart(2, '0')}`, _count: { _all: 1 } }))
+  p.conteudoAjuda.count = async (args: any) => { contagens.push(args.where); return semCategoria }
+  const filtros = { sistemaId: 's1', tipo: 'DOCUMENTACAO' as const }
+  const listar = (depois: { nome: string } | null = null) => listarPastasAdmin('t1', filtros, depois)
+  try {
+    nomeadas = 49
+    const junto = await listar()
+    assert.equal(junto.pastas.length, 50)
+    assert.deepEqual([junto.pastas[49], junto.proximo_cursor], [{ categoria: null, total: 3 }, null])
+    assert.deepEqual([contagens[0].tenant_id, contagens[0].OR], ['t1', [{ categoria: null }, { categoria: '' }]])
+
+    nomeadas = 50
+    const cheia = await listar()
+    assert.equal(cheia.pastas.length, 50)
+    const resto = await listar(decodificarCursorPasta(cheia.proximo_cursor, vinculoPastasAdmin(filtros)) as { nome: string })
+    assert.deepEqual(resto, { pastas: [{ categoria: null, total: 3 }], proximo_cursor: null })
+
+    semCategoria = 0
+    assert.equal((await listar()).proximo_cursor, null)
+  } finally { [p.conteudoAjuda.groupBy, p.conteudoAjuda.count] = originais }
 })
 
 // UX-HELP-01 — busca do catálogo público (Prisma simulado, sem banco; busca real: conteudoAjuda.pgitest.test.ts).

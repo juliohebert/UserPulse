@@ -981,3 +981,64 @@ test('voltar do pacote limpa a busca e mostra a pasta aberta com os pacotes irm�
   abrirEVoltar() // retorno normal, sem busca
   conferirPasta()
 })
+
+// Pastas de Documentações: categoria do catálogo inteiro; abrir filtra no servidor; voltar reaproveita a lista.
+const porPasta = (url: string) => {
+  if (parametro(url, 'busca')) return { itens: [item({ titulo: 'ACHOU-GLOBAL' })], proximo_cursor: null }
+  if (parametro(url, 'pastas')) return { pastas: [{ categoria: '<b>Agenda' }, { categoria: null }], proximo_cursor: null }
+  return { itens: [item({ titulo: 'DENTRO-DA-PASTA' })], proximo_cursor: null }
+}
+
+test('pastas: lista escapada, filtro de categoria exata, volta sem novo pedido e busca global', async () => {
+  catalogoResp = porPasta
+  await abrirDocs()
+  assert.equal(parametro(catalogoPedidos()[0], 'pastas'), 'true')
+  assert.ok(html().includes('&lt;b&gt;Agenda') && !html().includes('<b>') && html().includes('Sem categoria'))
+
+  chamadas = []; clicar('data-up-central-pasta', '0'); await flush()
+  assert.deepEqual(['categoria', 'pastas', 'cursor'].map((n) => parametro(chamadas[0], n)), ['<b>Agenda', null, null])
+  assert.ok(html().includes('DENTRO-DA-PASTA') && html().includes('data-up-central-pasta-fechar'))
+
+  digitar('guia'); await disparar()
+  assert.deepEqual(['busca', 'categoria', 'pastas'].map((n) => parametro(chamadas.at(-1)!, n)), ['guia', null, null])
+  assert.ok(html().includes('ACHOU-GLOBAL') && !html().includes('data-up-central-pasta'))
+  limparBusca(); await flush()
+  assert.deepEqual(['pastas', 'categoria', 'busca'].map((n) => parametro(chamadas.at(-1)!, n)), ['true', null, null], 'limpar volta às pastas')
+  assert.ok(html().includes('data-up-central-pasta="0"') && !html().includes('data-up-central-pasta-fechar'))
+
+  clicar('data-up-central-pasta', '0'); await flush()
+
+  const antes = chamadas.length
+  clicar('data-up-central-pasta-fechar'); await flush()
+  assert.equal(chamadas.length, antes)
+  assert.ok(html().includes('Sem categoria') && !html().includes('DENTRO-DA-PASTA'))
+
+  clicar('data-up-central-pasta', '1'); await flush()
+  assert.deepEqual(['sem_categoria', 'categoria'].map((n) => parametro(chamadas.at(-1)!, n)), ['true', null])
+})
+
+test('pastas: 50 por página mais o restante; categorias com nome de propriedade abrem normalmente', async () => {
+  const nomes = ['constructor', '__proto__', ...Array.from({ length: 48 }, (_, i) => `P${i}`)]
+  catalogoResp = (url: string) => {
+    if (!parametro(url, 'pastas')) return { itens: [item()], proximo_cursor: null }
+    if (parametro(url, 'cursor')) return { pastas: [{ categoria: null }], proximo_cursor: null }
+    return { pastas: nomes.map((categoria) => ({ categoria })), proximo_cursor: 'P2' }
+  }
+  await abrirDocs()
+  assert.equal(html().split('data-up-central-pasta="').length - 1, 50)
+  for (const [i, nome] of ['constructor', '__proto__'].entries()) {
+    clicar('data-up-central-pasta', String(i)); await flush()
+    assert.equal(parametro(chamadas.at(-1)!, 'categoria'), nome)
+    clicar('data-up-central-pasta-fechar'); await flush()
+  }
+  clicar('data-up-central-pag', 'prox'); await flush()
+  assert.deepEqual(['pastas', 'cursor'].map((n) => parametro(chamadas.at(-1)!, n)), ['true', 'P2'])
+  assert.ok(html().includes('Sem categoria'))
+})
+
+test('pastas: Novidades seguem em lista plana, sem pedir pastas', async () => {
+  catalogoResp = porBusca
+  await abrirPainel(); clicar('data-up-central-aba', 'NOVIDADE'); await flush()
+  assert.equal(parametro(catalogoPedidos().at(-1)!, 'pastas'), null)
+  assert.ok(html().includes('DA-LISTA') && !html().includes('data-up-central-pasta'))
+})

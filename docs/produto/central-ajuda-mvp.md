@@ -123,6 +123,15 @@ Etapas 1 (posição e preferência) e 2 (filtro das abas) implementadas no códi
   - **Custo:** cada abertura faz três GETs em vez de um, mesmo sem o usuário visitar os catálogos. Sem endpoint novo; a filtragem não altera autorização de conteúdo.
 - **Prova prevista:** `controllers/centralConfig.test.ts`, `widgetCentralAjuda.test.ts`, `web/src/utils/centralAjuda.test.ts` e, com PostgreSQL descartável migrado, `controllers/sistemasEdicaoConcorrencia.pgitest.ts`. Manual: 320 px, 480 px, desktop, paisagem, safe area e RTL.
 
+## Pastas de Documentação por categoria
+
+Implementado em branch local; sem prova em navegador nem em PostgreSQL. Sem migration: a pasta é o campo `categoria` (caixa diferente = pasta diferente; vazio = "Sem categoria").
+
+- **API** (pública, interna e admin): `pastas=true` devolve `{ pastas, proximo_cursor }`, agrupadas sobre o catálogo inteiro, 50 por página, em ordem de nome com "Sem categoria" por último. `categoria=<exata>` ou `sem_categoria=true` filtra os itens. Os três são mutuamente exclusivos; `pastas` não combina com `busca`. Cursores ficam vinculados ao filtro. Sem esses parâmetros a resposta é a de antes.
+- **Admin:** pastas recolhíveis só em Documentações (Novidades segue em lista plana), com total exato (respeita o filtro de status) e paginação própria. O campo Categoria sugere as pastas da página em tela e aceita nome novo.
+- **Widget:** só Documentações abre em pastas, sem total; uma pasta aberta por vez, e o mesmo botão recolhe e volta. A busca continua global: sai da pasta aberta, e limpar volta à lista de pastas. Novidades e Jornadas não mudam.
+- **Limites:** pasta pública formada só por links legados inválidos iniciados em `https://` aparece vazia. O agrupamento percorre o catálogo do sistema e tipo, sem índice por categoria. Publicar o servidor antes do painel (o painel novo exige `pastas`); o widget novo aceita servidor antigo como lista simples.
+
 ## UX-HELP-01 — busca em Documentações e Novidades
 
 Publicado no GitHub pelo PR #356 (merge `3304ed2`); merge não comprova deploy, e este guia não registra prova em navegador nem em PostgreSQL. Vale para a Central externa e a interna (mesmo widget e handler). Jornadas mantém a busca local de sempre.

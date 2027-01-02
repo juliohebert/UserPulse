@@ -2117,6 +2117,7 @@
       '.up-jorn-pasta-resumo .up-jorn-progresso-fill{display:block}',
       '.up-jorn-pasta-corpo{padding:10px 2px 0}',
       '.up-jorn-pasta-corpo[hidden]{display:none}',
+      '.up-central-pastas{display:flex;flex-direction:column;gap:10px}',
       '.up-jorn-jornada.up-jorn-pasta + .up-jorn-pasta{margin-top:10px;padding-top:0;border-top:0}',
       '.up-jorn-jornada-concluida{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12px;font-weight:800;color:#006947}',
       '.up-jorn-jornada-concluida svg{width:14px;height:14px;fill:currentColor}',
@@ -15359,7 +15360,19 @@
   function centralCatalogoVazio() {
     // busca = texto do campo; consulta = termo (normalizado) da lista atual; timer = debounce pendente;
     // adiada = debounce suspenso por uma composição de texto (IME) em andamento.
-    return { estado: 'idle', itens: [], indice: 0, alvo: { cursor: null, indice: 0 }, proximo: null, busca: '', consulta: '', timer: null, adiada: false };
+    // Documentações: pastas = página de categorias em tela; pasta = { nome } aberta (null = "Sem categoria");
+    // volta = lista de pastas guardada para retornar sem novo pedido.
+    return { estado: 'idle', itens: [], indice: 0, alvo: { cursor: null, indice: 0 }, proximo: null, busca: '', consulta: '', timer: null, adiada: false,
+      pastas: null, pasta: null, volta: null };
+  }
+
+  // Documentações sem busca e sem pasta aberta: o que se pede é a lista de pastas. A busca é sempre global.
+  function centralPedePastas(tipo, cat) {
+    return tipo === 'DOCUMENTACAO' && !cat.consulta && !cat.pasta;
+  }
+
+  function centralNomePasta(nome) {
+    return nome === null ? 'Sem categoria' : nome;
   }
 
   function centralLimparTimerBusca(cat) {
@@ -15399,11 +15412,11 @@
   function centralSecaoAtualizarVisivel(id) {
     var estado = centralSecaoEstado(id);
     var cat = centralAbas.cat[id];
-    // Resultado de busca não diz se a seção tem conteúdo: a visibilidade da aba fica como estava (só a recusa esconde).
-    if (cat && cat.consulta && estado !== 'negado') return;
+    // Resultado de busca (ou de uma pasta) não diz se a seção tem conteúdo: a visibilidade da aba fica como estava (só a recusa esconde).
+    if (cat && (cat.consulta || cat.pasta) && estado !== 'negado') return;
     if (estado === 'erro') centralAbas.visivel[id] = true;
     else if (estado === 'negado') centralAbas.visivel[id] = false;
-    else if (estado === 'ok') centralAbas.visivel[id] = cat ? Boolean(cat.itens.length || cat.proximo || cat.indice > 0) : jornadasListadas().length > 0;
+    else if (estado === 'ok') centralAbas.visivel[id] = cat ? Boolean(cat.itens.length || (cat.pastas && cat.pastas.length) || cat.proximo || cat.indice > 0) : jornadasListadas().length > 0;
   }
 
   // Mantém a aba em tela enquanto elegível; senão escolhe a primeira elegível NA ORDEM das abas, esperando as anteriores
@@ -15491,6 +15504,11 @@
     params.set('tipo', tipo);
     if (cursor) params.set('cursor', cursor);
     if (busca) params.set('busca', busca);
+    var cat = centralAbas.cat[tipo];
+    if (centralPedePastas(tipo, cat)) params.set('pastas', 'true');
+    else if (!busca && cat.pasta) {
+      if (cat.pasta.nome === null) params.set('sem_categoria', 'true'); else params.set('categoria', cat.pasta.nome);
+    }
     appendPublicKey(params);
     var opcoes = { headers: { Accept: 'application/json' } };
     if (signal) opcoes.signal = signal;
@@ -15522,11 +15540,15 @@
         (filtrado ? sessao !== centralState.sessao : !jornadaState.aberto);
     };
     if (filtrado) centralFiltradoAtualizar(); else renderJornadaPainel();
+    var pedePastas = centralPedePastas(tipo, cat);
     centralFetchCatalogo(tipo, cursor, pedido.ctrl ? pedido.ctrl.signal : undefined, cat.consulta).then(function (dados) {
       if (obsoleto()) return;
       // Abas filtradas: corpo inválido é erro (com retry), nunca "vazio" que esconderia a aba.
-      if (filtrado && !(dados && Array.isArray(dados.itens))) throw new Error('catálogo inválido');
+      // Servidor anterior ignora `pastas` e devolve `itens`: segue como lista simples.
+      var pastas = pedePastas && dados && Array.isArray(dados.pastas) ? dados.pastas : null;
+      if (filtrado && !pastas && !(dados && Array.isArray(dados.itens))) throw new Error('catálogo inválido');
       centralConcluirPedido(tipo);
+      cat.pastas = pastas && pastas.filter(function (p) { return p && (p.categoria === null || typeof p.categoria === 'string'); }).slice(0, CENTRAL_PAGINA_MAX);
       cat.itens = dados && Array.isArray(dados.itens) ? dados.itens.slice(0, CENTRAL_PAGINA_MAX) : [];
       cat.indice = indice;
       cat.proximo = dados && typeof dados.proximo_cursor === 'string' && dados.proximo_cursor ? dados.proximo_cursor : null;
@@ -15561,8 +15583,11 @@
       centralCancelarPedido(tipo);
       centralLimparTimerBusca(cat);
       cat.consulta = termo;
+      // A busca é global: sai da pasta, e limpar volta à lista de pastas.
+      if (termo) { cat.pasta = null; cat.volta = null; }
       cat.estado = 'carregando';
       cat.itens = [];
+      cat.pastas = null;
       cat.indice = 0;
       cat.proximo = null;
       cat.alvo = { cursor: null, indice: 0 };
@@ -15629,6 +15654,65 @@
     if (!cat || cat.estado !== 'ok') return; // sem cliques simultâneos: só com a página carregada
     if (acao === 'prox' && cat.proximo) centralCarregarCatalogo(centralAbas.aba, cat.proximo, cat.indice + 1);
     else if (acao === 'inicio' && cat.indice > 0) centralCarregarCatalogo(centralAbas.aba, null, 0);
+  }
+
+  function centralFocoNaPasta(seletor, rolagem) {
+    var root = document.getElementById(JORNADA_PAINEL_ID);
+    if (!root || typeof root.querySelector !== 'function') return;
+    var alvo = root.querySelector(seletor);
+    if (alvo) alvo.focus();
+    var corpo = root.querySelector('.up-jorn-body');
+    if (corpo) corpo.scrollTop = rolagem;
+  }
+
+  // Abrir pasta: guarda a página de pastas (e a rolagem) e pede a primeira página só daquela categoria.
+  function centralAbrirPasta(posicao) {
+    var tipo = centralAbas.aba;
+    var cat = centralAbas.cat[tipo];
+    var escolhida = cat && cat.estado === 'ok' && cat.pastas ? cat.pastas[posicao] : null;
+    if (!escolhida) return;
+    var root = document.getElementById(JORNADA_PAINEL_ID);
+    var corpo = root && typeof root.querySelector === 'function' ? root.querySelector('.up-jorn-body') : null;
+    cat.volta = { pastas: cat.pastas, indice: cat.indice, alvo: cat.alvo, proximo: cat.proximo, posicao: posicao, rolagem: corpo ? corpo.scrollTop : 0 };
+    cat.pasta = { nome: escolhida.categoria };
+    cat.pastas = null;
+    cat.itens = [];
+    cat.proximo = null;
+    centralCarregarCatalogo(tipo, null, 0);
+    centralFocoNaPasta('[data-up-central-pasta-fechar]', 0);
+  }
+
+  function centralFecharPasta() {
+    var tipo = centralAbas.aba;
+    var cat = centralAbas.cat[tipo];
+    var volta = cat && cat.volta;
+    if (!cat || !cat.pasta || !volta) return;
+    centralCancelarPedido(tipo);
+    cat.pasta = null;
+    cat.volta = null;
+    cat.pastas = volta.pastas;
+    cat.itens = [];
+    cat.indice = volta.indice;
+    cat.alvo = volta.alvo;
+    cat.proximo = volta.proximo;
+    cat.estado = 'ok';
+    if (centralAbasFiltradas()) centralFiltradoAtualizar(); else renderJornadaPainel();
+    centralFocoNaPasta('[data-up-central-pasta="' + volta.posicao + '"]', volta.rolagem);
+  }
+
+  // Botão de pasta, no mesmo visual das pastas de Jornadas.
+  function centralPastaHtml(nome, atributo, aberta) {
+    return (
+      '<h4 class="up-jorn-pasta-titulo">' +
+        '<button type="button" class="up-jorn-pasta-btn" ' + atributo + ' aria-expanded="' + (aberta ? 'true' : 'false') + '">' +
+          '<span class="up-jorn-pasta-resumo">' +
+            '<span class="up-jorn-card-titulo">' + escapeHtml(centralNomePasta(nome)) + '</span>' +
+            (aberta ? '<span class="up-jorn-progresso-texto">Voltar às pastas</span>' : '') +
+          '</span>' +
+          icon('expand_more') +
+        '</button>' +
+      '</h4>'
+    );
   }
 
   // Mudança real de contexto/SPA: o painel central fecha (sem nova consulta e sem reexibir jornada da segmentação anterior).
@@ -15735,13 +15819,15 @@
     } else if (cat.estado === 'erro') {
       corpo = '<div class="up-jorn-vazio" role="alert"><p class="up-jorn-vazio-texto">Não foi possível carregar agora.</p>' +
         '<button type="button" class="up-jorn-voltar" data-up-central-retry>Tentar novamente</button></div>';
-    } else if (!cat.itens.length) {
+    } else if (!cat.itens.length && !(cat.pastas && cat.pastas.length)) {
       corpo = '<div class="up-jorn-vazio" role="status"><p class="up-jorn-vazio-texto">' +
         (cat.consulta && !cat.indice ? 'Nenhum resultado encontrado.' : 'Nenhum conteúdo disponível no momento.') + '</p></div>';
     }
     if (cat.estado === 'ok') {
       // Controles também em página vazia com próximo cursor (o servidor pode omitir item inválido da página).
-      var itens = cat.itens.length ? cat.itens.map(function (i) { return centralItemHtml(i, centralAbas.aba === 'NOVIDADE'); }).join('') : (cat.proximo ? '<div class="up-jorn-vazio"><p class="up-jorn-vazio-texto">Nenhum item nesta página.</p></div>' : corpo);
+      var itens = cat.pastas && cat.pastas.length
+        ? '<div class="up-central-pastas">' + cat.pastas.map(function (p, i) { return centralPastaHtml(p.categoria, 'data-up-central-pasta="' + i + '"', false); }).join('') + '</div>'
+        : cat.itens.length ? cat.itens.map(function (i) { return centralItemHtml(i, centralAbas.aba === 'NOVIDADE'); }).join('') : (cat.proximo ? '<div class="up-jorn-vazio"><p class="up-jorn-vazio-texto">Nenhum item nesta página.</p></div>' : corpo);
       corpo = itens +
         ((cat.indice > 0 || cat.proximo)
           ? '<div class="up-central-pag">' +
@@ -15751,7 +15837,8 @@
             '</div>'
           : '');
     }
-    return corpo;
+    var aberta = cat.pasta && !cat.consulta ? centralPastaHtml(cat.pasta.nome, 'data-up-central-pasta-fechar', true) : '';
+    return aberta + corpo;
   }
 
   // Mesma aba de catálogo já em tela: troca só os resultados (e o tablist). O campo de busca não é recriado enquanto se
@@ -15765,8 +15852,11 @@
     // Resultados iguais aos já em tela: não recria (mantém o foco em link/página).
     if (String(root.upCorpo).indexOf('data-up-central-resultados>' + html + '</div></div>') !== -1) return true;
     var focoNaArea = Boolean(document.activeElement) && typeof area.contains === 'function' && area.contains(document.activeElement);
+    var noVoltar = focoNaArea && typeof document.activeElement.hasAttribute === 'function' && document.activeElement.hasAttribute('data-up-central-pasta-fechar');
     area.innerHTML = html;
-    if (focoNaArea) centralFocoNaAba(root, centralAbas.aba); // página/retry recriados: o foco não se perde
+    var voltar = noVoltar ? root.querySelector('[data-up-central-pasta-fechar]') : null;
+    if (voltar) voltar.focus();
+    else if (focoNaArea) centralFocoNaAba(root, centralAbas.aba); // página/retry recriados: o foco não se perde
     return true;
   }
 
@@ -15982,6 +16072,9 @@
     if (abaCentral) { centralSelecionarAba(abaCentral.getAttribute('data-up-central-aba')); return; }
     var pagCentral = e.target.closest('[data-up-central-pag]');
     if (pagCentral) { if (!pagCentral.disabled) centralMudarPagina(pagCentral.getAttribute('data-up-central-pag')); return; }
+    var pastaCentral = e.target.closest('[data-up-central-pasta]');
+    if (pastaCentral) { centralAbrirPasta(Number(pastaCentral.getAttribute('data-up-central-pasta'))); return; }
+    if (e.target.closest('[data-up-central-pasta-fechar]')) { centralFecharPasta(); return; }
     if (e.target.closest('[data-up-central-retry]')) {
       if (modoInterno && centralState.modo === 'erro') { centralInternoRedecidir(); return; }
       if (centralAbasFiltradas() && centralAbas.aba === 'jornadas') { if (centralCarga === 'erro') centralFiltradoBuscarJornadas(); return; }
