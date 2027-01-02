@@ -6006,6 +6006,7 @@
     vigiaRootIndice: -1,
     // MOTOR-01C2: alvoIncerto = 'ambiguo' | 'ausente' | 'trocado' | null; passoAgido = passo em cujo alvo a pessoa agiu.
     alvoIncerto: null,
+    cliqueCoberto: false, // o aviso em tela diz que o alvo está coberto
     passoAgido: null,
     passoCumprido: null, // passo cuja ação (clique/valor) a pessoa concluiu
     confirmacaoJaVista: false, // ao_sumir: o item existiu durante este passo
@@ -7018,6 +7019,21 @@
     return tourState.passoCumprido !== passo;
   }
 
+  // Passo que pede clique com o alvo sob outra camada do host: não adianta pedir o clique. Só muda o aviso (nada é
+  // clicado nem avançado). Fora da viewport não conta (o auto-scroll resolve); o overlay do tour é ignorado.
+  function tourCliqueCoberto() {
+    var passo = tourState.tour && tourState.tour.passos[tourState.indice];
+    var el = tourState.elementoAtual;
+    if (!passo || !el || tourState.naoEncontrado || passo.modo_avanco_interacao === 'ao_alterar_valor') return false;
+    if (tourNavegacao(passo) || !tourInteracaoPendente()) return false;
+    try {
+      // O popup aberto pelo próprio campo (data, seleção) cobre o alvo de propósito.
+      return !tourPopupDoCampo(el) && tourAlvoObstruidoPeloHost(el, el.getBoundingClientRect());
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function tourRecomputarPosicaoAtual() {
     if (!tourState.ativo || tourState.naoEncontrado || !tourState.tour || !tourState.elementoAtual) return;
     var passo = tourState.tour.passos[tourState.indice];
@@ -7068,9 +7084,11 @@
     // Mesmo elemento e posição/tamanho praticamente iguais ao último render
     // — nada mudou de verdade, então não desenha de novo (evita trabalho à
     // toa e, por consequência, gerar mais mutação de DOM sem necessidade).
-    if (!trocouElemento && !popupMudou && !tourRectMudouSignificativamente(rectNovo, tourState.vigiaUltimoRect)) return;
+    // A cobertura pode começar ou terminar sem o alvo se mexer.
+    var coberturaMudou = tourCliqueCoberto() !== tourState.cliqueCoberto;
+    if (!coberturaMudou && !trocouElemento && !popupMudou && !tourRectMudouSignificativamente(rectNovo, tourState.vigiaUltimoRect)) return;
     tourState.vigiaUltimoRect = rectNovo;
-    if (!tourAtualizarPosicaoDOM(rectNovo, passo)) renderTour();
+    if (coberturaMudou || !tourAtualizarPosicaoDOM(rectNovo, passo)) renderTour();
   }
 
   // Agenda no máximo 1 tourRecomputarPosicaoAtual() por frame — usado pelo
@@ -7215,10 +7233,14 @@
     // Campo com popup: a pessoa pode abri-lo a qualquer momento do passo.
     var comPopup = 'nz-select, nz-date-picker, input';
     if ((el.closest && el.closest(comPopup)) || (el.querySelector && el.querySelector(comPopup))) return;
-    tourState.vigiaJanelaTimer = window.setTimeout(function () {
+    var encerrarJanela = function () {
       tourState.vigiaJanelaTimer = null;
-      tourLimparVigiaPosicionamento();
-    }, TOUR_VIGIA_JANELA_MS);
+      tourRecomputarPosicaoAtual();
+      // Alvo ainda coberto: segue vigiando até liberar (ou o passo mudar).
+      if (tourState.cliqueCoberto) tourState.vigiaJanelaTimer = window.setTimeout(encerrarJanela, TOUR_VIGIA_JANELA_MS);
+      else tourLimparVigiaPosicionamento();
+    };
+    tourState.vigiaJanelaTimer = window.setTimeout(encerrarJanela, TOUR_VIGIA_JANELA_MS);
   }
 
   // Margem mínima entre o tooltip e a borda da viewport — nunca menos que
@@ -7585,6 +7607,7 @@
   // (igual a "manual": só o botão Próximo/Voltar mesmo).
   function tourHintTexto(passo) {
     var modo = passo.modo_avanco_interacao;
+    tourState.cliqueCoberto = tourCliqueCoberto();
     if (tourNavegacao(passo)) {
       if (tourState.preview) return 'Passo de navegação. Na prévia, use o botão para simular a chegada.';
       if (tourState.navExpirado) return 'O tempo para chegar à tela terminou. Nada foi concluído: tente novamente ou feche o tour.';
@@ -7606,6 +7629,7 @@
       return assistida.aberto ? 'A tela já está aberta. Toque em Próximo.'
         : 'Toque em Próximo para abrir.' + (tourState.preview ? ' A ação é real no sistema.' : '');
     }
+    if (tourState.cliqueCoberto) return 'O item destacado está coberto. Feche o que estiver por cima, role a página ou ajuste o tamanho da janela para continuar.';
     if (tourState.assistidaEstado === 'falhou') return 'Não foi possível confirmar a abertura. Clique no elemento destacado para continuar.';
     if (!tourInteracaoPendente()) return 'Ação reconhecida. Toque em ' + (tourState.indice === tourState.tour.passos.length - 1 ? 'Concluir.' : 'Próximo.');
     var texto = modo === 'ao_alterar_valor'
@@ -7715,7 +7739,9 @@
       // animação de entrada — só cai no renderTour() completo se o passo não
       // estiver mais no estado "normal" renderizado (ex.: DOM ainda não tinha
       // o passo montado por algum outro motivo).
-      if (!passo || !tourAtualizarPosicaoDOM(tourState.elementoAtual.getBoundingClientRect(), passo)) renderTour();
+      // Redimensionar/rolar pode cobrir ou liberar o alvo: o aviso precisa ser redesenhado.
+      if (!passo || tourCliqueCoberto() !== tourState.cliqueCoberto ||
+        !tourAtualizarPosicaoDOM(tourState.elementoAtual.getBoundingClientRect(), passo)) renderTour();
     });
   }
 
